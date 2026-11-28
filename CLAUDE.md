@@ -711,7 +711,8 @@ launch. The check fails if one of the three pieces is missing.
   (`timesheets.html`, shown only to accounts `crew_me()` lets in). Same Supabase project and sign-in.
 - **What it is** (Gianni, 2026-11-28): the deleaf crew's hours that aren't on Gusto (Norma's Team crew pay), entered
   by Diana from photos of the sign-in sheets (read by the `read-timesheet` function, the CA tracker's reader), submitted
-  once a pay period and approved by Gianni. Only Diana enters and only Gianni approves (`crew_hours_access`).
+  once a pay period and approved by Gianni. Diana and Norma enter (Norma since 2026-11-28, Gianni: "norma can fix too")
+  and only Gianni approves (`crew_hours_access`; Norma's row was added from Gianni's Mac).
 - **Data:** the lines are `distro_shifts` rows, the CA tracker's own table (`labor-calculator.html`), so they show
   there at once; `entered_via = 'crew-hours'`. `supabase/crew-hours.sql` (applied from Gianni's Mac with
   `node ~/claude-sql/run-sql-ca.mjs`, never by the Pipeline deploy) adds the access list, `crew_submissions` (one row
@@ -722,6 +723,12 @@ launch. The check fails if one of the three pieces is missing.
   half hour): Diana on the pay period's last Friday from 6:30 pm ("submit all hours by Saturday 11 am"), then Saturday
   and Sunday from 11 am only if it still isn't submitted; Gianni the moment she submits. Gmail SMTP with the BA app's
   account; callers prove themselves with the `crew_notify_secret` in Vault.
+- **In the Timesheet app** (2026-11-28, Gianni: "I want to give them a way to check everyone's hours easily in one place",
+  "norma/diana view only"): the crew lines show in the saved views listed in `crew_board_views` (one view; set from
+  Gianni's Mac, never in this repo), read through `crew_board()` (`supabase/crew-hours-board.sql`, hours only, no pay),
+  beside the Gusto rows and never mixed into them: their own dashed cards with a Not on Gusto pill and their own totals,
+  no flags, OT or Edit, a bar above the board with each pay period's state, and Fix (Crew hours on that period) only
+  while that sign-in may still change it there.
 - **Rules:** hours only on the page, never pay (like the Timesheet app); a person Gusto pays that day (the roster's
   Gusto date, or their Gusto name on the day) is never saved as crew; an unreadable lunch is never saved as 0; a day of
   a period already submitted pays with the open one ("missed, paid here"). Every pick-list is typable.

@@ -645,7 +645,7 @@ check('page: a view hides the company chips + department select and renders the 
   const r = appFn('render');
   ok(/if \(!lay\.companyChips\) S\.coSel = \[\];/.test(r) && /if \(!lay\.deptSelect\) S\.dept = '';/.test(r), 'a hidden control must stop filtering');
   const c = appFn('renderContent');
-  ok(c.includes("if (lay.flat) setHTML(el, S.view === 'emp' ? flatEmpView(rows) : flatDayView(rows, C.anyJob(base)));"), 'a view renders flat');
+  ok(c.includes("if (lay.flat) setHTML(el, S.view === 'emp' ? flatEmpView(rows, crew) : flatDayView(rows, C.anyJob(base), crew));"), 'a view renders flat (with the crew lines not on Gusto it shows)');
   ok(c.includes("else setHTML(el, S.view === 'emp' ? empView(rows) : dayView(rows));"), 'Everyone renders grouped');
   const nc = c.slice(c.indexOf('off.length === sel.length'), c.indexOf('const names = off.map(coName)'));
   ok(/const inView = layout\(\)\.flat && activeView\(\);/.test(nc) && /inView\.label/.test(nc) && !/coName|department/.test(nc) && /return;/.test(nc),
@@ -1253,7 +1253,7 @@ check('phone header pieces: the dropdown face drops the year this year; the sync
 });
 check('phones render cards (By Day, By Employee, flat and grouped); desktop and print keep the tables', () => {
   const rc = appFn('renderContent');
-  ok(rc.includes("if (compact()) setHTML(el, lay.flat ? (S.view === 'emp' ? phoneFlatEmp(rows) : phoneFlatDay(rows)) : (S.view === 'emp' ? phoneEmp(rows) : phoneDay(rows)));"), 'renderContent has no phone branch');
+  ok(rc.includes("if (compact()) setHTML(el, lay.flat ? (S.view === 'emp' ? phoneFlatEmp(rows, crew) : phoneFlatDay(rows, crew)) : (S.view === 'emp' ? phoneEmp(rows) : phoneDay(rows)));"), 'renderContent has no phone branch');
   ok(block('ts-app').includes("const PHONE_Q = '(max-width: 700px), (pointer: coarse) and (max-width: 999px), (pointer: coarse) and (max-height: 500px)';") &&
      /const PHONE_MQ = window\.matchMedia \? window\.matchMedia\(PHONE_Q\) : null;/.test(block('ts-app')), 'cards at 700px and below, and on a touch screen up to 999px wide or 500px tall (a phone held sideways)');
   ok(src.includes('@media ' + PHONE_CSS + '{'), 'the phone CSS block opens on the same condition as PHONE_Q');
@@ -4537,7 +4537,7 @@ check('page: the tag under each job (By Day, By Employee, phone cards, the edito
   ok(/if \(C\.placeInMoveAll\(x\)\)/.test(appFn('placeAllItems')) && /for \(const x of placeMoves\(r\)\)/.test(appFn('placeAllItems')), 'Move all: the clear ones by their clock-in, of the moves this sign-in may send');
   ok(/PM\.items = placeAllItems\(shownRows\(baseRows\(\)\)\); PM\.open = PM\.items\.length > 0;/.test(appFn('placeAllOpen')), 'the rows on screen, listed first');
   // one at a time, each through placeMove as Move all (what goes, and what it refuses once the day changed): run below
-  for (const [act, fn] of [['place-move', /placeMoveOne\(d\.k, d\.s, d\.to\)/], ['place-all', /placeAllOpen\(\)/], ['place-all-yes', /placeAllRun\(\)/], ['place-all-no', /if \(!PM\.running\) \{ PM\.open = false;/], ['place-all-done', /PM\.done = null/]])
+  for (const [act, fn] of [['place-move', /askPlace\('move', d\.k, d\.s, d\.to, el\)/], ['place-all', /placeAllOpen\(\)/], ['place-all-yes', /placeAllRun\(\)/], ['place-all-no', /if \(!PM\.running\) \{ PM\.open = false;/], ['place-all-done', /PM\.done = null/]])
     ok(new RegExp("case '" + act + "': " + fn.source).test(app), act);
   ok(/renderPlaceBar\(rows\);/.test(appFn('render')) && /<div class="pmall no-print" id="placeBar" role="region" aria-label="Job vs place" hidden><\/div>/.test(markup), 'the bar above the board, never printed');
   const rb = appFn('renderPlaceBar');
@@ -5018,10 +5018,122 @@ check('Job is right: under a flagged shift for any signed-in sign-in once the se
   ok(/\.pd-place\{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%\}/.test(src), 'the group takes a line of its own');
   ok(/title="\$\{plTip\(pp\[i\], r\)\}"/.test(appFn('dayRowOf')) && /title="\$\{plTip\(pp\[i\], r\)\}"/.test(appFn('empRow')), 'the tag\'s bubble in both tables');
   ok(/pl && pl\.dismissed \? h`<p class="ed-plh ok">\$\{C\.checkedText\(pl\.dismissed, tz\)\}<\/p>`/.test(appFn('entryHtml')), 'the editor says it was checked, muted');
-  ok(/case 'place-ok': placeOkOne\(d\.k, d\.s\); break;/.test(block('ts-app')) && /case 'place-undo': placeUndoOne\(d\.id\); break;/.test(block('ts-app')), 'the clicks');
+  ok(/case 'place-ok': askPlace\('ok', d\.k, d\.s, '', el\); break;/.test(block('ts-app')) && /case 'place-undo': placeUndoOne\(d\.id\); break;/.test(block('ts-app')), 'the clicks');
   const phone = src.match(new RegExp(PHONE_CSS.replace(/[()]/g, '\\$&') + '\\{([\\s\\S]*?)\\n  \\}\\n'))[1];
   ok(/\.pd-act \.btn\.pok\{min-height:44px\}/.test(phone) && /\.btn\.pok\{white-space:normal;/.test(src) && /\.pck\{[^}]*overflow-wrap:anywhere\}/.test(src), 'tap-sized on phones, long words wrap');
   ok(!/<select/i.test(src), 'no <select>');
+});
+// (2026-11-28) crew lines not on Gusto: read through crew_board(), shown only in the views it names, apart from the Gusto rows
+check('crew lines not on Gusto: the line as read (hours only), the board filters, totals, By Day and By Employee groupings, where a pay period stands', () => {
+  const L = (o) => C.crewLine(Object.assign({ id: 'x1', work_date: '2026-11-17', first: 'Thimble', last: 'Mossbottom', team: 'Deleaf crew', site: 'Slane', category: 'harvest', clock_in: '07:05', clock_out: '15:35', break_minutes: 30, hours: 8, period: '2026-11-07', rate: 20, total: 160 }, o));
+  const a = L();
+  eq(a, { id: 'x1', work_date: '2026-11-17', name: 'Thimble Mossbottom', team: 'Deleaf crew', site: 'Slane', kind: 'deleaf', in: '07:05', out: '15:35', break_min: 30, people: 1, worked_min: 480, period: '2026-11-07' }, 'no pay kept even when sent');
+  eq([L({ people: 6, hours: 8 }).people, L({ people: 6, hours: 8 }).worked_min, L({ people: 0 }).people, L({ people: null }).people], [6, 2880, 1, 1], 'a harvest line for a crew of 6 counts its hours six times');
+  eq([L({ category: 'distro' }).kind, L({ clock_in: '7:05:00' }).in, L({ clock_out: null }).out, L({ hours: null }).worked_min, L({ break_minutes: -5 }).break_min, L({ first: '', last: '' }).name, L({ period: 'x' }).period],
+    ['pack', '07:05', '', 0, 0, 'No name', null], 'the odd shapes');
+  eq([C.crewLine(null), C.crewLine({ id: '', work_date: '2026-11-17' }), C.crewLine({ id: 'y', work_date: '11/17' })], [null, null, null], 'unreadable lines are dropped');
+  eq([C.crewClock('07:05'), C.crewClock('12:00'), C.crewClock('00:30'), C.crewClock('15:35'), C.crewClock('')], ['7:05 AM', '12:00 PM', '12:30 AM', '3:35 PM', '']);
+  const b = L({ id: 'x2', first: 'Marigold', last: 'Nettlewhim', site: 'Olympic' }), c = L({ id: 'x3', work_date: '2026-11-18', category: 'distro', site: 'Filifera', first: 'Bramble', last: 'Puddlefoot' });
+  const d = L({ id: 'x4', work_date: '2026-11-18', clock_in: '06:00', clock_out: '09:00', hours: 3 });
+  const all = [a, b, c, d];
+  eq(C.crewFilter(all, {}).map(l => l.id), ['x3', 'x4', 'x2', 'x1'], 'newest day first, then A-Z');
+  eq(C.crewFilter(all, { from: '2026-11-18', to: '2026-11-18' }).map(l => l.id), ['x3', 'x4'], 'the range');
+  eq(C.crewFilter(all, { search: 'mOSS' }).map(l => l.id), ['x4', 'x1'], 'the name search');
+  eq(C.crewFilter(all, { work: 'pack' }).map(l => l.id), ['x3'], 'Packaging');
+  eq(C.crewFilter(all, { work: 'deleaf', site: 'Slane' }).map(l => l.id), ['x4', 'x1'], 'Deleaf/Harvest at one location');
+  eq(C.crewFilter(all, { work: 'pack', site: 'Slane' }).map(l => l.id), ['x3'], 'a location only narrows Deleaf/Harvest');
+  eq(C.crewFilter(all, { flaggedOnly: true }), [], 'no flags on a crew line, so none while Flagged is on');
+  eq(C.crewTotals(all), { lines: 4, people: 3, days: 4, worked_min: 1620 });
+  eq([...C.crewByDay(C.crewFilter(all, {})).keys()], ['2026-11-18', '2026-11-17']);
+  const ps = C.crewByPerson(C.crewFilter(all, {}));
+  eq(ps.map(p => [p.name, p.lines.map(l => l.id), p.totals.days]), [['Bramble Puddlefoot', ['x3'], 1], ['Marigold Nettlewhim', ['x2'], 1], ['Thimble Mossbottom', ['x1', 'x4'], 2]], 'A-Z, days oldest first');
+  const days = C.crewDays([{ date: '2026-11-19', rows: [1], totals: {} }, { date: '2026-11-17', rows: [1], totals: {} }], C.crewByDay(all));
+  eq(days.map(x => [x.date, x.rows.length]), [['2026-11-19', 1], ['2026-11-18', 0], ['2026-11-17', 1]], 'a crew-only day gets its own section, in date order');
+  const P = (sub, today) => C.crewPeriodLine('2026-11-07', sub, today || '2026-11-28', C.TZ);
+  const old = C.crewPeriodLine('2026-10-24', null, '2026-11-28', C.TZ);
+  eq([old.short, old.tone, old.old, /before the Crew hours page/.test(old.text)], ['', 'open', true, true], 'a period before the Crew hours page: never "not submitted"');
+  eq(C.crewPeriodLine('2026-10-24', { status: 'approved', approved_at: '2026-11-03T18:00:00Z' }, '2026-11-28', C.TZ).short, 'Approved', 'unless it has a row');
+  eq([P(null).short, P(null).text, P(null, '2026-11-15').short], ['Not submitted', 'Nov 7 - Nov 20, 2026: not submitted yet'.replace('Nov 7 - Nov 20, 2026', C.fmtRange('2026-11-07', '2026-11-20')), 'Open']);
+  eq([P({ status: 'submitted', submitted_at: '2026-11-21T19:00:00Z' }).short, P({ status: 'approved', approved_at: '2026-11-23T18:00:00Z' }).text],
+    ['Submitted', C.fmtRange('2026-11-07', '2026-11-20') + ': approved Nov 23']);
+  eq(C.crewPeriodLine(null, null, '2026-11-28', C.TZ).short, '', 'no period: nothing said');
+});
+check('crew lines not on Gusto on the page: read with the days (never throws), only in a view crew_board names, apart from the Gusto rows with a Not on Gusto pill; Fix only for whoever may change that period; the demo shows them in its deleaf crew view', () => {
+  const app = block('ts-app');
+  ok(/const cz = fetchCrewBoard\(from, to\);/.test(appFn('fetchDays')) && /await cz;/.test(appFn('fetchDays')), 'with the days');
+  const f = appFn('fetchCrewBoard');
+  ok(/sb\.rpc\('crew_board', \{ p_from: from, p_to: to \}\)/.test(f) && /NG\.state = isSetupError\(e\) \? 'missing'/.test(f) && /catch \(e\)/.test(f), 'the read, and a server without it shows nothing');
+  ok(/NG\.views\.includes\(v\.id\)/.test(appFn('crewOn')) && /S\.region !== 'NY'/.test(appFn('crewOn')), 'only the views it names');
+  ok(/C\.crewFilter\(\[\.\.\.NG\.rows\.values\(\)\], \{ from: S\.from, to: S\.to, search: S\.q, flaggedOnly: S\.flaggedOnly, work: w, site: w === 'deleaf' \? S\.site : '' \}\)/.test(appFn('crewShown')), 'the board\'s filters');
+  ok(/const crew = crewShown\(\);/.test(appFn('renderContent')) && /if \(rows\.length \|\| crew\.length\) \{/.test(appFn('renderContent')), 'a view with crew lines only still draws');
+  for (const fn of ['crewDayCard', 'crewEmpHTML', 'crewCard', 'crewDayCards', 'crewPeopleCards', 'renderCrewBar']) ok(/Not on Gusto/.test(appFn(fn)), fn + ' says Not on Gusto');
+  ok(/crewDayCard\(ng\.get\(d\.date\)\)/.test(appFn('flatDayView')) && /crewEmpHTML\(crew\)/.test(appFn('flatEmpView')) && /crewDayCards\(ng\.get\(d\.date\)\)/.test(appFn('phoneFlatDay')) && /crewPeopleCards\(crew\)/.test(appFn('phoneFlatEmp')), 'each view');
+  ok(!/\brate\b|\btotal\b|\$\d|pay_rate|default_rate/.test(appFn('crewTr') + appFn('crewCard') + appFn('crewEmpHTML')), 'hours only, never pay');
+  ok(/l\.period < C\.CREW_FIRST_PERIOD/.test(appFn('crewFix')) && /NG\.me\.can_approve \|\| \(NG\.me\.can_enter && !NG\.periods\.get\(l\.period\)\)/.test(appFn('crewFix')) && /crew-hours\.html\?period=/.test(appFn('crewFix')), 'Fix: the Crew hours page on the period, only while it can change there');
+  // a range whose crew read hasn't come back or failed never says "none entered" (2026-11-28 review)
+  ok(/if \(!crewCovered\(S\.from, S\.to\)\) \{/.test(appFn('renderCrewBar')) && /Couldn't read the crew hours not on Gusto for these days\./.test(appFn('renderCrewBar')) && /NG\.fetched = mergeRanges\(NG\.fetched\.concat/.test(appFn('fetchCrewBoard')), 'a range read only when crew_board answered');
+  ok(/NG\.fetched = \[\];/.test(appFn('reload')) && /!crewCovered\(from, to\)\) fetchCrewBoard\(from, to\)/.test(appFn('setRange')), 'Reload and a range already loaded ask again');
+  ok(/per\.has\(k\)/.test(appFn('fetchCrewBoard')), 'a line paid with a later period refreshes that period too');
+  ok(/crewAll/.test(appFn('renderContent')) && /crew lines' not on Gusto in this range, but none match|crew line', 'crew lines'\) \+ ' not on Gusto in this range, but none match\./.test(appFn('renderContent')), 'filters that hide only crew lines offer Clear filters');
+  ok(/The crew lines not on Gusto aren\\'t in the file/.test(appFn('exportCsv')), 'the CSV says the crew lines are not in it');
+  ok(/workSitesNow\(base\)/.test(appFn('renderControls')) && /workSitesNow\(base\)/.test(appFn('render')), "the crew lines' locations are offered");
+  ok(/renderCrewBar\(\);/.test(appFn('render')) && /<div class="ngbar" id="crewBar" role="region" aria-label="Crew hours not on Gusto" hidden><\/div>/.test(markup), 'the bar above the board');
+  ok(!/edit-day|place-move|place-ok|data-act/.test(appFn('crewTr') + appFn('crewCard')), 'no Edit, Move or Job is right on a crew line');
+  // the demo: its deleaf crew view shows made-up crew lines; nothing else does
+  ok(demo.crewBoard && demo.crewBoard.views.join() === 'deleaf-crew' && demo.crewBoard.rows.length > 10, 'demo crew lines');
+  ok(demo.views.some(v => v.id === demo.crewBoard.views[0]), 'the demo has the view that shows them');
+  ok(demo.crewBoard.rows.every(r => C.crewLine(r) && r.work_date < demo.today), 'all readable, none today or ahead');
+  ok(/NG\.rows = new Map\(\(cb\.rows \|\| \[\]\)\.map\(C\.crewLine\)/.test(appFn('loadDemo')), 'the demo page loads them');
+  const sql = fs.existsSync(new URL('../supabase/crew-hours-board.sql', import.meta.url)) ? fs.readFileSync(new URL('../supabase/crew-hours-board.sql', import.meta.url), 'utf8') : '';
+  ok(sql && /security definer/.test(sql) && /grant execute on function public\.crew_board\(date, date\) to authenticated/.test(sql) && /revoke all on function public\.crew_board\(date, date\) from public, anon/.test(sql), 'crew_board: definer, signed-in only');
+  ok(!/'rate'|'total'/.test(sql) && /public\.crew_row_is_crew\(s\)/.test(sql) && !/@wizardtrees\.com/.test(sql), 'no pay, the crew rule, no addresses in the file');
+});
+// (2026-11-28) Move to <job> and Job is right ask first: a box says whose shift, what the press changes and how to take it
+// back; Cancel has the focus; its yes runs the same placeMoveOne / placeOkOne
+check('are you sure: Move and Job is right open a box first that says what the press does; Cancel has the focus, Escape and a press outside cancel; the yes runs the same move or check', () => {
+  const app = block('ts-app');
+  ok(/<div id="askPanel" class="overlay no-print" hidden>\s*<div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askWhat">/.test(markup), 'the box, never printed');
+  ok(/case 'ask-yes': askYes\(\); break;/.test(app) && /case 'ask-no': askClose\(true\); break;/.test(app), 'yes and Cancel');
+  ok(/if \(!\$\('askPanel'\)\.hidden\) \{ askClose\(true\); return; \}/.test(app), 'Escape cancels');
+  ok(/if \(e\.target === \$\('askPanel'\)\) \{ e\.preventDefault\(\); askClose\(true\); \}/.test(app), 'a press outside cancels (the focus stays on the button it goes back to)');
+  ok(/if \(a\.kind === 'move'\) placeMoveOne\(a\.k, a\.s, a\.to\); else placeOkOne\(a\.k, a\.s\);/.test(appFn('askYes')), 'the yes runs the press as before');
+  // (review 2026-11-28) a second tap of the same press is never a yes; a shift changed while the box was open is refused
+  ok(/Date\.now\(\) - ASK\.at < ASK_GAP\) return;/.test(appFn('askYes')) && /const ASK_GAP = 500;/.test(app), 'a second tap within half a second does nothing');
+  ok(/askSeen\(raw, x\) === ASK\.seen/.test(appFn('askYes')) && /This shift changed while this box was open\. Check it again\./.test(appFn('askYes')), 'the yes only for the shift the box described');
+  ok(/seen: askSeen\(raw, x\)/.test(appFn('askPlace')) && /C\.dayStamp\(raw, editsFor\(raw\.id\)\)/.test(app), 'what the box was built on: the day stamp, the job and the look');
+  ok(/kind === 'move' && raw && !canEditRow\(raw\)\) \{ toast\("Couldn't move it: " \+ noEditMsg\(raw\)\); render\(\); return; \}/.test(appFn('askPlace')), 'past the window: the real reason, and the stale button goes');
+  ok(/querySelector\('\[data-act="ask-no"\]'\)\.focus\(/.test(appFn('askPlace')), 'Cancel has the focus');
+  ok(!/case 'place-move': placeMoveOne|case 'place-ok': placeOkOne/.test(app), 'no press goes without the box');
+  // the words, run as written with stand-ins
+  const ctx = { today: '2026-10-07', now: NOW_N, who: { email: 'boss@wizardtrees.com', is_admin: true }, open: true };
+  const raw = Object.assign(edRow([PS('Deleaf/Harvest', PL('Slane', 'named'))]), { employee_name: 'Mulberry Fiddlesticks' });
+  const idx = new Map([[raw.id, C.placeLooks(raw, raw, [], CJOBS, ctx)]]);
+  const code = [...['askLook', 'askHTML'].map(appFn), 'return { askLook, askHTML };'].join('\n');
+  const P = new Function('C', 'h', 'S', 'placeIdx', 'canEditRow', 'dismissOn', 'rowRegion', 'EDIT_PROVEN', code)(C, C.h, { rows: new Map([[raw.id, raw]]) }, idx, () => true, () => true, () => 'CA', { job: true, nyJob: false });
+  const x = P.askLook('move', raw.id, 's1', 'c-sla');
+  ok(!!x, 'the move is offered');
+  eq(P.askLook('move', raw.id, 's1', 'c-fil'), null, 'a move the board no longer offers: no box');
+  eq(P.askLook('ok', raw.id, 'nope', ''), null, 'a shift gone: no box');
+  const mv = P.askHTML('move', raw, x), mt = String(mv.body).replace(/<[^>]+>/g, '');
+  eq([mv.title, mv.yes], ['Move this shift to Deleaf/Harvest - Slane?', 'Move to Deleaf/Harvest - Slane']);
+  for (const want of ['Mulberry Fiddlesticks', "It changes this shift's job in Gusto from Deleaf/Harvest to Deleaf/Harvest - Slane.", 'The hours and breaks stay the same.', 'It goes to Gusto ', 'with the reason "Clocked in at Slane"', 'Only move it if they really did Deleaf/Harvest - Slane work. If Deleaf/Harvest is right, press Cancel, then Job is right.', 'To change it back later, open Edit and pick Deleaf/Harvest again.'])
+    ok(mt.replace(/\s+/g, ' ').includes(want), 'move: ' + want);
+  const held = new Function('C', 'h', 'S', 'placeIdx', 'canEditRow', 'dismissOn', 'rowRegion', 'EDIT_PROVEN', code)(C, C.h, { rows: new Map([[raw.id, raw]]) }, idx, () => true, () => true, () => 'CA', { job: false });
+  ok(String(held.askHTML('move', raw, x).body).includes('It waits for the first job run Gianni watches, then goes to Gusto'), 'held: it says it waits');
+  const okx = P.askLook('ok', raw.id, 's1', '');
+  const ob = P.askHTML('ok', raw, okx), ot = String(ob.body).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  eq([ob.title, ob.yes], ['Keep Deleaf/Harvest on this shift?', 'Yes, Deleaf/Harvest is right']);
+  for (const want of ["It marks this shift's Job vs place warning as checked, for everyone.", 'Nothing changes in Gusto. The shift stays on Deleaf/Harvest.', 'Only press it if they really did Deleaf/Harvest work at Slane.', 'You can Undo it from the row afterwards.'])
+    ok(ot.includes(want), 'Job is right: ' + want);
+  // clocked in at one site and out at another: the whole shift, or split it in Gusto
+  const two = Object.assign(edRow([PS('Deleaf/Harvest - Slane', PL('Slane', 'named', 'in', 'Olympic'))]), { employee_name: 'Mulberry Fiddlesticks' });
+  const idx2 = new Map([[two.id, C.placeLooks(two, two, [], CJOBS, ctx)]]);
+  const P2 = new Function('C', 'h', 'S', 'placeIdx', 'canEditRow', 'dismissOn', 'rowRegion', 'EDIT_PROVEN', code)(C, C.h, { rows: new Map([[two.id, two]]) }, idx2, () => true, () => true, () => 'CA', { job: true });
+  const x2 = P2.askLook('ok', two.id, 's1', '');
+  ok(!!x2 && x2.look.kind === 'changed', 'the clocked-out-elsewhere kind');
+  const t2 = String(P2.askHTML('ok', two, x2).body).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  ok(t2.includes('Only press it if the whole shift, from Slane to Olympic, was Deleaf/Harvest - Slane work. If not, press Cancel and split the shift in Gusto.'), 'changed: ' + t2);
+  ok(!/Diana|Norma/.test(appFn('askHTML') + appFn('askPlace')), 'no names in the words');
 });
 await acheck('before ts-flag-dismissals.sql is applied: a missing table (PostgREST cannot find it, or a 404) turns Job is right off with no error; another failure keeps what was loaded; the checks load with the days and each day read again', async () => {
   const app = block('ts-app');
@@ -6241,7 +6353,7 @@ check('Job is right and Undo keep the table where it was scrolled sideways, and 
     eq([k.addOptsOf({}), k.addOptsOf({ day: '2026-11-15' }), k.addOptsOf({ co: 'filifera', emp: 'p1' })],
       [{ day: null, who: null }, { day: '2026-11-15', who: null }, { day: null, who: { company: 'filifera', uuid: 'p1' } }], 'the click: the toolbar (neither), a day, a person');
     ok(/case 'add-hours': openAddHours\(el, addOptsOf\(d\)\); break;/.test(app), 'all three through openAddHours (no second flow)');
-    ok(appFn('dayView').includes('${statLine(d.totals)}${addDayBtn(d.date)}</div>') && appFn('flatDayView').includes('${statLine(d.totals, { short: true })}${addDayBtn(d.date)}</div>'), 'By Day headers on laptops (Everyone and flat)');
+    ok(appFn('dayView').includes('${statLine(d.totals)}${addDayBtn(d.date)}</div>') && appFn('flatDayView').includes('${d.rows.length ? statLine(d.totals, { short: true }) : \'\'}${addDayBtn(d.date)}</div>'), 'By Day headers on laptops (Everyone and flat)');
     ok(/<\/h3>\$\{addDayBtn\(d\.date\)\}\s*<div class="dstats">/.test(appFn('phoneDayHead')) && src.includes('.dhead .sadd + .dstats{flex-basis:100%}'), "a phone's day header: beside the date, the day's numbers under them");
     ok(appFn('empCard').includes('${statLine(t, { days: true })}${addPersonBtn(e.rows)}</div>') && appFn('personCard').includes('<span class="pc-name">${e.name || \'No name in Gusto\'}</span>${addPersonBtn(e.rows)}<span class="pc-hrs">'), 'By Employee headers on laptops and phones (a phone card: beside the name, 2026-11-16 review)');
     const rc = appFn('renderContent');

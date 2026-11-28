@@ -578,6 +578,35 @@
   .pm-list li.warn{color:var(--warn-text)} .pm-list li.ok{color:var(--paid-text)}
   .pm-fine{margin:8px 0 0;font-size:12.5px;color:var(--faint)}
   .pm-act{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  /* crew lines not on Gusto (2026-11-28): a dashed edge and pill, never the Gusto rows' look */
+  .ngbar{margin:-6px 0 14px;padding:10px 14px;background:var(--panel);border:1px dashed var(--muted);border-radius:10px;font-size:13.5px;line-height:1.5}
+  .ng-pill{display:inline-block;padding:1px 8px;border:1px dashed var(--muted);border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text);white-space:nowrap;vertical-align:1px}
+  .ngbar .ng-l{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px}
+  .ngbar .ng-l .btn{margin-left:auto}
+  .ng-per{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+  .ng-ok{color:var(--paid-text)} .ng-wait{color:var(--text)} .ng-warn{color:var(--warn-text)} .ng-open{color:var(--muted)}
+  .card.ng-card{border-style:dashed;margin-top:10px}
+  .ng-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .ng-head .ng-team{font-weight:600}
+  .ng-head .stats{margin-left:auto}
+  .ts.ng-t td.c-ng-per{white-space:nowrap}
+  .ng-fix{font-size:12.5px}
+  .pc.ng{border-style:dashed;padding:10px 12px}
+  .pc.ng .pc-l2{color:var(--muted)}
+  .pc.ng .ng-l3{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 10px;margin-top:6px;font-size:13px}
+  .glab.ng{margin-top:12px}
+  .ec.ng{border-style:dashed}
+  .ec.ng .ngl{padding:9px 14px;border-top:1px solid var(--row-line);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+  .ec.ng .ngl:first-child{border-top:0}
+  .ec.ng .ngl .dl-date{min-width:5.4em;font-weight:600}
+  .ec.ng .ngl .pc-hrs{margin-left:auto}
+  #askPanel{z-index:70}
+  #askPanel .sheet{width:min(540px,100%);margin-top:8vh}
+  .ask-who{margin:0 0 8px;overflow-wrap:anywhere}
+  .ask-flag{margin:0 0 10px;color:var(--warn-text);overflow-wrap:anywhere}
+  .ask-list{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:6px;line-height:1.5;overflow-wrap:anywhere}
+  #askPanel .pm-act{margin-top:16px}
+  #askPanel .pm-act .btn{white-space:normal;text-align:left;line-height:1.3}
   #editPanel{z-index:65}
   #editPanel .sheet{width:min(820px,100%)}
   #editPanel .sheet-head{position:sticky;top:0;z-index:3;background:var(--panel);border-radius:16px 16px 0 0}
@@ -841,6 +870,7 @@
     .pmall{margin-top:0;font-size:14px}
     .pm-head .btn{margin-left:0;min-height:40px}
     .pm-act .btn{min-height:44px;flex:1 1 140px}
+    .pc.ng .ng-fix,.ec.ng .ng-fix{display:inline-block;padding:10px 8px;margin:-10px -8px;font-size:14px}   /* a finger-sized Fix */
     .pd-act .btn.pmove{min-height:44px}
     .pd-act .btn.pok{min-height:44px}
     .pd .pck .linkbtn{min-height:0;padding:8px 6px;margin:-8px -6px -8px 2px}   /* a tap-sized Undo that keeps the line's height */
@@ -1036,6 +1066,7 @@
   <p class="policy" id="policyNote" hidden></p>
   <!-- Job vs place: Move all clear ones, for whoever may pick jobs today (renderPlaceBar; the toast says how it went) -->
   <div class="pmall no-print" id="placeBar" role="region" aria-label="Job vs place" hidden></div>
+  <div class="ngbar" id="crewBar" role="region" aria-label="Crew hours not on Gusto" hidden></div>
   <div class="loaderr" id="loadErr" hidden></div>
   <div id="content"></div>
 </main>
@@ -1065,6 +1096,13 @@
       <button class="btn sm" type="button" data-act="ed-close" id="edClose">Close</button>
     </div>
     <form class="sheet-body" id="edForm" novalidate></form>
+  </div>
+</div>
+<!-- the are-you-sure before Move to <job> and Job is right (2026-11-28): what the press will do, in words, before it goes -->
+<div id="askPanel" class="overlay no-print" hidden>
+  <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askWhat">
+    <div class="sheet-head"><h2 id="askTitle"></h2></div>
+    <div class="sheet-body" id="askBody"></div>
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -1479,6 +1517,82 @@
   }
   function cmpFlatRow(a, b) { return cmpPersonName(a.employee_name, b.employee_name) || cmpClockIn(a, b) || cmpCompany(a.company, b.company) || String(a.employee_uuid).localeCompare(String(b.employee_uuid)); }
   // By Day, flat: newest date first, each day's rows by name A-Z, whatever company or department they sit in
+  /* ---------- crew lines not on Gusto (2026-11-28) ----------
+     The deleaf crew's hours entered on the Crew hours page (distro_shifts), read through crew_board() and shown in the
+     saved views crew_board_views lists, beside the Gusto rows and never mixed into them: their own cards, a Not on
+     Gusto pill, their own totals, no flags, no overtime, no edits here. Hours only, never pay. A line: {id, work_date,
+     name, team, site, kind ('deleaf' | 'pack': the board's work kinds), in, out ('HH:MM', '' when not known),
+     break_min, people (a harvest line's crew size, 1 for one person), worked_min (hours x people), period (the first
+     day of its pay period, or null)}. null for a line that can't be read. */
+  const CREW_WORK = { deleaf: 'Deleaf/Harvest', pack: 'Packaging' };
+  // the first pay period the Crew hours page asks to be submitted (it opened 2026-11-28; Nov 7 - 20 still waits for Gianni's
+  // approval there). Earlier periods were paid the old way: never "not submitted", and no Fix.
+  const CREW_FIRST_PERIOD = '2026-11-07';
+  function crewLine(r) {
+    if (!r || r.id == null || r.id === '' || !isIsoDate(r.work_date)) return null;
+    const word = x => String(x == null ? '' : x).replace(/\s+/g, ' ').trim();
+    const hm = x => { const m = /^(\d{1,2}):(\d{2})/.exec(String(x == null ? '' : x)); return m && +m[1] < 24 && +m[2] < 60 ? String(+m[1]).padStart(2, '0') + ':' + m[2] : ''; };
+    const hrs = Number(r.hours), brk = Number(r.break_minutes), ppl = Math.round(Number(r.people));
+    const people = Number.isFinite(ppl) && ppl > 1 ? ppl : 1;
+    return { id: String(r.id), work_date: r.work_date, name: [word(r.first), word(r.last)].filter(Boolean).join(' ') || 'No name',
+      team: word(r.team), site: word(r.site), kind: word(r.category).toLowerCase() === 'harvest' ? 'deleaf' : 'pack',
+      in: hm(r.clock_in), out: hm(r.clock_out), break_min: Number.isFinite(brk) && brk > 0 ? Math.round(brk) : 0, people,
+      worked_min: Number.isFinite(hrs) && hrs > 0 ? Math.round(hrs * 60 * people) : 0, period: isIsoDate(r.period) ? r.period : null };
+  }
+  // "07:05" -> "7:05 AM" ('' stays '')
+  function crewClock(hm) {
+    const m = /^(\d{2}):(\d{2})$/.exec(String(hm || ''));
+    if (!m) return '';
+    const hr = +m[1];
+    return (hr % 12 || 12) + ':' + m[2] + (hr < 12 ? ' AM' : ' PM');
+  }
+  // the lines the board shows: in the range, the board's search on the name, its work kind (and, for Deleaf/Harvest,
+  // its location), none while Flagged only is on (a crew line carries no flags). Newest day first, then A-Z, earliest
+  // start first, like the Gusto rows. f: {from, to, search, flaggedOnly, work ('all' | 'deleaf' | 'pack'), site}
+  function crewFilter(lines, f) {
+    const o = f || {}, terms = normText(o.search).split(/\s+/).filter(Boolean);
+    if (o.flaggedOnly) return [];
+    return (lines || []).filter(l => l && (!o.from || l.work_date >= o.from) && (!o.to || l.work_date <= o.to)
+      && (!o.work || o.work === 'all' || l.kind === o.work) && (o.work !== 'deleaf' || !o.site || l.site === o.site)
+      && (!terms.length || terms.every(t => normText(l.name).includes(t))))
+      .sort((a, b) => a.work_date !== b.work_date ? (a.work_date < b.work_date ? 1 : -1) : cmpName(a.name, b.name) || (a.in < b.in ? -1 : a.in > b.in ? 1 : 0));
+  }
+  // people by name (the lines carry no Gusto id), days a person worked, hours
+  function crewTotals(lines) {
+    const ls = lines || [];
+    return { lines: ls.length, people: new Set(ls.map(l => normText(l.name))).size,
+      days: new Set(ls.map(l => normText(l.name) + '|' + l.work_date)).size, worked_min: ls.reduce((n, l) => n + (l.worked_min || 0), 0) };
+  }
+  // By Day: date -> that day's lines A-Z (the order crewFilter gave); By Employee: one entry per person A-Z, days oldest first
+  function crewByDay(lines) {
+    const m = new Map();
+    for (const l of lines || []) { if (!m.has(l.work_date)) m.set(l.work_date, []); m.get(l.work_date).push(l); }
+    return m;
+  }
+  function crewByPerson(lines) {
+    const m = new Map();
+    for (const l of lines || []) { const k = normText(l.name); if (!m.has(k)) m.set(k, { name: l.name, lines: [] }); m.get(k).lines.push(l); }
+    return [...m.values()].sort((a, b) => cmpName(a.name, b.name)).map(p => {
+      p.lines.sort((a, b) => a.work_date !== b.work_date ? (a.work_date < b.work_date ? -1 : 1) : (a.in < b.in ? -1 : a.in > b.in ? 1 : 0));
+      return Object.assign(p, { totals: crewTotals(p.lines) });
+    });
+  }
+  // By Day: the Gusto days (flatByDay) plus a day for each date that has crew lines only, newest first
+  function crewDays(days, byDay) {
+    const have = new Set((days || []).map(d => d.date));
+    return (days || []).concat([...(byDay ? byDay.keys() : [])].filter(dt => !have.has(dt)).map(date => ({ date, rows: [], totals: null })))
+      .sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  }
+  // where a pay period's crew lines stand: sub is its crew_submissions row (none: still open). short: the one word a
+  // line's Pay period cell shows. today: 'YYYY-MM-DD' on the row's clock; tz: for the day it was submitted or approved.
+  function crewPeriodLine(p, sub, today, tz) {
+    if (!isIsoDate(p)) return { tone: 'open', short: '', text: '', old: true };
+    const end = addDays(p, 13), range = fmtRange(p, end), on = t => { const d = t ? zDate(t, tz) : ''; return d ? ' ' + fmtMonthDay(d) : ''; };
+    if (p < CREW_FIRST_PERIOD && !sub) return { tone: 'open', short: '', text: range + ': before the Crew hours page', old: true };
+    if (sub && sub.status === 'approved') return { tone: 'ok', short: 'Approved', text: range + ': approved' + on(sub.approved_at) };
+    if (sub && sub.status === 'submitted') return { tone: 'wait', short: 'Submitted', text: range + ': submitted' + on(sub.submitted_at) + ', waiting for approval' };
+    return end < today ? { tone: 'warn', short: 'Not submitted', text: range + ': not submitted yet' } : { tone: 'open', short: 'Open', text: range + ': still open' };
+  }
   function flatByDay(rows) {
     const ids = personIds(rows);
     const byDate = groupBy(rows || [], r => r.work_date);
@@ -4856,8 +4970,8 @@
     VIEW_ID_RE, VIEW_LABEL_MAX, memberKey, memberFromKey, normalizeMembers, normView, normViews, viewHas, viewCompanyKeys,
     departmentOptions, viewHeadcount, viewMemberCounts, describeViewMembers, viewPicker, slugify, uniqueViewId,
     viewsFor, ALL_MINE, ALL_MINE_LABEL, fullViewer, grantsIn, crewsFor, pickCrew, describeAccess, viewsToSave, LIVE_URL, viewLink,
-    normText, filterRows, gustoMinute, MEAL_GAP_MIN, shiftGaps, labelSrcText, onlyHoursEntered,
-    WORK_KINDS, NO_SITE, workView, workRows, workSites, bySite, dayGaps,
+    normText, filterRows, CREW_WORK, CREW_FIRST_PERIOD, crewLine, crewClock, crewFilter, crewTotals, crewByDay, crewByPerson, crewDays, crewPeriodLine, gustoMinute, MEAL_GAP_MIN, shiftGaps, labelSrcText, onlyHoursEntered,
+    WORK_KINDS, NO_SITE, workView, workRows, workSites, cmpSite, bySite, dayGaps,
     fmtDayShort, shiftParts, shiftsText, breakUnsure, breakSummary, breakSummaryText, BREAK_POLICY, BREAK_POLICY_NY, breakPolicyText,
     csvCell, csvEditCell, buildCsv, csvFilename, freshness, freshSummary,
     esc, SafeHTML, h, flagsHtml,
@@ -5285,7 +5399,26 @@
     demoNotes(rows, lastSync);
     demoPlaces(rows, people, todays);
     const edits = demoEdits(rows, todays, now, lastSync, people);
-    return { me, companies, people, rows, access, views, today, todays, edits };
+    // made-up crew lines not on Gusto (crew_board's shape, 2026-11-28): the deleaf crew view shows them, on the weekdays (and
+    // some Saturdays) of the last four weeks up to yesterday; the pay period before this one approved, this one open
+    const CREW = [['Thimble', 'Mossbottom', 'Slane', 'harvest'], ['Marigold', 'Nettlewhim', 'Olympic', 'harvest'], ['Bramble', 'Puddlefoot', 'Filifera', 'distro'], ['Tansy', 'Quincewood', 'Slane', 'harvest']];
+    const perOf = d => C.addDays('2026-07-04', Math.floor(Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse('2026-07-04T00:00:00Z')) / 864e5) / 14) * 14);
+    const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    const crewRows = [];
+    for (let i = 27; i >= 1; i--) {
+      const d = C.addDays(today, -i), wd = new Date(d + 'T12:00:00Z').getUTCDay();
+      if (wd === 0 || (wd === 6 && i % 2)) continue;
+      CREW.forEach(([first, last, site, category], j) => {
+        if ((i + j) % 5 === 4) return;   // not everyone every day
+        const inM = 7 * 60 + ((i * 7 + j * 11) % 40), outM = inM + 8 * 60 + 30 - ((i + j) % 3) * 30, brk = 30;
+        crewRows.push({ id: 'demo-crew-' + d + '-' + j, work_date: d, first, last, team: 'Deleaf crew', site, category, clock_in: hhmm(inM), clock_out: hhmm(outM),
+          break_minutes: brk, hours: Math.round((outM - inM - brk) / 60 * 1000) / 1000, period: perOf(d) });
+      });
+    }
+    const prevPer = C.addDays(perOf(today), -14);
+    const crewBoard = { views: ['deleaf-crew'], rows: crewRows, me: { can_enter: true, can_approve: true },
+      periods: [{ pay_period: prevPer, status: 'approved', submitted_at: C.laIso(C.addDays(prevPer, 14), 600), approved_at: C.laIso(C.addDays(prevPer, 16), 540) }] };
+    return { me, companies, people, rows, access, views, today, todays, edits, crewBoard };
   }
 
   // Where the made-up deleaf crew clocked in (ts_days.shifts[i].place, as the timesheet sync writes it from the edit worker's
@@ -5986,6 +6119,53 @@
     dismissChanged();
     return done;
   }
+  /* ---------- crew lines not on Gusto (2026-11-28, Gianni: "I want to give them a way to check everyone's hours easily in
+     one place", for that view only) ----------
+     The crew's hours entered on the Crew hours page, read with the days through crew_board() (supabase/crew-hours-board.sql):
+     only the saved views it names (views) show them, beside the Gusto rows (C.crewLine and the CREW block in the core).
+     rows: id -> line; periods: pay period -> its crew_submissions row (none: still open); me: may this sign-in open the
+     Crew hours page. state: 'off' (not read yet) | 'ok' | 'missing' (the function isn't on the server yet: nothing shows)
+     | 'error' (the first read failed: no view is known to show them, so nothing shows until a read works). Never throws. */
+  // fetched: the ranges crew_board answered (a failed read leaves its range out, so the bar says so and setRange asks again)
+  const NG = { rows: new Map(), views: [], periods: new Map(), me: { can_enter: false, can_approve: false }, state: 'off', fetched: [] };
+  async function fetchCrewBoard(from, to) {
+    if (DEMO || NG.state === 'missing') return;
+    try {
+      const { data, error } = await sb.rpc('crew_board', { p_from: from, p_to: to });
+      if (error) throw error;
+      const d = data || {};
+      for (const [id, l] of NG.rows) if (l.work_date >= from && l.work_date <= to) NG.rows.delete(id);
+      const got = (Array.isArray(d.rows) ? d.rows : []).map(C.crewLine).filter(Boolean);
+      for (const l of got) NG.rows.set(l.id, l);
+      // the periods the read covers (the range's, and each line's own: a line paid with a later period) and no longer
+      // lists were reopened: open again
+      const per = new Set(got.map(l => l.period).filter(Boolean));
+      for (const k of [...NG.periods.keys()]) if ((k > C.addDays(from, -14) && k <= to) || per.has(k)) NG.periods.delete(k);
+      for (const p of Array.isArray(d.periods) ? d.periods : []) if (p && p.pay_period) NG.periods.set(p.pay_period, p);
+      NG.views = Array.isArray(d.views) ? d.views.map(String) : [];
+      NG.me = { can_enter: !!(d.me && d.me.can_enter), can_approve: !!(d.me && d.me.can_approve) };
+      NG.state = 'ok'; NG.fetched = mergeRanges(NG.fetched.concat([{ from, to }]));
+    } catch (e) {
+      console.warn('Crew lines not on Gusto not loaded', e);
+      NG.state = isSetupError(e) ? 'missing' : NG.state === 'ok' ? 'ok' : 'error';
+    }
+  }
+  const crewCovered = (from, to) => DEMO || NG.fetched.some(f => f.from <= from && f.to >= to);
+  // the open tab is a view that shows them (a California board: the crew is CA's)
+  function crewOn() { const v = activeView(); return !!v && S.region !== 'NY' && NG.views.includes(v.id); }
+  // Deleaf/Harvest's location buttons: the Gusto rows' sites, plus the crew lines' in a view that shows them
+  function workSitesNow(base) {
+    const s = C.workSites(base);
+    if (!crewOn()) return s;
+    const more = C.crewFilter([...NG.rows.values()], { from: S.from, to: S.to, work: 'deleaf' }).map(l => l.site).filter(x => x && C.PLACE_SITES.includes(x));
+    return [...new Set(s.concat(more))].sort(C.cmpSite);
+  }
+  // the lines on screen: the range and the board's own filters (C.crewFilter)
+  function crewShown() {
+    if (!crewOn()) return [];
+    const w = workNow();
+    return C.crewFilter([...NG.rows.values()], { from: S.from, to: S.to, search: S.q, flaggedOnly: S.flaggedOnly, work: w, site: w === 'deleaf' ? S.site : '' });
+  }
   // Admin > Edits > Missed payroll: every change that needs a look and is not cleared yet, whatever its date (RLS: an admin
   // reads them all), so the ones that missed a payroll show even when their days are not on screen. Never throws.
   async function fetchMissed() {
@@ -6069,13 +6249,14 @@
     const base = baseRows();
     const depts = deptOptions(base);
     if (S.dept && !depts.includes(S.dept)) S.dept = '';
-    if (S.site && !S.loading && !C.workSites(base).includes(S.site)) S.site = '';
+    if (S.site && !S.loading && !workSitesNow(base).includes(S.site)) S.site = '';
     const rows = shownRows(base);
     renderHeader();
     renderViewTabs();
     renderControls(base, depts, vis, rows);
     renderPolicy(vis, lay);
     renderPlaceBar(rows);
+    renderCrewBar();
     renderFresh();
     renderLoadErr();
     renderContent(rows, base, vis);
@@ -6215,7 +6396,7 @@
     $('flagCount').textContent = flaggedHere ? '(' + flaggedHere + ')' : '';
     $('flagOnly').checked = S.flaggedOnly;
     $('flagChip').classList.toggle('active', S.flaggedOnly);
-    const wr = $('workRow'), sites = workNow() === 'deleaf' ? C.workSites(base) : [];
+    const wr = $('workRow'), sites = workNow() === 'deleaf' ? workSitesNow(base) : [];
     wr.hidden = !workOn();
     if (workOn()) setHTML(wr, h`<div class="seg" role="group" aria-label="Work">${C.WORK_KINDS.map(([id, label]) => h`<button type="button" data-act="work" data-work="${id}" aria-pressed="${String(S.work === id)}">${label}</button>`)}</div>${sites.length ? h`<div class="seg wsites" role="group" aria-label="Location">${['', ...sites].map(x => h`<button type="button" data-act="work-site" data-site="${x}" aria-pressed="${String(S.site === x)}">${x || 'All locations'}</button>`)}</div>` : ''}${rows.some(r => r.part) ? h`<span class="faint wnote">Days split between jobs show only these hours. Their overtime shows under All.</span>` : ''}`);
   }
@@ -6425,14 +6606,86 @@
   const siteCards = rows => C.bySite(rows).map(g => h`${glab('co', g.site, g.totals)}<div class="pcards">${g.rows.map(r => dayCard(r))}</div>`);
   const sitePeople = rows => h`${C.bySite(rows).map(g => h`<section class="pday">${glab('co', g.site, g.totals)}<div class="pcards">${C.flatByPerson(g.rows).map(e => personCard(e))}</div></section>`)}`;
   // a saved view, By Day: one table per day, people A-Z, no company or department rows
-  function flatDayView(rows, job) {
-    const t0 = today();
-    return h`${C.flatByDay(rows).map(d => h`<section class="day">
-      <div class="sec-head"><h3>${C.fmtDay(d.date)}${d.date === t0 ? h`<span class="today">Today</span>` : ''}</h3>${statLine(d.totals, { short: true })}${addDayBtn(d.date)}</div>
-      <div class="card"><div class="tablewrap"><table class="ts day-t flat${job ? '' : ' nojob'}${edCls()}">${dayCols(job)}${dayHead(job)}
+  // crew: the crew lines not on Gusto on screen (crewShown), each day's under its Gusto table in a card of their own
+  function flatDayView(rows, job, crew) {
+    const t0 = today(), ng = C.crewByDay(crew || []);
+    return h`${C.crewDays(C.flatByDay(rows), ng).map(d => h`<section class="day">
+      <div class="sec-head"><h3>${C.fmtDay(d.date)}${d.date === t0 ? h`<span class="today">Today</span>` : ''}</h3>${d.rows.length ? statLine(d.totals, { short: true }) : ''}${addDayBtn(d.date)}</div>
+      ${d.rows.length ? h`<div class="card"><div class="tablewrap"><table class="ts day-t flat${job ? '' : ' nojob'}${edCls()}">${dayCols(job)}${dayHead(job)}
         <tbody>${sitesOn() ? siteRows(d.rows, job) : d.rows.map(r => dayRowOf(r, job))}</tbody>
-      </table></div></div>
+      </table></div></div>` : ''}${crewDayCard(ng.get(d.date))}
     </section>`)}`;
+  }
+  /* crew lines not on Gusto, drawn apart from the Gusto rows (2026-11-28): a dashed card with a Not on Gusto pill, their
+     own totals, the place and kind of work, the sign-in sheet's times, unpaid break and hours, where their pay period
+     stands, and Fix (the Crew hours page on that period) for whoever may change it there now. No flags, OT or Edit. */
+  const crewPer = l => C.crewPeriodLine(l.period, l.period ? NG.periods.get(l.period) : null, today(), regionDef().tz);
+  // a submitted or approved period changes only through the approver (crew-hours.sql, crew_lock_guard)
+  function crewFix(l) {
+    if (!l.period || l.period < C.CREW_FIRST_PERIOD || !(NG.me.can_approve || (NG.me.can_enter && !NG.periods.get(l.period)))) return '';
+    return h`<a class="linkbtn ng-fix no-print" href="${'crew-hours.html?period=' + l.period}" title="Change this line on the Crew hours page">Fix</a>`;
+  }
+  const crewTeam = ls => (ls || []).map(l => l.team).find(Boolean) || 'Crew';
+  // a harvest line for a whole crew (people > 1): its hours are the crew's
+  const crewSize = l => l.people > 1 ? h` <span class="faint">${'· crew of ' + l.people}</span>` : '';
+  const crewTimes = l => l.in || l.out ? (C.crewClock(l.in) || '?') + ' - ' + (C.crewClock(l.out) || '?') : 'No times';
+  const crewWork = l => [l.site, C.CREW_WORK[l.kind]].filter(Boolean).join(' · ');
+  const crewStats = (t, days) => h`<div class="stats">${days ? h`<span><b>${t.days}</b> ${t.days === 1 ? 'day' : 'days'}</span>` : h`<span><b>${t.people}</b> ${t.people === 1 ? 'person' : 'people'}</span>`}<span>Hours <b>${hrs(t.worked_min)}</b></span></div>`;
+  const crewHead = first => h`<thead><tr><th scope="col">${first}</th><th scope="col">Location</th><th scope="col">Work</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th scope="col" class="num" title="Unpaid break from the sign-in sheet. Taken out of Hours.">Unpaid</th><th scope="col" class="num c-hours">Hours</th><th scope="col">Pay period</th><th scope="col" class="no-print" aria-label="Fix"></th></tr></thead>`;
+  function crewTr(l, first) {
+    const p = crewPer(l);
+    return h`<tr class="r"><td>${first}${crewSize(l)}</td><td>${l.site}</td><td>${C.CREW_WORK[l.kind]}</td><td class="num">${C.crewClock(l.in)}</td><td class="num">${C.crewClock(l.out)}</td><td class="num">${minCell(l.break_min)}</td><td class="num c-hours">${hrs(l.worked_min)}</td><td class="c-ng-per ng-${p.tone}" title="${p.text}">${p.short}</td><td class="no-print">${crewFix(l)}</td></tr>`;
+  }
+  function crewDayCard(ls) {
+    if (!ls || !ls.length) return '';
+    return h`<div class="card ng-card"><div class="ng-head"><span class="ng-pill">Not on Gusto</span><span class="ng-team">${crewTeam(ls)}</span>${crewStats(C.crewTotals(ls))}</div>
+      <div class="tablewrap"><table class="ts ng-t">${crewHead('Name')}<tbody>${ls.map(l => crewTr(l, l.name))}</tbody></table></div></div>`;
+  }
+  // By Employee: after the Gusto people, one card per crew person A-Z
+  function crewEmpHTML(ls) {
+    if (!ls || !ls.length) return '';
+    return h`<section class="ng-sec"><div class="ng-head"><span class="ng-pill">Not on Gusto</span><span class="ng-team">${crewTeam(ls)}</span>${crewStats(C.crewTotals(ls))}</div>
+      ${C.crewByPerson(ls).map(p => h`<article class="card emp ng-card"><div class="emp-head"><div><span class="emp-name">${p.name}</span> <span class="ng-pill">Not on Gusto</span></div>${crewStats(p.totals, true)}</div>
+        <div class="tablewrap"><table class="ts ng-t">${crewHead('Date')}<tbody>${p.lines.map(l => crewTr(l, C.fmtDay(l.work_date)))}</tbody>
+        <tfoot><tr><th scope="row" colspan="6">Total · ${plural(p.totals.days, 'day', 'days')}</th><td class="num c-hours">${hrs(p.totals.worked_min)}</td><td colspan="2"></td></tr></tfoot></table></div></article>`)}
+    </section>`;
+  }
+  // phones: a card per line (nothing to open), under a label with the day's crew totals
+  function crewCard(l) {
+    const p = crewPer(l);
+    return h`<div class="pc ng"><div class="pc-l1"><span class="pc-name">${l.name}${crewSize(l)}</span><span class="pc-hrs"><b>${hrs(l.worked_min)}</b></span></div>
+      <div class="pc-l2">${crewTimes(l)}${l.break_min ? ' · ' + C.fmtMins(l.break_min) + ' unpaid break' : ''} · ${crewWork(l)}</div>
+      <div class="ng-l3"><span class="ng-pill">Not on Gusto</span>${p.short ? h`<span class="ng-${p.tone}">${'Pay period ' + p.short.toLowerCase()}</span>` : ''}${crewFix(l)}</div></div>`;
+  }
+  function crewDayCards(ls) {
+    if (!ls || !ls.length) return '';
+    const t = C.crewTotals(ls);
+    return h`<div class="glab ng"><span><span class="ng-pill">Not on Gusto</span> ${crewTeam(ls)}</span><span class="glab-m">${plural(t.people, 'person', 'people')} · ${hrs(t.worked_min)} hours</span></div><div class="pcards">${ls.map(crewCard)}</div>`;
+  }
+  function crewPeopleCards(ls) {
+    if (!ls || !ls.length) return '';
+    const t = C.crewTotals(ls);
+    return h`<div class="glab ng"><span><span class="ng-pill">Not on Gusto</span> ${crewTeam(ls)}</span><span class="glab-m">${plural(t.people, 'person', 'people')} · ${hrs(t.worked_min)} hours</span></div>
+      <div class="pcards">${C.crewByPerson(ls).map(p => h`<article class="ec ng"><div class="ec-head"><div class="pc-l1"><span class="pc-name">${p.name}</span><span class="pc-hrs"><b>${hrs(p.totals.worked_min)}</b></span></div>
+        <div class="ec-l2"><span class="ng-pill">Not on Gusto</span><span>${plural(p.totals.days, 'day', 'days')}</span></div></div>
+        <div>${p.lines.map(l => { const pr = crewPer(l); return h`<div class="ngl"><span class="dl-date">${C.fmtDayShort(l.work_date)}</span><span>${crewTimes(l)} · ${crewWork(l)}</span>${pr.short ? h`<span class="ng-${pr.tone}">${'Pay period ' + pr.short.toLowerCase()}</span>` : ''}${crewFix(l)}<span class="pc-hrs">${hrs(l.worked_min)}</span></div>`; })}</div></article>`)}</div>`;
+  }
+  // the line above the board: the crew's totals in the range, where each pay period stands, and the Crew hours page
+  function renderCrewBar() {
+    const el = $('crewBar');
+    if (!crewOn()) { el.hidden = true; return; }
+    const all = C.crewFilter([...NG.rows.values()], { from: S.from, to: S.to }), shown = crewShown();
+    const t = C.crewTotals(shown), ta = C.crewTotals(all), t0 = today(), tz = regionDef().tz;
+    const pers = [...new Set(all.map(l => l.period).filter(Boolean))].sort().map(p => C.crewPeriodLine(p, NG.periods.get(p), t0, tz)).filter(p => p.text);
+    const open = NG.me.can_enter || NG.me.can_approve ? h`<a class="btn sm no-print" href="crew-hours.html">Open Crew hours</a>` : '';
+    if (!crewCovered(S.from, S.to)) {   // these days' crew lines aren't read yet, or their read failed: never "none entered"
+      setHTML(el, h`<div class="ng-l"><span class="ng-pill">Not on Gusto</span><span>${S.loading ? 'Loading the crew hours...' : "Couldn't read the crew hours not on Gusto for these days."}</span>${S.loading ? '' : h`<button type="button" class="btn sm no-print" data-act="reload">Try again</button>`}</div>`);
+      el.hidden = false; return;
+    }
+    const what = !all.length ? 'No crew hours entered for these days yet.'
+      : h`<b>${crewTeam(all)}</b>: ${plural(t.people, 'person', 'people')}, ${hrs(t.worked_min)} hours${shown.length < all.length ? h` <span class="faint">(${hrs(ta.worked_min)} in these days; the filters hide the rest)</span>` : ''}. Entered on the Crew hours page, not in Gusto.`;
+    setHTML(el, h`<div class="ng-l"><span class="ng-pill">Not on Gusto</span><span>${what}</span>${open}</div>${pers.length ? h`<ul class="ng-per">${pers.map(p => h`<li class="ng-${p.tone}">${'Pay period ' + p.text}</li>`)}</ul>` : ''}`);
+    el.hidden = false;
   }
 
   /* By Employee */
@@ -6467,9 +6720,11 @@
     </section>`)}`;
   }
   // a saved view, By Employee: one card per person A-Z (a person at two companies is one card)
-  function flatEmpView(rows) {
-    if (sitesOn()) return siteEmps(rows);
-    return h`<section class="flat-emp">${C.flatByPerson(rows).map(e => empCard(e, null))}</section>`;
+  // crew: the crew lines not on Gusto on screen, after the Gusto people (crewEmpHTML)
+  function flatEmpView(rows, crew) {
+    const ng = crewEmpHTML(crew);
+    if (sitesOn()) return h`${siteEmps(rows)}${ng}`;
+    return h`${rows.length ? h`<section class="flat-emp">${C.flatByPerson(rows).map(e => empCard(e, null))}</section>` : ''}${ng}`;
   }
 
   /* ---------- phones: cards ----------
@@ -6577,9 +6832,13 @@
   const onClockOnly = t => !t.worked_min && t.open > 0;
   const glab = (kind, label, t) => h`<div class="glab ${kind}"><span>${label}</span><span class="glab-m">${plural(t.people, 'person', 'people')} · ${onClockOnly(t) ? t.open + ' clocked in' : hrs(t.worked_min) + ' hours'}${t.warn ? ' · ' + plural(t.warn, 'flag', 'flags') : ''}</span></div>`;
   // flat (a manager, or a saved view): each day's people A-Z, no company or department labels
-  function phoneFlatDay(rows) {
-    return h`${C.flatByDay(rows).map(d => h`<section class="pday">${phoneDayHead(d)}${sitesOn() ? siteCards(d.rows) : h`<div class="pcards">${d.rows.map(r => dayCard(r))}</div>`}</section>`)}`;
+  // crew: the crew lines not on Gusto on screen, each day's after its Gusto cards (crewDayCards)
+  function phoneFlatDay(rows, crew) {
+    const ng = C.crewByDay(crew || []);
+    return h`${C.crewDays(C.flatByDay(rows), ng).map(d => h`<section class="pday">${d.rows.length ? phoneDayHead(d) : crewDayHead(d.date)}${!d.rows.length ? '' : sitesOn() ? siteCards(d.rows) : h`<div class="pcards">${d.rows.map(r => dayCard(r))}</div>`}${crewDayCards(ng.get(d.date))}</section>`)}`;
   }
+  // a day with crew lines only: its date (and + Add time), no Gusto numbers
+  const crewDayHead = date => h`<div class="dhead"><h3>${C.fmtDay(date)}${date === today() ? h`<span class="today">Today</span>` : ''}</h3>${addDayBtn(date)}</div>`;
   // Everyone (admins): the same cards under slim company and department labels
   function phoneDay(rows) {
     return h`${C.groupByDay(rows).map(d => h`<section class="pday">${phoneDayHead(d)}${d.companies.map(co =>
@@ -6601,9 +6860,10 @@
       <div>${e.rows.map(r => dayLine(r, e))}</div>
     </article>`;
   }
-  function phoneFlatEmp(rows) {
-    if (sitesOn()) return sitePeople(rows);
-    return h`<div class="pcards">${C.flatByPerson(rows).map(e => personCard(e))}</div>`;
+  function phoneFlatEmp(rows, crew) {
+    const ng = crewPeopleCards(crew);
+    if (sitesOn()) return h`${sitePeople(rows)}${ng}`;
+    return h`${rows.length ? h`<div class="pcards">${C.flatByPerson(rows).map(e => personCard(e))}</div>` : ''}${ng}`;
   }
   function phoneEmp(rows) {
     return h`${C.groupByEmployee(rows).map(co => h`<section class="pday">${glab('co', coName(co.company), co.totals)}${co.departments.map(dep =>
@@ -6616,12 +6876,13 @@
   function renderContent(rows, base, vis) {
     const el = $('content');
     const v = viewer();
-    if (rows.length) {
+    const crew = crewShown();   // the crew lines not on Gusto, in a view that shows them
+    if (rows.length || crew.length) {
       const lay = layout();
       addNow = addShortcuts();   // the + Add time shortcuts in the headers: one look at who may add, for this drawing
       try {
-        if (compact()) setHTML(el, lay.flat ? (S.view === 'emp' ? phoneFlatEmp(rows) : phoneFlatDay(rows)) : (S.view === 'emp' ? phoneEmp(rows) : phoneDay(rows)));
-        else if (lay.flat) setHTML(el, S.view === 'emp' ? flatEmpView(rows) : flatDayView(rows, C.anyJob(base)));
+        if (compact()) setHTML(el, lay.flat ? (S.view === 'emp' ? phoneFlatEmp(rows, crew) : phoneFlatDay(rows, crew)) : (S.view === 'emp' ? phoneEmp(rows) : phoneDay(rows)));
+        else if (lay.flat) setHTML(el, S.view === 'emp' ? flatEmpView(rows, crew) : flatDayView(rows, C.anyJob(base), crew));
         else setHTML(el, S.view === 'emp' ? empView(rows) : dayView(rows));
       } finally { addNow = null; }
       return;
@@ -6671,9 +6932,11 @@
         return;
       }
     }
-    if (base.length && filtered) {
+    const crewAll = crewOn() ? C.crewFilter([...NG.rows.values()], { from: S.from, to: S.to }).length : 0;   // before the filters
+    if ((base.length || crewAll) && filtered) {
       setHTML(el, emptyState(S.flaggedOnly && !S.q && !S.dept ? 'No flagged days here' : 'Nothing matches these filters',
-        ['There are ' + plural(base.length, 'timesheet day', 'timesheet days') + ' in this range, but none match.'],
+        [base.length ? 'There are ' + plural(base.length, 'timesheet day', 'timesheet days') + (crewAll ? ' and ' + plural(crewAll, 'crew line', 'crew lines') + ' not on Gusto' : '') + ' in this range, but none match.'
+          : 'There are ' + plural(crewAll, 'crew line', 'crew lines') + ' not on Gusto in this range, but none match.'],
         h`<button type="button" class="btn" data-act="clear-filters">Clear filters</button>`));
       return;
     }
@@ -6727,8 +6990,10 @@
     S.fetched = mergeRanges(S.fetched.concat([{ from, to }]));
     S.lastLoad = Date.now();
     const dz = fetchDismissals(from, to);   // and the Job vs place warnings marked as checked (never throws)
+    const cz = fetchCrewBoard(from, to);    // and the crew lines not on Gusto, for the views that show them (never throws)
     await fetchEdits(from, to);   // the changes made here to those days (never throws)
     await dz;
+    await cz;
   }
   // A server without ts_people.jobs yet (supabase/ts-edit-jobs.sql not applied): Postgres says the column does not exist
   const noJobsColumn = e => /42703|PGRST204/.test(String((e && e.code) || '')) && /\bjobs\b/.test(errText(e));
@@ -6794,10 +7059,19 @@
     // made-up edits; a rebuild starts them over (the rebuilt days can have other shift ids)
     S.edits = new Map((d.edits || []).map(e => [e.id, e])); S.editsState = 'ok'; editsChanged();
     S.dismissals = new Map(); S.dismissState = 'ok'; dismissChanged();   // and no Job vs place checks yet (C.flagDismiss keeps them)
+    // and made-up crew lines not on Gusto, in the demo's deleaf crew view (crew_board's shape)
+    const cb = d.crewBoard || {};
+    NG.rows = new Map((cb.rows || []).map(C.crewLine).filter(Boolean).map(l => [l.id, l]));
+    NG.periods = new Map((cb.periods || []).map(p => [p.pay_period, p])); NG.views = cb.views || []; NG.me = cb.me || { can_enter: false, can_approve: false }; NG.state = 'ok';
   }
   async function setRange(from, to, preset, note) {
     S.preset = preset; S.from = from; S.to = to; S.rangeNote = note || '';
-    if (DEMO || covered(from, to)) { render(); return; }
+    if (DEMO || covered(from, to)) {
+      render();
+      // the days are here but the crew lines of these days aren't (their read failed): ask again
+      if (!DEMO && NG.views.length && !crewCovered(from, to)) fetchCrewBoard(from, to).then(() => { if (S.from === from && S.to === to) render(); });
+      return;
+    }
     const tok = ++S.fetchTok;
     S.loading = true; render();
     try { await fetchDays(from, to); S.loadErr = ''; }
@@ -6825,7 +7099,7 @@
       await loadViews();
       if (S.editsState === 'missing') S.editsState = 'off';   // ts-edits.sql may have been applied since
       if (S.dismissState === 'missing') S.dismissState = 'off';   // and ts-flag-dismissals.sql
-      S.fetched = [];
+      S.fetched = []; NG.fetched = [];
       const w = defaultWindow();
       await fetchDays(w.from, w.to);
       if (!covered(S.from, S.to)) await fetchDays(S.from, S.to);
@@ -6887,7 +7161,9 @@
   /* ---------- export + print ---------- */
   function exportCsv() {
     const rows = shownRows(baseRows());
-    if (!rows.length) { toast('Nothing to export in this view'); return; }
+    const crewN = crewShown().length;   // the crew lines not on Gusto on screen: the file is Gusto's rows only, and says so
+    const crewNote = crewN ? ' The crew lines not on Gusto aren\'t in the file; print the page to keep them.' : '';
+    if (!rows.length) { toast(crewN ? 'Nothing from Gusto to export.' + crewNote : 'Nothing to export in this view'); return; }
     // columns stay; a view sorts by name; once the server has ts_edits a last column marks the days showing a
     // change Gusto does not have yet
     const csv = C.buildCsv(rows, { companyName: coName, flat: layout().flat, edits: editsLoaded() });
@@ -6898,7 +7174,7 @@
     a.download = C.csvFilename(S.from, S.to, [cur && cur.id, workNow() === 'all' ? '' : S.site || S.work].filter(Boolean).join('-'));
     document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-    toast('Exported ' + plural(rows.length, 'row', 'rows'));
+    toast('Exported ' + plural(rows.length, 'row', 'rows') + '.' + crewNote);
   }
 
   /* ---------- admin: who sees what ---------- */
@@ -8502,6 +8778,91 @@
     toast(res.error ? "Couldn't undo it: " + res.error : 'Undone: the Job vs place warning shows again.');
   }
 
+  /* ---------- are you sure? (2026-11-28, Gianni: a manager could press "job is right" or a move "on accident, maybe add a
+     are you sure pop up explaining what it will do?") ----------
+     Move to <job> and Job is right each open a small box first: whose shift, what the press changes (the job in Gusto, or
+     only the warning here), when, and how to take it back. Cancel has the focus, so Enter or a second stray press does
+     nothing; Escape and a press outside are Cancel. Its yes runs the same placeMoveOne / placeOkOne as before, which check
+     the day again. Undo and Move all (its own list and yes) stay as they were. */
+  // at: when it opened (a yes within ASK_GAP ms is a second tap of the same press, never a yes); seen: what it showed
+  const ASK = { kind: '', k: '', s: '', to: '', back: null, at: 0, seen: '' };
+  const ASK_GAP = 500;
+  // what the box was built on: the day's stamp (its Gusto row and the changes made here), the shift's job and the look
+  const askSeen = (raw, x) => [C.dayStamp(raw, editsFor(raw.id)), shiftJobId(x.shift), x.shift.job ? x.shift.job.title : '', x.look.kind, x.look.to ? x.look.to.id : '', x.look.msg].join('|');
+  // the shift's look as the board last drew it (null when it is gone or no longer offers this press)
+  function askLook(kind, k, sid, to) {
+    const raw = S.rows.get(k), x = ((raw && placeIdx.get(k)) || []).find(y => String(y.shift.id) === String(sid));
+    if (!x) return null;
+    if (kind === 'move') return x.look.to && x.look.to.id === to && C.placeMovable(x) && canEditRow(raw) ? x : null;
+    return dismissOn() && x.look.kind && !x.dismissed && x.asGusto ? x : null;
+  }
+  function askHTML(kind, raw, x) {
+    const tz = C.rowTz(raw), now = x.shift.job ? C.jobLabel(x.shift.job.title) : 'no job', to = x.look.to ? C.jobLabel(x.look.to.title) : '';
+    const who = h`<p class="ask-who"><b>${raw.employee_name || 'No name in Gusto'}</b> · ${C.fmtDay(raw.work_date)} · ${C.spanLabel(x.shift, tz)}</p>`;
+    const flag = h`<p class="ask-flag">Job vs place: ${x.look.msg}.</p>`;
+    if (kind === 'move') {
+      const reg = rowRegion(raw), held = !EDIT_PROVEN.job || (reg === 'NY' && !EDIT_PROVEN.nyJob);
+      const okToo = dismissOn() && x.look.kind && !x.dismissed && x.asGusto;
+      return {
+        title: 'Move this shift to ' + to + '?',
+        body: h`<div id="askWhat">${who}${flag}<ul class="ask-list">
+          <li>It changes this shift's job in Gusto from <b>${now}</b> to <b>${to}</b>. The hours and breaks stay the same.</li>
+          <li>${held ? h`It waits for the first job run Gianni watches, then goes to Gusto, with the reason "${x.look.reason}".` : h`It goes to Gusto ${C.nextEditRun(Date.now(), tz)}, with the reason "${x.look.reason}".`}</li>
+          <li>Only move it if they really did ${to} work.${okToo ? h` If ${now} is right, press Cancel, then Job is right.` : ''}</li>
+          <li>To change it back later, open Edit and pick ${now} again.</li></ul></div>`,
+        yes: 'Move to ' + to };
+    }
+    // clocked in at one site and out at another: the whole shift is the question, and splitting it in Gusto the other answer
+    const p = C.shiftPlace(x.shift.place), two = x.look.kind === 'changed' && p && p.other;
+    return {
+      title: 'Keep ' + now + ' on this shift?',
+      body: h`<div id="askWhat">${who}${flag}<ul class="ask-list">
+        <li>It marks this shift's Job vs place warning as checked, for everyone. The row then says who checked it and when.</li>
+        <li>Nothing changes in Gusto. The shift stays on <b>${now}</b>.</li>
+        <li>${two ? h`Only press it if the whole shift, from ${p.site} to ${p.other}, was ${now} work. If not, press Cancel and split the shift in Gusto.` : h`Only press it if they really did ${now} work ${x.look.site ? 'at ' + x.look.site : 'there'}.`}</li>
+        <li>You can Undo it from the row afterwards${S.flaggedOnly ? ' (turn off Flagged only to see the row once its last flag is checked)' : ''}.</li></ul></div>`,
+      yes: 'Yes, ' + now + ' is right' };
+  }
+  function askPlace(kind, k, sid, to, el) {
+    const key = k + '|' + sid;
+    if (kind === 'move' ? PM.busy.has(key) || PM.running || E.busy : PD.busy.has(key) || !dismissOn()) return;
+    const raw = S.rows.get(k);
+    // past the window for changes since the board was drawn: the real reason, and the board drawn again without the button
+    if (kind === 'move' && raw && !canEditRow(raw)) { toast("Couldn't move it: " + noEditMsg(raw)); render(); return; }
+    const x = askLook(kind, k, sid, to);
+    if (!raw || !x) { toast('This shift changed since the board showed it. Check it again.'); render(); return; }
+    hideTip(); setPop('');
+    const t = askHTML(kind, raw, x);
+    Object.assign(ASK, { kind, k, s: String(sid), to: to || '', back: el || null, at: Date.now(), seen: askSeen(raw, x) });
+    $('askTitle').textContent = t.title;
+    setHTML($('askBody'), h`${t.body}<div class="pm-act"><button type="button" class="btn primary" data-act="ask-yes">${t.yes}</button><button type="button" class="btn" data-act="ask-no">Cancel</button></div>`);
+    $('askPanel').hidden = false; document.body.classList.add('modal');
+    $('askPanel').scrollTop = 0;
+    $('askBody').querySelector('[data-act="ask-no"]').focus({ preventScroll: true });
+  }
+  // back: put the focus on the button that opened it (or its twin, when the board was drawn again meanwhile)
+  function askClose(back) {
+    const a = Object.assign({}, ASK);
+    Object.assign(ASK, { kind: '', k: '', s: '', to: '', back: null, at: 0, seen: '' });
+    $('askPanel').hidden = true;
+    if ($('editPanel').hidden && $('adminPanel').hidden) document.body.classList.remove('modal');
+    if (!back || !a.kind) return a;
+    const seen = el => !!el && el.isConnected && el.getClientRects().length > 0;   // the table's or the phone card's, whichever is on screen
+    const to = seen(a.back) ? a.back : [...document.querySelectorAll(pdSel(a.kind === 'move' ? 'place-move' : 'place-ok', a.k, a.s))].find(seen);
+    if (to && to.focus) to.focus({ preventScroll: true });
+    return a;
+  }
+  // the yes goes only for the shift the box described: a reload while it was open (back from another tab after 10 minutes)
+  // that changed its job, place or day refuses it, so nothing is saved on a job the box never named
+  function askYes() {
+    if (!ASK.kind || Date.now() - ASK.at < ASK_GAP) return;
+    const raw = S.rows.get(ASK.k), x = askLook(ASK.kind, ASK.k, ASK.s, ASK.to);
+    const same = !!raw && !!x && askSeen(raw, x) === ASK.seen;
+    const a = askClose(!same);
+    if (!same) { toast('This shift changed while this box was open. Check it again.'); render(); return; }
+    if (a.kind === 'move') placeMoveOne(a.k, a.s, a.to); else placeOkOne(a.k, a.s);
+  }
+
   // Cancel one waiting change (the editor's history, or Admin > Edits)
   async function cancelOne(id) {
     const e = S.edits.get(id); if (!e) return { error: 'That change is gone.' };
@@ -8644,12 +9005,14 @@
       case 'adm-e-x-yes': adminCancelEdit(d.id); break;
       case 'adm-e-open': closeAdmin(); openEditor(d.k); break;
       case 'edit-day': openEditor(d.k, el); break;
-      case 'place-move': placeMoveOne(d.k, d.s, d.to); break;
+      case 'place-move': askPlace('move', d.k, d.s, d.to, el); break;
       case 'place-all': placeAllOpen(); break;
       case 'place-all-yes': placeAllRun(); break;
       case 'place-all-no': if (!PM.running) { PM.open = false; PM.items = []; render(); } break;
       case 'place-all-done': PM.done = null; render(); break;
-      case 'place-ok': placeOkOne(d.k, d.s); break;
+      case 'place-ok': askPlace('ok', d.k, d.s, '', el); break;
+      case 'ask-yes': askYes(); break;
+      case 'ask-no': askClose(true); break;
       case 'place-undo': placeUndoOne(d.id); break;
       case 'note-day': openEditor(d.k, el, { note: true }); break;
       case 'tap-open': openEditor(d.k, el, { tap: true }); break;
@@ -8762,10 +9125,20 @@
     $('editPanel').addEventListener('focusin', e => { if (e.target.dataset && e.target.dataset.pick) pickFocus(e.target); });
     $('editPanel').addEventListener('focusout', e => { if (e.target.dataset && e.target.dataset.pick) pickBlur(e.target); });
     $('editPanel').addEventListener('mousedown', e => { if (e.target === $('editPanel')) requestCloseEditor(); });
+    // the are-you-sure: a press outside it is Cancel; Tab stays on its two buttons
+    $('askPanel').addEventListener('mousedown', e => { if (e.target === $('askPanel')) { e.preventDefault(); askClose(true); } });
+    $('askPanel').addEventListener('keydown', e => {
+      if (e.key !== 'Tab') return;
+      const bs = [...$('askPanel').querySelectorAll('button:not([disabled])')];
+      if (!bs.length) return;
+      const i = bs.indexOf(document.activeElement), j = e.shiftKey ? (i <= 0 ? bs.length - 1 : i - 1) : (i < 0 || i === bs.length - 1 ? 0 : i + 1);
+      e.preventDefault(); bs[j].focus();
+    });
     document.addEventListener('keydown', e => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches(TIP_SEL)) { e.preventDefault(); showTip(e.target); return; }
       if (e.key === 'Escape' && tipFor) { const back = tipFor; hideTip(); back.focus(); return; }
       if (e.key !== 'Escape') return;
+      if (!$('askPanel').hidden) { askClose(true); return; }
       if (!$('editPanel').hidden) { requestCloseEditor(); return; }
       if (!$('adminPanel').hidden) {
         if (A.section === 'views' && A.vEditing) { A.vEditing = null; renderAdmin(); }

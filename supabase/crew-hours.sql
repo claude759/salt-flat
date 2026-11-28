@@ -31,7 +31,8 @@ language sql stable security definer set search_path = public as $$
   select coalesce(
     (select jsonb_build_object('can_enter', a.can_enter, 'can_approve', a.can_approve, 'email', a.email)
        from crew_hours_access a
-      where a.email = lower(coalesce(auth.jwt() ->> 'email', '')) and a.active and is_staff()),
+      -- a Google sign-in only, like the Timesheet app (ts_my_email): a password someone reset never opens these pages
+      where a.email = public.ts_my_email() and a.active and is_staff()),
     jsonb_build_object('can_enter', false, 'can_approve', false));
 $$;
 revoke all on function public.crew_me() from public, anon;
@@ -152,8 +153,9 @@ language sql stable security definer set search_path = public as $$
   where public.crew_row_is_crew(s) and public.crew_row_period(s) = p_period
     and s.company <> 'WTNY';
 $$;
-revoke all on function public.crew_period_summary(date) from public, anon;
-grant execute on function public.crew_period_summary(date) to authenticated;
+-- it carries pay: only the email job (service role) and the definer functions below call it, never a page
+revoke all on function public.crew_period_summary(date) from public, anon, authenticated;
+grant execute on function public.crew_period_summary(date) to service_role;
 
 -- 8. the email job's shared secret (made here, never leaves the database) -----------------------------------------
 select vault.create_secret(encode(extensions.gen_random_bytes(24), 'hex'), 'crew_notify_secret',
@@ -189,7 +191,7 @@ declare
   who text := me ->> 'email';
   sm jsonb;
 begin
-  if not coalesce((me ->> 'can_enter')::boolean, false) then raise exception 'not_allowed: only Diana and Gianni can submit crew hours'; end if;
+  if not coalesce((me ->> 'can_enter')::boolean, false) then raise exception 'not_allowed: only Diana, Norma and Gianni can submit crew hours'; end if;
   if p_period is distinct from public.ca_period_start(p_period) then raise exception 'bad_period: % does not start a pay period', p_period; end if;
   if public.crew_today() < p_period + 13 then
     raise exception 'too_early: this pay period runs until %; submit it on its last day or after', to_char(p_period + 13, 'Dy Mon FMDD');
@@ -251,8 +253,7 @@ begin
     select jsonb_agg(jsonb_build_object(
              'name', d.employee_name, 'company', d.company,
              'shifts', (select coalesce(jsonb_agg(jsonb_build_object(
-                          'in', substr(x ->> 'in', 12, 5), 'out', substr(coalesce(x ->> 'out', ''), 12, 5),
-                          'job', x -> 'job' ->> 'title', 'site', x -> 'place' ->> 'site')
+                          'in', substr(x ->> 'in', 12, 5), 'out', substr(coalesce(x ->> 'out', ''), 12, 5))
                           order by x ->> 'in'), '[]'::jsonb)
                         from jsonb_array_elements(d.shifts::jsonb) x)))
       from ts_days d

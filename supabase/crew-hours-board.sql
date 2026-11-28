@@ -1,0 +1,68 @@
+-- crew-hours-board.sql: the Timesheet app shows Norma's Team crew lines that are not on Gusto beside the Gusto hours, in
+-- the saved views listed here (Gianni 2026-11-28: "I want to give them a way to check everyone's hours easily in one
+-- place", "norma/diana view only", "norma can fix too"). Hours only, never pay: the page asks crew_board() and gets no
+-- rate or total. The lines stay in distro_shifts (crew-hours.sql); this file adds which views show them and the read.
+-- Applied from Gianni's Mac: node ~/claude-sql/run-sql-ca.mjs supabase/crew-hours-board.sql
+-- Safe to run again. Which views show the crew is data (crew_board_views), set from Gianni's Mac, never in this repo.
+
+-- 1. the saved views (ts_views ids) that show the crew lines ----------------------------------------------------------
+create table if not exists public.crew_board_views (
+  view_id    text primary key,
+  note       text,
+  created_at timestamptz not null default now()
+);
+alter table public.crew_board_views enable row level security;
+-- no policies: the page asks crew_board()
+
+-- 2. the read: the crew lines between two days for whoever may open one of those views --------------------------------
+-- views: the listed views this sign-in has (an active Timesheet admin has all of them; anyone else the ones given to
+-- them, ts_view_grants). rows: crew lines (crew_row_is_crew, never WTNY), hours only (people: a harvest line's crew size).
+-- periods: the submitted or approved pay periods of the range and of the lines' own periods (no row = still open). me: may
+-- this sign-in open the Crew hours page. A Google sign-in only (ts_my_email), like the Timesheet app.
+create or replace function public.crew_board(p_from date, p_to date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  em  text := public.ts_my_email();   -- a Google sign-in only, like the Timesheet app (null otherwise: nothing shows)
+  adm boolean;
+  vs  text[];
+  me  jsonb := public.crew_me();
+begin
+  if not is_staff() then raise exception 'not_allowed'; end if;
+  em := coalesce(em, '');
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 400 then
+    raise exception 'bad_range: from % to %', p_from, p_to;
+  end if;
+  select coalesce(bool_or(a.is_admin), false) into adm from ts_access a where lower(a.email) = em and a.active;
+  select coalesce(array_agg(v.view_id order by v.view_id), '{}') into vs
+    from crew_board_views v
+   where adm or exists (select 1 from ts_view_grants g join ts_access a on lower(a.email) = lower(g.email) and a.active
+                         where lower(g.email) = em and g.view_id = v.view_id);
+  if cardinality(vs) = 0 then
+    return jsonb_build_object('views', '[]'::jsonb, 'rows', '[]'::jsonb, 'periods', '[]'::jsonb,
+                              'me', jsonb_build_object('can_enter', false, 'can_approve', false));
+  end if;
+  return jsonb_build_object(
+    'views', to_jsonb(vs),
+    'me', jsonb_build_object('can_enter', coalesce((me ->> 'can_enter')::boolean, false),
+                             'can_approve', coalesce((me ->> 'can_approve')::boolean, false)),
+    'rows', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', s.id, 'work_date', s.work_date, 'first', s.first, 'last', s.last, 'team', s.team,
+               'site', s.company, 'category', s.category,
+               'clock_in', to_char(s.clock_in, 'HH24:MI'), 'clock_out', to_char(s.clock_out, 'HH24:MI'),
+               'break_minutes', s.break_minutes, 'hours', s.hours, 'people', s.people, 'period', public.crew_row_period(s))
+             order by s.work_date, s.last, s.first, s.clock_in)
+        from distro_shifts s
+       where s.work_date between p_from and p_to and public.crew_row_is_crew(s) and s.company <> 'WTNY'), '[]'::jsonb),
+    'periods', coalesce((
+      select jsonb_agg(jsonb_build_object('pay_period', c.pay_period, 'status', c.status,
+                                          'submitted_at', c.submitted_at, 'approved_at', c.approved_at)
+             order by c.pay_period)
+        from crew_submissions c
+       -- the range's periods, and any later one a line was paid with ("missed, paid here")
+       where c.pay_period between public.ca_period_start(p_from) and p_to
+          or c.pay_period in (select public.crew_row_period(s) from distro_shifts s
+                               where s.work_date between p_from and p_to and public.crew_row_is_crew(s) and s.company <> 'WTNY')), '[]'::jsonb));
+end $$;
+revoke all on function public.crew_board(date, date) from public, anon;
+grant execute on function public.crew_board(date, date) to authenticated;
