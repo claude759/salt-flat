@@ -61,41 +61,41 @@ check('times and hours match the database trigger (overnight-safe, lunch taken o
   eq(CM.fmtTime('08:00'), '8 am', 'fmtTime on the hour');
 });
 const roster = [
-  { id: 'a', last: 'Parra', first: 'Tany', team: "Norma's Team", aliases: ['Tani', 'Tony', 'Santana Parra Villa'], gusto_distro: true, gusto_distro_from: '2026-10-28' },
-  { id: 'b', last: 'Hernandez', first: 'Delio', team: "Norma's Team", aliases: null },
-  { id: 'c', last: 'Perez', first: 'Ritzy', team: "Norma's Team", aliases: null },
-  { id: 'd', last: 'Gomez', first: 'Brenda', team: "Norma's Team", aliases: ['Gomec'] },
-  { id: 'e', last: 'Nguyen', first: 'Thanh', team: "Justin's Team", aliases: null, gusto_distro: true },
+  { id: 'a', last: 'Quincewood', first: 'Tansy', team: "Norma's Team", aliases: ['Tansey', 'Tanzy', 'Tansiana Quincewood Fern'], gusto_distro: true, gusto_distro_from: '2026-10-28' },
+  { id: 'b', last: 'Puddlefoot', first: 'Bramble', team: "Norma's Team", aliases: null },
+  { id: 'c', last: 'Nettlewhim', first: 'Juniper', team: "Norma's Team", aliases: null },
+  { id: 'd', last: 'Thistlewick', first: 'Saffron', team: "Norma's Team", aliases: ['Thistlewik'] },
+  { id: 'e', last: 'Larkspur', first: 'Wren', team: "Justin's Team", aliases: null, gusto_distro: true },
 ];
 check("names land on the same person as the tracker's rosterMatch, typed either way round", () => {
-  eq(CM.rosterMatch(roster, 'Parra', 'Tani').id, 'a', 'alias first name with the same last name');
-  eq(CM.rosterMatch(roster, 'Hernandez', 'Delio').id, 'b', 'exact');
-  eq(CM.rosterMatch(roster, 'Gomec', 'Brenda').id, 'd', 'alias last name');
-  eq(CM.rosterMatch(roster, 'Perez', 'Ricky'), null, 'no guessing');
-  eq(CM.matchTyped(roster, 'Delio Hernandez').id, 'b', 'First Last');
-  eq(CM.matchTyped(roster, 'hernandez delio').id, 'b', 'Last First, any case');
-  eq(CM.matchTyped(roster, 'Tani Parra').id, 'a', 'alias');
+  eq(CM.rosterMatch(roster, 'Quincewood', 'Tansey').id, 'a', 'alias first name with the same last name');
+  eq(CM.rosterMatch(roster, 'Puddlefoot', 'Bramble').id, 'b', 'exact');
+  eq(CM.rosterMatch(roster, 'Thistlewik', 'Saffron').id, 'd', 'alias last name');
+  eq(CM.rosterMatch(roster, 'Nettlewhim', 'Jasper'), null, 'no guessing');
+  eq(CM.matchTyped(roster, 'Bramble Puddlefoot').id, 'b', 'First Last');
+  eq(CM.matchTyped(roster, 'puddlefoot bramble').id, 'b', 'Last First, any case');
+  eq(CM.matchTyped(roster, 'Tansey Quincewood').id, 'a', 'alias');
 });
 check("Gusto people: by the roster's Gusto date, or by their Gusto name on the day (aliases, first + last), never by a shared last name alone", () => {
-  ok(CM.isGustoPerson(roster[0], '2026-11-24') && !CM.isGustoPerson(roster[0], '2026-10-27'), 'Tany is on Gusto from 10/28');
-  const day = [{ name: 'Santana Parra Villa', shifts: [{ in: '07:53', out: '12:40' }] }, { name: 'Wendy Hernandez Martinez', shifts: [] }, { name: 'Albert Perez', shifts: [] }];
-  eq(CM.gustoFor(day, roster[0]).map(g => g.name), ['Santana Parra Villa'], 'alias');
-  eq(CM.gustoFor(day, roster[1]).length, 0, 'Delio is not Wendy Hernandez Martinez');
-  eq(CM.gustoFor(day, roster[2]).length, 0, 'Ritzy is not Albert Perez');
-  eq(CM.gustoFor([{ name: 'Delio Hernandez', shifts: [] }], roster[1]).length, 1, 'first + last');
+  ok(CM.isGustoPerson(roster[0], '2026-11-24') && !CM.isGustoPerson(roster[0], '2026-10-27'), 'Tansy is on Gusto from 10/28');
+  const day = [{ name: 'Tansiana Quincewood Fern', shifts: [{ in: '07:53', out: '12:40' }] }, { name: 'Hazel Puddlefoot Brambleton', shifts: [] }, { name: 'Rowan Nettlewhim', shifts: [] }];
+  eq(CM.gustoFor(day, roster[0]).map(g => g.name), ['Tansiana Quincewood Fern'], 'alias');
+  eq(CM.gustoFor(day, roster[1]).length, 0, 'Bramble is not Hazel Puddlefoot Brambleton');
+  eq(CM.gustoFor(day, roster[2]).length, 0, 'Juniper is not Rowan Nettlewhim');
+  eq(CM.gustoFor([{ name: 'Bramble Puddlefoot', shifts: [] }], roster[1]).length, 1, 'first + last');
 });
 check('what stops a line and what only warns', () => {
   const base = { day: '2026-11-24', today: '2026-11-28', gusto: [], existing: [], others: [] };
-  const L = o => Object.assign({ include: true, name: 'Delio Hernandez', person: roster[1], clock_in: '08:00', clock_out: '12:30', break_minutes: 0 }, o);
+  const L = o => Object.assign({ include: true, name: 'Bramble Puddlefoot', person: roster[1], clock_in: '08:00', clock_out: '12:30', break_minutes: 0 }, o);
   const stops = (l, c) => CM.lineIssues(l, Object.assign({}, base, c)).filter(x => x.level === 'stop').map(x => x.text);
   const warns = (l, c) => CM.lineIssues(l, Object.assign({}, base, c)).filter(x => x.level === 'warn').map(x => x.text);
   eq(stops(L({})), [], 'a clean line');
   ok(stops(L({ clock_out: '' })).some(t => /No time out/.test(t)), 'no time out');
   ok(stops(L({ break_minutes: null })).some(t => /Lunch couldn/.test(t)), 'an unreadable lunch is never saved as 0');
-  ok(stops(L({ person: null, name: 'Luis Albarenga' })).some(t => /Not on the roster/.test(t)), 'unknown name');
-  eq(stops(L({ person: null, name: 'Luis Albarenga', newPerson: true, last: 'Albarenga', first: 'Luis' })), [], 'unless ticked New person');
-  ok(stops(L({ person: roster[0], name: 'Tany Parra' })).some(t => /On Gusto since Oct 28/.test(t)), "a Gusto person's day isn't crew pay");
-  ok(stops(L({}), { gusto: [{ name: 'Delio Hernandez', shifts: [{ in: '08:03', out: '12:02' }] }] }).some(t => /In Gusto that day as Delio Hernandez \(8:03 am to 12:02 pm\)/.test(t)), 'in Gusto that day');
+  ok(stops(L({ person: null, name: 'Pip Wobblethorn' })).some(t => /Not on the roster/.test(t)), 'unknown name');
+  eq(stops(L({ person: null, name: 'Pip Wobblethorn', newPerson: true, last: 'Wobblethorn', first: 'Pip' })), [], 'unless ticked New person');
+  ok(stops(L({ person: roster[0], name: 'Tansy Quincewood' })).some(t => /On Gusto since Oct 28/.test(t)), "a Gusto person's day isn't crew pay");
+  ok(stops(L({}), { gusto: [{ name: 'Bramble Puddlefoot', shifts: [{ in: '08:03', out: '12:02' }] }] }).some(t => /In Gusto that day as Bramble Puddlefoot \(8:03 am to 12:02 pm\)/.test(t)), 'in Gusto that day');
   ok(stops(L({}), { existing: [{ roster_id: 'b', clock_in: '07:00:00', clock_out: '09:00:00', company: 'Imperial' }] }).some(t => /Already on the board 7 am to 9 am at Imperial/.test(t)), 'overlaps a saved row');
   eq(stops(L({}), { existing: [{ roster_id: 'b', clock_in: '13:00:00', clock_out: '17:20:00', company: 'Slane' }] }), [], 'the afternoon at another site is fine');
   const a = L({}), b = L({ clock_in: '09:00' });
