@@ -1445,6 +1445,13 @@ const CM = (() => {
     if (/\s[x×]\s/i.test(t)) return t.split(/\s+[x×]\s+/i).map(p => { const k = key(p); return WORD[k] || k; }).join('X');
     const k = key(t); return WHOLE[k] || k;
   };
+  // a strain's key for its yields: skey with its pheno numbers kept ("Black Light #27" is not "Black Light"; Gianni,
+  // 2026-11-30: "Separate them"). The history still meets trim lines and Metrc's harvests by skey, phenos together.
+  const ykey = s => {
+    const k = skey(s);
+    const ph = k ? (String(s == null ? '' : s).replace(/\([^)]*\)/g, ' ').match(/#\s*\d+/g) || []).map(x => x.replace(/\D/g, '')) : [];
+    return ph.length ? `${k}#${ph.join('#')}` : k;
+  };
   const roomLine = k => /^(PHENOS?|FLOOR[A-Z]*)$/.test(k);   // Phenos, Floorbuds (and "Floordbuds"): the room's, no strain
   const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   const pctOf = (a, b) => a == null || b == null || !b ? null : (a - b) / Math.abs(b) * 100;
@@ -1933,7 +1940,7 @@ const CM = (() => {
       if (!c || !c.full) continue;
       for (const s of c.strains || []) {
         if (!s || s.room || s.shared || s.doubt || !(s.plants > 0) || !(s.flower > 0)) continue;
-        const k = skey(s.name);
+        const k = ykey(s.name);
         if (!k) continue;
         let y = Y.get(k);
         if (!y) Y.set(k, y = { key: k, names: new Map(), all: ySum(), by: {} });
@@ -1948,7 +1955,7 @@ const CM = (() => {
   // (Gianni, 2026-11-27: "I don't think I want to do all sites for the estimate ... make it clear what the average per
   // plant yield for the strain is at this specific facility"); low under SITE_MIN crops; none when the site has none
   function yieldFor(Y, name, site) {
-    const y = Y && Y.get(skey(name)), a = y && y.by[site];
+    const y = Y && Y.get(ykey(name)), a = y && y.by[site];
     if (!a || !(a.plants > 0)) return null;
     return { name: y.name, gpp: a.g / a.plants, bigsShare: a.g > 0 ? a.bigs / a.g : null, crops: a.crops, scope: 'site', low: a.crops < SITE_MIN };
   }
@@ -2105,7 +2112,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, history, estimate, trimWait,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule };
 })();
 /* ===== CULT MODEL END ===== */
@@ -2971,7 +2978,7 @@ function planState(M) {
   if (!x) return null;
   if (P.room !== x.room.id) { P.room = x.room.id; P.plants = null; P.strains = null; }
   const seen = new Set(), def = [];
-  for (const r of x.nowRows) { const k = CM.skey(r.name); if (k && r.plants >= 10 && !seen.has(k)) { seen.add(k); def.push(r.name); } }   // a few stray plants aren't a strain of the room
+  for (const r of x.nowRows) { const k = CM.ykey(r.name); if (k && r.plants >= 10 && !seen.has(k)) { seen.add(k); def.push(r.name); } }   // a few stray plants aren't a strain of the room
   const strains = P.strains || def;
   const nowN = x.nowRows.reduce((a, r) => a + r.plants, 0), usualN = x.U && x.U.plants;
   const plants = P.plants != null ? P.plants : nowN && (!usualN || nowN >= usualN * 0.5) ? nowN : usualN || nowN || 0;
@@ -3041,7 +3048,7 @@ function wireTrims(M, today) {
       const p = pickFrom(names, add.value);
       if (!p) { msg.textContent = `"${add.value.trim()}" isn't a strain with a yield or in the room. Pick one from the list.`; add.value = ''; return; }
       const list = (P.strains || st.strains).slice();
-      if (!list.some(n => CM.skey(n) === CM.skey(p))) list.push(p);
+      if (!list.some(n => CM.ykey(n) === CM.ykey(p))) list.push(p);
       P.strains = list; renderTrims(); const a2 = $('tp-add'); if (a2) a2.focus();
     };
     add.addEventListener('change', put);

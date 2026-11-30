@@ -929,6 +929,10 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual([tb.gpp, tb.scope, tb.crops, tb.low, zb.gpp, zb.scope, zb.low, zb.crops], [170, 'site', 3, false, 115, 'site', true, 2], "a strain's average per plant at the site, low under 3 crops; spellings meet"); n++;
     assert.deepEqual([tbS.scope, Math.round(tbS.gpp), tbS.crops, tbS.low, CM.yieldFor(Y, 'Wizzy', 'F'), CM.yieldFor(Y, 'Pool Party', 'F'), CM.yieldFor(Y, 'Phenos', 'F')], ['site', 100, 1, true, null, null, null],
       "only the facility's own crops, never another site's (Wizzy is grown only at 23rd); a shared or room line gives no yield"); n++;
+    // pheno cuts keep their own yields (2026-11-30: "Separate them"); a space after # or a room in brackets doesn't make another
+    const Yp = CM.strainYields([{ site: 'S', crops: [crop([st('Black Light', 10000, 100, 8000), st('Black Light #27', 15000, 100, 12000)]), crop([st('Black Light # 27 (Room C)', 13000, 100, 10000)])] }]);
+    assert.deepEqual([CM.yieldFor(Yp, 'Black Light', 'S').gpp, CM.yieldFor(Yp, 'Black Light #27', 'S').gpp, CM.yieldFor(Yp, 'Black Light #27', 'S').crops, CM.yieldFor(Yp, 'Black Light #6', 'S'), CM.ykey('Black Light #27'), CM.ykey('Zang Banger')],
+      [100, 140, 2, null, 'BLACKLIGHT#27', 'ZANGBANGER'], "a pheno cut's yield is its own, never the plain strain's"); n++;
     const U = CM.roomUsual(F);
     assert.deepEqual([Math.round(U.gpp), U.plants, Math.round(U.g), Math.round(U.pAvg * 3)], [Math.round(85000 / 560), 200, Math.round(85000 / 3), 560], "a room's usual: its last 3 trimmed crops (room lines count in its pounds), and its mean plants a crop"); n++;
     const pr = CM.projectTrim([{ name: 'Tidebanger', plants: 100 }, { name: 'Trichew', plants: 50 }], 'F', Y, U), f150 = Math.sqrt(560 / 3 / 150);
