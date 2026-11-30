@@ -67,6 +67,19 @@ const roster = [
   { id: 'd', last: 'Thistlewick', first: 'Saffron', team: "Norma's Team", aliases: ['Thistlewik'] },
   { id: 'e', last: 'Larkspur', first: 'Wren', team: "Justin's Team", aliases: null, gusto_distro: true },
 ];
+check('a name not on the roster offers the closest roster names (Did you mean), never an inactive person', () => {
+  const ids = (text, n) => CM.rosterSuggest(roster, text, n).map(p => p.id);
+  eq(ids('Bramble Puddlefot')[0], 'b', 'one letter off the last name');
+  eq(ids('Tansy Quincewod')[0], 'a', 'one letter off');
+  eq(ids('Juniper Nettlewim')[0], 'c', 'one letter off');
+  eq(ids('Puddlefoot Brambel')[0], 'b', 'written last name first');
+  eq(ids('Saffron Thistlewix')[0], 'd', 'through an alias spelling');
+  eq(ids('Zork Qwyx'), [], 'nothing close: no guess');
+  eq(ids(''), [], 'empty');
+  ok(ids('Juniper Puddlefoot', 1).length === 1, 'at most n');
+  eq(CM.rosterSuggest(roster.map(p => Object.assign({}, p, { active: p.id === 'b' ? false : p.active })), 'Bramble Puddlefot', 3).map(p => p.id).includes('b'), false, 'never an inactive person');
+  ok(/\$\{!l\.person && l\.name \? sugHTML\(i, l\.name\) : ''\}/.test(src) && /data-sug="\$\{i\}" data-id=/.test(src) && /l\.person = p; l\.newPerson = false; l\.name = personName\(p\);/.test(src), 'shown under an unmatched name; a tap picks that person');
+});
 check("names land on the same person as the tracker's rosterMatch, typed either way round", () => {
   eq(CM.rosterMatch(roster, 'Quincewood', 'Tansey').id, 'a', 'alias first name with the same last name');
   eq(CM.rosterMatch(roster, 'Puddlefoot', 'Bramble').id, 'b', 'exact');

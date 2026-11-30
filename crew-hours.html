@@ -65,6 +65,8 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
 .iss{font-size:.82rem;margin-top:3px}
 .iss .s{color:var(--stop)}
 .iss .w{color:var(--warn)}
+.sug{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:.85rem;color:var(--muted)}
+.sug .btn{min-height:34px}
 .tag{display:inline-block;font-size:.75rem;border-radius:6px;padding:1px 6px;background:var(--chip);color:var(--muted);margin-left:4px}
 .tag.gusto{background:var(--warn-bg);color:var(--warn)}
 .tag.new{background:var(--acc-soft);color:var(--acc)}
@@ -279,8 +281,35 @@ const CM = (() => {
     const hits = list.filter(x => key(x).includes(t));
     return hits.length === 1 ? hits[0] : null;
   }
+  // Roster people whose name looks like one read off a sheet, closest first (2026-11-30, Gianni of "Tany Barra" not on the
+  // roster: "maybe when this is clicked it should show other possible candidates"). Each active person's name either way
+  // round and their aliases, scored by letters in common (1 - edit distance / length); a word of the text that is their
+  // first or last name exactly counts 0.15 more, since the reader often gets one of the two right. Up to n at 0.6 or better.
+  function lev(a, b){
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++){
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  const sim = (a, b) => a && b ? 1 - lev(a, b) / Math.max(a.length, b.length) : 0;
+  function rosterSuggest(roster, text, n){
+    const t = norm(text);
+    if (!t) return [];
+    const words = t.split(' '), out = [];
+    for (const p of roster || []){
+      if (!p || p.active === false) continue;
+      const f = norm(p.first), l = norm(p.last);
+      const forms = [f + ' ' + l, l + ' ' + f].concat((p.aliases || []).map(norm).filter(Boolean).flatMap(a => a.includes(' ') ? [a] : [a + ' ' + l, l + ' ' + a]));
+      const sc = Math.max(...forms.map(x => sim(t, x))) + (words.includes(f) || words.includes(l) ? 0.15 : 0);
+      if (sc >= 0.6) out.push({ p, sc });
+    }
+    return out.sort((a, b) => b.sc - a.sc || key(a.p.first + ' ' + a.p.last).localeCompare(key(b.p.first + ' ' + b.p.last))).slice(0, n || 3).map(x => x.p);
+  }
   return { addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
-    toMin, fmtTime, span, hours, fmtHours, rosterMatch, matchTyped, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
+    toMin, fmtTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
     overlap, lineIssues, summary, pickFrom, key };
 })();
 /* END CREW MODEL */
@@ -641,6 +670,11 @@ async function loadSheetContext(){
 $('dayIn').addEventListener('change', () => { if (S.sheet) loadSheetContext(); });
 
 function lineCtx(){ return { day: $('dayIn').value, today: todayLA(), gusto: S.sheet.gusto, existing: S.sheet.existing, others: S.sheet.lines }; }
+// a name that isn't on the roster: the closest roster names, one tap each (CM.rosterSuggest)
+function sugHTML(i, name){
+  const ps = CM.rosterSuggest(S.roster, name, 3);
+  return ps.length ? `<div class="sug"><span>Did you mean:</span>${ps.map(p => `<button type="button" class="btn sm" data-sug="${i}" data-id="${esc(p.id)}">${esc(personName(p))}</button>`).join('')}</div>` : '';
+}
 function renderReview(){
   const card = $('reviewCard'), sh = S.sheet;
   if (!sh){ card.classList.add('hide'); card.innerHTML = ''; return; }
@@ -657,6 +691,7 @@ function renderReview(){
     return `<tr data-i="${i}" class="${l.include === false ? 'off' : ''}">
       <td><input type="checkbox" data-k="include" ${l.include === false ? '' : 'checked'} aria-label="Save this line"></td>
       <td><input data-k="name" list="nameList" value="${esc(l.name)}" placeholder="Type a name" autocomplete="off">${tag}
+        ${!l.person && l.name ? sugHTML(i, l.name) : ''}
         ${!l.person && l.name ? `<label class="small"><input type="checkbox" data-k="newPerson" ${l.newPerson ? 'checked' : ''}> New person ($20)</label>` : ''}
         ${iss.length ? '<div class="iss">' + iss.map(x => `<span class="${x.level === 'stop' ? 's' : 'w'}">${esc(x.text)}</span>`).join(' ') + '</div>' : ''}</td>
       <td data-l="In"><input data-k="clock_in" value="${esc((l.clock_in || '').slice(0, 5))}" placeholder="8:00" class="${l.clock_in ? '' : 'need'}" style="width:6.5em"></td>
@@ -693,6 +728,13 @@ function renderReview(){
     });
   });
   card.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { S.sheet.lines.splice(+b.dataset.rm, 1); renderReview(); });
+  // a suggested name: the same as picking it in the name box
+  card.querySelectorAll('[data-sug]').forEach(b => b.onclick = () => {
+    const l = S.sheet.lines[+b.dataset.sug], p = S.roster.find(x => String(x.id) === b.dataset.id);
+    if (!l || !p) return;
+    l.person = p; l.newPerson = false; l.name = personName(p); l.last = p.last; l.first = p.first;
+    renderReview();
+  });
   $('addLine').onclick = () => { S.sheet.lines.push(blankLine()); renderReview(); };
   $('discard').onclick = () => { if (S.sheet.path && !DEMO) sb.storage.from('timesheets').remove([S.sheet.path]).catch(() => {}); S.sheet = null; renderReview(); };
   $('saveSheet').onclick = saveSheet;

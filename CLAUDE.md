@@ -729,6 +729,9 @@ launch. The check fails if one of the three pieces is missing.
   beside the Gusto rows and never mixed into them: their own dashed cards with a Not on Gusto pill and their own totals,
   no flags, OT or Edit, a bar above the board with each pay period's state, and Fix (Crew hours on that period) only
   while that sign-in may still change it there.
+- **Names the reader misreads** (2026-11-30): a line whose name isn't on the roster shows "Did you mean" buttons, the
+  closest active roster names (`CM.rosterSuggest`: letters in common, either way round and aliases); a tap picks that
+  person, as picking the name in the box does. An uploaded sign-in sheet is deleaf work (Gianni, same day).
 - **Rules:** hours only on the page, never pay (like the Timesheet app); a person Gusto pays that day (the roster's
   Gusto date, or their Gusto name on the day) is never saved as crew; an unreadable lunch is never saved as 0; a day of
   a period already submitted pays with the open one ("missed, paid here"). Every pick-list is typable.
