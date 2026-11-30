@@ -933,6 +933,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const Yp = CM.strainYields([{ site: 'S', crops: [crop([st('Black Light', 10000, 100, 8000), st('Black Light #27', 15000, 100, 12000)]), crop([st('Black Light # 27 (Room C)', 13000, 100, 10000)])] }]);
     assert.deepEqual([CM.yieldFor(Yp, 'Black Light', 'S').gpp, CM.yieldFor(Yp, 'Black Light #27', 'S').gpp, CM.yieldFor(Yp, 'Black Light #27', 'S').crops, CM.yieldFor(Yp, 'Black Light #6', 'S'), CM.ykey('Black Light #27'), CM.ykey('Zang Banger')],
       [100, 140, 2, null, 'BLACKLIGHT#27', 'ZANGBANGER'], "a pheno cut's yield is its own, never the plain strain's"); n++;
+    assert.deepEqual([CM.ykey('Black Light 27'), CM.ykey('King Tide 23'), CM.ykey('Gelato33'), CM.ykey('Riptide X TB #2'), CM.ykey('Phenos (Room C)')],
+      ['BLACKLIGHT#27', 'KINGTIDE#23', 'GELATO33', 'RIPTIDEXTB#2', CM.skey('Phenos (Room C)')], 'a number after the name is the same pheno written without its #'); n++;
     const U = CM.roomUsual(F);
     assert.deepEqual([Math.round(U.gpp), U.plants, Math.round(U.g), Math.round(U.pAvg * 3)], [Math.round(85000 / 560), 200, Math.round(85000 / 3), 560], "a room's usual: its last 3 trimmed crops (room lines count in its pounds), and its mean plants a crop"); n++;
     const pr = CM.projectTrim([{ name: 'Tidebanger', plants: 100 }, { name: 'Trichew', plants: 50 }], 'F', Y, U), f150 = Math.sqrt(560 / 3 / 150);

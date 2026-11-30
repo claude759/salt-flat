@@ -1025,7 +1025,8 @@ launch. The check fails if one of the three pieces is missing.
   is at this specific facility"): the bubble's and Plan a room's "25th avg per plant" column is the strain's average at
   that facility before the rule ("25th average · 3 crops", "low confidence" under 3), the rule moving only the pounds; a
   strain not trimmed there yet takes the room's average and says so. **Pheno cuts are their own strains in yields** (Gianni, 2026-11-30, of
-  Black Light's 23rd average including "Black Light #27": "Separate them"): `ykey` keeps the # numbers (`skey` with them),
+  Black Light's 23rd average including "Black Light #27": "Separate them"): `ykey` keeps the # numbers (`skey` with them; a number after the name is the same pheno written without its #,
+  "Black Light 27" = "Black Light #27"),
   in `strainYields`, `yieldFor` and Plan a room's strain lists; a pheno with no crops of its own at the facility takes
   the room's average. The history still meets trim lines and Metrc's harvests by `skey`, phenos together. **Conservative as a rule** (Gianni, 2026-11-30, of 23rd Room 1's
   next trim at 123 lb from the 444 plants Metrc harvested at their 23rd averages: "that's not an average of previous trims
