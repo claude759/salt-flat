@@ -1024,7 +1024,12 @@ launch. The check fails if one of the three pieces is missing.
   want to do all sites for the estimate, I think I'd rather make it clear what the average per plant yield for the strain
   is at this specific facility"): the bubble's and Plan a room's "25th avg per plant" column is the strain's average at
   that facility before the rule ("25th average · 3 crops", "low confidence" under 3), the rule moving only the pounds; a
-  strain not trimmed there yet takes the room's average and says so.
+  strain not trimmed there yet takes the room's average and says so. **Conservative as a rule** (Gianni, 2026-11-30, of 23rd Room 1's
+  next trim at 123 lb from the 444 plants Metrc harvested at their 23rd averages: "that's not an average of previous trims
+  and I'd prefer a more conservative estimate as a rule"): a trim to come, from strains or from the room's usual, is never
+  above the room's average of its last 3 trims nor its last trim, whichever is lower (`trimCap`, `roomUsual`'s `last`);
+  the strains' parts are scaled down alike and the bubble says what they came to. Backtested that day on 20 trims: 8.7%
+  average miss, against 11.0% uncapped, which ran 6.9% high on average (10.5% held to the average alone).
 - **Strains: In Metrc and Zones are one panel** (Gianni, 2026-11-24: "the in metrc and zones section seem like they're
   doing the exact same thing?", then "Yes, merge them"). One table, a row per zone: its strain (Metrc's name beside it
   when Metrc records it as another; a strain number, named here), lights, Metrc's plants placed on it, the days they went

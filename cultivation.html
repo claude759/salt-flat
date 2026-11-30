@@ -1959,8 +1959,14 @@ const CM = (() => {
     const g = done.reduce((a, c) => a + c.flower, 0), p = done.reduce((a, c) => a + (c.plants > 0 ? c.plants : 0), 0), b = done.reduce((a, c) => a + c.bigs, 0);
     const wp = done.filter(c => c.plants > 0);
     return { gpp: p > 0 ? g / p : null, bigsShare: g > 0 ? b / g : null, g: g / done.length, plants: med(done.map(c => c.plants).filter(x => x > 0)),
-      lights: med(done.map(c => c.lights).filter(x => x > 0)), n: done.length, pAvg: wp.length ? wp.reduce((a, c) => a + c.plants, 0) / wp.length : null };
+      lights: med(done.map(c => c.lights).filter(x => x > 0)), n: done.length, pAvg: wp.length ? wp.reduce((a, c) => a + c.plants, 0) / wp.length : null,
+      last: done[done.length - 1].flower };
   }
+  // a trim to come is never put above the room's average of its last 3 trims, nor above its last trim, whichever is lower
+  // (Gianni, 2026-11-30, of 23rd Room 1's next trim at 123 lb: "that's not an average of previous trims and I'd prefer a more
+  // conservative estimate as a rule"). Backtested that day on 20 trims, each against the yields known before it: 8.7% average
+  // miss, against 11.0% uncapped, which ran 6.9% high on average (10.5% held to the average alone)
+  const trimCap = U => { const c = U ? [U.g, U.last].filter(x => x > 0) : []; return c.length ? Math.min(...c) : null; };
   // fewer plants grow bigger (Gianni, 2026-11-27, of 25th Room 1's next trim at 76 lb from 266 plants, its usual 375: "that
   // doesn't seem like an accurate estimate"; the room made 105 to 121 lb from 351 to 410 plants). A plant's yield is scaled
   // by the square root of the room's usual plants (pAvg) over the plants in it, so pounds move about half as fast as the
@@ -1974,8 +1980,10 @@ const CM = (() => {
   function projectTrim(rows, site, Y, U) {
     const R = (rows || []).filter(r => r && r.plants > 0);
     const n = R.reduce((a, r) => a + r.plants, 0);
-    if (U && U.g > 0 && (!n || (U.plants > 0 && n < U.plants * 0.5)))
-      return { basis: 'room', total: U.g, bigs: U.bigsShare != null ? U.g * U.bigsShare : null, plants: n, rows: [], f: 1, usual: U.pAvg || null };
+    if (U && U.g > 0 && (!n || (U.plants > 0 && n < U.plants * 0.5))) {
+      const g = trimCap(U);
+      return { basis: 'room', total: g, bigs: U.bigsShare != null ? g * U.bigsShare : null, plants: n, rows: [], f: 1, usual: U.pAvg || null, avg: U.g, last: U.last };
+    }
     const f = density(U, n);
     let total = 0, bigs = 0, any = false;
     const out = R.map(r => {
@@ -1986,7 +1994,16 @@ const CM = (() => {
       total += t; if (b != null) bigs += b; any = true;
       return { name: r.name, plants: r.plants, gpp, base, scope: y ? y.scope : 'room', low: y ? y.low : false, crops: y ? y.crops : U ? U.n : 0, total: t, bigs: b };
     });
-    return { basis: any ? 'strains' : 'none', total: any ? total : null, bigs: any ? bigs : null, plants: n, rows: out, f, usual: U && U.pAvg || null };
+    const cap = any ? trimCap(U) : null;
+    let capped = null;
+    if (cap != null && total > cap) {   // held to the room's own: every strain's part scaled down alike
+      const k = cap / total;
+      for (const r of out) { if (r.total != null) r.total *= k; if (r.bigs != null) r.bigs *= k; }
+      capped = { from: total, by: U.last < U.g ? 'last' : 'avg' };
+      total = cap; bigs *= k;
+    }
+    return { basis: any ? 'strains' : 'none', total: any ? total : null, bigs: any ? bigs : null, plants: n, rows: out, f, usual: U && U.pAvg || null,
+      capped, avg: U ? U.g : null, last: U ? U.last : null };
   }
   // a room's trims, oldest first, from runs(): past ones from the trim sheets (dates, total, bigs, smalls, the crop's
   // strains; part trimmed; or two tabs to check), then up to two to come, projected: a crop harvested and not trimmed (its
@@ -2926,12 +2943,14 @@ function trimDetailHTML(M) {
   if (t.kind === 'check') return h + `<p class="muted">${esc(`Two full trim tabs for this harvest${t.tabs.length ? ` (${t.tabs.join(' and ')})` : ''}: check the trim sheets.`)}</p></div>`;
   if (est) {
     const fac = facShort(x.room.site);
-    const why = t.basis === 'room' ? `The room's usual, from its last ${x.U ? x.U.n : 3} trims${t.plants ? ` (Metrc has ${num(t.plants)} plants here so far)` : ''}.`
+    const held = `the room's ${t.last != null && t.last < t.avg ? `last trim (${lbFmt(t.last, 1)} lb; its average of the last ${x.U ? x.U.n : 3} is ${lbFmt(t.avg, 1)})` : `average of its last ${x.U ? x.U.n : 3} trims (${lbFmt(t.avg, 1)} lb)`}`;
+    const why = t.basis === 'room' ? `${held.charAt(0).toUpperCase()}${held.slice(1)}${t.plants ? `, since Metrc has only ${num(t.plants)} plants here so far` : ''}.`
       : t.from === 'harvested' ? `From the plants Metrc harvested, at each strain’s average per plant at ${fac}.`
       : t.from === 'plan' ? `From the run plan’s strains, at the room’s usual plants per light and each strain’s average per plant at ${fac}.`
       : `From the strains Metrc has in flower here, at each strain’s average per plant at ${fac}.`;
     const dw = t.basis === 'strains' ? densWords(t.f, t.plants, t.usual) : '';
-    h += `<p class="muted" style="margin:4px 0 8px">${esc(dw ? `${why} ${dw}` : why)}</p>`;
+    const cw = t.capped ? `The strains come to ${lbFmt(t.capped.from, 1)} lb, so the trim is held to ${held}.` : '';
+    h += `<p class="muted" style="margin:4px 0 8px">${esc([why, dw, cw].filter(Boolean).join(' '))}</p>`;
     if (t.rows.length) {
       h += `<div class="wrapx"><table class="t tyd"><thead><tr><th>Strain</th><th class="n">Plants</th><th class="n">${esc(fac)} avg per plant</th><th class="n">Total lb</th><th class="n">Bigs</th><th class="n">Smalls</th></tr></thead><tbody>`
         + t.rows.map(r => `<tr><td><b>${esc(r.name || 'Plants (strains not read yet)')}</b><small>${esc(ySrc(r, fac))}</small></td><td class="n">${esc(num(r.plants))}</td><td class="n">${r.base ? esc(`${Math.round(r.base)} g`) : ''}</td><td class="n">${r.total != null ? esc(ap + lbFmt(r.total, 1)) : ''}</td><td class="n">${r.bigs != null ? esc(ap + lbFmt(r.bigs, 1)) : ''}</td><td class="n">${r.total != null && r.bigs != null ? esc(ap + lbFmt(r.total - r.bigs, 1)) : ''}</td></tr>`).join('')
