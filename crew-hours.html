@@ -82,7 +82,7 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
   .tbl .hm{display:none}
   .tbl .mob{display:block}
   #reviewCard .tbl thead{display:none}
-  #reviewCard .tbl tr{display:grid;grid-template-columns:28px 1fr 1fr 1fr 3.2em;gap:4px 8px;padding:8px 0;border-bottom:1px solid var(--line)}
+  #reviewCard .tbl tr{display:grid;grid-template-columns:28px minmax(0,1.45fr) minmax(0,1.45fr) minmax(0,.75fr) 3.2em;gap:4px 8px;padding:8px 0;border-bottom:1px solid var(--line)}
   #reviewCard .tbl td{border:0;padding:0}
   #reviewCard .tbl td:nth-child(1){grid-column:1;grid-row:1}
   #reviewCard .tbl td:nth-child(2){grid-column:2 / 5;grid-row:1}
@@ -93,6 +93,7 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
   #reviewCard .tbl td:nth-child(6){grid-column:5;grid-row:2;text-align:right}
   #reviewCard .tbl td[data-l]::before{content:attr(data-l);display:block;font-size:.72rem;color:var(--muted)}
   #reviewCard .tbl input[data-k]:not([type=checkbox]){width:100%!important}
+  #reviewCard .tbl input[data-k=clock_in],#reviewCard .tbl input[data-k=clock_out],#reviewCard .tbl input[data-k=break_minutes]{padding-left:7px;padding-right:5px}
   header{position:static}
 }
 </style>
@@ -281,6 +282,29 @@ const CM = (() => {
     const hits = list.filter(x => key(x).includes(t));
     return hits.length === 1 ? hits[0] : null;
   }
+  // the time boxes show am/pm (Gianni 2026-11-30: "why are these in military hours instead of am/pm?"): "13:00" -> "1:00 pm"
+  function ampm(t){
+    const m = toMin(t); if (m == null) return '';
+    const h = Math.floor(m / 60), mm = m % 60;
+    return (h % 12 || 12) + ':' + String(mm).padStart(2, '0') + ' ' + (h < 12 ? 'am' : 'pm');
+  }
+  // a time typed in a box, or read off a sheet: "8", "8:30", "830", "1:30 pm", "13:30" -> "HH:MM" (null: not a time). With
+  // no am or pm, 1 to 5 is the afternoon (the crew never starts or ends then at night), and an out time before its in time
+  // (after: the in time in minutes) is the afternoon too: "6:00" out after a 1:00 pm in is 6:00 pm.
+  function normTime(t, after){
+    const s = String(t == null ? '' : t).trim().toLowerCase().replace(/\./g, '');
+    const m = /^(\d{1,2})(?::?(\d{2}))?(?::\d{2})?\s*(am|pm|a|p)?$/.exec(s);
+    if (!m) return null;
+    let h = +m[1]; const mm = m[2] ? +m[2] : 0;
+    if (h > 23 || mm > 59) return null;
+    if (m[3]){
+      if (h === 0 || h > 12) return null;
+      if (m[3][0] === 'p' && h < 12) h += 12;
+      if (m[3][0] === 'a' && h === 12) h = 0;
+    } else if (h >= 1 && h <= 5) h += 12;
+    else if (after != null && h < 12 && h * 60 + mm < after) h += 12;
+    return String(h).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+  }
   // Roster people whose name looks like one read off a sheet, closest first (2026-11-30, Gianni of "Tany Barra" not on the
   // roster: "maybe when this is clicked it should show other possible candidates"). Each active person's name either way
   // round and their aliases, scored by letters in common (1 - edit distance / length); a word of the text that is their
@@ -309,7 +333,7 @@ const CM = (() => {
     return out.sort((a, b) => b.sc - a.sc || key(a.p.first + ' ' + a.p.last).localeCompare(key(b.p.first + ' ' + b.p.last))).slice(0, n || 3).map(x => x.p);
   }
   return { addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
-    toMin, fmtTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
+    toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
     overlap, lineIssues, summary, pickFrom, key };
 })();
 /* END CREW MODEL */
@@ -545,26 +569,17 @@ async function removeRow(id){
 }
 async function editRow(id){
   const r = S.rows.find(x => x.id === id); if (!r) return;
-  const ci = prompt(`Time in for ${r.first} ${r.last} on ${CM.dayLabel(r.work_date)} (like 8:00 or 13:30)`, (r.clock_in || '').slice(0, 5)); if (ci == null) return;
-  const co = prompt('Time out (like 12:30 or 17:20)', (r.clock_out || '').slice(0, 5)); if (co == null) return;
+  const ci = prompt(`Time in for ${r.first} ${r.last} on ${CM.dayLabel(r.work_date)} (like 8:00 am)`, CM.ampm(r.clock_in)); if (ci == null) return;
+  const co = prompt('Time out (like 1:30 pm)', CM.ampm(r.clock_out)); if (co == null) return;
   const br = prompt('Lunch in minutes (0 for none)', String(r.break_minutes || 0)); if (br == null) return;
-  const patch = { clock_in: normTime(ci), clock_out: normTime(co), break_minutes: Math.round(Number(br)) };
+  const patch = { clock_in: normTime(ci), clock_out: normTime(co, CM.toMin(normTime(ci))), break_minutes: Math.round(Number(br)) };
   if (patch.clock_in == null || patch.clock_out == null || !(patch.break_minutes >= 0 && patch.break_minutes <= 240)){ toast('That doesn’t look like a time or a lunch in minutes. Nothing changed.', 6000); return; }
   if (DEMO){ Object.assign(r, patch, { hours: CM.hours({ ...r, ...patch }) }); }
   else { const { error } = await sb.from('distro_shifts').update(patch).eq('id', id); if (error){ toast(friendlyError(error.message), 8000); return; } }
   toast('Changed.'); await openPeriod(S.period);
 }
-// "8", "8:5", "830", "1:00 pm" -> "HH:MM"
-function normTime(t){
-  const s = String(t || '').trim().toLowerCase();
-  const m = /^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$/.exec(s);
-  if (!m) return null;
-  let h = +m[1]; const mm = m[2] ? +m[2] : 0;
-  if (m[3] && m[3][0] === 'p' && h < 12) h += 12;
-  if (m[3] && m[3][0] === 'a' && h === 12) h = 0;
-  if (h > 23 || mm > 59) return null;
-  return String(h).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
-}
+// a typed time -> "HH:MM" (CM.normTime: 1 to 5 with no am or pm is the afternoon; after: the in time, for an out time)
+const normTime = (t, after) => CM.normTime(t, after);
 
 /* ---------------- adding a sheet ---------------- */
 function needSiteDay(){
@@ -649,7 +664,7 @@ function blankLine(){ return { include: true, name: '', person: null, newPerson:
 function lineFromOcr(r){
   const p = CM.rosterMatch(S.roster, r.last, r.first);
   return { include: true, name: p ? personName(p) : ((r.first || '') + ' ' + (r.last || '')).trim(), person: p, newPerson: false,
-    last: r.last || '', first: r.first || '', clock_in: r.time_in || '', clock_out: r.time_out || '',
+    last: r.last || '', first: r.first || '', clock_in: normTime(r.time_in) || '', clock_out: normTime(r.time_out, CM.toMin(normTime(r.time_in))) || '',
     break_minutes: r.break_minutes == null ? null : r.break_minutes, read: true };
 }
 async function loadSheetContext(){
@@ -694,8 +709,8 @@ function renderReview(){
         ${!l.person && l.name ? sugHTML(i, l.name) : ''}
         ${!l.person && l.name ? `<label class="small"><input type="checkbox" data-k="newPerson" ${l.newPerson ? 'checked' : ''}> New person ($20)</label>` : ''}
         ${iss.length ? '<div class="iss">' + iss.map(x => `<span class="${x.level === 'stop' ? 's' : 'w'}">${esc(x.text)}</span>`).join(' ') + '</div>' : ''}</td>
-      <td data-l="In"><input data-k="clock_in" value="${esc((l.clock_in || '').slice(0, 5))}" placeholder="8:00" class="${l.clock_in ? '' : 'need'}" style="width:6.5em"></td>
-      <td data-l="Out"><input data-k="clock_out" value="${esc((l.clock_out || '').slice(0, 5))}" placeholder="12:30" class="${l.clock_out ? '' : 'need'}" style="width:6.5em"></td>
+      <td data-l="In"><input data-k="clock_in" value="${esc(CM.ampm(l.clock_in))}" placeholder="8:00 am" class="${l.clock_in ? '' : 'need'}" style="width:7.5em"></td>
+      <td data-l="Out"><input data-k="clock_out" value="${esc(CM.ampm(l.clock_out))}" placeholder="12:30 pm" class="${l.clock_out ? '' : 'need'}" style="width:7.5em"></td>
       <td data-l="Lunch"><input data-k="break_minutes" inputmode="numeric" value="${lunchNeed ? '' : esc(l.break_minutes)}" placeholder="?" class="${lunchNeed ? 'need' : ''}" style="width:4.5em"></td>
       <td class="num" data-l="Hours">${CM.fmtHours(CM.hours(l))}</td>
       <td><button class="btn sm danger" type="button" data-rm="${i}" aria-label="Remove this line">×</button></td></tr>`;
@@ -706,7 +721,7 @@ function renderReview(){
       <button class="btn pri" id="saveSheet" type="button" ${stops || sh.loading || !S.site || !day ? 'disabled' : ''}>Save ${sh.lines.filter(l => l.include !== false).length} lines</button></div></div>
     ${sh.loading ? '<p class="muted small">Checking Gusto and the board for that day…</p>' : ''}
     ${stops ? `<div class="msg stop">${stops} line${stops === 1 ? '' : 's'} can’t be saved yet: fix them, or untick them.</div>` : ''}
-    <p class="muted small">Times like 8:00 or 13:30 (or 1:30 pm). Lunch in minutes. People on Gusto aren’t saved here: Gusto pays them.</p>
+    <p class="muted small">Times like 8:00 am or 1:30 pm. Lunch in minutes. People on Gusto aren’t saved here: Gusto pays them.</p>
     <div class="wrap"><table class="tbl"><thead><tr><th></th><th>Name</th><th>In</th><th>Out</th><th>Lunch</th><th class="num">Hours</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
     ${gustoHere.length ? `<p class="gl">In Gusto that day: ${gustoHere.map(g => esc(g.name) + ' ' + g.shifts.map(s => esc(CM.fmtTime(s.in)) + '–' + esc(s.out ? CM.fmtTime(s.out) : 'still in') + (s.job ? ' (' + esc(s.job) + ')' : '')).join(', ')).join('; ')}. A wrong job is changed in the Timesheet app.</p>` : ''}`;
   card.querySelectorAll('tr[data-i] input').forEach(inp => {
@@ -723,7 +738,7 @@ function renderReview(){
         else { const parts = l.name.split(' '); l.first = parts[0] || ''; l.last = parts.slice(1).join(' '); }
       }
       else if (k === 'break_minutes') l.break_minutes = inp.value.trim() === '' ? null : Number(inp.value);
-      else { const t = normTime(inp.value); l[k] = t || ''; if (inp.value.trim() && !t) toast('“' + inp.value + '” isn’t a time.'); }
+      else { const t = normTime(inp.value, k === 'clock_out' ? CM.toMin(l.clock_in) : null); l[k] = t || ''; if (inp.value.trim() && !t) toast('“' + inp.value + '” isn’t a time.'); }
       renderReview();
     });
   });

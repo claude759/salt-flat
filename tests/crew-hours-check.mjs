@@ -67,6 +67,16 @@ const roster = [
   { id: 'd', last: 'Thistlewick', first: 'Saffron', team: "Norma's Team", aliases: ['Thistlewik'] },
   { id: 'e', last: 'Larkspur', first: 'Wren', team: "Justin's Team", aliases: null, gusto_distro: true },
 ];
+check('times show in am/pm and typed times read the way the crew writes them (1 to 5 is the afternoon)', () => {
+  eq(['07:05', '12:00', '13:00', '17:30', '00:30', ''].map(CM.ampm), ['7:05 am', '12:00 pm', '1:00 pm', '5:30 pm', '12:30 am', '']);
+  const N = (t, a) => CM.normTime(t, a);
+  eq([N('8'), N('8:30'), N('830'), N('1:30 pm'), N('1:30pm'), N('13:30'), N('12:30'), N('12 am'), N('8 a.m.'), N('17:30:00')],
+    ['08:00', '08:30', '08:30', '13:30', '13:30', '13:30', '12:30', '00:00', '08:00', '17:30'], 'the usual ways');
+  eq([N('1:00'), N('5:30'), N('6:00'), N('6:00', 13 * 60), N('11:00', 13 * 60), N('7:00 am', 13 * 60)], ['13:00', '17:30', '06:00', '18:00', '23:00', '07:00'], 'no am or pm: 1 to 5 and an out before the in are the afternoon; an am typed stays am');
+  eq([N('13 pm'), N('25:00'), N('8:75'), N('noon'), N('')], [null, null, null, null, null], 'not times');
+  ok(/value="\$\{esc\(CM\.ampm\(l\.clock_in\)\)\}"/.test(src) && /value="\$\{esc\(CM\.ampm\(l\.clock_out\)\)\}"/.test(src), 'the boxes show am/pm');
+  ok(/normTime\(inp\.value, k === 'clock_out' \? CM\.toMin\(l\.clock_in\) : null\)/.test(src) && /clock_in: normTime\(r\.time_in\)/.test(src), 'typed and read times both go through it');
+});
 check('a name not on the roster offers the closest roster names (Did you mean), never an inactive person', () => {
   const ids = (text, n) => CM.rosterSuggest(roster, text, n).map(p => p.id);
   eq(ids('Bramble Puddlefot')[0], 'b', 'one letter off the last name');
