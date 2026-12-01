@@ -90,6 +90,14 @@ check('a name not on the roster offers the closest roster names (Did you mean), 
   eq(CM.rosterSuggest(roster.map(p => Object.assign({}, p, { active: p.id === 'b' ? false : p.active })), 'Bramble Puddlefot', 3).map(p => p.id).includes('b'), false, 'never an inactive person');
   ok(/\$\{!l\.person && l\.name \? sugHTML\(i, l\.name\) : ''\}/.test(src) && /data-sug="\$\{i\}" data-id=/.test(src) && /l\.person = p; l\.newPerson = false; l\.name = personName\(p\);/.test(src), 'shown under an unmatched name; a tap picks that person');
 });
+check('a person with no last name reads as the first name alone, never "null"', () => {
+  eq([CM.full('Kevin', null), CM.full('Kevin', undefined), CM.full(' Kevin ', ''), CM.full('Tansy', 'Quincewood'), CM.full(null, null)],
+     ['Kevin', 'Kevin', 'Kevin', 'Tansy Quincewood', ''], 'joined');
+  const solo = roster.concat([{ id: 'k', first: 'Kevin', last: null, active: true }]);
+  eq(CM.matchTyped(solo, 'Kevin').id, 'k', 'typed first name alone finds them');
+  ok(/const personName = p => p \? CM\.full\(p\.first, p\.last\) : '';/.test(src), 'the page names people through it');
+  ok(!/\.first \+ ' ' \+|\.last \+ ' ' \+/.test(src), 'no name is glued together by hand');
+});
 check("names land on the same person as the tracker's rosterMatch, typed either way round", () => {
   eq(CM.rosterMatch(roster, 'Quincewood', 'Tansey').id, 'a', 'alias first name with the same last name');
   eq(CM.rosterMatch(roster, 'Puddlefoot', 'Bramble').id, 'b', 'exact');

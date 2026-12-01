@@ -729,6 +729,10 @@ launch. The check fails if one of the three pieces is missing.
   beside the Gusto rows and never mixed into them: their own dashed cards with a Not on Gusto pill and their own totals,
   no flags, OT or Edit, a bar above the board with each pay period's state, and Fix (Crew hours on that period) only
   while that sign-in may still change it there.
+  **The crew who go on Gusto join those views by themselves** (Gianni, 2026-12-01: "these people should automatically be
+  added to this view when they are added to gusto"): `supabase/crew-view-auto.sql` (applied from Gianni's Mac) adds, as a
+  person, every active Gusto person whose name (or alias) is an active crew roster person's, after each Gusto copy and
+  roster change. Add-only; an admin removes people on the Timesheet app's view editor.
 - **Names the reader misreads** (2026-11-30): a line whose name isn't on the roster shows "Did you mean" buttons, the
   closest active roster names (`CM.rosterSuggest`: letters in common, either way round and aliases); a tap picks that
   person, as picking the name in the box does. An uploaded sign-in sheet is deleaf work (Gianni, same day).

@@ -185,6 +185,8 @@ const CM = (() => {
 
   // the tracker's rosterMatch (labor-calculator.html), so a name lands on the same person in both apps
   const key = s => String(s || '').trim().toLowerCase();
+  // a name from its parts, leaving out a missing one (a roster person with no last name is "Kevin", never "Kevin null")
+  const full = (...parts) => parts.map(x => x == null ? '' : String(x).trim()).filter(Boolean).join(' ');
   function rosterMatch(roster, last, first){
     const l = key(last), f = key(first);
     if (!l && !f) return null;
@@ -201,7 +203,7 @@ const CM = (() => {
   function matchTyped(roster, text){
     const t = String(text || '').trim().replace(/\s+/g, ' ');
     if (!t) return null;
-    const exact = roster.find(p => key(p.first + ' ' + p.last) === key(t) || key(p.last + ' ' + p.first) === key(t));
+    const exact = roster.find(p => key(full(p.first, p.last)) === key(t) || key(full(p.last, p.first)) === key(t));
     if (exact) return exact;
     const parts = t.split(' ');
     for (let i = 1; i < parts.length; i++){
@@ -272,7 +274,7 @@ const CM = (() => {
     return out;
   }
   function summary(rows){
-    const people = new Set(rows.map(r => r.roster_id || key(r.last + ' ' + r.first)));
+    const people = new Set(rows.map(r => r.roster_id || key(full(r.last, r.first))));
     return { lines: rows.length, people: people.size, hours: rows.reduce((t, r) => t + (Number(r.hours) || 0), 0) };
   }
   // pickFrom: the exact entry in any case, else the one entry that holds the text (Gianni's rule for pick-lists)
@@ -330,9 +332,9 @@ const CM = (() => {
       const sc = Math.max(...forms.map(x => sim(t, x))) + (words.includes(f) || words.includes(l) ? 0.15 : 0);
       if (sc >= 0.6) out.push({ p, sc });
     }
-    return out.sort((a, b) => b.sc - a.sc || key(a.p.first + ' ' + a.p.last).localeCompare(key(b.p.first + ' ' + b.p.last))).slice(0, n || 3).map(x => x.p);
+    return out.sort((a, b) => b.sc - a.sc || key(full(a.p.first, a.p.last)).localeCompare(key(full(b.p.first, b.p.last)))).slice(0, n || 3).map(x => x.p);
   }
-  return { addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
+  return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
     overlap, lineIssues, summary, pickFrom, key };
 })();
@@ -360,7 +362,7 @@ function todayLA(){ return new Intl.DateTimeFormat('en-CA', { timeZone: 'America
 let toastT = 0;
 function toast(t, ms){ const el = $('toast'); el.textContent = t; el.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hide'), ms || 4000); }
 function show(id){ ['vSignin', 'vNoAccess', 'vApp'].forEach(v => $(v).classList.toggle('hide', v !== id)); }
-const personName = p => p ? (p.first + ' ' + p.last).trim() : '';
+const personName = p => p ? CM.full(p.first, p.last) : '';
 
 /* typable pickers: a suggestion picked is used at once; typed text is resolved on Enter or leaving the box */
 function wirePicker(input, options, onPick){
@@ -533,7 +535,7 @@ function renderList(){
       const issues = [];
       if (!r.clock_out) issues.push('<span class="s">No time out.</span>');
       const lunch = r.break_minutes ? r.break_minutes + ' min lunch' : 'no lunch';
-      html += `<tr data-id="${esc(r.id)}"><td>${esc((r.first || '') + ' ' + (r.last || ''))}${late}
+      html += `<tr data-id="${esc(r.id)}"><td>${esc(CM.full(r.first, r.last))}${late}
           <div class="mob muted small">${esc(siteLabel(r))} · ${esc(CM.fmtTime(r.clock_in))} to ${esc(CM.fmtTime(r.clock_out))} · ${esc(lunch)}</div>${issues.length ? '<div class="iss">' + issues.join(' ') + '</div>' : ''}</td>
         <td class="hm">${esc(siteLabel(r))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_in))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_out))}</td>
         <td class="num hm">${r.break_minutes ? esc(r.break_minutes) + ' min' : '–'}</td><td class="num">${CM.fmtHours(Number(r.hours) || 0)}</td>
@@ -562,14 +564,14 @@ async function openPhoto(path){
 }
 async function removeRow(id){
   const r = S.rows.find(x => x.id === id); if (!r) return;
-  if (!confirm(`Remove ${r.first} ${r.last}, ${CM.dayLabel(r.work_date)} ${CM.fmtTime(r.clock_in)} to ${CM.fmtTime(r.clock_out)}?`)) return;
+  if (!confirm(`Remove ${CM.full(r.first, r.last)}, ${CM.dayLabel(r.work_date)} ${CM.fmtTime(r.clock_in)} to ${CM.fmtTime(r.clock_out)}?`)) return;
   if (DEMO){ DEMO_DATA.rows = DEMO_DATA.rows.filter(x => x.id !== id); }
   else { const { error } = await sb.from('distro_shifts').delete().eq('id', id); if (error){ toast(friendlyError(error.message), 8000); return; } }
   toast('Removed.'); await openPeriod(S.period);
 }
 async function editRow(id){
   const r = S.rows.find(x => x.id === id); if (!r) return;
-  const ci = prompt(`Time in for ${r.first} ${r.last} on ${CM.dayLabel(r.work_date)} (like 8:00 am)`, CM.ampm(r.clock_in)); if (ci == null) return;
+  const ci = prompt(`Time in for ${CM.full(r.first, r.last)} on ${CM.dayLabel(r.work_date)} (like 8:00 am)`, CM.ampm(r.clock_in)); if (ci == null) return;
   const co = prompt('Time out (like 1:30 pm)', CM.ampm(r.clock_out)); if (co == null) return;
   const br = prompt('Lunch in minutes (0 for none)', String(r.break_minutes || 0)); if (br == null) return;
   const patch = { clock_in: normTime(ci), clock_out: normTime(co, CM.toMin(normTime(ci))), break_minutes: Math.round(Number(br)) };
@@ -663,7 +665,7 @@ async function startSheet(path, ocrRows){
 function blankLine(){ return { include: true, name: '', person: null, newPerson: false, last: '', first: '', clock_in: '', clock_out: '', break_minutes: 0 }; }
 function lineFromOcr(r){
   const p = CM.rosterMatch(S.roster, r.last, r.first);
-  return { include: true, name: p ? personName(p) : ((r.first || '') + ' ' + (r.last || '')).trim(), person: p, newPerson: false,
+  return { include: true, name: p ? personName(p) : CM.full(r.first, r.last), person: p, newPerson: false,
     last: r.last || '', first: r.first || '', clock_in: normTime(r.time_in) || '', clock_out: normTime(r.time_out, CM.toMin(normTime(r.time_in))) || '',
     break_minutes: r.break_minutes == null ? null : r.break_minutes, read: true };
 }
