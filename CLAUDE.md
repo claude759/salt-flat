@@ -865,7 +865,7 @@ launch. The check fails if one of the three pieces is missing.
   checklists, alerts (just for their facility and only if it applies to them, like the new run thing is only for admins)",
   plus room pages and the Notes page): their facility and Check off tasks and checklists only (no setup, checklist editing
   or Trim Yields). Room setup items (the next run's strains, an empty room's next flip, tables over their lights, Metrc
-  strains on no zone, the runs' line-up, a harvest not on the trim sheets) go only to people who can set up rooms
+  strains on no zone, the runs' line-up, a harvest not on the trim sheets, a run Metrc doesn't match) go only to people who can set up rooms
   (`setupMine`, `appliesTo`, on Alerts, its count and each room's Needs attention; the Strains panel's next-run prompt too);
   task reminders, Growlink and the crew's questions go to everyone the facility is theirs. Each grower signs in with a
   Wizard Trees email; three had none and got Workspace accounts the same day (their welcome drafts left for Gianni to send).
@@ -1061,8 +1061,8 @@ launch. The check fails if one of the three pieces is missing.
   a facility's task reminders (Not marked complete, Veg tasks not marked complete) and its rooms' setup items (no next flip,
   tables given more lights than they have, Metrc strains on no zone, a harvest not on the trim sheets) show on Alerts and in
   its count only once someone there has marked a task complete, skipped, moved or noted one in the last 30 days
-  (`tasksInUse`, `USE_DAYS`); Growlink's problems and the crew questions always show. A room page keeps its setup items and
-  hides only the task reminders until then.
+  (`tasksInUse`, `USE_DAYS`); Growlink's problems, the crew questions, a harvest waiting on its next run and a run Metrc
+  doesn't match (both below) always show. A room page keeps its setup items and hides only the task reminders until then.
   **Answered questions are a page of their own** (Gianni, 2026-12-02: "answered questions are just clutter those should be in
   a subpage"): Open | Answered questions at the top (`#alerts`, `#alerts&answered`, the newest answer first, each with
   Change). Open has the questions still open (no panel when there are none) and every room's Needs attention; an answer
@@ -1074,6 +1074,16 @@ launch. The check fails if one of the three pieces is missing.
   use, and a press opens that plan (`#room=<id>&nextrun`); in flower with nothing entered, it opens Strains (`nextRunItem`).
   The page learns which harvests were emailed from `cult_harvest_emailed()` (`supabase/cultivation.sql`, applied from
   Gianni's Mac; the rooms the person sees, never who it went to), read at the start, with the 15-minute poll and on Refresh.
+  **A run Metrc doesn't match is listed too** (Gianni, same day: "Yes, add it" to flagging a run where what Raul entered
+  doesn't match Metrc; the rule had three independent reviews first, the code two): the run card's Metrc check (below;
+  `metrcItems`), for people who set up rooms (`setupMine`), whatever the task use, on Alerts, its count and the room's
+  Needs attention. A Metrc strain number with no name here comes first ("Metrc strain 2611 has no name here yet (60 plants
+  in flower)", opening Strains, where Name it is); what else doesn't match is its own item: "Metrc doesn't match Run 8's
+  plan (Zangbanger: 120 planned, 130 in flower)", or "...: 3 strains differ", opening the check on the run's card
+  (`#room=<id>&metrc`). "In Metrc but on no zone" then leaves out the strains those items name. A room whose zones are its
+  run's plan, or that has none saved since its harvest (in flower, or waiting on Raul's next run), has its plans read again
+  when 15 minutes old on Alerts, the count and Refresh, for those who set up rooms (`plansMatter`), so a plan saved
+  elsewhere counts without a reload; a plans read under way is shared by every caller.
 - **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, the top bar's Checklists; Gianni, 2026-12-01, with the
   Opening and Closing Checklist SOPs: "a thing the growers are supposed to complete each day for each location", several
   growers working one list "simultaneously (like a google sheet)", tracking "who checked off which part and when", and
@@ -1234,8 +1244,27 @@ launch. The check fails if one of the three pieces is missing.
   (`planText`: the room and run, each strain's plants going in, else its lights, and zones, and the total, for Raul to paste
   into a text to Art). Once Metrc has the run in flower and no zones were saved since the harvest before it, its plan's
   strains are the room's zones (`planZonesOf`: the plan with strains within 21 days of the flip; Edit zones saves them as the
-  room's own), and the card of the run in the room has the Metrc check (`metrcCheck`): each strain's plants entered against
-  Metrc's in the room, matched as the zones are; "not in Metrc yet", "Metrc matches", or what doesn't match, in amber. The
+  room's own), and the card of the run in the room has the Metrc check (`CM.metrcCheck`, `metrcCheckHTML`), only on a run
+  Raul entered (the harvest before it was his, or the run has a plan) once a zone has a strain and its Plants. Metrc gives two
+  numbers per strain of the crop in flower: in flower now, and every plant that went into flower in the crop (`P.went`,
+  culled or cut since included); a strain matches when now <= planned <= went, so a cull, or a cull replaced (23rd Room 3's
+  of 10/21), never reads as a mismatch. Zones pair first with the strains in flower (as the Strains panel pairs them), then
+  with strains of the crop that have none left. More in flower than planned, a strain in flower that isn't on the plan, and
+  a strain number with no name here don't match at once; fewer than planned waits 21 days (`FILL_DAYS`) from the first day
+  a tenth of the run went in (the 12 crops Metrc had on 2026-12-02 went in within 12 days of that; 15th Room A's 8 early
+  plants of 9/29 never start the clock); a strain with a blank Plants box isn't checked ("Plants blank: X", or the plan's
+  own "No plants entered yet" line while the plan holds the zones). The harvest before a run is the newest on or before
+  Metrc's flip within 21 days of it, else the newest on or before the flip + 21 days (`CM.harvestBefore`, `zonesLast` too:
+  a harvest over two days with the run going in between keeps the first; 25th Room 1's flip was typed on its 10/29 harvest
+  day). Nothing is raised on a Metrc read over 7 hours old or one the job says is behind (`metrcFresh`). Its words say "planned" for the plan (the card's
+  first line uses "entered" for Metrc's clones), "in flower" for Metrc's plants now and "went into flower" for every plant
+  moved in: "Metrc check: not in Metrc yet (9 strains, 400 plants planned)", grey "So far 180 of the 400 plants planned have
+  gone into flower in Metrc", green "Metrc matches the plan: 9 strains, 400 plants", amber "Metrc doesn't match the plan"
+  with each strain ("Zangbanger: 120 planned, 80 went into flower", "Cream: 81 in flower, not on the plan"). A plant count
+  or In Metrc as is put right with Edit zones on the check (for those who set up rooms) where the room's own zones hold the
+  run, or with the card's Edit plan while its plan holds them (A bit at a time); typing what really went in clears it. Who
+  sees it, the 21 days and what counts are Claude's choices after those reviews. The page reads every `cult_metrc_plants`
+  row a page at a time (1,000 a request). The
   harvest email's link (`#room=<id>&nextrun`) opens that form once the plans are read (`S.toPlan`). After a past harvest
   (below) Plan Run N is there but not the primary button, and the panel says nothing is in flower in Metrc yet.
   **A bit at a time** (Gianni, 2026-12-02, after Raul: "I sent it to Art as I load the plants in the room. So like for example

@@ -345,7 +345,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /filter\(\(e: string\) => e\.includes\("@"\) && !on\.has\(e\)\)/.test(fn), 'every harvest email copies cult_invite_cc (Gianni), never someone already on To; previews copy no one');
   ok(/S\.toStrains = \/\(\?:\^#\|&\)strains\\b\/\.test\(location\.hash\);/.test(html) && /S\.toPlan = \/\(\?:\^#\|&\)nextrun\\b\/\.test\(location\.hash\) \? \{ at: Date\.now\(\), y: null, open: true \} : null;/.test(html)
     && /data-runact="copy" data-key="\$\{esc\(r\.key \|\| ''\)\}">\$\{esc\(copyLabel\(r\.plan\)\)\}<\/button>/.test(html) && /await copyOut\(planText\(V\.room, r, rows, D\.fresh\.length > 0 && D\.fresh\.length < D\.all\.length\), b\)/.test(html) && !/zones-copy|strainsText/.test(html)
-    && /function metrcCheck\(V\) \{/.test(html) && /h \+= zonesHTML\(rows\) \+ metrcCheckHTML\(V\);/.test(html) && !/return h \+ metrcCheckHTML\(V\);/.test(html) && /data-zp>/.test(html) && /plan_plants: pp \}\);/.test(html),
+    && /function metrcCheckHTML\(V, canEdit\) \{\n  const K = mcOf\(V\);\n  if \(!K \|\| !K\.raul\) return '';/.test(html) && !/^function metrcCheck\(/m.test(html) && /h \+= zonesHTML\(rows\) \+ metrcCheckHTML\(V, canEdit\);/.test(html) && !/return h \+ metrcCheckHTML\(V\);/.test(html) && /data-zp>/.test(html) && /plan_plants: pp \}\);/.test(html),
     "the harvest link opens the next run's plan (the first drafts' link, Strains); Copy for text on a planned run's card, the Metrc check on the run in the room's");
   // a bit at a time (2026-12-02, Gianni after Raul: "I'll load 1 strain today and 2 more strain in 6 days"; "when he copies for text
   // it should only take the completed portions")
@@ -402,7 +402,145 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   assert.ok(z && z.metrc === false && z.hv === '2026-11-21', 'a harvest emailed waits for Raul\'s strains, whatever its day'); n++;
   assert.equal(CM.zonesLast(seed, empty, Cempty, ['2026-10-02']).metrc, true, 'an email for an earlier harvest is not this one\'s'); n++;
 }
-// Alerts (2026-12-02): answered questions on their own page, and a harvest waiting on its next run's strains
+// the Metrc check (2026-12-02, "Yes, add it" to flagging it on Alerts, after three reviews): a strain matches when Metrc's plants
+// in flower now <= the plants planned <= the plants that went in since the harvest before the run; more in flower than planned,
+// or a strain in flower that isn't on the plan, don't match at once; fewer wait 21 days from the first day a tenth went in
+{ const R = (strain, state, day, plants) => ({ license: 'CCL25-0000358', location: 'Room 3', strain, state, day, plants });
+  const rows = [R('2504', 'flowering', '2026-11-03', 180), R('2504', 'left', '2026-11-03', 2), R('2548', 'flowering', '2026-11-05', 100),
+    R('2504', 'destroyed', '2026-11-20', 2), R('2504', 'harvested', '2026-10-29', 400), R('2504', 'left', '2026-09-01', 400)];
+  const Pm = CM.roomPlants(room, rows, codes), Cm = CM.cycle({ ...room, flip_date: null }, Pm, '2026-11-10');
+  assert.deepEqual(Pm.went.map(s => [s.name, s.plants, s.now]), [['Zangbanger', 182, 180], ['Bluebanger', 100, 100]], 'the crop by strain: went in (culled since included) and in flower now, this crop only'); n++;
+  assert.equal(CM.harvestBefore(Pm, Cm), '2026-10-29'); n++;
+  const zs = (a, b, by) => [{ zone: 1, slot: 1, strain: 'Zangbanger', lights: 20, plan_plants: a, updated_by: by || 'someone' }, { zone: 2, slot: 1, strain: 'Bluebanger', lights: 10, plan_plants: b, updated_by: by || 'someone' }];
+  let K = CM.metrcCheck(zs(182, 100), Pm, Cm, '2026-11-10', []);
+  assert.ok(K && K.metrc === 282 && K.planned === 282 && !K.off.length && !K.going.length && !K.due, 'planned what went in: it matches, a cull since too'); n++;
+  K = CM.metrcCheck(zs(180, 100), Pm, Cm, '2026-11-30', []);
+  assert.ok(!K.off.length && !K.going.length, 'planned what is in flower now (after the cull): it matches too, past the fill window'); n++;
+  assert.equal(K.raul, false, 'the harvest before this run (10/29) came before 12/2 and was not emailed'); n++;
+  assert.ok(CM.metrcCheck(zs(182, 100), Pm, Cm, '2026-11-10', ['2026-10-29']).raul && CM.metrcCheck(zs(182, 100, 'plan'), Pm, Cm, '2026-11-10', []).raul
+    && CM.metrcCheck(zs(182, 100), Pm, Cm, '2026-11-10', [], { plan: true }).raul,
+    "Raul's: the harvest email went out for the harvest before, the zones are the run's plan, or the run has a plan (saved as the room's own zones since)"); n++;
+  K = CM.metrcCheck(zs(200, 100), Pm, Cm, '2026-11-23', []);
+  assert.ok(!K.off.length && K.going.length === 1 && K.going[0].kind === 'under' && !K.due && K.fillTo === '2026-11-24' && K.sofar === 282, 'fewer went in than planned: still going in for 21 days'); n++;
+  K = CM.metrcCheck(zs(200, 100), Pm, Cm, '2026-11-24', []);
+  assert.ok(K.off.length === 1 && K.off[0].kind === 'under' && K.due, 'then it doesn\'t match'); n++;
+  K = CM.metrcCheck(zs(182, 90), Pm, Cm, '2026-11-05', []);
+  assert.ok(K.off.length === 1 && K.off[0].kind === 'over' && K.off[0].now === 100 && K.due, 'more in flower than planned: at once (time never fixes it)'); n++;
+  K = CM.metrcCheck(zs(182, 100).slice(0, 1), Pm, Cm, '2026-11-05', []);
+  assert.ok(K.off.length === 1 && K.off[0].kind === 'notOn' && K.off[0].name === 'Bluebanger' && K.due, 'a strain in flower not on the plan: at once'); n++;
+  K = CM.metrcCheck(zs(182, null), Pm, Cm, '2026-11-30', []);
+  assert.ok(!K.off.length && K.partial.length === 1 && K.partial[0].name === 'Bluebanger' && !K.due && K.planned === 182, 'a strain whose Plants are blank is not checked, never a mismatch'); n++;
+  K = CM.metrcCheck(zs(182, null).concat({ zone: 3, slot: 1, strain: 'Zangbanger', lights: 5, plan_plants: null }), Pm, Cm, '2026-11-30', []);
+  assert.ok(K.strains === 0 && !K.off.length && K.partial.length === 2, 'every strain has a blank Plants box: nothing compared (the card says only that)'); n++;
+  assert.equal(CM.metrcCheck([{ zone: 1, slot: 1, strain: null, lights: 5, plan_plants: 40 }], Pm, Cm, '2026-11-30', []), null, 'Plants on a zone with no strain: no check'); n++;
+  assert.equal(CM.metrcCheck(zs(null, null), Pm, Cm, '2026-11-05', []), null, 'no plants planned: no check'); n++;
+  K = CM.metrcCheck(zs(182, 100), CM.roomPlants(room, [], codes), Cm, '2026-11-30', ['2026-10-29']);
+  assert.ok(K.metrc === 0 && !K.due && K.raul === false, 'nothing in flower: not in Metrc yet, never due'); n++;
+  assert.equal(CM.metrcCheck(zs(182, 90), Pm, Cm, '2026-11-05', [], { fresh: false }).due, false, 'an old Metrc read raises nothing'); n++;
+  // the last run harvested over two days (12/3 and 12/7), the new run in between (12/5): the harvest before it is 12/3
+  const two = [R('2504', 'harvested', '2026-12-03', 150), R('2504', 'harvested', '2026-12-07', 150), R('2504', 'left', '2026-10-08', 300),
+    R('2504', 'flowering', '2026-12-05', 180), R('2548', 'flowering', '2026-12-05', 100)];
+  const P2 = CM.roomPlants(room, two, codes), C2 = CM.cycle({ ...room, flip_date: null }, P2, '2026-12-10');
+  assert.equal(CM.harvestBefore(P2, C2), '2026-12-03', 'a harvest over two days, the run going in between: the first'); n++;
+  K = CM.metrcCheck(zs(180, 100), P2, C2, '2026-12-10', []);
+  assert.ok(K.metrc === 280 && !K.off.length && !K.going.length, "the run's own plants are counted"); n++;
+  assert.equal(CM.zonesLast(zs(180, 100).map(z => ({ ...z, updated_at: '2026-12-06T18:00:00Z' })), P2, C2, []), null, 'zones saved on 12/6 are the run\'s own'); n++;
+  // the last run's harvest recorded in Metrc a day after the new run went in: the run is still counted, and a mismatch still raised
+  const late = [R('2504', 'harvested', '2026-12-03', 300), R('2504', 'left', '2026-10-01', 300), R('2504', 'flowering', '2026-12-01', 182), R('2548', 'flowering', '2026-12-01', 100)];
+  const PL = CM.roomPlants(room, late, codes), CL = CM.cycle({ ...room, flip_date: null }, PL, '2026-12-10');
+  K = CM.metrcCheck(zs(182, 90), PL, CL, '2026-12-10', ['2026-12-03']);
+  assert.ok(K.metrc === 282 && K.off.length === 1 && K.off[0].kind === 'over' && K.due, 'a harvest recorded after the run went in: the run is counted, the mismatch raised'); n++;
+  // a zone pairs with the strain in flower, as the Strains panel pairs it, not with one destroyed whole (25th's King Tide 23 and 3)
+  const KT = (strain, state, day, plants) => ({ license: 'CCL22-0001216', location: 'Flower 1', strain, state, day, plants });
+  const roomF1 = { id: 'F1', license: 'CCL22-0001216', metrc_location: 'Flower 1', harvest_day: 63, flip_date: null };
+  const Pk = CM.roomPlants(roomF1, [KT('King Tide 23', 'flowering', '2026-12-05', 60), KT('King Tide 3', 'left', '2026-12-05', 12), KT('King Tide 3', 'destroyed', '2026-12-10', 12), KT('Tidebanger', 'flowering', '2026-12-05', 40)], {});
+  K = CM.metrcCheck([{ zone: 1, slot: 1, strain: 'KINGTIDE', plan_plants: 60 }, { zone: 2, slot: 1, strain: 'Tidebanger', plan_plants: 40 }], Pk, CM.cycle(roomF1, Pk, '2026-12-12'), '2026-12-12', []);
+  assert.ok(!K.off.length && !K.going.length && K.list.some(r => r.name === 'King Tide 23' && r.planned === 60), 'KINGTIDE is the King Tide 23 in flower, not the King Tide 3 destroyed'); n++;
+  // a strain number with no name here can't be matched: it says so (a naming job, not Metrc's fault)
+  K = CM.metrcCheck(zs(182, 100), CM.roomPlants(room, rows.concat(R('2611', 'flowering', '2026-11-05', 60)), codes), Cm, '2026-11-06', []);
+  assert.ok(K.off.length === 1 && K.off[0].kind === 'name' && K.off[0].codes.join() === '2611' && K.due, 'an unnamed Metrc number: a naming problem'); n++;
+  // a few plants moved in early don't start the fill clock: it starts the day a tenth of the run went in
+  const early = rows.map(r => (r.day === '2026-11-03' ? { ...r, day: '2026-11-12' } : r.day === '2026-11-05' ? { ...r, day: '2026-11-13' } : r)).concat(R('2548', 'flowering', '2026-11-01', 3));
+  const Pe = CM.roomPlants(room, early, codes);
+  K = CM.metrcCheck(zs(182, 103), Pe, CM.cycle({ ...room, flip_date: null }, Pe, '2026-11-24'), '2026-11-24', []);
+  assert.ok(K.anchor === '2026-11-12' && K.fillTo === '2026-12-03' && !K.due, 'three plants on 11/1 don\'t start the clock; 11/12 (a tenth of the run) does'); n++;
+  assert.ok(CM.raulHv('2026-12-05', []) && CM.raulHv('2026-11-21', ['2026-11-21']) && !CM.raulHv('2026-11-21', []) && !CM.raulHv(null, ['2026-11-21']) && CM.FILL_DAYS === 21,
+    "Raul's harvests: from 12/2, or emailed"); n++;
+}
+// replays of real rooms (cult_metrc_plants as it stood on the days named)
+{ // 15th Room A: 8 plants moved into flower 9/29 (before the 10/2 harvest), the run on 10/14, the 8 destroyed 10/29
+  const A = (strain, state, day, plants) => ({ license: 'CCL19-0003836', location: 'A', strain, state, day, plants });
+  const roomA = { id: 'IA', license: 'CCL19-0003836', metrc_location: 'A', harvest_day: 56, flip_date: '2026-10-07' };
+  const run = [['2558', 63], ['2559', 36], ['2565', 36], ['2666', 36], ['2669', 36], ['2670', 36], ['2671', 36], ['2674', 72]];
+  const strays = ['2558', '2559', '2666', '2674'];
+  const codesA = Object.fromEntries(run.map(([c], i) => [`CCL19-0003836|${c}`, { name: 'Strain ' + 'ABCDEFGH'[i], source: 'sheet' }]));
+  const zonesA = run.map(([c, n], i) => ({ zone: i + 1, slot: 1, strain: 'Strain ' + 'ABCDEFGH'[i], lights: n / 9, plan_plants: n, updated_by: 'plan' }));
+  const prev = [A('2504', 'harvested', '2026-10-02', 72), A('2504', 'left', '2026-08-14', 72)];
+  const on = (day, rowsA) => { const P = CM.roomPlants(roomA, rowsA, codesA); return CM.metrcCheck(zonesA, P, CM.cycle(roomA, P, day), day, []); };
+  let rowsA = prev.concat(strays.map(c => A(c, 'flowering', '2026-09-29', 2)));
+  let K = on('2026-10-10', rowsA);
+  assert.ok(K.hv === '2026-10-02' && K.metrc === 8 && !K.due && !K.off.length && K.going.length === 8 && K.anchor === '2026-09-29',
+    '15th Room A, 10/10: only the 8 early plants: still going in (no day holds a tenth of the plan, so the clock is the first day)'); n++;
+  rowsA = rowsA.concat(run.map(([c, n]) => A(c, 'flowering', '2026-10-14', n)));
+  K = on('2026-10-20', rowsA);
+  assert.ok(K.hv === '2026-10-02' && K.off.length === 4 && K.off.every(r => r.kind === 'over' && r.now === r.planned + 2) && K.due && !K.going.length,
+    '15th Room A, 10/20: 2 more of 4 strains in flower than planned (the early plants)'); n++;
+  rowsA = prev.concat(strays.flatMap(c => [A(c, 'left', '2026-09-29', 2), A(c, 'destroyed', '2026-10-29', 2)]), run.map(([c, n]) => A(c, 'flowering', '2026-10-14', n)));
+  K = on('2026-10-30', rowsA);
+  assert.ok(!K.off.length && !K.going.length && K.metrc === 359 && K.planned === 351 && K.anchor === '2026-10-14', '15th Room A, 10/30: the early plants destroyed, it matches; the clock started 10/14'); n++;
+  const zA2 = zonesA.map(z => ({ ...z, plan_plants: z.plan_plants + (['Strain A', 'Strain B', 'Strain D', 'Strain H'].includes(z.strain) ? 2 : 0) }));
+  const P10 = CM.roomPlants(roomA, prev.concat(strays.map(c => A(c, 'flowering', '2026-09-29', 2)), run.map(([c, n]) => A(c, 'flowering', '2026-10-14', n))), codesA);
+  K = CM.metrcCheck(zA2, P10, CM.cycle(roomA, P10, '2026-11-05'), '2026-11-05', []);
+  assert.ok(!K.off.length && !K.going.length, '15th Room A: a plan that counts the early plants matches too (they went into flower in the crop)'); n++;
+}
+{ // 23rd Room 3: 4 of a strain destroyed 10/21 and 4 new ones moved in that day (in flower 21, went in 25)
+  const R3 = (strain, state, day, plants) => ({ license: 'CCL25-0000358', location: 'Room 3', strain, state, day, plants });
+  const rows3 = [R3('2563', 'flowering', '2026-10-16', 17), R3('2563', 'left', '2026-10-16', 4), R3('2563', 'destroyed', '2026-10-21', 4), R3('2563', 'flowering', '2026-10-21', 4),
+    R3('2564', 'flowering', '2026-10-16', 22), R3('2564', 'left', '2026-10-16', 1), R3('2564', 'destroyed', '2026-10-21', 1), R3('2666', 'flowering', '2026-10-16', 80), R3('2548', 'harvested', '2026-10-07', 72)];
+  const c3 = { 'CCL25-0000358|2563': { name: 'Gas A', source: 'sheet' }, 'CCL25-0000358|2564': { name: 'Gas B', source: 'sheet' }, 'CCL25-0000358|2666': { name: 'Gas C', source: 'sheet' } };
+  const P3 = CM.roomPlants(room, rows3, c3), z3 = (a, b) => [{ zone: 1, slot: 1, strain: 'Gas A', plan_plants: a }, { zone: 2, slot: 1, strain: 'Gas B', plan_plants: b }, { zone: 3, slot: 1, strain: 'Gas C', plan_plants: 80 }];
+  for (const [a, b] of [[21, 22], [25, 23]]) assert.ok(!CM.metrcCheck(z3(a, b), P3, CM.cycle(room, P3, '2026-11-20'), '2026-11-20', ['2026-10-07']).off.length, `23rd Room 3: a cull replaced matches (${a}, ${b})`), n++;
+}
+{ // 25th Room 1: the flip was typed on the harvest day (10/29), Metrc's is 10/31: the harvest before the run is 10/29, not 8/24
+  const F = (strain, state, day, plants) => ({ license: 'CCL22-0001216', location: 'Flower 1', strain, state, day, plants });
+  const roomF = { id: 'F1', license: 'CCL22-0001216', metrc_location: 'Flower 1', harvest_day: 63, flip_date: '2026-10-29' };
+  const rowsF = [F('Cream', 'flowering', '2026-10-31', 81), F('Tidebanger', 'flowering', '2026-10-31', 42), F('Riptide', 'flowering', '2026-11-03', 42),
+    F('Cream', 'harvested', '2026-10-29', 89), F('Cream', 'harvested', '2026-08-24', 89), F('Cream', 'left', '2026-08-26', 89)];
+  const PF = CM.roomPlants(roomF, rowsF, {}), CF = CM.cycle(roomF, PF, '2026-11-20');
+  assert.ok(CF.flip === '2026-10-29' && CM.harvestBefore(PF, CF) === '2026-10-29', '25th Room 1: a flip typed on the harvest day keeps that harvest'); n++;
+  const old = [1, 2].map(z => ({ zone: z, slot: 1, strain: 'Old ' + z, updated_at: '2026-10-01T18:00:00Z', updated_by: 'someone' }));
+  const zl = CM.zonesLast(old, PF, CF, []);
+  assert.ok(zl && zl.hv === '2026-10-29' && zl.metrc === true, "zones saved before that harvest are the last run's, never this one's"); n++;
+}
+// the Metrc check on the page: on a run Raul entered only, words say "planned", Alerts and Needs attention for those who set up
+// rooms whatever the task use, a naming problem opens Strains, the plans that hold runs' zones read again, every plant row read
+{ const card = (html.match(/function metrcCheckHTML\(V, canEdit\) \{[\s\S]*?\n\}/) || [''])[0], item = (html.match(/function metrcItems\(x, today\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/if \(!K \|\| !K\.raul\) return '';/.test(card) && /Metrc doesn't match the plan\./.test(card) && /Still going in:/.test(card) && /plants planned have gone into flower in Metrc\./.test(card)
+    && /if \(!K\.strains && !K\.off\.length\) return part;/.test(card) && /const part = K\.partial\.length && !V\.zonesPlan \? `<p class="mc mc-0">\$\{esc\(`Plants blank: \$\{K\.partial\.map\(r => r\.name\)\.join\(', '\)\}\.`\)\}<\/p>` : '';/.test(card)
+    && /if \(!K\.metrc && !K\.off\.length\) return/.test(card) && /const edit = canEdit && !S\.editZones && !V\.zonesPlan \?/.test(card)
+    && /Metrc matches the plan: /.test(card) && !/entered/.test(card) && /data-runact="zones">Edit zones<\/button>/.test(card) && !/in flower now/.test(card),
+    "the run's card: the check only on a run Raul entered, in the plan's words (never \"entered\", Metrc's word for clones), with Edit zones");
+  ok(/if \(!K \|\| !K\.raul \|\| !K\.due\) return \[\];/.test(item) && /k: 'mcname'[\s\S]{0,200}go: `room=\$\{x\.room\.id\}&strains`/.test(item)
+    && /rest = K\.off\.filter\(r => r\.kind !== 'name'\)/.test(item) && /if \(rest\.length\) out\.push\(\{ k: 'metrc', text: `Metrc doesn't match \$\{plan\}/.test(item) && /go: `room=\$\{x\.room\.id\}&metrc`/.test(item),
+    'the alert: a strain number with no name opens Strains, and what else does not match is its own item, opening the check');
+  ok(/if \(setupMine\(\)\) att\.unshift\(\.\.\.metrcItems\(\{ room: V\.room, V, RN \}, today\)\);/.test(html) && /out\.unshift\(\.\.\.mc\);\n  if \(nr\) out\.unshift\(nr\);/.test(html)
+    && /if \(a\.k === 'mcname'\) \{ openPanel\('zones'\); return; \}/.test(html) && /if \(a\.k === 'metrc'\) \{\n    const p = openPanel\('runs', false\)/.test(html)
+    && /S\.toCheck = \/\(\?:\^#\|&\)metrc\\b\/\.test\(location\.hash\)/.test(html) && /if \(a === 'zones'\) \{   \/\/ the Metrc check's Edit zones/.test(html),
+    "Needs attention and Alerts carry it for those who set up rooms; a press opens the check (or Strains), the link too");
+  ok(/const plansMatter = V => !!\(V\.zonesPlan \|\| \(V\.zonesLast && \(V\.P\.total > 0 \|\| !V\.zonesLast\.metrc\)\)\);/.test(html) && (html.match(/plansMatter\(/g) || []).length === 3
+    && /\(plansMatter\(x\.V\) \|\| \(!read && planted\)\)/.test(html)
+    && /\(setupMine\(\) && plansMatter\(roomView\(r, today\)\)\)/.test(html) && /if \(setupMine\(\)\) for \(const r of S\.rooms\) if \(plansMatter\(roomView\(r, today\)\)\) loadRuns\(r, true\)/.test(html)
+    && /return !!\(m && m\.synced_at && Date\.now\(\) - Date\.parse\(m\.synced_at\) < 7 \* 36e5 && !\/ran out before\|refused part of\/i\.test\(m\.note \|\| ''\)\); \};/.test(html)
+    && /\{ fresh: metrcFresh\(V\.room\), plan: !!\(V\.P\.total > 0 && planZonesOf\(V\.room, V\.C\)\) \}/.test(html),
+    "the plans that hold a run's zones are read again on Alerts, the count and Refresh (for those who set up rooms); an old Metrc read raises nothing; a run with a plan keeps its check once its zones are saved");
+  ok(/if \(e\.busy && e\.p\) \{   \/\/ a read under way: wait for it;[\s\S]{0,160}if \(!force\) return true;/.test(html), "a plans read under way is shared, so the room page still redraws when the count started it");
+  ok(/const unplaced = placed\.unplaced\.filter\(s => !listed\.has\(CM\.key\(s\.name\)\)\);/.test(html) && /S\.toCheck = null; S\.toStrains = false; S\.toPlan = null;/.test(html)
+    && /`\$\{r\.name\}: \$\{num\(r\.planned\)\} planned, \$\{num\(r\.now\)\} in flower`/.test(html) && /went into flower/.test(html),
+    "the 'on no zone' warning stays for strains the check doesn't list; Edit zones isn't pulled back by the link's scroll; 'in flower' and 'went into flower' are said apart");
+  ok(/\.range\(i, i \+ 999\);/.test(html) && /if \(!r\.data \|\| r\.data\.length < 1000\) break;/.test(html) && /range: \(a, z\) => \{ r = r\.slice\(a, z \+ 1\); return b; \}/.test(html)
+    && !/for \(const r of S\.plants\) if \(r\.license === V\.room\.license\) add\(/.test(html),
+    "every plant row is read, a page at a time; the strain pick-lists stay as they were");
+}// Alerts (2026-12-02): answered questions on their own page, and a harvest waiting on its next run's strains
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
   ok(/function public\.cult_harvest_emailed\(\) returns table \(room_id text, harvest_day date, sent_at timestamptz\)[\s\S]{0,200}where n\.sent_at is not null and public\.cult_can_view\(\) and n\.room_id = any\(public\.cult_my_rooms\(\)\);/.test(sql)
     && /revoke all on function public\.cult_harvest_emailed\(\) from public, anon;\ngrant execute on function public\.cult_harvest_emailed\(\) to authenticated;/.test(sql)
@@ -418,7 +556,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 }
 { ok(/fromM && P\.total \? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc<\/button>' : ''/.test(html)
     && /Nothing in flower here in Metrc yet\./.test(html) && /if \(k === 'metrc'\) rows = V\.P\.strains\.filter\(x => x\.plants > 0\)/.test(html)
-    && /if \(V\.zonesLast && !fromM && setupMine\(\) && \(P\.total \|\| !nxPlanned\(V\.nx\)\)\) w\.push/.test(html) && /placed\.unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
+    && /if \(V\.zonesLast && !fromM && setupMine\(\) && \(P\.total \|\| !nxPlanned\(V\.nx\)\)\) w\.push/.test(html) && /if \(unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
     && /' and nothing in flower here in Metrc since'/.test(html),
     'after a past harvest the Strains panel takes the new run from Metrc (From Metrc fills the zone editor) and asks no one for it');
   ok(/function cutWords\(r, today, use = true\)/.test(html) && /: \['', false\];   \/\/ a task reminder: follows use/.test(html)
@@ -431,7 +569,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 // them, like the new run thing is only for admins"): room setup items go only to those who set up rooms
 { ok(/const setupMine = \(\) => !!\(S\.me && S\.me\.edit\) && !vegAlerts\(\);/.test(html)
     && /const appliesTo = \(a, setup\) => \(vegAlerts\(\) \? a\.k === 'missed' && CM\.vegTask\(a\.task\) : setup \|\| a\.k === 'missed'\);/.test(html)
-    && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, use = tasksInUse\(x\.room\.site\);/.test(html)
+    && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);/.test(html)
     && /\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
     && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html)
     && /const b = pz \? `Open \$\{nm\}'s plan` : canEdit \? `Plan \$\{nm\}` : '';/.test(html) && /if \(V\.zonesLast && canEdit\) \{   \/\/ in flower with no plan/.test(html),
@@ -694,7 +832,8 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(/The harvest history isn't on the server yet\. Ask Gianni\./.test(html) && /Couldn't read them again: showing the copy from/.test(html), 'a failed read says what can help, and a failed re-read says the copy is the last one');
   ok(/if \(c\.double\) \{\s*h \+= '<div class="wrapx"><table class="t"><thead><tr><th>Tab on the trim sheets<\/th>/.test(html), "a crop to check shows each tab's pounds, never the two added up");
   ok(/Still to trim: /.test(html) && /if \(c\.full\) \{\s*const nm = \[\];/.test(html), "a partly trimmed crop lists what is still to trim; 'not matched' is said only of a trimmed crop");
-  ok(/S\.attBase = \(S\.attBase \|\| \[\]\)\.filter\(x => x\.k !== 'trim'\)/.test(html) && /S\.attBase\.concat\(glAttMine\(glCompute\(room\)\)\)/.test(html), "a late history answer redraws Needs attention with Growlink's items, as glRefresh does");
+  ok(/paintRuns\(room\);   \/\/ the runs, and Needs attention with this history's trims \(roomAttList\)/.test(html) && /S\.attBase = roomAttList\(V, RN, today\);\n  paintAtt\(S\.attBase\.concat\(glAttMine\(glCompute\(room\)\)\)\);/.test(html),
+    "a late history answer (or plans read) redraws Needs attention whole, with Growlink's items, as glRefresh does");
 }
 
 // ---- the room page reads in one screen (Gianni 2026-11-24: "Tidy the room page next, folding the panels down so it reads in one screen")
@@ -724,7 +863,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(!/<details/.test(html), 'no <details> (the page redraws whole)');
   ok(!/\$\('view-room'\)\.addEventListener/.test(rr) && /\$\('view-room'\)\.addEventListener\('click'/.test(html), "the room page's one listener is bound once, not in renderRoom");
   ok(!/renderRoom/.test((html.match(/function foldToggle[\s\S]*?\n\}/) || [''])[0]), 'a fold never redraws the page (nothing typed is lost)');
-  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : S\.toPlan \? \{ runs: 1 \} : \{\}/.test(html), "a zone link opens the map for the visit (the harvest link, Runs and plans)");
+  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : S\.toPlan \|\| S\.toCheck \? \{ runs: 1 \} : \{\}/.test(html), "a zone link opens the map for the visit (the harvest link and Alerts' Metrc check, Runs and plans)");
   ok(/<button type="button" class="ago" data-ai="\$\{i\}">/.test(html) && /function attGo\(i\)/.test(html), 'a Needs attention item opens what it is about');
   ok(/const formIn = k => \(k === 'map' && !!S\.arrange\) \|\| \(k === 'zones' && !!S\.editZones\) \|\| \(k === 'env' && !!S\.editEnv\) \|\| \(k === 'tasks' && !!S\.editCal\) \|\| \(k === 'runoff' && !!S\.runoffForm\) \|\| \(k === 'notes' && !!S\.editNotes\) \|\| \(k === 'runs' && !!S\.planEdit\);/.test(html), 'a panel with a form open stays open');
   // from the review of the folded page
@@ -753,7 +892,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
     'no For column, in the table or the editor (Gianni, 2026-12-02: "this column feels unnecessary"); a save keeps what a zone had; on phones a row keeps its lights under its name');
   // the map: lights are hollow rings and no strain is yellow (Gianni 2026-11-24: "are yellow dots lights?")
   ok(/fill="none" stroke="var\(--light\)"/.test(html) && !/#d9b23c|#a8a83b/i.test((html.match(/const PALETTE = \[[^\]]*\]/) || [''])[0]), 'lights are hollow rings; no strain colour is yellow');
-  ok(/function paintAtt\(list\)/.test(html) && /paintAtt\(all\);/.test((html.match(/function glRefresh[\s\S]*?\n\}/) || [''])[0]) && /paintAtt\(all\);/.test((html.match(/function paintHv[\s\S]*?\n\}/) || [''])[0]), 'Needs attention drawn again keeps a focused item focused');
+  ok(/function paintAtt\(list\)/.test(html) && /paintAtt\(all\);/.test((html.match(/function glRefresh[\s\S]*?\n\}/) || [''])[0]) && /paintAtt\(S\.attBase\.concat/.test((html.match(/function paintRuns[\s\S]*?\n\}/) || [''])[0]) && /paintRuns\(room\);/.test((html.match(/function paintHv[\s\S]*?\n\}/) || [''])[0]), 'Needs attention drawn again keeps a focused item focused');
   ok(/daysLeft\}\\u00a0days to harvest/.test(html) && /est\.lb\)\)\}\\u00a0lb/.test(html), 'a tile never breaks a figure from its unit');
   ok(/nothing open still to do in the range/.test(html), 'Tasks says what comes next when nothing open is due in its range');
 }
@@ -1242,7 +1381,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const warns = roomWarns\(V, RN\), nx = RN\.next\[0\];/.test(html) && /const cap = CM\.capacity\(room\.layout, placed\);\n  const use = tasksInUse\(room\.site\), att = roomAttn\(V, RN, today, warns\)/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)\.map\(a => a\.text\) : \[\];/.test(html),
+    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)\.map\(a => a\.text\) : \[\];/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
@@ -1270,7 +1409,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
     // alerts follow use (2026-12-02): a facility's task reminders and setup items once it marks tasks; Growlink and questions always
     ok(/function tasksInUse\(site\) \{[\s\S]{0,260}S\.done\.some\(d => rooms\.has\(d\.room_id\) && d\.done_at && Date\.parse\(d\.done_at\) > cut\)/.test(html)
-      && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, use = tasksInUse\(x\.room\.site\);\n  const out = use \? roomAttn\(x\.V, x\.RN, today\)/.test(html)
+      && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);\n  const out = use \? roomAttn\(x\.V, x\.RN, today\)/.test(html)
       && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html),
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")

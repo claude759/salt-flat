@@ -349,7 +349,7 @@
   .ed .row{display:grid;grid-template-columns:56px minmax(0,1fr) 66px minmax(0,84px) minmax(0,110px) 30px;gap:6px;align-items:center}
   #zed .row{grid-template-columns:56px minmax(0,1fr) 62px 70px minmax(0,130px) 30px}
   .mc{margin:10px 0 0;padding:8px 12px;border-radius:8px;font-size:13px} .mc-0{background:var(--panel2);color:var(--muted)} .mc-ok{background:var(--accent-soft);color:var(--accent);font-weight:600}
-  .mc-w{background:var(--amber-soft);color:var(--amber)} .mc-w ul{margin:4px 0 0;padding-left:18px}
+  .mc-w{background:var(--amber-soft);color:var(--amber)} .mc-w ul,.mc-0 ul{margin:4px 0 0;padding-left:18px} .mc.flash{outline:2px solid var(--amber);outline-offset:2px} .mc-b{margin-top:8px}
   .ed .row.h{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .ed .row input{width:100%}
   .ed.act{display:flex;gap:8px;justify-content:flex-end;margin-top:6px;flex-wrap:wrap}
@@ -842,7 +842,19 @@ const CM = (() => {
       }
       return [...m.values()].sort((a, b) => (a.day < b.day ? 1 : -1));
     };
-    return { strains, total, dayList, first, cropDays: crop ? crop.days.map(d => ({ day: d, plants: all[d] })) : [],
+    // the newest crop by Metrc strain (the Metrc check's side), per day it went into flower here: the plants still in flower
+    // (now) and every plant that went in (went: those and the ones harvested or destroyed since, 'left')
+    const cropSet = new Set(crop ? crop.days : []), wm = new Map();
+    for (const r of mine) {
+      if ((r.state !== 'flowering' && r.state !== 'left') || !cropSet.has(r.day)) continue;
+      let e = wm.get(r.strain);
+      if (!e) { const st = strainOf(room.license, r.strain, codes); wm.set(r.strain, e = { metrc: r.strain, ...st, plants: 0, now: 0, byDay: {} }); }
+      const n = +r.plants, d = e.byDay[r.day] || (e.byDay[r.day] = { now: 0, went: 0 });
+      d.went += n; e.plants += n;
+      if (r.state === 'flowering') { d.now += n; e.now += n; }
+    }
+    const went = [...wm.values()].sort((a, b) => b.plants - a.plants || a.name.localeCompare(b.name));
+    return { strains, total, dayList, first, cropDays: crop ? crop.days.map(d => ({ day: d, plants: all[d] })) : [], went,
       harvested: gone('harvested'), destroyed: gone('destroyed') };
   }
 
@@ -2261,20 +2273,84 @@ const CM = (() => {
      this info from METRC"), so the new run's strains are Metrc's and no one is asked for them, unless the harvest email
      went out for it (mailed: the room's emailed harvest days; 15th Room A's of 11/29 was sent to Raul by hand on 12/2). */
   const RAUL_FROM = '2026-12-02';
+  // a harvest Raul was asked to enter the next run for: from RAUL_FROM, or one the harvest email went out for
+  const raulHv = (hv, mailed) => isDay(hv) && (hv >= RAUL_FROM || (mailed || []).some(d => d >= hv));
+  // the harvest before the run in flower here (Metrc's flip, else the room's): the newest harvest on or before the flip within 3
+  // weeks of it (a harvest over two days, the run going in between them, keeps the first), else the newest on or before the flip +
+  // 3 weeks (no run is cut within 3 weeks of its flip): a flip typed on the harvest day (25th Room 1's of 10/29) or a few plants
+  // moved in before the harvest (15th Room A's 9/29, before its 10/2 harvest) never skip it
+  const harvestBefore = (P, C) => {
+    const base = P && isDay(P.first) ? P.first : C && isDay(C.flip) ? C.flip : null;
+    if (!base) return null;
+    const H = P.harvested || [], near = H.find(x => x.day <= base && diff(x.day, base) <= 21);
+    if (near) return near.day;
+    const lim = addDays(base, 21), h = H.find(x => x.day <= lim);
+    return h ? h.day : null;
+  };
   function zonesLast(all, P, C, mailed) {
     if (!all || !all.length || all.some(z => !z.updated_at)) return null;
-    const hv = P.total ? (C.flip ? (P.harvested.find(h => h.day < C.flip) || {}).day : null) : C.lastHarvest && C.lastHarvest.day;
+    const hv = P.total ? harvestBefore(P, C) : C.lastHarvest && C.lastHarvest.day;
     if (!isDay(hv)) return null;
     const since = z => {
       const d = todayLA(new Date(z.updated_at));
       return d >= hv && (!/^seed/i.test(z.updated_by || '') || !!(P.total > 0 && C.flip && C.flip <= d));
     };
-    return all.some(since) ? null : { rows: all, hv, metrc: hv < RAUL_FROM && !(mailed || []).some(d => d >= hv) };
+    return all.some(since) ? null : { rows: all, hv, metrc: !raulHv(hv, mailed) };
+  }
+  /* the Metrc check (Gianni, 2026-12-02: "some sort of checker that confirms what's in metrc = what Raul entered", then "Yes,
+     add it" to flagging it on Alerts): each strain's plants planned (the zones' Plants, from the run's plan or Edit zones)
+     against Metrc, matched as the zones are (In Metrc as, strain numbers), zones paired first with the strains in flower (as
+     the Strains panel pairs them), then with strains of the crop that have none left (cut early, culled whole). Metrc gives two
+     numbers per strain of the crop in flower: now (in flower now) and went (every plant that went into flower in the crop,
+     culled or cut since included), and a strain matches when now <= planned <= went, so a cull, or a cull replaced, never reads
+     as a mismatch. 'over' (more in flower than planned) and a strain in flower that isn't on the plan don't match at once: time
+     never fixes them; a Metrc strain number with no name here can't be matched ('name'). 'under' (fewer went in than planned,
+     or none) waits FILL_DAYS from the first day a tenth of the run went in (the 12 crops Metrc had on 2026-12-02 finished
+     going in within 12 days of it; 15th Room A's 8 early plants of 9/29 never start the clock); till then it is still going in. A strain with a zone whose Plants are blank isn't compared
+     ('partial'). raul: the run followed a harvest Raul was asked to enter the next run for, or it has a plan (o.plan: the page
+     found one; zones from the plan say so too). due: something doesn't match, on a fresh Metrc read (o.fresh false: old). */
+  const FILL_DAYS = 21;
+  function metrcCheck(zones, P, C, today, mailed, o) {
+    const opt = o || {}, live = !!(P && P.total > 0), hv = live ? harvestBefore(P, C) : null;
+    const Z = (zones || []).filter(z => z && +z.zone > 0);
+    if (!Z.some(z => (z.strain || z.metrc_strain) && z.plan_plants != null && z.plan_plants !== '')) return null;
+    const W = live ? P.went || [] : [], inKeys = new Set(W.filter(x => x.now > 0).map(x => key(x.name)));
+    const p1 = place(Z, { strains: W.filter(x => inKeys.has(key(x.name))) });
+    const miss = new Set(p1.slots.filter(z => !z.metrc).map(z => `${z.zone}|${z.slot}`));
+    const p2 = miss.size ? place(Z.filter(z => miss.has(`${+z.zone}|${+(z.slot || 1)}`)), { strains: W.filter(x => !inKeys.has(key(x.name))) }) : { slots: [] };
+    const slots = p1.slots.map(z => (z.metrc ? z : p2.slots.find(y => y.zone === z.zone && y.slot === z.slot) || z));
+    const of = x => (x.parts || [x]).reduce((a, p) => { a.now += p.now || 0; a.went += p.plants || 0; return a; }, { now: 0, went: 0 });
+    const rows = new Map();
+    for (const z of slots) {
+      if (!(z.strain || z.metrcAs)) continue;
+      const k = z.metrc ? 'm:' + key(z.metrc.name) : 'z:' + key(z.name || z.strain);
+      let r = rows.get(k);
+      if (!r) { const m = z.metrc ? of(z.metrc) : { now: 0, went: 0 }; rows.set(k, r = { name: z.metrc ? z.metrc.name : z.name || z.strain, planned: 0, slots: 0, typed: 0, now: m.now, went: m.went }); }
+      r.slots++;
+      if (z.planned != null) { r.planned += z.planned; r.typed++; }
+    }
+    for (const x of p1.unplaced) {
+      const m = of(x), parts = x.parts || [x];
+      if (m.now > 0) rows.set('m:' + key(x.name), { name: x.name, codes: parts.filter(p => p.code && !p.named).map(p => p.code), planned: 0, slots: 0, typed: 0, now: m.now, went: m.went, notOn: true });
+    }
+    const list = [...rows.values()];
+    for (const r of list) r.kind = r.notOn ? (r.codes.length ? 'name' : 'notOn') : r.typed < r.slots ? 'partial' : r.now > r.planned ? 'over' : r.went < r.planned ? 'under' : null;
+    const cmp = list.filter(r => !r.notOn && r.kind !== 'partial');
+    const planned = cmp.reduce((a, r) => a + r.planned, 0), sofar = cmp.reduce((a, r) => a + Math.min(r.went, r.planned), 0);
+    // the fill clock: the first day a tenth of the run went in, else the first day any did
+    const days = live ? P.cropDays || [] : [];
+    const metrc = days.reduce((a, d) => a + d.plants, 0), tenth = Math.max(1, Math.max(metrc, planned) * 0.1);
+    const anchor = (days.find(d => d.plants >= tenth) || days[0] || {}).day || null;
+    const fillTo = anchor ? addDays(anchor, FILL_DAYS) : null, filling = !fillTo || today < fillTo;
+    const off = list.filter(r => r.kind === 'over' || r.kind === 'notOn' || r.kind === 'name' || (r.kind === 'under' && !filling));
+    const going = filling ? list.filter(r => r.kind === 'under') : [];
+    return { list, planned, sofar, metrc, strains: cmp.length, hv, anchor, fillTo, filling, off, going, partial: list.filter(r => r.kind === 'partial'),
+      raul: raulHv(hv, mailed) || !!opt.plan || Z.some(z => z.updated_by === 'plan'), due: opt.fresh !== false && metrc > 0 && off.length > 0 };
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows,
-    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
+    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
 
@@ -2331,7 +2407,17 @@ const READS = {
   done: () => sb.from('cult_task_done').select('room_id,cycle,task_key,status,note,moved_to,done_at,done_by').gte('cycle', CM.addDays(CM.todayLA(), -200)),
   oneoffs: () => sb.from('cult_room_tasks').select('id,room_id,due,kind,text,status,note,created_by,done_at,done_by').gte('due', CM.addDays(CM.todayLA(), -200)),
   runoff: () => sb.from('cult_runoff').select('id,room_id,day,zone,cup_ml,feed_ph,feed_ec,tray_ml,runoff_ph,runoff_ec,runoff_pct,note,created_by,created_at').gte('day', CM.addDays(CM.todayLA(), -120)).order('day', { ascending: false }).order('created_at', { ascending: false }).limit(1000),
-  plants: () => sb.from('cult_metrc_plants').select('license,location,strain,state,day,plants'),
+  // every row, a page at a time (the server hands at most 1,000 a request; a short page is the last)
+  plants: async () => {
+    const out = [];
+    for (let i = 0; i < 50000; i += 1000) {
+      const r = await sb.from('cult_metrc_plants').select('license,location,strain,state,day,plants').order('license').order('location').order('strain').order('state').order('day').range(i, i + 999);
+      if (r.error) return r;
+      out.push(...(r.data || []));
+      if (!r.data || r.data.length < 1000) break;
+    }
+    return { data: out, error: null };
+  },
 };
 const metaSig = meta => (meta || []).map(m => `${m.license}|${m.changed_at || ''}`).sort().join();
 async function loadAll(quiet, only, force) {
@@ -2692,11 +2778,8 @@ function paintHv(room, focusKey) {
   const f = $('hv-fresh'); if (f) f.outerHTML = hvFresh(S.hist[room.id]);
   const est = R && (V.C.state === 'flower' || V.C.state === 'upcoming') ? CM.estimate(R.crops, V.lights) : null;
   const t = $('hv-est'); if (t) t.textContent = hvTile(V.C, est);
-  S.attBase = (S.attBase || []).filter(x => x.k !== 'trim').concat(R ? CM.trimWait(R.crops, today) : []);
-  const all = S.attBase.concat(glAttMine(glCompute(room)));   // Growlink's items, as glRefresh adds them
-  paintAtt(all);
   paintSums(room);
-  paintRuns(room);
+  paintRuns(room);   // the runs, and Needs attention with this history's trims (roomAttList)
   if (focusKey) { const r = [...b.querySelectorAll('button.hvr')].find(x => x.dataset.crop === focusKey); if (r) r.focus(); }
 }
 const hvTile = (C, est) => `day ${C.H}${est ? ` · about ${num(Math.round(est.lb))}\u00a0lb` : ''}`;
@@ -2865,7 +2948,8 @@ function route() {
   S.editEnv = false; S.editCal = false; S.envOff = null; S.planEdit = null; S.planSeed = null; S.mapRun = 'now';
   S.toStrains = /(?:^#|&)strains\b/.test(location.hash); S.toStrainsAt = Date.now(); S.toStrainsY = null;   // the first harvest drafts' link: the room's Strains panel, open
   S.toPlan = /(?:^#|&)nextrun\b/.test(location.hash) ? { at: Date.now(), y: null, open: true } : null;   // the harvest email's link: the next run's plan
-  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : S.toPlan ? { runs: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
+  S.toCheck = /(?:^#|&)metrc\b/.test(location.hash) ? { at: Date.now(), y: null } : null;   // Alerts' Metrc check: the check on the run's card
+  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : S.toPlan || S.toCheck ? { runs: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
   closePop();
   render();
 }
@@ -4438,9 +4522,23 @@ function nextRunItem(x) {
   const sent = hvMailSent(x.room.id, ZL.hv), h = S.hist[x.room.id];   // a run's number is known once the room's history is read
   return { text: `Harvested ${CM.short(ZL.hv)}: ${nx && nx.n && h && h.data ? `Run ${nx.n}'s` : "the next run's"} strains aren't entered yet${sent ? ` (harvest email sent ${CM.short(sent)})` : ''}`, go: `room=${x.room.id}&nextrun` };
 }
+/* a run Raul entered that Metrc doesn't match (CM.metrcCheck's due; Gianni, 2026-12-02: "Yes, add it" to flagging it on
+   Alerts): for those who set up rooms, whatever the facility's task use, on Alerts and the room's Needs attention. A Metrc
+   strain number with no name here comes first, since the check can't match it: its press opens Strains (Name it). What else
+   doesn't match is the next item: one strain named, more counted, and a press opens the check on the run's card. */
+function metrcItems(x, today) {
+  const K = mcOf(x.V);
+  if (!K || !K.raul || !K.due) return [];
+  const out = [], names = K.off.filter(r => r.kind === 'name'), codes = names.flatMap(r => r.codes), rest = K.off.filter(r => r.kind !== 'name');
+  if (names.length) out.push({ k: 'mcname', text: `Metrc strain${codes.length === 1 ? '' : 's'} ${codes.join(', ')} ${codes.length === 1 ? 'has' : 'have'} no name here yet (${num(names.reduce((a, r) => a + r.now, 0))} plants in flower)`, go: `room=${x.room.id}&strains` });
+  const h = S.hist[x.room.id], cur = x.RN && x.RN.cur, plan = cur && cur.n && h && h.data ? `Run ${cur.n}'s plan` : "this run's plan";
+  if (rest.length) out.push({ k: 'metrc', text: `Metrc doesn't match ${plan}${rest.length === 1 ? ` (${mcRow(rest[0])})` : `: ${rest.length} strains differ`}`, go: `room=${x.room.id}&metrc` });
+  return out;
+}
 function alertItems(x, today, now) {
-  const setup = setupMine(), nr = setup ? nextRunItem(x) : null, use = tasksInUse(x.room.site);
+  const setup = setupMine(), nr = setup ? nextRunItem(x) : null, mc = setup ? metrcItems(x, today) : [], use = tasksInUse(x.room.site);
   const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty') && appliesTo(a, setup)).map(a => a.text) : [];   // the next run's line says the room is empty
+  out.unshift(...mc);
   if (nr) out.unshift(nr);
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
   if (row && !vegAlerts()) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null }));
@@ -4449,6 +4547,10 @@ function alertItems(x, today, now) {
   return out;
 }
 // the top bar's count: open questions and every room's alerts (worked out again at most once a minute, or after a read)
+// a room whose zones are its run's plan, or that has no zones saved since its harvest (in flower, or waiting on Raul's next
+// run): a plan may come, so its plans are read again when 15 minutes old wherever every room's alerts are shown (loadRuns
+// keeps a read that long)
+const plansMatter = V => !!(V.zonesPlan || (V.zonesLast && (V.P.total > 0 || !V.zonesLast.metrc)));
 function alertCount() {
   const runsAt = Object.values(S.runsBy).reduce((a, e) => a + (e.at || 0), 0);
   const today = CM.todayLA(), k = `${S.loadedAt}|${S.qs.at}|${S.ovGl.at}|${S.done.length}|${S.hvMail.sig}|${runsAt}|${Math.floor(Date.now() / 6e4)}`;
@@ -4456,8 +4558,10 @@ function alertCount() {
     const now = Date.now();
     let n = (qMine(S.qs.rows) || []).filter(q => !q.answer).length;
     for (const x of ovRooms(today).flatMap(g => g.rooms)) {
-      // a harvest waiting on its next run counts once that room's plans are read (they are read here for those rooms only)
-      if (setupMine() && x.V.zonesLast && !x.V.zonesLast.metrc && S.rooms.some(r => r.id === x.room.id) && !(S.runsBy[x.room.id] && S.runsBy[x.room.id].at)) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
+      // a harvest waiting on its next run counts once that room's plans are read (they are read here for those rooms only);
+      // a run in flower whose zones are (or may be) its plan's is read again when 15 minutes old, so a plan saved meanwhile counts
+      const read = !!(S.runsBy[x.room.id] && S.runsBy[x.room.id].at), planted = x.V.P.total > 0 && x.V.zones.some(z => z.plan_plants != null && z.plan_plants !== '');
+      if (setupMine() && S.rooms.some(r => r.id === x.room.id) && (plansMatter(x.V) || (!read && planted))) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
       n += alertItems(x, today, now).length;
     }
     S.alertK = k; S.alertN = n;
@@ -4493,7 +4597,7 @@ function renderAlerts() {
   const el = $('view-room'), today = CM.todayLA(), now = Date.now(), Q = S.qs, canWork = !!(S.me && (S.me.work || S.me.edit));
   const ans = /(?:^#|&)answered\b/.test(location.hash);
   qLoad(); ovGlLoad(); hvMailLoad();
-  for (const r of S.rooms) { if (!S.runsBy[r.id] || !S.runsBy[r.id].at) loadRuns(r).then(ok => { if (ok) alertsSoon(); }); loadHistory(r.id); }
+  for (const r of S.rooms) { if (!S.runsBy[r.id] || !S.runsBy[r.id].at || (setupMine() && plansMatter(roomView(r, today)))) loadRuns(r).then(ok => { if (ok) alertsSoon(); }); loadHistory(r.id); }
   const QR = qMine(Q.rows) || [];
   const open = QR.filter(q => !q.answer);
   const done = QR.filter(q => q.answer).sort((a, b) => String(b.answered_at || '').localeCompare(String(a.answered_at || '')) || b.id - a.id);
@@ -4875,7 +4979,10 @@ const RUNS_TTL = 15 * 60e3;
 async function loadRuns(room, force) {
   const e = S.runsBy[room.id] || (S.runsBy[room.id] = { at: 0, sig: null, plans: [], batches: [], err: null, busy: false });
   const sig = metaSig(S.meta);
-  if (e.busy && force && e.p) { try { await e.p; } catch (x) { /* read again below */ } }
+  if (e.busy && e.p) {   // a read under way: wait for it; a forced read then reads again, any other caller draws what it brought
+    try { await e.p; } catch (x) { /* read again below */ }
+    if (!force) return true;
+  }
   if (e.busy || (!force && e.at && e.sig === sig && Date.now() - e.at < RUNS_TTL) || (!force && e.err && Date.now() - e.errAt < 60e3)) return false;
   e.busy = true;
   let done; e.p = new Promise(res => { done = res; });
@@ -5079,7 +5186,7 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
     const cp = r.plan && V.zonesPlan && r.plan.run_key === V.zonesPlan ? r.plan : null;
     if (cp && S.planEdit === cp.run_key) h += planFormHTML(V, RN, { ...r, key: cp.run_key }, today);
     else {
-      if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows) + metrcCheckHTML(V);
+      if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows) + metrcCheckHTML(V, canEdit);
       if (cp) h += planSentHTML(cp);
       h += '<div class="rn-btns">';
       if (cp && canEdit) h += `<button class="btn" type="button" data-runact="plan" data-key="${esc(cp.run_key)}">Edit plan</button>`;
@@ -5329,6 +5436,14 @@ function wireRuns(V, RN, canEdit, root) {
     e.stopPropagation();
     const a = b.dataset.runact, key = b.dataset.key || null;
     if (a === 'print') { printPop(V, b); return; }
+    if (a === 'zones') {   // the Metrc check's Edit zones: the zone editor, where a plant count or In Metrc as is put right
+      if (S.planEdit) { alert('Save or cancel the plan that is open first.'); return; }
+      S.toCheck = null; S.toStrains = false; S.toPlan = null;   // a link's scroll never pulls the page back to the check
+      S.editZones = true; S.peek.zones = 1; renderRoom(V.room);
+      const zp = document.querySelector('#view-room .panel[data-p="zones"]'); if (zp) zp.scrollIntoView({ block: 'start' });
+      const f = document.querySelector('#zed input'); if (f) f.focus({ preventScroll: true });
+      return;
+    }
     if (a === 'copy') {   // the finished rows not sent to Art yet (else all of them again), then marked sent
       const r = RN.next.find(x => (x.key || '') === (key || '')) || (RN.cur && RN.cur.plan && RN.cur.plan.run_key === key ? RN.cur : null);
       if (!r || !r.plan) return;
@@ -5396,6 +5511,8 @@ function paintRuns(room) {
   tlScroll(left);
   const rb = $('runs-body');
   if (rb && !S.planEdit) { rb.innerHTML = runsBodyHTML(V, RN, canEdit, canWork, today); wireRuns(V, RN, canEdit, rb); }
+  S.attBase = roomAttList(V, RN, today);
+  paintAtt(S.attBase.concat(glAttMine(glCompute(room))));   // Growlink's items, as glRefresh adds them
 }
 // the map's planned view: the next run's plan on the tables (no plants yet)
 function planView(V, RN) {
@@ -5429,13 +5546,12 @@ function renderRoom(room) {
   const as = new Map();
   for (const z of placed.slots) if (z.metrcAs && z.metrc) { const k = z.metrc.name; if (!as.has(k)) as.set(k, []); as.get(k).push(z); }
   for (const [mname, zs] of as) zoneNotes.push(`Metrc records ${zs.map(z => z.name).join(' and ')} (zone ${[...new Set(zs.map(z => z.zone))].join(', ')}) as ${mname}${zs.length > 1 ? ', so its plants are split between them by lights' : ''}.`);
-  const warns = roomWarns(V, RN), nx = RN.next[0];
+  const nx = RN.next[0];
   if (S.planEdit && !RN.next.some((r, i) => (r.key || (i ? null : NOKEY)) === S.planEdit)
     && !(RN.cur && RN.cur.plan && RN.cur.plan.run_key === S.planEdit && V.zonesPlan === S.planEdit)) { S.planEdit = null; S.planSeed = null; }   // its run moved (a new flip day): the form closes
   V.nx = nx || null;
-  S.attWhere = new Map(warns);
   const cap = CM.capacity(room.layout, placed);
-  const use = tasksInUse(room.site), att = roomAttn(V, RN, today, warns).filter(a => (use || a.k !== 'missed') && appliesTo(a, canEdit));   // task reminders follow use; setup items go to those who set up rooms
+  const att = roomAttList(V, RN, today);
   S.attBase = att;
   const attAll = att.concat(glAttMine(GV));
   S.attShown = attAll;   // the Now box counts them before the panel is drawn
@@ -5489,6 +5605,12 @@ function renderRoom(room) {
     const under = () => { const b = $('top'); return b && getComputedStyle(b).position === 'sticky' ? b.offsetHeight : 0; };   // the top bar sticks: the card's title would go under it
     if (tg && Date.now() - S.toPlan.at < 10e3 && (S.toPlan.y == null || Math.abs(window.scrollY - S.toPlan.y) < 4)) setTimeout(() => { window.scrollTo({ top: Math.max(0, tg.getBoundingClientRect().top + window.scrollY - under() - 8) }); if (S.toPlan) S.toPlan.y = window.scrollY; }, 60);
     else if (!S.toPlan.open) S.toPlan = null;
+  }
+  // Alerts' Metrc check: the check on the run's card in view while the room loads, until the reader scrolls (or 10 seconds pass)
+  if (S.toCheck) {
+    const c = document.querySelector('#view-room .rn-card.now .mc'), m = c || document.querySelector('#view-room [data-p="runs"]');
+    if (m && Date.now() - S.toCheck.at < 10e3 && (S.toCheck.y == null || Math.abs(window.scrollY - S.toCheck.y) < 4)) setTimeout(() => { m.scrollIntoView({ block: c ? 'center' : 'start' }); if (S.toCheck) S.toCheck.y = window.scrollY; }, 60);
+    else S.toCheck = null;
   }
   if (S.planEdit && $('ped')) { const c = $('ped').closest('.rn-card'), st = c && c.parentElement; if (st && (c.offsetLeft < st.scrollLeft || c.offsetLeft + c.offsetWidth > st.scrollLeft + st.clientWidth)) st.scrollLeft = c.offsetLeft - st.offsetLeft; }
   wireHv(room);
@@ -5577,6 +5699,13 @@ function attGo(i) {
     return;
   }
   if (a.k === 'over') { openPanel('zones'); return; }
+  if (a.k === 'mcname') { openPanel('zones'); return; }
+  if (a.k === 'metrc') {
+    const p = openPanel('runs', false), m = document.querySelector('#view-room .rn-card.now .mc');
+    if (m) { m.scrollIntoView({ block: 'center', behavior: 'smooth' }); m.classList.add('flash'); setTimeout(() => m.classList.remove('flash'), 1500); }
+    else if (p) p.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return;
+  }
   if (a.k === 'empty') { const fe = $('flip-edit'); if (fe) { fe.scrollIntoView({ block: 'center' }); flipPop(roomView(room, today), fe); } return; }
   const where = S.attWhere.get(a.text);
   if (where) { openPanel(where); return; }
@@ -5945,33 +6074,36 @@ function strainsBody(V, cap, notes, canEdit) {
   if (!placed.slots.length && placed.unplaced.length && !V.zonesLast) h += '<p class="note">No zones are set for this room yet: Edit zones says which strain is on which zone.</p>';
   return h;
 }
-/* the Metrc check (Gianni, 2026-12-02: "some sort of checker that confirms what's in metrc = what Raul entered"): each strain's
-   plants going in (the zones' Plants) against Metrc's plants in this room, matched as the zones are (In Metrc as, strain
-   numbers); Metrc's strains on no zone count as not entered. Shown once any zone has its plants entered. */
-function metrcCheck(V) {
-  const { placed } = V;
-  if (!placed.slots.some(z => z.planned != null)) return null;
-  const rows = new Map();
-  for (const z of placed.slots) {
-    if (!(z.strain || z.metrcAs)) continue;
-    const k = z.metrc ? 'm:' + z.metrc.name : 'z:' + CM.key(z.name || z.strain);
-    const r = rows.get(k) || { name: z.metrc ? z.metrc.name : z.name || z.strain, entered: 0, typed: false, metrc: z.metrc ? z.metrc.plants : 0, inMetrc: !!z.metrc };
-    if (z.planned != null) { r.entered += z.planned; r.typed = true; }
-    rows.set(k, r);
-  }
-  for (const x of placed.unplaced) rows.set('m:' + x.name, { name: x.name, entered: 0, typed: false, metrc: x.plants, inMetrc: true, notEntered: true });
-  const list = [...rows.values()], metrc = list.reduce((a, r) => a + (r.inMetrc ? r.metrc : 0), 0), entered = list.reduce((a, r) => a + r.entered, 0);
-  return { list, metrc, entered, off: list.filter(r => r.notEntered || !r.typed || !r.inMetrc || r.entered !== r.metrc) };
-}
-function metrcCheckHTML(V) {
-  const K = metrcCheck(V);
-  if (!K) return '';
-  const nS = K.list.filter(r => !r.notEntered).length;
-  if (!K.metrc) return `<p class="mc mc-0">${esc(`Metrc check: not in Metrc yet (${num(K.entered)} plants, ${nS} strain${nS === 1 ? '' : 's'} entered).`)}</p>`;
-  if (!K.off.length) return `<p class="mc mc-ok">${esc(`Metrc matches: ${nS} strain${nS === 1 ? '' : 's'}, ${num(K.metrc)} plants.`)}</p>`;
-  const say = r => r.notEntered ? `${r.name}: ${num(r.metrc)} in Metrc, not entered here` : !r.typed ? `${r.name}: no plants entered (Metrc ${num(r.metrc)})`
-    : !r.inMetrc ? `${r.name}: ${num(r.entered)} entered, not in Metrc` : `${r.name}: ${num(r.entered)} entered, Metrc ${num(r.metrc)}`;
-  return `<div class="mc mc-w"><b>${esc(`Metrc doesn't match: ${num(K.entered)} plants entered, ${num(K.metrc)} in Metrc.`)}</b><ul>${K.off.map(r => `<li>${esc(say(r))}</li>`).join('')}</ul></div>`;
+/* the Metrc check (CM.metrcCheck), on the card of the run in the room: only a run Raul entered (a run whose strains are
+   Metrc's has nothing to check), once any zone has its plants. Matches; still going in (grey); or doesn't match (amber, and
+   then on Needs attention and Alerts too, metrcItems). Its words say "planned" for the plan's plants: the card's first line
+   already uses "entered" for Metrc's clones. A plant count or In Metrc as is put right with Edit zones on it, or the card's
+   Edit plan while the run's plan holds its zones (Raul loads a room a bit at a time there). */
+// the room's license read from Metrc in the last 7 hours, and not behind (the job's note says when its read didn't reach the
+// present); other notes are only notes. Else the check raises nothing.
+const metrcFresh = room => { const m = S.meta.find(x => x.license === room.license); return !!(m && m.synced_at && Date.now() - Date.parse(m.synced_at) < 7 * 36e5 && !/ran out before|refused part of/i.test(m.note || '')); };
+const mcOf = V => (V.mc !== undefined ? V.mc
+  : (V.mc = CM.metrcCheck(V.zones, V.P, V.C, CM.todayLA(), hvMailDays(V.room.id), { fresh: metrcFresh(V.room), plan: !!(V.P.total > 0 && planZonesOf(V.room, V.C)) })));
+// a strain's numbers in words: "in flower" is Metrc's plants in flower now, "went into flower" every plant moved in (culled since too)
+const mcRow = r => r.kind === 'over' ? `${r.name}: ${num(r.planned)} planned, ${num(r.now)} in flower`
+  : r.kind === 'under' ? `${r.name}: ${num(r.planned)} planned, ${r.went ? `${num(r.went)} went into flower` : 'not in Metrc'}`
+  : r.kind === 'notOn' ? `${r.name}: ${num(r.now)} in flower, not on the plan`
+  : r.kind === 'name' ? `Strain ${r.codes.join(', ')}: ${num(r.now)} in flower, no name here yet` : r.name;
+const mcSoon = r => (r.went ? `${r.name}: ${num(r.went)} of ${num(r.planned)} went into flower so far` : `${r.name}: none in Metrc yet (${num(r.planned)} planned)`);
+function metrcCheckHTML(V, canEdit) {
+  const K = mcOf(V);
+  if (!K || !K.raul) return '';
+  const s = n => (n === 1 ? '' : 's'), ul = (L, f) => `<ul>${L.map(r => `<li>${esc(f(r))}</li>`).join('')}</ul>`;
+  // blank Plants: said here for the room's own zones (while the plan holds them, its line on the card says so: planSentHTML)
+  const part = K.partial.length && !V.zonesPlan ? `<p class="mc mc-0">${esc(`Plants blank: ${K.partial.map(r => r.name).join(', ')}.`)}</p>` : '';
+  // Edit zones where the room's own zones hold the run; while its plan holds them, the card's Edit plan is where a count is put right
+  const edit = canEdit && !S.editZones && !V.zonesPlan ? '<div class="mc-b"><button class="btn" type="button" data-runact="zones">Edit zones</button></div>' : '';
+  if (!K.strains && !K.off.length) return part;   // every strain has a blank Plants box: nothing was compared
+  if (!K.metrc && !K.off.length) return `<p class="mc mc-0">${esc(`Metrc check: not in Metrc yet (${K.strains} strain${s(K.strains)}, ${num(K.planned)} plants planned).`)}</p>` + part;
+  if (K.off.length) return `<div class="mc mc-w"><b>Metrc doesn't match the plan.</b>${ul(K.off, mcRow)}</div>`
+    + (K.going.length ? `<div class="mc mc-0"><b>Still going in:</b>${ul(K.going, mcSoon)}</div>` : '') + part + edit;
+  if (K.going.length) return `<div class="mc mc-0"><b>${esc(`So far ${num(K.sofar)} of the ${num(K.planned)} plants planned have gone into flower in Metrc.`)}</b>${ul(K.going, mcSoon)}</div>` + part + edit;
+  return `<p class="mc mc-ok">${esc(`Metrc matches the plan: ${K.strains} strain${s(K.strains)}, ${num(K.planned)} plants.`)}</p>` + part;
 }
 // Copy for text (Gianni, 2026-12-02: "a copy for txt button that let's him copy the new run and paste them into a text to Art"):
 // a plan's finished rows, a strain with its plants (Gianni, 2026-12-02: Copy for text "should only take the completed portions"),
@@ -6678,13 +6810,25 @@ function roomWarns(V, RN) {
   const { room, C, placed } = V, tn = CM.tableNs(room.layout);
   const offMap = tn.size ? placed.slots.filter(z => z.name && !tn.has(z.zone)) : [];
   const warns = C.notes.filter(n => n.warn).map(n => [n.text, 'zones']);
-  if (placed.unplaced.length && !(V.zonesLast && V.zonesLast.metrc)) warns.push([`In Metrc but on no zone: ${placed.unplaced.map(s => `${s.name} (${s.plants})`).join(', ')}.`, 'zones']);
+  const K = mcOf(V), listed = new Set(K && K.raul && K.due ? K.off.filter(r => r.notOn).map(r => CM.key(r.name)) : []);   // the Metrc check lists these
+  const unplaced = placed.unplaced.filter(s => !listed.has(CM.key(s.name)));
+  if (unplaced.length && !(V.zonesLast && V.zonesLast.metrc)) warns.push([`In Metrc but on no zone: ${unplaced.map(s => `${s.name} (${s.plants})`).join(', ')}.`, 'zones']);
   if (offMap.length) warns.push([`On a zone with no table on the map, so not drawn: ${offMap.map(z => `zone ${z.zone} ${z.name}${z.metrc ? ` (${num(z.plants)})` : ''}`).join(', ')}.`, 'map']);
   // the next run doesn't follow this harvest: the room sits empty, or it flips before the room is ready
   const al = RN.align;
   if (al && al.k === 'empty') warns.push([`The room sits empty ${al.gap} day${al.gap === 1 ? '' : 's'} between this harvest and the next run's flip.`, 'runs']);
   if (al && al.k === 'overlap') warns.push([`The next run flips ${-al.gap} day${al.gap === -1 ? '' : 's'} before the room is ready (this harvest + ${RN.usual.turn} turnover days).`, 'runs']);
   return warns;
+}
+// the room page's Needs attention, Growlink apart: built again wherever a read it rests on lands (renderRoom, and paintRuns
+// after the history or the plans), so it never disagrees with the cards. Task reminders follow use; setup items (the Metrc
+// check among them) go to those who set up rooms; S.attWhere says which panel each warning opens.
+function roomAttList(V, RN, today) {
+  const warns = roomWarns(V, RN), canEdit = !!(S.me && S.me.edit), use = tasksInUse(V.room.site);
+  S.attWhere = new Map(warns);
+  const att = roomAttn(V, RN, today, warns).filter(a => (use || a.k !== 'missed') && appliesTo(a, canEdit));
+  if (setupMine()) att.unshift(...metrcItems({ room: V.room, V, RN }, today));
+  return att;
 }
 // what Needs attention lists for a room, Growlink apart: tasks not marked complete, an empty room, tables over their
 // lights, the warnings, and a harvest the trim sheets don't have yet
@@ -6806,7 +6950,11 @@ $('refresh').addEventListener('click', async () => {
       if (S.room) { loadHistory(S.room, true); const rr = S.rooms.find(x => x.id === S.room); if (rr && await loadRuns(rr, true) && S.room === rr.id) { if (formOpen()) paintRuns(rr); else renderRoom(rr); } }
     }
     if (S.room && await loadGrowlink(S.room, true)) glRefresh();
-    if (!S.room) { ovGlLoad(true); ovVegLoad(true); }
+    if (!S.room) {
+      ovGlLoad(true); ovVegLoad(true);
+      const today = CM.todayLA();   // the plans that hold runs' zones (the Metrc check, a harvest waiting on its next run)
+      if (setupMine()) for (const r of S.rooms) if (plansMatter(roomView(r, today))) loadRuns(r, true).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
+    }
     if (S.trims && !S.room) for (const r of S.allRooms || S.rooms) loadHistory(r.id, true);
   }
   finally { $('refresh').disabled = false; }
@@ -6953,7 +7101,7 @@ function demoClient(D) {
     let r = rows.slice();
     const b = { select: () => b, order: (k, o) => { const asc = !o || o.ascending !== false; r.sort((x, y) => (x[k] > y[k] ? 1 : x[k] < y[k] ? -1 : 0) * (asc ? 1 : -1)); return b; }, eq: (k, v) => { r = r.filter(x => x[k] === v); return b; }, in: (k, v) => { r = r.filter(x => v.includes(x[k])); return b; },
       gte: (k, v) => { r = r.filter(x => x[k] >= v); return b; }, gt: (k, v) => { r = r.filter(x => x[k] > v); return b; }, lt: (k, v) => { r = r.filter(x => x[k] < v); return b; }, lte: (k, v) => { r = r.filter(x => x[k] <= v); return b; },
-      or: f => { const m = /^(\w+)\.is\.null,\1\.gte\.(.+)$/.exec(f); if (m) r = r.filter(x => x[m[1]] == null || x[m[1]] >= m[2]); return b; }, limit: () => b, then: (f, g) => Promise.resolve({ data: r.filter(x => !x.deleted_at), error: null }).then(f, g) };
+      or: f => { const m = /^(\w+)\.is\.null,\1\.gte\.(.+)$/.exec(f); if (m) r = r.filter(x => x[m[1]] == null || x[m[1]] >= m[2]); return b; }, limit: () => b, range: (a, z) => { r = r.slice(a, z + 1); return b; }, then: (f, g) => Promise.resolve({ data: r.filter(x => !x.deleted_at), error: null }).then(f, g) };
     return b;
   };
   const RPC = {
