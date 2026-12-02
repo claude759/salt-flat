@@ -1033,7 +1033,13 @@ launch. The check fails if one of the three pieces is missing.
   which emails `cult_checklist_recipients` (Gianni on 2026-12-01, kept on the server only; else `ADMIN_EMAIL`) every
   item, who checked it and when, and what wasn't checked, once a submit (`cult_checklist_mail_log`). An editor can
   Reopen a list (its email goes again on the next submit) and Edit checklist (`cult_checklist_template_set`: title,
-  items with their step, order). The SOPs' "Close/respect feed lines" is kept as written.
+  items with their step, order). The SOPs' "Close/respect feed lines" is kept as written. **The date opens a month
+  calendar** (Gianni, 2026-12-02: "if I click on the date a little calendar should pop up to make it easier to go to more
+  distant dates"; `ckCalOpen`, in `#pop`, a bottom sheet on phones): days to come can't be picked, a dot marks the shown list
+  submitted (green) or started (amber) from the facility's lists of that month. **Phones** (same day: "This page should also
+  be optomized for phones"; `body.pg-check`): the top bar scrolls away, the facilities fill a row, bigger boxes and buttons,
+  an item's words check it too, inputs at 16px (no zoom), Edit checklist at the bottom, and a bar fixed at the bottom with
+  the count and Submit (`.ck-pbar`).
 - **Tasks from the Overview, any room** (Gianni, 2026-11-27: "From the overview page we should be able to add/remove tasks
   from any facility seemlessly"): Add a task takes any room (typable) and Once (a one-off) or Every cycle (onto the room's
   calendar at the day of flower its date falls on this cycle, 1 to 150); a task's ⋯ has Skip (this cycle), Delete (a

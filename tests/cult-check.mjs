@@ -1075,6 +1075,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'a submit locks the list and asks for the email; checks follow live; the SOPs make 14 opening and 16 closing items');
     ok(/db\.rpc\("cult_notify_authorized", \{ candidate: secret \}\)/.test(fn) && /from\("cult_checklist_recipients"\)/.test(fn) && /from\("cult_checklist_mail_log"\)/.test(fn) && !/@wizardtrees\.com/i.test(fn),
       'the email function needs the secret, mails the recipients the server keeps, once a submit, and names no address');
+    // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
+    ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)
+      && /data-calday="\$\{d\}"\$\{d > today \? ' disabled' : ''\}/.test(html) && /if \(!e\.target\.closest\('\[data-ckcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Checklists: the date opens a calendar of the month');
+    // phones (2026-12-02): the top bar scrolls away on this page, a bar at the bottom keeps the count and Submit in view
+    ok(/document\.body\.classList\.toggle\('pg-check', on === 'check'\);/.test(html) && /body\.pg-check #top\{position:static\}/.test(html) && /\.ck-pbar\{display:flex;position:fixed;/.test(html)
+      && /<div class="ck-pbar" role="status">/.test(html) && /\.ck-nf input,\.ck-foot input\{font-size:16px\}/.test(html), 'Checklists on phones: the count and Submit stay in view, inputs never zoom');
     ok(/S\.check = !S\.room && !S\.veg && !S\.trims && !S\.alerts && \/\(\?:\^#\|&\)check\\b\/\.test\(location\.hash\)/.test(html) && /else if \(check\) renderChecklist\(\)/.test(html)
       && /table: 'cult_checklist_ticks', filter: `list_id=eq\.\$\{C\.list\.id\}`/.test(html) && /sb\.rpc\('cult_checklist_tick', \{ p_list: id, p_item: key, p_set: set \}\)/.test(html) && /sb\.rpc\('cult_checklist_submit'/.test(html),
       'the Checklists page (#check): each check saved as its own, the list followed live, Submit');
