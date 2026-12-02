@@ -1075,7 +1075,9 @@ launch. The check fails if one of the three pieces is missing.
   meeting notes doc: "this is their daily tasks sheet, They meet every morning creating this list of tast that need to be
   done at each facility", then "Let's just call the page Notes. Build it", taking the defaults offered: anyone who may check
   off tasks writes the list, the people named are names only (no logins), and the room calendars give suggestions only).
-  One list per facility per day, laid out like their notes: the meeting (who came, the updates; one for every facility,
+  One list per facility per day, laid out like their notes (**All**, the default with more than one facility, shows every facility
+  the person sees, one panel each, like their doc; Gianni, same day: "there should be an all view"; **the date opens a month
+  calendar** like Checklists', a dot on days with notes, up to 2 weeks ahead: "need to be able to click on the date"): the meeting (who came, the updates; one for every facility,
   `cult_notes_meetings`), then Flower, Veg and To fix / build. A task (`cult_notes_tasks`) names its room (read from its
   words: "Room B", "R3", the room's own letter or number; one room or none, changed in its editor) and who it is for
   (`@Rick` when adding, typed in part, from the crew list `cult_notes_people`; a name not on it is offered to add first),

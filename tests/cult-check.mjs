@@ -1219,6 +1219,11 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         && /else if \(notes\) renderNotes\(\)/.test(html) && /\.lte\('day', day\)\.or\(`done_day\.is\.null,done_day\.gte\.\$\{day\}`\)/.test(html)
         && /const NT_NEXT = \{ todo: 'progress', progress: 'done', done: 'todo' \};/.test(html) && /h \+= ntRoomHTML\(room\) \+ tasksPanel\(V, canWork, today\);/.test(html),
         'Notes: its own page and address, carry-over, To do / In progress / Done, and the room page shows its room\'s notes');
+      ok(/sites\.length > 1 \? `<button type="button" data-ntsite="all" aria-pressed="\$\{all\}">All<\/button>` : ''/.test(html)
+        && /if \(site !== 'all'\) \{ tq = tq\.eq\('site', site\); dq = dq\.eq\('site', site\); \}/.test(html) && /for \(const id of shown\) h \+= ntSiteHTML\(id, can, today\);/.test(html),
+        'Notes: All shows every facility the person sees, one panel each');
+      ok(/id="nt-cal" aria-haspopup="dialog"/.test(html) && /else ntCalOpen\(cb\)/.test(html) && /data-ntcalday="\$\{d\}"\$\{d > last \? ' disabled' : ''\}/.test(html)
+        && /if \(!e\.target\.closest\('\[data-ntcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Notes: the date opens a calendar, up to 2 weeks ahead');
       const blk = html.slice(html.indexOf('/* ----- Notes (#notes'), html.indexOf('/* ----- People (#people'));
       ok(blk.length > 1000 && !/functions\.invoke|cult-notify/.test(blk), 'the Notes page calls no email or notification');
     }

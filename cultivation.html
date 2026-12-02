@@ -3757,7 +3757,7 @@ const NT_SECT = [['flower', 'Flower'], ['veg', 'Veg'], ['fix', 'To fix / build']
 const NT_WORD = { todo: 'To do', progress: 'In progress', done: 'Done' };
 const NT_NEXT = { todo: 'progress', progress: 'done', done: 'todo' };
 const NT_PH = { flower: 'Add a flower task: Scout Room 3 @Rick', veg: 'Add a veg task: Fill veg tank @Rick', fix: 'Add something to fix or build: Check the dehu @Carlos' };
-S.nt = { site: null, day: null, rows: null, daily: [], meet: null, people: [], err: null, at: 0, busy: false, again: false, edit: null, ed: null, msg: '', unknown: null, mEdit: false, drafts: {} };
+S.nt = { site: null, day: null, rows: null, daily: [], meet: null, people: [], err: null, at: 0, busy: false, again: false, edit: null, ed: null, msg: '', msgAt: null, unknown: null, mEdit: false, drafts: {}, cal: null };
 S.ntRoom = {};   // a room page's copy of its facility's notes today: { [site]: { at, rows, daily, busy } }
 const ntShort = r => String(r.name || '').replace(/^(?:\d+(?:st|nd|rd|th)|Olympic)\s+/i, '');   // "Room A", "6 Lighter"
 const ntRooms = site => (S.allRooms || S.rooms).filter(r => r.site === site);
@@ -3767,11 +3767,12 @@ function ntRoomOf(text, site) {
   const hits = ntRooms(site).filter(r => { const code = String(r.id).slice(1); return t.includes(ntShort(r).toUpperCase()) || new RegExp(`\\b(?:R|RM|ROOM)\\s*${code}\\b`).test(t); });
   return hits.length === 1 ? hits[0].id : null;
 }
+const ntSites = () => CK_SITES.filter(id => S.rooms.some(r => r.site === id));   // the facilities this person sees
 function ntRoute() {
-  const N = S.nt, today = CM.todayLA(), has = id => S.rooms.some(r => r.site === id);
+  const N = S.nt, today = CM.todayLA(), all = ntSites().length > 1, ok = v => (v === 'all' ? all : ntSites().includes(v));
   let site = ckParam('site');
-  if (!CK_SITES.includes(site) || !has(site)) { site = null; try { const v = localStorage.getItem('cult.ntSite'); if (CK_SITES.includes(v) && has(v)) site = v; } catch (e) { /* none kept */ } }
-  if (!site) site = CK_SITES.find(has) || 'F';
+  if (!ok(site)) { site = null; try { const v = localStorage.getItem('cult.ntSite'); if (ok(v)) site = v; } catch (e) { /* none kept */ } }
+  if (!site) site = all ? 'all' : ntSites()[0] || 'F';
   let day = ckParam('day');
   if (!CM.isDay(day)) day = today;
   if (N.site !== site || N.day !== day) Object.assign(N, { rows: null, daily: [], meet: null, at: 0, edit: null, ed: null, msg: '', unknown: null, mEdit: false });
@@ -3781,10 +3782,11 @@ function ntRoute() {
 function ntGo(o) { const N = S.nt, v = { site: N.site || '', day: N.day || '', ...o }; location.hash = `notes${v.site ? `&site=${v.site}` : ''}${v.day && v.day !== CM.todayLA() ? `&day=${v.day}` : ''}`; }
 // a facility's tasks on a day: added by then and not done before it (an every-day one each day), and that day's own statuses
 async function ntRead(site, day) {
-  const [t, d] = await Promise.all([
-    sb.from('cult_notes_tasks').select('id,site,section,text,room_id,who,daily,day,status,status_by,status_at,done_day,note,ref,sort')
-      .eq('site', site).lte('day', day).or(`done_day.is.null,done_day.gte.${day}`).order('sort').order('id'),
-    sb.from('cult_notes_daily').select('task_id,day,status,status_by,status_at').eq('site', site).eq('day', day)]);
+  let tq = sb.from('cult_notes_tasks').select('id,site,section,text,room_id,who,daily,day,status,status_by,status_at,done_day,note,ref,sort')
+    .lte('day', day).or(`done_day.is.null,done_day.gte.${day}`);
+  let dq = sb.from('cult_notes_daily').select('task_id,day,site,status,status_by,status_at').eq('day', day);
+  if (site !== 'all') { tq = tq.eq('site', site); dq = dq.eq('site', site); }   // All: every facility the person sees
+  const [t, d] = await Promise.all([tq.order('sort').order('id'), dq]);
   if (t.error || d.error) throw (t.error || d.error);
   return { rows: t.data || [], daily: d.data || [] };
 }
@@ -3817,8 +3819,8 @@ function ntSubscribe() {
   ntChanKey = want;
   if (!want) return;
   ntChan = sb.channel(`cult-notes-${want.replace(/\W/g, '-')}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'cult_notes_tasks', filter: `site=eq.${N.site}` }, ntSoon)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'cult_notes_daily', filter: `site=eq.${N.site}` }, ntSoon)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'cult_notes_tasks', ...(N.site === 'all' ? {} : { filter: `site=eq.${N.site}` }) }, ntSoon)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'cult_notes_daily', ...(N.site === 'all' ? {} : { filter: `site=eq.${N.site}` }) }, ntSoon)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'cult_notes_meetings', filter: `day=eq.${N.day}` }, ntSoon)
     .subscribe();
 }
@@ -3849,7 +3851,7 @@ function ntEditHTML(t) {
   const N = S.nt, e = N.ed && N.ed.id === t.id ? N.ed : (N.ed = { id: t.id, text: t.text, section: t.section, room: t.room_id ? ntShort((S.allRooms || S.rooms).find(r => r.id === t.room_id) || {}) : '', who: (t.who || []).slice(), daily: !!t.daily, note: t.note || '' });
   return `<div class="nt-edit" data-ntform="${t.id}"><label>Task<input type="text" data-nte="text" maxlength="500" value="${esc(e.text)}"></label>`
     + `<div class="nt-er"><span class="seg" role="group" aria-label="Section">${NT_SECT.map(([k, l]) => `<button type="button" data-ntesec="${k}" aria-pressed="${e.section === k}">${esc(l)}</button>`).join('')}</span>`
-    + `<label>Room<input type="text" data-nte="room" list="nt-rooms" value="${esc(e.room)}" placeholder="No room" autocomplete="off"></label>`
+    + `<label>Room<input type="text" data-nte="room" list="nt-rooms-${esc(t.site)}" value="${esc(e.room)}" placeholder="No room" autocomplete="off"></label>`
     + `<label class="nt-chk"><input type="checkbox" data-nte="daily"${e.daily ? ' checked' : ''}>Every day</label></div>`
     + `<div class="nt-er"><span>${e.who.map(w => `<span class="nt-who">${esc(w)}<button type="button" class="nt-x" data-ntwhox="${esc(w)}" aria-label="${esc(`Take ${w} off`)}">×</button></span>`).join('') || '<span class="muted">Nobody named</span>'}</span>`
     + `<label>Add who<input type="text" data-nte="who" list="nt-people" placeholder="A name" autocomplete="off"></label></div>`
@@ -3864,19 +3866,20 @@ function ntSuggestHTML(site, day) {
     if (!V.C.flip) continue;
     for (const t of V.T.filter(x => x.src === 'cal' && x.date === day && x.status !== 'done')) {
       const ref = `cal|${room.id}|${V.C.flip}|${t.key}`;
-      if (!refs.has(ref)) out.push(`<button type="button" class="nt-sug" data-ntsug="${esc(ref)}" data-ntsugt="${esc(t.text)}" data-ntsugr="${esc(room.id)}">+ ${esc(`${t.text} · ${ntShort(room)}${t.day != null ? ` · day ${t.day}` : ''}`)}</button>`);
+      if (!refs.has(ref)) out.push(`<button type="button" class="nt-sug" data-ntsug="${esc(ref)}" data-ntsugt="${esc(t.text)}" data-ntsugr="${esc(room.id)}" data-ntsugsite="${esc(site)}">+ ${esc(`${t.text} · ${ntShort(room)}${t.day != null ? ` · day ${t.day}` : ''}`)}</button>`);
     }
   }
   return out.length ? `<h4 class="ck-step">Due today on the room calendars</h4><div class="nt-sugs">${out.join('')}</div>` : '';
 }
 function renderNotes() {
-  const el = $('view-room'), N = S.nt, today = CM.todayLA();
+  const el = $('view-room'), N = S.nt, today = CM.todayLA(), all = N.site === 'all';
   if (!N.at && !N.busy) ntLoad();
-  const can = !!(S.me && (S.me.work || S.me.edit)) && N.day >= today, site = SITES.find(x => x.id === N.site);
-  const sites = CK_SITES.filter(id => S.rooms.some(r => r.site === id));
-  let h = `<div class="rhead"><div><h1>Notes</h1><div class="sub">${esc(`${site ? site.name : ''} · ${CM.wday(N.day)}`)}</div></div></div>`;
-  h += `<div class="ck-bar"><span class="seg" role="group" aria-label="Facility">${sites.map(id => `<button type="button" data-ntsite="${id}" aria-pressed="${N.site === id}">${esc(facShort(id))}</button>`).join('')}</span>`
-    + `<span class="ck-day"><button class="btn ghost" type="button" data-ntnav="-1" aria-label="The day before">‹</button><b>${esc(CM.wday(N.day))}</b><button class="btn ghost" type="button" data-ntnav="1" aria-label="The next day">›</button></span>`
+  const can = !!(S.me && (S.me.work || S.me.edit)) && N.day >= today, site = SITES.find(x => x.id === N.site), sites = ntSites();
+  let h = `<div class="rhead"><div><h1>Notes</h1><div class="sub">${esc(`${all ? 'Every facility' : site ? site.name : ''} · ${CM.wday(N.day)}`)}</div></div></div>`;
+  h += `<div class="ck-bar"><span class="seg" role="group" aria-label="Facility">${sites.length > 1 ? `<button type="button" data-ntsite="all" aria-pressed="${all}">All</button>` : ''}`
+    + `${sites.map(id => `<button type="button" data-ntsite="${id}" aria-pressed="${N.site === id}">${esc(facShort(id))}</button>`).join('')}</span>`
+    + `<span class="ck-day"><button class="btn ghost" type="button" data-ntnav="-1" aria-label="The day before">‹</button><button class="btn ghost ck-date" type="button" id="nt-cal" aria-haspopup="dialog" aria-label="${esc(`${CM.wday(N.day)}: pick a day on a calendar`)}">${esc(CM.wday(N.day))}</button>`
+    + `<button class="btn ghost" type="button" data-ntnav="1" aria-label="The next day">›</button></span>`
     + (N.day !== today ? '<button class="btn ghost" type="button" data-ntnav="0">Today</button>' : '') + '</div>';
   if (N.err === 'none') { el.innerHTML = h + '<div class="panel"><div class="pbody"><p class="muted" style="margin:0">Notes aren\'t on the server yet.</p></div></div>'; ntWire(el); return; }
   if (!N.rows) { el.innerHTML = h + `<div class="panel"><div class="pbody"><p class="muted" style="margin:0">${N.err ? "Couldn't read the notes. They are read again in a moment." : 'Reading the notes…'}</p></div></div>`; ntWire(el); return; }
@@ -3886,39 +3889,92 @@ function renderNotes() {
     : `<p><b>Meeting</b>${M && M.attendees ? `: ${esc(M.attendees)}` : ' <span class="muted">· nobody listed yet</span>'}${can ? ' <button class="btn ghost" type="button" id="nt-medit">Edit</button>' : ''}</p>${M && M.updates ? `<p class="nt-upd">${esc(M.updates)}</p>` : ''}`)
     + '</div></div>';
   if (N.err) h += '<p class="warn">Couldn\'t read the latest. Showing the last copy read; it is read again in a moment.</p>';
-  const states = N.rows.map(t => [t, ntState(t, N.day, N.daily)]), done = states.filter(([, x]) => x.s === 'done').length;
-  h += `<div class="panel ck"><h3><span>${esc(`${facShort(N.site)} · ${CM.wday(N.day)}`)}</span><span class="grow"></span><small>${done} of ${states.length} done</small></h3><div class="pbody">`;
-  for (const [sec, label] of NT_SECT) {
-    const rows = states.filter(([t]) => t.section === sec);
-    h += `<h4 class="ck-step">${esc(label)}</h4>` + rows.map(([t, x]) => ntRowHTML(t, x, N.day, can) + (can && N.edit === t.id ? ntEditHTML(t) : '')).join('');
-    if (!rows.length && !can) h += '<p class="muted" style="margin:6px 0">Nothing.</p>';
-    if (can) h += `<div class="nt-add"><input type="text" maxlength="500" data-ntadd="${sec}" value="${esc(N.drafts[sec] || '')}" placeholder="${esc(NT_PH[sec])}" autocomplete="off"><button class="btn" type="button" data-ntaddb="${sec}">Add</button></div>`;
-  }
-  if (can && N.day === today) h += ntSuggestHTML(N.site, N.day);
-  const unk = N.unknown ? N.unknown.names.map(n => `<button class="btn" type="button" data-ntperson="${esc(n)}">Add ${esc(n)} to the crew list</button>`).join(' ') : '';
-  h += `<div class="pickmsg" id="nt-msg">${esc(N.msg || '')}${unk ? ` ${unk}` : ''}</div></div></div>`;
-  h += `<datalist id="nt-people">${N.people.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><datalist id="nt-rooms">${ntRooms(N.site).map(r => `<option value="${esc(ntShort(r))}"></option>`).join('')}</datalist>`;
+  const shown = all ? sites : [N.site];
+  for (const id of shown) h += ntSiteHTML(id, can, today);
+  h += `<datalist id="nt-people">${N.people.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>`
+    + shown.map(id => `<datalist id="nt-rooms-${id}">${ntRooms(id).map(r => `<option value="${esc(ntShort(r))}"></option>`).join('')}</datalist>`).join('');
   el.innerHTML = h;
   ntWire(el);
 }
+// one facility's list (the page, or one panel of All): Flower, Veg and To fix / build, each with its Add line, then the
+// room calendars' tasks due today and that facility's message line
+function ntSiteHTML(site, can, today) {
+  const N = S.nt, states = N.rows.filter(t => t.site === site).map(t => [t, ntState(t, N.day, N.daily)]), done = states.filter(([, x]) => x.s === 'done').length;
+  let h = `<div class="panel ck" data-ntpanel="${site}"><h3><span>${esc(`${facShort(site)} · ${CM.wday(N.day)}`)}</span><span class="grow"></span><small>${done} of ${states.length} done</small></h3><div class="pbody">`;
+  if (!can && !states.length) return h + '<p class="muted" style="margin:0">No notes that day.</p></div></div>';   // a past day with none: one line
+  for (const [sec, label] of NT_SECT) {
+    const rows = states.filter(([t]) => t.section === sec), key = `${site}|${sec}`;
+    h += `<h4 class="ck-step">${esc(label)}</h4>` + rows.map(([t, x]) => ntRowHTML(t, x, N.day, can) + (can && N.edit === t.id ? ntEditHTML(t) : '')).join('');
+    if (!rows.length && !can) h += '<p class="muted" style="margin:6px 0">Nothing.</p>';
+    if (can) h += `<div class="nt-add"><input type="text" maxlength="500" data-ntadd="${key}" value="${esc(N.drafts[key] || '')}" placeholder="${esc(NT_PH[sec])}" autocomplete="off"><button class="btn" type="button" data-ntaddb="${key}">Add</button></div>`;
+  }
+  if (can && N.day === today) h += ntSuggestHTML(site, N.day);
+  const mine = (N.msgAt || (N.site === 'all' ? ntSites()[0] : N.site)) === site;
+  const unk = mine && N.unknown ? N.unknown.names.map(n => ` <button class="btn" type="button" data-ntperson="${esc(n)}">Add ${esc(n)} to the crew list</button>`).join('') : '';
+  return h + `<div class="pickmsg" data-ntmsg="${site}">${mine ? esc(N.msg || '') : ''}${unk}</div></div></div>`;
+}
+// a message under the facility it is about (the first panel when it is about none)
+function ntSay(text, site) {
+  const N = S.nt; N.msg = text; N.msgAt = site || null;
+  const box = document.querySelector(`[data-ntmsg="${site || (N.site === 'all' ? ntSites()[0] : N.site)}"]`);
+  if (box) box.textContent = text;
+}
+/* the date opens a month calendar (Gianni, 2026-12-02: "need to be able to click on the date", as on Checklists): a dot marks a
+   day with notes for the facility shown, or every facility on All (a meeting, or a task added or done that day); days more
+   than 2 weeks ahead can't be picked */
+async function ntCalLoad(month) {
+  const N = S.nt, cal = N.cal = { site: N.site, month, days: null, err: false }, a = `${month}-01`, z = `${ckNextMonth(month)}-01`;
+  try {
+    let tq = sb.from('cult_notes_tasks').select('day,done_day').or(`and(day.gte.${a},day.lt.${z}),and(done_day.gte.${a},done_day.lt.${z})`);
+    if (N.site !== 'all') tq = tq.eq('site', N.site);
+    const [m, t] = await Promise.all([sb.from('cult_notes_meetings').select('day').gte('day', a).lt('day', z), tq]);
+    if (m.error || t.error) throw (m.error || t.error);
+    if (N.cal !== cal) return;
+    cal.days = new Set([...(m.data || []).map(x => x.day), ...(t.data || []).flatMap(x => [x.day, x.done_day])].filter(d => d && d >= a && d < z));
+  } catch (e) { if (N.cal === cal) cal.err = true; }
+  ntCalDraw();
+}
+function ntCalHTML() {
+  const N = S.nt, cal = N.cal, today = CM.todayLA(), last = CM.addDays(today, 14), m = cal.month, first = `${m}-01`, n = CM.diff(first, `${ckNextMonth(m)}-01`);
+  const lead = new Date(`${first}T12:00:00Z`).getUTCDay(), title = new Date(`${first}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+  let g = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(w => `<span class="ckcal-w">${w}</span>`).join('') + '<span></span>'.repeat(lead);
+  for (let i = 0; i < n; i++) {
+    const d = CM.addDays(first, i), has = !!(cal.days && cal.days.has(d));
+    g += `<button type="button" class="ckcal-d${d === N.day ? ' sel' : ''}${d === today ? ' today' : ''}" data-ntcalday="${d}"${d > last ? ' disabled' : ''}${d === N.day ? ' aria-current="date"' : ''}`
+      + ` aria-label="${esc(CM.wday(d) + (has ? ', has notes' : ''))}">${i + 1}${has ? '<i class="ok"></i>' : ''}</button>`;
+  }
+  return `<div class="ckcal" data-ntcal role="dialog" aria-label="Pick a day"><div class="ckcal-h"><button class="btn ghost" type="button" data-ntcalm="-1" aria-label="The month before">‹</button><b>${esc(title)}</b>`
+    + `<button class="btn ghost" type="button" data-ntcalm="1" aria-label="The next month"${m >= last.slice(0, 7) ? ' disabled' : ''}>›</button></div><div class="ckcal-g">${g}</div>`
+    + `<div class="ckcal-f"><span>${cal.err ? "Couldn't read which days have notes." : !cal.days ? 'Reading…' : '<i class="ok"></i>Notes that day'}</span>`
+    + `<button class="btn ghost" type="button" data-ntcalday="${today}">Today</button></div></div>`;
+}
+function ntCalDraw() { const p = $('pop'), a = $('nt-cal'); if (S.nt.cal && a && !p.hidden && p.querySelector('[data-ntcal]')) showPop(ntCalHTML(), a); }
+function ntCalOpen(anchor) { ntCalLoad(S.nt.day.slice(0, 7)); showPop(ntCalHTML(), anchor); }
+$('pop').addEventListener('click', e => {
+  if (!e.target.closest('[data-ntcal]')) return;
+  e.stopPropagation();
+  const N = S.nt, m = e.target.closest('[data-ntcalm]'), d = e.target.closest('[data-ntcalday]');
+  if (m && !m.disabled && N.cal) { ntCalLoad(+m.dataset.ntcalm < 0 ? ckPrevMonth(N.cal.month) : ckNextMonth(N.cal.month)); ntCalDraw(); }
+  else if (d && !d.disabled) { closePop(); if (d.dataset.ntcalday !== N.day) ntGo({ day: d.dataset.ntcalday }); }
+});
 async function ntCall(fn, args) {
   try { const r = await sb.rpc(fn, args); return r.error ? r.error.message : null; } catch (e) { return String(e && e.message || e); }
 }
 // add a task from a section's line: "@Name" says who it is for (the crew list's names, typed in part), the room is read
 // from the words; a name not on the list is offered to add first
-async function ntAdd(sec) {
-  const N = S.nt, raw = String(N.drafts[sec] || '').trim();
-  if (!raw) return;
+async function ntAdd(key) {
+  const N = S.nt, [site, sec] = String(key).split('|'), raw = String(N.drafts[key] || '').trim();
+  if (!raw || !site || !sec) return;
   const names = [], unknown = [];
   for (const m of raw.matchAll(/@([^\s@,;]+)/g)) { const p = pickFrom(N.people, m[1]); if (p) { if (!names.includes(p)) names.push(p); } else unknown.push(m[1]); }
-  if (unknown.length) { N.unknown = { names: unknown, sec }; N.msg = `Not on the crew list: ${unknown.join(', ')}.`; renderNotes(); return; }
+  if (unknown.length) { N.unknown = { names: unknown, key }; N.msg = `Not on the crew list: ${unknown.join(', ')}.`; N.msgAt = site; renderNotes(); return; }
   const text = raw.replace(/@[^\s@,;]+/g, '').replace(/\s{2,}/g, ' ').replace(/\s+([,.;])/g, '$1').trim();
-  if (!text) { N.msg = 'Type the task as well as who it is for.'; renderNotes(); return; }
-  const err = await ntCall('cult_note_add', { p_site: N.site, p_day: N.day, p_section: sec, p_text: text, p_room: ntRoomOf(text, N.site), p_who: names, p_daily: false, p_ref: null });
-  if (err) { N.msg = "Couldn't add it: " + err; renderNotes(); return; }
-  N.drafts[sec] = ''; N.msg = ''; N.unknown = null;
+  if (!text) { N.msg = 'Type the task as well as who it is for.'; N.msgAt = site; renderNotes(); return; }
+  const err = await ntCall('cult_note_add', { p_site: site, p_day: N.day, p_section: sec, p_text: text, p_room: ntRoomOf(text, site), p_who: names, p_daily: false, p_ref: null });
+  if (err) { N.msg = "Couldn't add it: " + err; N.msgAt = site; renderNotes(); return; }
+  N.drafts[key] = ''; N.msg = ''; N.msgAt = null; N.unknown = null;
   await ntLoad(); renderNotes();
-  const i = document.querySelector(`[data-ntadd="${sec}"]`); if (i) i.focus();
+  const i = document.querySelector(`[data-ntadd="${key}"]`); if (i) i.focus();
 }
 // a status button (the Notes page or a room page): To do, In progress, Done, and round again; a task from a room calendar
 // marked done marks the calendar's task too
@@ -3937,19 +3993,21 @@ async function ntCycle(b) {
     if (e2) note = `Done here, but the room calendar's task couldn't be marked: ${e2}`; else loadAll(true, ['done']).then(() => { if (S.room) render(); });
   }
   const c = S.ntRoom[t.site]; if (c) c.at = 0;
-  if (S.notes) { N.msg = note; await ntLoad(); renderNotes(); } else { if (note) alert(note); ntRoomLoad(t.site); }
+  if (S.notes) { N.msg = note; N.msgAt = t.site; await ntLoad(); renderNotes(); } else { if (note) alert(note); ntRoomLoad(t.site); }
 }
 function ntWire(el) {
   const N = S.nt, today = CM.todayLA();
   for (const b of el.querySelectorAll('[data-ntsite]')) b.addEventListener('click', () => { if (b.dataset.ntsite !== N.site) ntGo({ site: b.dataset.ntsite }); });
   for (const b of el.querySelectorAll('[data-ntnav]')) b.addEventListener('click', () => ntGo({ day: +b.dataset.ntnav ? CM.addDays(N.day, +b.dataset.ntnav) : today }));
+  const cb = $('nt-cal');
+  if (cb) cb.addEventListener('click', e => { e.stopPropagation(); const p = $('pop'); if (!p.hidden && p.querySelector('[data-ntcal]')) closePop(); else ntCalOpen(cb); });
   const me = $('nt-medit'); if (me) me.addEventListener('click', () => { N.mEdit = true; renderNotes(); const a = $('nt-att'); if (a) a.focus(); });
   const mc = $('nt-mcancel'); if (mc) mc.addEventListener('click', () => { N.mEdit = false; renderNotes(); });
   const ms = $('nt-msave');
   if (ms) ms.addEventListener('click', async () => {
     ms.disabled = true;
     const err = await ntCall('cult_notes_meeting_set', { p_day: N.day, p_attendees: $('nt-att').value, p_updates: $('nt-upd').value });
-    if (err) { ms.disabled = false; N.msg = "Couldn't save the meeting: " + err; $('nt-msg').textContent = N.msg; return; }
+    if (err) { ms.disabled = false; ntSay("Couldn't save the meeting: " + err, null); return; }
     N.mEdit = false; N.msg = ''; await ntLoad(); renderNotes();
   });
   for (const i of el.querySelectorAll('[data-ntadd]')) {
@@ -3959,22 +4017,24 @@ function ntWire(el) {
   for (const b of el.querySelectorAll('[data-ntaddb]')) b.addEventListener('click', () => ntAdd(b.dataset.ntaddb));
   for (const b of el.querySelectorAll('[data-ntperson]')) b.addEventListener('click', async () => {
     b.disabled = true;
+    const site = N.msgAt;
     const err = await ntCall('cult_notes_person_add', { p_name: b.dataset.ntperson });
-    if (err) { b.disabled = false; N.msg = "Couldn't add the name: " + err; $('nt-msg').textContent = N.msg; return; }
+    if (err) { b.disabled = false; ntSay("Couldn't add the name: " + err, site); return; }
     const u = N.unknown; N.unknown = null; N.msg = '';
     await ntLoad();
-    if (u && u.sec === 'edit') { const p = pickFrom(N.people, b.dataset.ntperson); if (p && N.ed && !N.ed.who.includes(p)) N.ed.who.push(p); renderNotes(); }
-    else if (u) ntAdd(u.sec); else renderNotes();
+    if (u && u.key === 'edit') { const p = pickFrom(N.people, b.dataset.ntperson); if (p && N.ed && !N.ed.who.includes(p)) N.ed.who.push(p); renderNotes(); }
+    else if (u) ntAdd(u.key); else renderNotes();
   });
   for (const b of el.querySelectorAll('[data-ntedit]')) b.addEventListener('click', () => { const id = +b.dataset.ntedit; N.edit = N.edit === id ? null : id; N.ed = null; N.unknown = null; N.msg = ''; renderNotes(); });
   for (const b of el.querySelectorAll('[data-ntsug]')) b.addEventListener('click', async () => {
     b.disabled = true;
-    const err = await ntCall('cult_note_add', { p_site: N.site, p_day: N.day, p_section: 'flower', p_text: b.dataset.ntsugt, p_room: b.dataset.ntsugr, p_who: [], p_daily: false, p_ref: b.dataset.ntsug });
-    N.msg = err ? "Couldn't add it: " + err : ''; await ntLoad(); renderNotes();
+    const site = b.dataset.ntsugsite;
+    const err = await ntCall('cult_note_add', { p_site: site, p_day: N.day, p_section: 'flower', p_text: b.dataset.ntsugt, p_room: b.dataset.ntsugr, p_who: [], p_daily: false, p_ref: b.dataset.ntsug });
+    N.msg = err ? "Couldn't add it: " + err : ''; N.msgAt = site; await ntLoad(); renderNotes();
   });
   const f = el.querySelector('[data-ntform]');
   if (f) {
-    const E = N.ed, val = k => f.querySelector(`[data-nte="${k}"]`);
+    const E = N.ed, val = k => f.querySelector(`[data-nte="${k}"]`), task = (N.rows || []).find(x => x.id === E.id), tsite = task ? task.site : N.site;
     for (const k of ['text', 'note']) val(k).addEventListener('input', () => { E[k] = val(k).value; });
     val('daily').addEventListener('change', () => { E.daily = val('daily').checked; });
     val('room').addEventListener('input', () => { E.room = val('room').value; });
@@ -3983,7 +4043,7 @@ function ntWire(el) {
     const wi = val('who'), addWho = () => {
       const t = wi.value.trim(); if (!t) return;
       const p = pickFrom(N.people, t);
-      if (!p) { N.unknown = { names: [t], sec: 'edit' }; N.msg = `Not on the crew list: ${t}.`; renderNotes(); return; }
+      if (!p) { N.unknown = { names: [t], key: 'edit' }; N.msg = `Not on the crew list: ${t}.`; N.msgAt = tsite; renderNotes(); return; }
       if (!E.who.includes(p)) E.who.push(p);
       renderNotes(); const w2 = document.querySelector('[data-nte="who"]'); if (w2) w2.focus();
     };
@@ -3993,16 +4053,16 @@ function ntWire(el) {
     f.querySelector('[data-ntedel]').addEventListener('click', async () => {
       if (!confirm(`Delete "${E.text}"?`)) return;
       const err = await ntCall('cult_note_set', { p_id: E.id, p_set: { delete: true } });
-      if (err) { N.msg = "Couldn't delete it: " + err; $('nt-msg').textContent = N.msg; return; }
+      if (err) { ntSay("Couldn't delete it: " + err, tsite); return; }
       N.edit = null; N.ed = null; await ntLoad(); renderNotes();
     });
     f.querySelector('[data-ntesave]').addEventListener('click', async () => {
-      const typed = String(E.room || '').trim(), rooms = ntRooms(N.site);
+      const typed = String(E.room || '').trim(), rooms = ntRooms(tsite);
       const room = !typed ? null : rooms.find(r => ntShort(r) === pickFrom(rooms.map(ntShort), typed));
-      if (typed && !room) { N.msg = `"${typed}" isn't a room at ${facShort(N.site)}. Pick one from the list, or leave it blank.`; $('nt-msg').textContent = N.msg; return; }
-      if (!String(E.text || '').trim()) { N.msg = 'A task needs words.'; $('nt-msg').textContent = N.msg; return; }
+      if (typed && !room) { ntSay(`"${typed}" isn't a room at ${facShort(tsite)}. Pick one from the list, or leave it blank.`, tsite); return; }
+      if (!String(E.text || '').trim()) { ntSay('A task needs words.', tsite); return; }
       const err = await ntCall('cult_note_set', { p_id: E.id, p_set: { text: E.text, section: E.section, room_id: room ? room.id : null, who: E.who, daily: E.daily, note: E.note } });
-      if (err) { N.msg = "Couldn't save it: " + err; $('nt-msg').textContent = N.msg; return; }
+      if (err) { ntSay("Couldn't save it: " + err, tsite); return; }
       N.edit = null; N.ed = null; N.msg = ''; await ntLoad(); renderNotes();
     });
   }
