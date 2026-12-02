@@ -1157,7 +1157,7 @@ const CM = (() => {
   function attention(C, T, today, cap, warnings) {
     const out = [];
     for (const t of (T || []).filter(x => !closed(x.status) && x.status !== 'progress' && x.date < today && diff(x.date, today) <= 7))
-      out.push({ k: 'missed', date: t.date, key: t.key, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
+      out.push({ k: 'missed', date: t.date, key: t.key, task: t.text, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
     if (C && (C.state === 'empty' || C.state === 'harvested') && C.lastHarvest && !(C.typed && C.typed > C.lastHarvest.day)) {
       const n = diff(C.lastHarvest.day, today);
       if (n >= 1) out.push({ k: 'empty', text: `${C.state === 'empty' ? 'Empty' : 'Harvested'} ${n} day${n === 1 ? '' : 's'} ago (${short(C.lastHarvest.day)}) and no next flip set` });
@@ -1166,6 +1166,10 @@ const CM = (() => {
     for (const w of warnings || []) out.push({ k: 'warn', text: w });
     return out;
   }
+  // veg work on a room's calendar (Gianni, 2026-12-02: Nick and Liz "should only see veg related alerts"): cutting clones
+  // ("CUT CLONES", "CUT ZANGBANGER"), transplanting them, the moms, and anything that says veg
+  const VEG_TASK = /^\s*cut\b|\bclones?\b|\btransplant|\bmoms?\b|\bmothers?\b|\bveg\b/i;
+  function vegTask(text) { return VEG_TASK.test(String(text == null ? '' : text)); }
 
   // ---- Growlink: the room's live readings (cult_growlink_*, written every 5 minutes by the job on Gianni's Mac, which
   // only reads Growlink) beside the sheet's plan for the week. Times are milliseconds; clocks are the room's (Los Angeles).
@@ -2256,7 +2260,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
@@ -2596,7 +2600,7 @@ function glRefresh(focus) {
   if (!focus && a && el.contains(a) && a.dataset && a.dataset.gl) focus = a.dataset.gl;   // keep a focused tile focused
   const V = glCompute(room);
   el.innerHTML = glHTML(room, V);
-  const all = S.attBase.concat(glAtt(V));
+  const all = S.attBase.concat(glAttMine(V));
   paintAtt(all);
   if (focus) { const b = el.querySelector(`[data-gl="${focus}"]`); if (b) b.focus(); }
   else if (eqf) { const b = el.querySelector('[data-gleq]'); if (b) b.focus(); }
@@ -2676,7 +2680,7 @@ function paintHv(room, focusKey) {
   const est = R && (V.C.state === 'flower' || V.C.state === 'upcoming') ? CM.estimate(R.crops, V.lights) : null;
   const t = $('hv-est'); if (t) t.textContent = hvTile(V.C, est);
   S.attBase = (S.attBase || []).filter(x => x.k !== 'trim').concat(R ? CM.trimWait(R.crops, today) : []);
-  const all = S.attBase.concat(glAtt(glCompute(room)));   // Growlink's items, as glRefresh adds them
+  const all = S.attBase.concat(glAttMine(glCompute(room)));   // Growlink's items, as glRefresh adds them
   paintAtt(all);
   paintSums(room);
   paintRuns(room);
@@ -4155,18 +4159,25 @@ function ppAccessHTML(a) {
     + `<button type="button" data-ppaa="1" aria-pressed="${!!a.admin}">Admin</button><button type="button" data-ppaa="0" aria-pressed="${!a.admin}">Pick what they can do</button></span></div>`
     + `<div class="pp-accp"${a.admin ? ' hidden' : ''}><div class="pp-accr"><span class="pp-accl">Facilities</span><span class="pp-chks">`
     + ppSites().map(x => `<label><input type="checkbox" data-ppsite="${x.id}"${(a.sites || []).includes(x.id) ? ' checked' : ''}>${esc(facShort(x.id))}</label>`).join('') + '</span></div>'
-    + `<div class="pp-accr"><span class="pp-accl">Can</span><span class="pp-chks">${PP_CAN.map(([k, l]) => `<label><input type="checkbox" data-ppcan="${k}"${a[k] ? ' checked' : ''}>${esc(l)}</label>`).join('')}</span></div></div></div>`;
+    + `<div class="pp-accr"><span class="pp-accl">Can</span><span class="pp-chks">${PP_CAN.map(([k, l]) => `<label><input type="checkbox" data-ppcan="${k}"${a[k] ? ' checked' : ''}>${esc(l)}</label>`).join('')}</span></div>`
+    + `<div class="pp-accr"><span class="pp-accl">Alerts</span><span class="seg" role="group" aria-label="Alerts"><button type="button" data-ppal="0" aria-pressed="${!a.veg_alerts}">All</button>`
+    + `<button type="button" data-ppal="1" aria-pressed="${!!a.veg_alerts}">Veg only</button></span></div></div></div>`;
 }
 function ppAccessRead(box) {
   const c = k => { const i = box.querySelector(`[data-ppcan="${k}"]`); return !!(i && i.checked); };
   return { admin: box.querySelector('[data-ppaa="1"]').getAttribute('aria-pressed') === 'true', sites: [...box.querySelectorAll('[data-ppsite]:checked')].map(i => i.dataset.ppsite),
-    work: c('work') || c('setup'), setup: c('setup'), lists: c('lists'), yields: c('yields') };
+    work: c('work') || c('setup'), setup: c('setup'), lists: c('lists'), yields: c('yields'),
+    veg_alerts: (box.querySelector('[data-ppal="1"]') || { getAttribute: () => null }).getAttribute('aria-pressed') === 'true' };
 }
 // each change is kept (keep(a)) so a redraw of the page doesn't lose it; room setup includes checking off
 function ppAccessWire(box, keep) {
   for (const b of box.querySelectorAll('[data-ppaa]')) b.addEventListener('click', () => {
     for (const x of box.querySelectorAll('[data-ppaa]')) x.setAttribute('aria-pressed', String(x === b));
     box.querySelector('.pp-accp').hidden = b.dataset.ppaa === '1'; keep(ppAccessRead(box));
+  });
+  for (const b of box.querySelectorAll('[data-ppal]')) b.addEventListener('click', () => {
+    for (const x of box.querySelectorAll('[data-ppal]')) x.setAttribute('aria-pressed', String(x === b));
+    keep(ppAccessRead(box));
   });
   for (const i of box.querySelectorAll('input[type="checkbox"]')) i.addEventListener('change', () => {
     if (i.dataset.ppcan === 'setup' && i.checked) box.querySelector('[data-ppcan="work"]').checked = true;
@@ -4209,7 +4220,7 @@ function renderPeople() {
     for (const r of P.rows) {
       const id = r.id || '', gone = !!(r.banned || r.deleted_at), ac = r.access, tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
         + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '')
-        + (r.admin || gone || r.removed_at ? '' : ac ? (ac.sites || []).map(x => `<span class="pp-tag">${esc(facShort(x))}</span>`).join('') + PP_CAN.filter(([k]) => ac[k]).map(([k]) => `<span class="pp-tag">${esc(PP_CHIP[k])}</span>`).join('')
+        + (r.admin || gone || r.removed_at ? '' : ac ? (ac.sites || []).map(x => `<span class="pp-tag">${esc(facShort(x))}</span>`).join('') + PP_CAN.filter(([k]) => ac[k]).map(([k]) => `<span class="pp-tag">${esc(PP_CHIP[k])}</span>`).join('') + (ac.veg_alerts ? '<span class="pp-tag">Veg alerts only</span>' : '')
           : '<span class="pp-tag w">No access</span>');
       // one line about this app (Gianni, 2026-12-02: "this looks weird", of a past sign-in to another app beside "still on a
       // temporary password" and "Not signed in anywhere"): opened it, else invited and not opened yet; then the open
@@ -4299,7 +4310,7 @@ function renderPeople() {
     const r = (P.rows || []).find(x => x.email === b.dataset.ppaccsave) || {}, a = ppAccessRead($('pp-accrow'));
     if (!a.admin && !a.sites.length) { P.note = 'Pick at least one facility (or Admin).'; renderPeople(); return; }
     b.disabled = true; P.accOpen = null; P.accDraft = null;
-    ppAct('cult_people_access', { p_email: r.email, p_admin: a.admin, p_sites: a.admin ? null : a.sites, p_work: a.work, p_setup: a.setup, p_lists: a.lists, p_yields: a.yields },
+    ppAct('cult_people_access', { p_email: r.email, p_admin: a.admin, p_sites: a.admin ? null : a.sites, p_work: a.work, p_setup: a.setup, p_lists: a.lists, p_yields: a.yields, p_veg_alerts: a.veg_alerts },
       () => `Saved ${r.name}'s access. Their open pages pick it up within a minute.`);
   });
   // Delete login (any admin; Gianni, 2026-12-02: "Let them delete too"): signed out everywhere, password gone, and no Wizard Trees app lets them sign in
@@ -4362,7 +4373,7 @@ async function qLoad(force) {
   if (!sb || Q.busy || (!force && Q.rows && Date.now() - Q.at < 5 * 60e3) || (!force && Q.err && Date.now() - Q.at < 60e3)) return;
   Q.busy = true;
   let r;
-  try { r = await sb.from('cult_questions').select('id,room_id,site,kind,question,why,answer,answered_by,answered_at,created_at').order('id'); }
+  try { r = await sb.from('cult_questions').select('id,room_id,site,kind,veg,question,why,answer,answered_by,answered_at,created_at').order('id'); }
   catch (e) { r = { error: { message: String(e && e.message || e) } }; }
   Q.busy = false; Q.at = Date.now();
   if (r.error) Q.err = /does not exist|schema cache|relation/i.test(r.error.message || '') ? 'none' : 'read';
@@ -4384,8 +4395,15 @@ function tasksInUse(site) {
    them, like the new run thing is only for admins"): room setup items (the next run's strains, an empty room's next flip,
    tables over their lights, Metrc strains on no zone, the runs' line-up, a harvest not on the trim sheets) go only to
    those who can set up rooms; task reminders, Growlink and the crew's questions go to everyone the facility is theirs */
-const setupMine = () => !!(S.me && S.me.edit);
-const appliesTo = (a, setup) => setup || a.k === 'missed';
+/* veg alerts only (Gianni, 2026-12-02, of Nick and Liz: "They should see everything accept the people page and they should
+   only see veg related alerts"; set per person on People, never for an admin): their Alerts, its count and each room's
+   Needs attention list only veg work: the veg schedule's tasks and the room calendars' clone and transplant tasks not marked
+   complete (both follow use), and the crew questions marked veg; never Growlink or room setup items */
+const vegAlerts = () => !!(S.me && S.me.veg_alerts);
+const setupMine = () => !!(S.me && S.me.edit) && !vegAlerts();
+const appliesTo = (a, setup) => (vegAlerts() ? a.k === 'missed' && CM.vegTask(a.task) : setup || a.k === 'missed');
+const glAttMine = V => (vegAlerts() ? [] : glAtt(V));
+const qMine = rows => (rows && vegAlerts() ? rows.filter(q => q.veg) : rows);
 /* a harvest someone was asked to enter the next run for (from RAUL_FROM, or one the harvest email went out for) whose
    strains aren't entered yet: listed first, whatever the facility's task use, once the room's plans are read. A press opens
    the next run's plan (in flower with nothing entered: the Strains panel). Gianni, 2026-12-02, of 15th Room A: "the Room A
@@ -4404,7 +4422,7 @@ function alertItems(x, today, now) {
   const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty') && appliesTo(a, setup)).map(a => a.text) : [];   // the next run's line says the room is empty
   if (nr) out.unshift(nr);
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
-  if (row) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null }));
+  if (row && !vegAlerts()) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null }));
   const late = use ? vegOf(x, today).rows.filter(t => t.late && CM.diff(t.date, today) <= 7) : [];
   if (late.length) out.push(`Veg: ${late.length} task${late.length === 1 ? '' : 's'} not marked complete (${[...new Set(late.map(t => CM.short(t.date)))].join(', ')})`);
   return out;
@@ -4415,7 +4433,7 @@ function alertCount() {
   const today = CM.todayLA(), k = `${S.loadedAt}|${S.qs.at}|${S.ovGl.at}|${S.done.length}|${S.hvMail.sig}|${runsAt}|${Math.floor(Date.now() / 6e4)}`;
   if (S.alertK !== k) {
     const now = Date.now();
-    let n = (S.qs.rows || []).filter(q => !q.answer).length;
+    let n = (qMine(S.qs.rows) || []).filter(q => !q.answer).length;
     for (const x of ovRooms(today).flatMap(g => g.rooms)) {
       // a harvest waiting on its next run counts once that room's plans are read (they are read here for those rooms only)
       if (setupMine() && x.V.zonesLast && !x.V.zonesLast.metrc && S.rooms.some(r => r.id === x.room.id) && !(S.runsBy[x.room.id] && S.runsBy[x.room.id].at)) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
@@ -4455,8 +4473,9 @@ function renderAlerts() {
   const ans = /(?:^#|&)answered\b/.test(location.hash);
   qLoad(); ovGlLoad(); hvMailLoad();
   for (const r of S.rooms) { if (!S.runsBy[r.id] || !S.runsBy[r.id].at) loadRuns(r).then(ok => { if (ok) alertsSoon(); }); loadHistory(r.id); }
-  const open = (Q.rows || []).filter(q => !q.answer);
-  const done = (Q.rows || []).filter(q => q.answer).sort((a, b) => String(b.answered_at || '').localeCompare(String(a.answered_at || '')) || b.id - a.id);
+  const QR = qMine(Q.rows) || [];
+  const open = QR.filter(q => !q.answer);
+  const done = QR.filter(q => q.answer).sort((a, b) => String(b.answered_at || '').localeCompare(String(a.answered_at || '')) || b.id - a.id);
   const seg = `<span class="seg" role="group" aria-label="Alerts pages"><button type="button" data-alpg="open" aria-pressed="${!ans}">Open</button>`
     + `<button type="button" data-alpg="answered" aria-pressed="${ans}">Answered questions${done.length ? ` (${done.length})` : ''}</button></span>`;
   const qMsg = Q.err === 'none' ? "The questions aren't on the server yet." : Q.err ? "Couldn't read the questions. They are read again in a minute." : 'Reading the questions…';
@@ -5374,7 +5393,7 @@ function renderRoom(room) {
   const cap = CM.capacity(room.layout, placed);
   const use = tasksInUse(room.site), att = roomAttn(V, RN, today, warns).filter(a => (use || a.k !== 'missed') && appliesTo(a, canEdit));   // task reminders follow use; setup items go to those who set up rooms
   S.attBase = att;
-  const attAll = att.concat(glAtt(GV));
+  const attAll = att.concat(glAttMine(GV));
   S.attShown = attAll;   // the Now box counts them before the panel is drawn
   // the simpler room page, like the sheet's room tabs (Gianni, 2026-11-25: "Maybe we should start with something a bit
   // simpler like the google sheet rooms"): what needs doing (only when something does), Growlink now with this crop's

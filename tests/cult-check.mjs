@@ -413,12 +413,35 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 
 // what applies to whom (2026-12-02, Gianni, of the hourly growers: alerts "just for their facility and only if it applies to
 // them, like the new run thing is only for admins"): room setup items go only to those who set up rooms
-{ ok(/const setupMine = \(\) => !!\(S\.me && S\.me\.edit\);/.test(html) && /const appliesTo = \(a, setup\) => setup \|\| a\.k === 'missed';/.test(html)
+{ ok(/const setupMine = \(\) => !!\(S\.me && S\.me\.edit\) && !vegAlerts\(\);/.test(html)
+    && /const appliesTo = \(a, setup\) => \(vegAlerts\(\) \? a\.k === 'missed' && CM\.vegTask\(a\.task\) : setup \|\| a\.k === 'missed'\);/.test(html)
     && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, use = tasksInUse\(x\.room\.site\);/.test(html)
     && /\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
     && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html)
     && /const b = pz \? `Open \$\{nm\}'s plan` : canEdit \? `Plan \$\{nm\}` : '';/.test(html) && /if \(V\.zonesLast && canEdit\) \{   \/\/ in flower with no plan/.test(html),
     'growers see task, Growlink and question alerts; the next run and other room setup items go to those who set up rooms');
+}
+// veg alerts only (2026-12-02, Gianni, of Nick and Liz: "they should only see veg related alerts")
+{ for (const t of ['CUT CLONES', 'CUT ZANGBANGER', 'TRANSPLANT CLONES', 'Check the moms', 'Veg room clean']) { assert.ok(CM.vegTask(t), `veg work: ${t}`); n++; }
+  for (const t of ['CAL 58 - ( @8GR PER GALLON )', 'HARVEST', 'TRIM', 'FINAL LEAF PULL', 'LOLIPOP AND DELEAF ( MAKE SURE WE HAVE TEAM )', 'FLIP ( ALL 3 LAYERS OF TRELLIS, DRIP LINES )',
+    'SULFUR - ( @8 - 15G PER GALLON )', 'OXYPHOS ( @15ML ) + ZEROTOL ( @15ML )', 'LIGHT LEAF PULL ( OUR TEAM )', '', null]) { assert.ok(!CM.vegTask(t), `not veg work: ${t}`); n++; }
+  const A = CM.attention({ state: 'flower' }, [{ key: 'k1', date: '2026-11-22', status: 'late', text: 'CUT CLONES', day: 25 }], '2026-11-24', [], []);
+  assert.equal(A[0].task, 'CUT CLONES', 'a missed task carries its words'); n++;
+  const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
+  ok(/alter table public\.cult_access add column if not exists veg_alerts boolean not null default false;/.test(sql)
+    && /function public\.cult_veg_alerts\(\) returns boolean[\s\S]{0,120}select auth\.uid\(\) is not null and not public\.cult_admin_of\(auth\.uid\(\)\)/.test(sql)
+    && /public\.cult_can_yields\(\), case when public\.cult_veg_alerts\(\) then 'veg' end\);/.test(sql) && /'veg_alerts', public\.cult_veg_alerts\(\)/.test(sql)
+    && /'yields', a\.can_yields, 'veg_alerts', a\.veg_alerts\)/.test(sql)
+    && /drop function if exists public\.cult_people_access\(text, boolean, text\[\], boolean, boolean, boolean, boolean\);/.test(sql)
+    && /p_yields boolean default false, p_veg_alerts boolean default null\) returns jsonb/.test(sql) && /veg_alerts = coalesce\(p_veg_alerts, ca\.veg_alerts\)/.test(sql)
+    && /alter table public\.cult_questions add column if not exists veg boolean not null default false;/.test(sql) && /p_veg_alerts: acc\.veg_alerts === true/.test(fn),
+    'veg alerts only: set per person (never for an admin), on Add a person and Change access; it reloads their page; questions can be marked veg');
+  ok(/const vegAlerts = \(\) => !!\(S\.me && S\.me\.veg_alerts\);/.test(html) && /const glAttMine = V => \(vegAlerts\(\) \? \[\] : glAtt\(V\)\);/.test(html)
+    && (html.match(/concat\(glAttMine\(/g) || []).length === 3 && !/concat\(glAtt\(/.test(html) && /if \(row && !vegAlerts\(\)\) out\.push/.test(html)
+    && /let n = \(qMine\(S\.qs\.rows\) \|\| \[\]\)\.filter\(q => !q\.answer\)\.length;/.test(html) && /const QR = qMine\(Q\.rows\) \|\| \[\];/.test(html)
+    && /select\('id,room_id,site,kind,veg,question,why,answer,answered_by,answered_at,created_at'\)/.test(html)
+    && /data-ppal="1" aria-pressed="\$\{!!a\.veg_alerts\}">Veg only<\/button>/.test(html) && /p_yields: a\.yields, p_veg_alerts: a\.veg_alerts \}/.test(html),
+    "veg alerts only: Alerts, its count and each room's Needs attention show only veg work and veg questions, never Growlink or setup");
 }
 
 // Arrange zones: each table holds a zone (default zone n = table n; 0 = none); a zone repeated on a second table is not
@@ -655,7 +678,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(/The harvest history isn't on the server yet\. Ask Gianni\./.test(html) && /Couldn't read them again: showing the copy from/.test(html), 'a failed read says what can help, and a failed re-read says the copy is the last one');
   ok(/if \(c\.double\) \{\s*h \+= '<div class="wrapx"><table class="t"><thead><tr><th>Tab on the trim sheets<\/th>/.test(html), "a crop to check shows each tab's pounds, never the two added up");
   ok(/Still to trim: /.test(html) && /if \(c\.full\) \{\s*const nm = \[\];/.test(html), "a partly trimmed crop lists what is still to trim; 'not matched' is said only of a trimmed crop");
-  ok(/S\.attBase = \(S\.attBase \|\| \[\]\)\.filter\(x => x\.k !== 'trim'\)/.test(html) && /S\.attBase\.concat\(glAtt\(glCompute\(room\)\)\)/.test(html), "a late history answer redraws Needs attention with Growlink's items, as glRefresh does");
+  ok(/S\.attBase = \(S\.attBase \|\| \[\]\)\.filter\(x => x\.k !== 'trim'\)/.test(html) && /S\.attBase\.concat\(glAttMine\(glCompute\(room\)\)\)/.test(html), "a late history answer redraws Needs attention with Growlink's items, as glRefresh does");
 }
 
 // ---- the room page reads in one screen (Gianni 2026-11-24: "Tidy the room page next, folding the panels down so it reads in one screen")

@@ -869,6 +869,13 @@ launch. The check fails if one of the three pieces is missing.
   (`setupMine`, `appliesTo`, on Alerts, its count and each room's Needs attention; the Strains panel's next-run prompt too);
   task reminders, Growlink and the crew's questions go to everyone the facility is theirs. Each grower signs in with a
   Wizard Trees email; three had none and got Workspace accounts the same day (their welcome drafts left for Gianni to send).
+  **Veg alerts only** (Gianni, 2026-12-02, of Nick and Liz: "They should see everything accept the people page and they
+  should only see veg related alerts"): Alerts: All | Veg only in People's access editor (`cult_access.veg_alerts`, read
+  through `cult_veg_alerts()`, never true for an admin). Such a person's Alerts, its count and each room's Needs attention
+  list only veg work (`vegAlerts`): the veg schedule's tasks and the room calendars' clone and transplant tasks not marked
+  complete (`CM.vegTask`: words starting CUT, or naming clones, transplant, moms or veg; both follow use), and the crew
+  questions marked veg (`cult_questions.veg`: mark a question veg when adding one about clones, moms or the veg rooms);
+  never Growlink, the next run's strains or other room setup items (`setupMine` is false for them).
 - **Sign-in: a Wizard Trees email and password, the BA app's logins** (Gianni, 2026-12-01: "It's probably time to set up
   a sign in system (same as BA app with a username[wizardtrees.com email] and password)"; it replaced the Google button).
   `signInWithPassword` on the same project as the BA app (auth.users, public.profiles), so anyone with a BA app password

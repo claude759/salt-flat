@@ -9,7 +9,7 @@
 //     is told to sign in with it. A login made here is marked non_ba (the BA app's trigger makes every new login a BA
 //     profile), so a grower never shows up as a brand ambassador. Emails the person (the BA app's Gmail account) and returns
 //     the temporary password once, for the admin to hand over if the email doesn't arrive. dry: says what would happen and
-//     changes nothing. access: {admin, sites, work, setup, lists, yields} sets what they may do (cult_people_access, asked as
+//     changes nothing. access: {admin, sites, work, setup, lists, yields, veg_alerts} sets what they may do (cult_people_access, asked as
 //     the admin; 2026-12-02: Admin, or their facilities and permissions), and the email says when they are an admin;
 //     admin: true alone is Admin.
 //     Every invite email copies the addresses in cult_invite_cc (Gianni, 2026-12-02: "when an invite to a user is sent I
@@ -164,7 +164,7 @@ async function invite(by: By, b: any) {
   if (acc) {
     const { error: aErr } = await by.as.rpc("cult_people_access", { p_email: email, p_admin: acc.admin === true,
       p_sites: Array.isArray(acc.sites) ? acc.sites.map(String) : null, p_work: acc.work !== false, p_setup: acc.setup === true,
-      p_lists: acc.lists === true, p_yields: acc.yields === true });
+      p_lists: acc.lists === true, p_yields: acc.yields === true, p_veg_alerts: acc.veg_alerts === true });
     given = !aErr; accErr = aErr ? aErr.message : null; made = given && acc.admin === true;
   }
   let emailed = false;

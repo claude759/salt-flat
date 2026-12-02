@@ -76,10 +76,12 @@ create table if not exists public.cult_access (
   can_setup  boolean not null default false,   -- room setup: targets, task calendar, zones, map, dates, runs, veg schedule, strain names
   can_lists  boolean not null default false,   -- edit the checklists and reopen submitted ones
   can_yields boolean not null default false,   -- the Trim Yields page
+  veg_alerts boolean not null default false,   -- only veg alerts (cult_veg_alerts)
   updated_by text,
   updated_at timestamptz not null default now()
 );
 alter table public.cult_access enable row level security;
+alter table public.cult_access add column if not exists veg_alerts boolean not null default false;
 revoke all on table public.cult_access from anon, authenticated;
 -- may the caller: 'view', 'work' (setup includes it), 'setup', 'lists', 'yields'; an admin may do everything
 create or replace function public.cult_may(p_what text) returns boolean
@@ -439,11 +441,23 @@ end $$;
 revoke all on function public.cult_seen_touch() from public, anon;
 grant execute on function public.cult_seen_touch() to authenticated;
 
--- what the caller may see and do, in one line; the page reloads when it changes (an admin changed their access)
+-- veg alerts only (Gianni, 2026-12-02, of Nick and Liz: "They should see everything accept the people page and they should
+-- only see veg related alerts"): set on People (cult_access.veg_alerts); the page then lists only veg work among the alerts.
+-- Never an admin: an admin sees every alert.
+create or replace function public.cult_veg_alerts() returns boolean
+language sql stable security definer set search_path = public, auth as $$
+  select auth.uid() is not null and not public.cult_admin_of(auth.uid()) and coalesce((
+    select x.veg_alerts from public.cult_access x join auth.users u on lower(u.email) = x.email where u.id = auth.uid()), false);
+$$;
+revoke all on function public.cult_veg_alerts() from public, anon;
+grant execute on function public.cult_veg_alerts() to authenticated;
+
+-- what the caller may see and do, in one line; the page reloads when it changes (an admin changed their access). 'veg' only
+-- when they see veg alerts only, so the line of everyone else stayed as it was.
 create or replace function public.cult_acc_sig() returns text
 language sql stable security definer set search_path = public as $$
   select concat_ws('|', public.cult_is_admin(), array_to_string(public.cult_my_sites(), ','), public.cult_can_work(), public.cult_can_edit(),
-    public.cult_can_lists(), public.cult_can_yields());
+    public.cult_can_lists(), public.cult_can_yields(), case when public.cult_veg_alerts() then 'veg' end);
 $$;
 revoke all on function public.cult_acc_sig() from public, anon;
 grant execute on function public.cult_acc_sig() to authenticated;
@@ -461,14 +475,14 @@ grant execute on function public.cult_session_state() to authenticated;
 
 -- What the page can say about the caller: {view, work (crew), edit, email, admin (adds people), name, must_change (still on
 -- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access), ba_admin (one of the BA app's admins of every region), lists, yields, listed
--- (an admin, or given access on People), sites (their facilities)}
+-- (an admin, or given access on People), sites (their facilities), veg_alerts (they see only veg alerts)}
 create or replace function public.cult_whoami()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   perform public.cult_seen_touch();
   return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
     'admin', public.cult_is_admin(), 'ba_admin', public.cult_can_view() and public.cult_ba_admin_of(auth.uid()),
-    'lists', public.cult_can_lists(), 'yields', public.cult_can_yields(), 'listed', public.cult_may('view'),
+    'lists', public.cult_can_lists(), 'yields', public.cult_can_yields(), 'listed', public.cult_may('view'), 'veg_alerts', public.cult_veg_alerts(),
     'sites', to_jsonb(case when public.cult_can_view() then public.cult_my_sites() else '{}'::text[] end), 'acc', public.cult_acc_sig(),
     'name', (select p.full_name from public.profiles p where p.id = auth.uid()),
     'must_change', coalesce((select p.must_change_password from public.profiles p where p.id = auth.uid()), false),
@@ -564,7 +578,7 @@ begin
              'admin_cult', exists (select 1 from public.cult_admins a where a.email = x.email),
              'admin', coalesce(public.cult_ba_admin_of(u.id), false) or exists (select 1 from public.cult_admins a where a.email = x.email),
              'banned', coalesce(u.banned_until > now(), false), 'deleted_at', dl.deleted_at, 'deleted_by', dl.deleted_by,
-             'access', (select jsonb_build_object('sites', a.sites, 'work', a.can_work or a.can_setup, 'setup', a.can_setup, 'lists', a.can_lists, 'yields', a.can_yields)
+             'access', (select jsonb_build_object('sites', a.sites, 'work', a.can_work or a.can_setup, 'setup', a.can_setup, 'lists', a.can_lists, 'yields', a.can_yields, 'veg_alerts', a.veg_alerts)
                           from public.cult_access a where a.email = x.email),
              'seen_at', s.last_at, 'removed_at', r.removed_at, 'removed_by', r.removed_by,
              'signins', (select count(*) from (select 1 from auth.sessions z where z.user_id = u.id and (z.not_after is null or z.not_after > now()) limit 1000) q),
@@ -680,10 +694,12 @@ end $$;
 revoke all on function public.cult_people_admin(text, boolean) from public, anon;
 grant execute on function public.cult_people_admin(text, boolean) to authenticated;
 
--- Change access (any admin; 2026-12-02): Admin, or the facilities (one or more) and what they may do there. Never your own
--- admin away; the BA app's admins are set there; someone whose access was removed is restored first.
+-- Change access (any admin; 2026-12-02): Admin, or the facilities (one or more) and what they may do there, and whether they
+-- see only veg alerts (p_veg_alerts; left out, it stays as it was). Never your own admin away; the BA app's admins are set there; someone whose access was
+-- removed is restored first.
+drop function if exists public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean);
 create or replace function public.cult_people_access(p_email text, p_admin boolean, p_sites text[] default null, p_work boolean default true,
-  p_setup boolean default false, p_lists boolean default false, p_yields boolean default false) returns jsonb
+  p_setup boolean default false, p_lists boolean default false, p_yields boolean default false, p_veg_alerts boolean default null) returns jsonb
 language plpgsql security definer set search_path = public, auth as $$
 declare em text := lower(trim(coalesce(p_email, ''))); uid uuid; me text; ss text[];
 begin
@@ -702,17 +718,18 @@ begin
   select array_agg(distinct x order by x) into ss from unnest(coalesce(p_sites, '{}'::text[])) x where x in (select r.site from public.cult_rooms r);
   if ss is null then raise exception 'Pick at least one facility'; end if;
   delete from public.cult_admins a where a.email = em;
-  insert into public.cult_access (email, sites, can_work, can_setup, can_lists, can_yields, updated_by, updated_at)
-  values (em, ss, coalesce(p_work, true) or coalesce(p_setup, false), coalesce(p_setup, false), coalesce(p_lists, false), coalesce(p_yields, false), me, now())
+  insert into public.cult_access as ca (email, sites, can_work, can_setup, can_lists, can_yields, veg_alerts, updated_by, updated_at)
+  values (em, ss, coalesce(p_work, true) or coalesce(p_setup, false), coalesce(p_setup, false), coalesce(p_lists, false), coalesce(p_yields, false),
+    coalesce(p_veg_alerts, false), me, now())
   on conflict (email) do update set sites = excluded.sites, can_work = excluded.can_work, can_setup = excluded.can_setup, can_lists = excluded.can_lists,
-    can_yields = excluded.can_yields, updated_by = excluded.updated_by, updated_at = excluded.updated_at;
+    can_yields = excluded.can_yields, veg_alerts = coalesce(p_veg_alerts, ca.veg_alerts), updated_by = excluded.updated_by, updated_at = excluded.updated_at;
   perform public.cult_people_note(uid, em, 'access', array_to_string(ss, ' ')
     || case when coalesce(p_work, true) or coalesce(p_setup, false) then ' work' else '' end || case when p_setup then ' setup' else '' end
-    || case when p_lists then ' lists' else '' end || case when p_yields then ' yields' else '' end);
+    || case when p_lists then ' lists' else '' end || case when p_yields then ' yields' else '' end || case when p_veg_alerts then ' veg alerts' else '' end);
   return jsonb_build_object('ok', true);
 end $$;
-revoke all on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean) from public, anon;
-grant execute on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean) to authenticated;
+revoke all on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean, boolean) from public, anon;
+grant execute on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean, boolean) to authenticated;
 
 -- one room's flip date (null = back to Metrc's), harvest day, map, notes, or turnover days (from a harvest to the next
 -- flip, 1 to 3). Only the keys present in p_set change.
@@ -1357,6 +1374,7 @@ create table if not exists public.cult_questions (
   room_id     text references public.cult_rooms(id) on delete cascade,
   site        text check (site in ('S', 'F', 'I', 'O')),
   kind        text not null default 'text' check (kind in ('text', 'lights')),
+  veg         boolean not null default false,   -- about veg work (clones, moms, the veg rooms): shown to people on veg alerts only
   question    text not null check (length(question) between 1 and 1000),
   why         text check (length(why) <= 1000),
   answer      text check (length(answer) <= 2000),
@@ -1367,6 +1385,7 @@ create table if not exists public.cult_questions (
   closed_at   timestamptz
 );
 alter table public.cult_questions enable row level security;
+alter table public.cult_questions add column if not exists veg boolean not null default false;
 drop policy if exists cult_questions_select on public.cult_questions;
 create policy cult_questions_select on public.cult_questions for select to authenticated using (public.cult_can_view() and closed_at is null and (room_id = any((select public.cult_my_rooms())::text[]) or (room_id is null and (site is null or site = any((select public.cult_my_sites())::text[])))));
 revoke insert, update, delete on table public.cult_questions from anon, authenticated;
