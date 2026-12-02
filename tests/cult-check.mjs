@@ -1075,6 +1075,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'a submit locks the list and asks for the email; checks follow live; the SOPs make 14 opening and 16 closing items');
     ok(/db\.rpc\("cult_notify_authorized", \{ candidate: secret \}\)/.test(fn) && /from\("cult_checklist_recipients"\)/.test(fn) && /from\("cult_checklist_mail_log"\)/.test(fn) && !/@wizardtrees\.com/i.test(fn),
       'the email function needs the secret, mails the recipients the server keeps, once a submit, and names no address');
+    ok(/const plan = \/\(\?:\^#\|&\)plan\\b\/\.test\(location\.hash\);/.test(html) && /data-typg="plan" aria-pressed="\$\{plan\}">Plan a room<\/button>/.test(html)
+      && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
     ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)
       && /data-calday="\$\{d\}"\$\{d > today \? ' disabled' : ''\}/.test(html) && /if \(!e\.target\.closest\('\[data-ckcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Checklists: the date opens a calendar of the month');

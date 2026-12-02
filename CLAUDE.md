@@ -1066,7 +1066,8 @@ launch. The check fails if one of the three pieces is missing.
   sheet's ROOM / CUTTING DAY list, from the runs, not the sheet's typed days) and Veg schedule (each room's tasks, Edit per
   room), then Metrc's veg. The Overview's Veg Only (it was the All Veg page, `#allveg`): each facility's Metrc veg in a
   line, every room's clone cuts, and the veg tasks of the next 30 days (and the last week's not done). Both is a kind (the sheet's veg tasks use it). The tab's ENVIRONMENT table is the 9-week flower one, not shown.
-- **Trim Yields page** (`#trims`, the Overview's Trim Yields button; Gianni, 2026-11-26, from a grower's ask: "have the
+- **Trim Yields page** (`#trims`, the top bar's Trim Yields; two pages at its top since 2026-12-02, Gianni: "Trims (the
+  default) and Plan a Room": `#trims` and `#trims&plan`; Gianni, 2026-11-26, from a grower's ask: "have the
   app record yields for each room for each strain ... how many plants we need to put in to hit a certain yield so I can
   have an even amount of all the strains we put in a room"; he named it "Trim Yields", a block per room with each trim's
   dates, total, bigs and smalls "laid out vertically for each trim", past on the left and projected on the right, a
