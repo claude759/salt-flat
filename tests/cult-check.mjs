@@ -402,13 +402,23 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 }
 { ok(/fromM && P\.total \? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc<\/button>' : ''/.test(html)
     && /Nothing in flower here in Metrc yet\./.test(html) && /if \(k === 'metrc'\) rows = V\.P\.strains\.filter\(x => x\.plants > 0\)/.test(html)
-    && /if \(V\.zonesLast && !fromM && \(P\.total \|\| !nxPlanned\(V\.nx\)\)\) w\.push/.test(html) && /placed\.unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
+    && /if \(V\.zonesLast && !fromM && setupMine\(\) && \(P\.total \|\| !nxPlanned\(V\.nx\)\)\) w\.push/.test(html) && /placed\.unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
     && /' and nothing in flower here in Metrc since'/.test(html),
     'after a past harvest the Strains panel takes the new run from Metrc (From Metrc fills the zone editor) and asks no one for it');
   ok(/function cutWords\(r, today, use = true\)/.test(html) && /: \['', false\];   \/\/ a task reminder: follows use/.test(html)
     && /cutWords\(nx, today, tasksInUse\(V\.room\.site\)\)/.test(html) && /cutWords\(r, today, tasksInUse\(room\.site\)\)/.test(html)
     && /V\.P\.total \? ' · no flip day yet' : ' · not in Metrc yet'/.test(html),
     'the next run\'s passed clone cut follows use, and an empty room\'s next run says it is not in Metrc yet');
+}
+
+// what applies to whom (2026-12-02, Gianni, of the hourly growers: alerts "just for their facility and only if it applies to
+// them, like the new run thing is only for admins"): room setup items go only to those who set up rooms
+{ ok(/const setupMine = \(\) => !!\(S\.me && S\.me\.edit\);/.test(html) && /const appliesTo = \(a, setup\) => setup \|\| a\.k === 'missed';/.test(html)
+    && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, use = tasksInUse\(x\.room\.site\);/.test(html)
+    && /\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
+    && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html)
+    && /const b = pz \? `Open \$\{nm\}'s plan` : canEdit \? `Plan \$\{nm\}` : '';/.test(html) && /if \(V\.zonesLast && canEdit\) \{   \/\/ in flower with no plan/.test(html),
+    'growers see task, Growlink and question alerts; the next run and other room setup items go to those who set up rooms');
 }
 
 // Arrange zones: each table holds a zone (default zone n = table n; 0 = none); a zone repeated on a second table is not
@@ -1193,7 +1203,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const warns = roomWarns\(V, RN\), nx = RN\.next\[0\];/.test(html) && /const cap = CM\.capacity\(room\.layout, placed\);\n  const use = tasksInUse\(room\.site\), att = roomAttn\(V, RN, today, warns\)/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\)\)\.map\(a => a\.text\) : \[\];/.test(html),
+    ok(/const warns = roomWarns\(V, RN\), nx = RN\.next\[0\];/.test(html) && /const cap = CM\.capacity\(room\.layout, placed\);\n  const use = tasksInUse\(room\.site\), att = roomAttn\(V, RN, today, warns\)/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)\.map\(a => a\.text\) : \[\];/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
@@ -1218,8 +1228,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
     // alerts follow use (2026-12-02): a facility's task reminders and setup items once it marks tasks; Growlink and questions always
     ok(/function tasksInUse\(site\) \{[\s\S]{0,260}S\.done\.some\(d => rooms\.has\(d\.room_id\) && d\.done_at && Date\.parse\(d\.done_at\) > cut\)/.test(html)
-      && /const nr = nextRunItem\(x\), use = tasksInUse\(x\.room\.site\);\n  const out = use \? roomAttn\(x\.V, x\.RN, today\)/.test(html)
-      && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => use \|\| a\.k !== 'missed'\)/.test(html),
+      && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, use = tasksInUse\(x\.room\.site\);\n  const out = use \? roomAttn\(x\.V, x\.RN, today\)/.test(html)
+      && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html),
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
     ok(/<em class="tl-hv\$\{got \? '' : ' plan'\}" style="left:\$\{x\(hd\)\}px"/.test(html) && /\.tl-hv\{position:absolute;top:8px;height:22px;line-height:18px;transform:translateX\(-100%\)/.test(html) && !/tl-b\.hvl|' hvl'/.test(html)

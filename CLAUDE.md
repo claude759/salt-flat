@@ -861,6 +861,14 @@ launch. The check fails if one of the three pieces is missing.
   Overview's facility buttons, Checklists' and the Veg pages show only their facilities; Trim Yields hides without its
   permission; Add a task's Every cycle needs room setup. Tested with a rolled-back run as a 25th-only user (sees 3 rooms;
   saves elsewhere refused), an unlisted login (nothing) and an admin (12 rooms).
+  **Hourly growers** (Gianni, 2026-12-02, to get them submitting the closing checklist: "Overview for their facility, tasks,
+  checklists, alerts (just for their facility and only if it applies to them, like the new run thing is only for admins)",
+  plus room pages and the Notes page): their facility and Check off tasks and checklists only (no setup, checklist editing
+  or Trim Yields). Room setup items (the next run's strains, an empty room's next flip, tables over their lights, Metrc
+  strains on no zone, the runs' line-up, a harvest not on the trim sheets) go only to people who can set up rooms
+  (`setupMine`, `appliesTo`, on Alerts, its count and each room's Needs attention; the Strains panel's next-run prompt too);
+  task reminders, Growlink and the crew's questions go to everyone the facility is theirs. Each grower signs in with a
+  Wizard Trees email; three had none and got Workspace accounts the same day (their welcome drafts left for Gianni to send).
 - **Sign-in: a Wizard Trees email and password, the BA app's logins** (Gianni, 2026-12-01: "It's probably time to set up
   a sign in system (same as BA app with a username[wizardtrees.com email] and password)"; it replaced the Google button).
   `signInWithPassword` on the same project as the BA app (auth.users, public.profiles), so anyone with a BA app password

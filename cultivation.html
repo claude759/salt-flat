@@ -4380,6 +4380,12 @@ function tasksInUse(site) {
   const cut = Date.now() - USE_DAYS * 864e5, rooms = new Set((S.allRooms || S.rooms).filter(r => r.site === site).map(r => r.id));
   return S.done.some(d => rooms.has(d.room_id) && d.done_at && Date.parse(d.done_at) > cut);
 }
+/* what applies to whom (Gianni, 2026-12-02, of the hourly growers: alerts "just for their facility and only if it applies to
+   them, like the new run thing is only for admins"): room setup items (the next run's strains, an empty room's next flip,
+   tables over their lights, Metrc strains on no zone, the runs' line-up, a harvest not on the trim sheets) go only to
+   those who can set up rooms; task reminders, Growlink and the crew's questions go to everyone the facility is theirs */
+const setupMine = () => !!(S.me && S.me.edit);
+const appliesTo = (a, setup) => setup || a.k === 'missed';
 /* a harvest someone was asked to enter the next run for (from RAUL_FROM, or one the harvest email went out for) whose
    strains aren't entered yet: listed first, whatever the facility's task use, once the room's plans are read. A press opens
    the next run's plan (in flower with nothing entered: the Strains panel). Gianni, 2026-12-02, of 15th Room A: "the Room A
@@ -4394,8 +4400,8 @@ function nextRunItem(x) {
   return { text: `Harvested ${CM.short(ZL.hv)}: ${nx && nx.n && h && h.data ? `Run ${nx.n}'s` : "the next run's"} strains aren't entered yet${sent ? ` (harvest email sent ${CM.short(sent)})` : ''}`, go: `room=${x.room.id}&nextrun` };
 }
 function alertItems(x, today, now) {
-  const nr = nextRunItem(x), use = tasksInUse(x.room.site);
-  const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty')).map(a => a.text) : [];   // the next run's line says the room is empty
+  const setup = setupMine(), nr = setup ? nextRunItem(x) : null, use = tasksInUse(x.room.site);
+  const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty') && appliesTo(a, setup)).map(a => a.text) : [];   // the next run's line says the room is empty
   if (nr) out.unshift(nr);
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
   if (row) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null }));
@@ -4412,7 +4418,7 @@ function alertCount() {
     let n = (S.qs.rows || []).filter(q => !q.answer).length;
     for (const x of ovRooms(today).flatMap(g => g.rooms)) {
       // a harvest waiting on its next run counts once that room's plans are read (they are read here for those rooms only)
-      if (x.V.zonesLast && !x.V.zonesLast.metrc && S.rooms.some(r => r.id === x.room.id) && !(S.runsBy[x.room.id] && S.runsBy[x.room.id].at)) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
+      if (setupMine() && x.V.zonesLast && !x.V.zonesLast.metrc && S.rooms.some(r => r.id === x.room.id) && !(S.runsBy[x.room.id] && S.runsBy[x.room.id].at)) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
       n += alertItems(x, today, now).length;
     }
     S.alertK = k; S.alertN = n;
@@ -5366,7 +5372,7 @@ function renderRoom(room) {
   V.nx = nx || null;
   S.attWhere = new Map(warns);
   const cap = CM.capacity(room.layout, placed);
-  const use = tasksInUse(room.site), att = roomAttn(V, RN, today, warns).filter(a => use || a.k !== 'missed');   // task reminders follow use
+  const use = tasksInUse(room.site), att = roomAttn(V, RN, today, warns).filter(a => (use || a.k !== 'missed') && appliesTo(a, canEdit));   // task reminders follow use; setup items go to those who set up rooms
   S.attBase = att;
   const attAll = att.concat(glAtt(GV));
   S.attShown = attAll;   // the Now box counts them before the panel is drawn
@@ -5802,7 +5808,7 @@ function hvSum(HV, today) {
 // then Metrc's plants and strains, the zones they are on, and the days they went into flower
 function strainsSum(V, cap) {
   const { room, P, placed, C } = V, w = [], fromM = !!(V.zonesLast && V.zonesLast.metrc);   // a past harvest: the new run is Metrc's
-  if (V.zonesLast && !fromM && (P.total || !nxPlanned(V.nx))) w.push(P.total ? "This run's strains not entered" : "Next run's strains not entered");
+  if (V.zonesLast && !fromM && setupMine() && (P.total || !nxPlanned(V.nx))) w.push(P.total ? "This run's strains not entered" : "Next run's strains not entered");
   const m = S.meta.find(x => x.license === room.license), read = !!(m && m.synced_at);
   for (const c of cap) if (c.over) w.push(`Table ${c.letter} over its lights`);
   if (placed.unplaced.length && !fromM) w.push(`${placed.unplaced.length} Metrc strain${placed.unplaced.length === 1 ? '' : 's'} on no zone`);
@@ -5836,10 +5842,10 @@ function strainsBody(V, cap, notes, canEdit) {
     // past harvest it will be Metrc's (CM.zonesLast's metrc), so the button is there but not pressed on anyone
     const nx = V.nx, pz = nxPlanned(nx), nm = nx && nx.n ? `Run ${nx.n}` : 'the next run', Nm = nm[0].toUpperCase() + nm.slice(1);
     const t = `Harvested ${CM.short(V.zonesLast.hv)}.${pz ? ` ${Nm}: ${pz.strains} strain${pz.strains === 1 ? '' : 's'}${pz.plants ? `, ${num(pz.plants)} plants` : ''} planned.` : fromM ? ' Nothing in flower here in Metrc yet.' : ''}`;
-    const b = pz ? `Open ${nm}'s plan` : canEdit ? `Plan ${nm}` : fromM ? '' : `See ${nm}`;
+    const b = pz ? `Open ${nm}'s plan` : canEdit ? `Plan ${nm}` : '';   // the new run is for those who set up rooms
     return h + `<div class="zl"><p class="zl-t">${esc(t)}</p>` + (b ? `<div class="zl-b"><button class="btn${pz || fromM ? '' : ' primary'}" type="button" data-toplan>${esc(b)}</button></div>` : '') + '</div>';
   }
-  if (V.zonesLast) {   // in flower with no plan for this run: its strains go in here (after a past harvest they are Metrc's: From Metrc puts them on zones)
+  if (V.zonesLast && canEdit) {   // in flower with no plan for this run: its strains go in here (after a past harvest they are Metrc's: From Metrc puts them on zones)
     h += `<div class="zl"><p class="zl-t">${esc(fromM ? `${num(P.total)} plants in flower here in Metrc.` : `${num(P.total)} plants in flower here; this run's strains aren't entered yet.`)}</p>`
       + (canEdit ? `<div class="zl-b">${fromM && P.total ? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc</button>' : ''}<button class="btn${fromM ? '' : ' primary'}" type="button" data-zseed="blank">Enter strains</button><button class="btn" type="button" data-zseed="last">Same as last run</button></div>` : '') + '</div>';
   }
