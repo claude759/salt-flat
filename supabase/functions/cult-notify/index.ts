@@ -10,7 +10,9 @@
 //                     Strains panel (#room=<id>&strains); marks the notice sent; counts each try. dry: true answers with the
 //                     subject and page instead. preview: true sends it as "Draft:" to the people copied on invites
 //                     (cult_invite_cc: Gianni, 2026-12-02: "Send me a draft first"), held notices too, and marks nothing.
-// Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Callers prove
+// Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
+// a leaf (Gianni, 2026-12-02: "a little weedleaf symbol in the Subject line for alerts from this app"), written as an RFC 2047
+// encoded word (LEAF) so the subject stays plain ASCII: denomailer's own encoding of a non-ASCII subject breaks long ones. Callers prove
 // themselves with the cult_notify_secret held in Vault, checked by cult_notify_authorized(), so this function never holds
 // the secret and nobody else can make it send. Self-contained (no _shared import), deployed from the repo root with
 // --no-verify-jwt: supabase functions deploy cult-notify --project-ref dhiqhgtmelxwelyoowle --no-verify-jwt
@@ -40,6 +42,9 @@ const who = (e: unknown) => {
 const clock = (t: string) => new Date(t).toLocaleString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "numeric", day: "numeric" });
 
+// a leaf (U+1F33F, base64 of its UTF-8 bytes) as an RFC 2047 word, after a space: denomailer re-encodes any subject that is
+// non-ASCII or starts with "=?" (and breaks it), so the subject stays ASCII and never starts with "=?"
+const LEAF = " =?UTF-8?B?8J+Mvw==?= ";
 let _smtp: SMTPClient | null = null;
 async function sendMail(to: string[], subject: string, html: string, text: string) {
   if (!GMAIL_USER || !GMAIL_PASS) throw new Error("email_not_configured");
@@ -47,7 +52,7 @@ async function sendMail(to: string[], subject: string, html: string, text: strin
     connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: GMAIL_USER, password: GMAIL_PASS } },
   });
   const flat = html.replace(/\n\s*/g, "");                       // see ba-notify: no '=20' lines
-  const ascii = subject.replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, ""); // see ba-notify: ASCII subjects
+  const ascii = LEAF + subject.replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, ""); // see ba-notify: ASCII subjects (the leaf is ASCII too)
   await _smtp.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, subject: ascii, content: text, html: flat } as never);
 }
 function dropMail() {

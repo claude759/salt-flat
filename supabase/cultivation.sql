@@ -1454,6 +1454,7 @@ language sql stable security definer set search_path = public as $$
                        where r.id = m.id and p.state = 'harvested' and p.day = m.hv)
     from m
    where m.hv is not null and m.fl = 0 and m.hv >= (now() at time zone 'America/Los_Angeles')::date - 14
+     and m.hv >= date '2026-12-02'   -- never a harvest from before the app was in use (Gianni: "we shouldn't be sending stuff for older things")
      and not exists (select 1 from public.cult_zones z where z.room_id = m.id
                       and (z.updated_at at time zone 'America/Los_Angeles')::date >= m.hv and coalesce(z.updated_by, '') !~* '^seed');
 $$;

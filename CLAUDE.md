@@ -1158,7 +1158,11 @@ launch. The check fails if one of the three pieces is missing.
   the SQL twin of `zonesLast`), and cult-notify (job 'harvest') emails `cult_harvest_recipients` (Raul; server-side only) a
   link to the room's Strains panel (`#room=<id>&strains`, which opens it and keeps it in view while the room loads). An unsent
   notice is retried hourly, 5 tries in 2 days. The two harvests there at go-live (15th Room A 11/29, 23rd Room 1 11/21) were
-  held (`note` set), not emailed. The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
+  held (`note` set), not emailed, and none ever will be: no harvest before 2026-12-02 is emailed (Gianni: "Considering we are
+  just starting to use the app now, we shouldn't be sending stuff for older things"). Every cult-notify subject (harvest and
+  checklist emails) starts with a leaf (same day: "a little weedleaf symbol in the Subject line for alerts from this app"),
+  sent as the RFC 2047 word `=?UTF-8?B?8J+Mvw==?=` after a space, so the subject stays ASCII and never starts with "=?"
+  (denomailer re-encodes a subject that is non-ASCII or starts with "=?", and garbles long ones, as the BA app found). `preview: true` sends a harvest email as "Draft:" to `cult_invite_cc` (Gianni). The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
   5,000; Same as last run carries them). Strains has Copy for text (the room, each strain's plants going in, else its lights,
   and zones, and the total, for Raul to paste into a text to Art) and, once any zone has its plants, the Metrc check
   (`metrcCheck`): each strain's plants entered against Metrc's in the room, matched as the zones are; "not in Metrc yet",
