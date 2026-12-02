@@ -1087,7 +1087,8 @@ launch. The check fails if one of the three pieces is missing.
   (`cult_checklist_submit`; it asks first when items aren't checked) locks the list and calls the `cult-notify` edge
   function (`supabase/functions/cult-notify/`, deployed from the repo root with `--no-verify-jwt`, its Vault secret
   `cult_notify_secret` checked by `cult_notify_authorized`, Gmail through the BA app's account, like `crew-hours-notify`),
-  which emails `cult_checklist_recipients` (Gianni on 2026-12-01, kept on the server only; else `ADMIN_EMAIL`) every
+  which emails `cult_checklist_recipients` (Gianni on 2026-12-01, kept on the server only; else `ADMIN_EMAIL`), copying
+  its rows marked `cc` (Raul since 2026-12-02, Gianni: "raul should be cc'd on these"), every
   item, who checked it and when, and what wasn't checked, once a submit (`cult_checklist_mail_log`). An editor can
   Reopen a list (its email goes again on the next submit) and Edit checklist (`cult_checklist_template_set`: title,
   items with their step, order). The SOPs' "Close/respect feed lines" is kept as written. **The date opens a month

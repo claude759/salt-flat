@@ -1250,6 +1250,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'a submit locks the list and asks for the email; checks follow live; the SOPs make 14 opening and 16 closing items');
     ok(/db\.rpc\("cult_notify_authorized", \{ candidate: secret \}\)/.test(fn) && /from\("cult_checklist_recipients"\)/.test(fn) && /from\("cult_checklist_mail_log"\)/.test(fn) && !/@wizardtrees\.com/i.test(fn),
       'the email function needs the secret, mails the recipients the server keeps, once a submit, and names no address');
+    ok(/add column if not exists cc boolean not null default false;/.test(sql) && /select\("email,active,cc"\)/.test(fn)
+      && /async function checklist\(id: number, dry: boolean\) \{[\s\S]*?const \{ to, cc \} = await recipients\(\);[\s\S]*?await sendMail\(to, subject, html, plain, cc\);[\s\S]*?sent_to: \[\.\.\.to, \.\.\.cc\]/.test(fn)
+      && /filter\(\(e\) => e\.includes\("@"\) && !to\.includes\(e\)\)/.test(fn), 'checklist emails copy the recipients marked cc (Raul: Gianni, 2026-12-02), never someone already on To');
     ok(/const plan = \/\(\?:\^#\|&\)plan\\b\/\.test\(location\.hash\);/.test(html) && /data-typg="plan" aria-pressed="\$\{plan\}">Plan a room<\/button>/.test(html)
       && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
     // alerts follow use (2026-12-02): a facility's task reminders and setup items once it marks tasks; Growlink and questions always

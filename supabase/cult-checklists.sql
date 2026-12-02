@@ -48,6 +48,8 @@ create table if not exists public.cult_checklist_recipients (
   email  text primary key check (position('@' in email) > 1),
   active boolean not null default true
 );
+-- cc: copied on the email instead of sent it (Gianni, 2026-12-02, of Misty's opening checklist email: "raul should be cc'd on these")
+alter table public.cult_checklist_recipients add column if not exists cc boolean not null default false;
 create table if not exists public.cult_checklist_mail_log (
   list_id bigint primary key references public.cult_checklists(id) on delete cascade,
   sent_at timestamptz not null default now(),

@@ -1,8 +1,8 @@
 // cult-notify: the cultivation page's emails (supabase/cult-checklists.sql, cultivation.html).
 //   job:'checklist' - from cult_checklist_submit(): a facility's opening or closing checklist was submitted (Gianni,
 //                     2026-12-01: "it sends a little email Like the BA app mileage submissions"). Emails the people in
-//                     cult_checklist_recipients (else ADMIN_EMAIL) every item, who checked it and when, and what wasn't
-//                     checked. Once per submit (cult_checklist_mail_log; a reopen clears it). dry: true answers with the
+//                     cult_checklist_recipients (else ADMIN_EMAIL), copying the ones marked cc (Gianni, 2026-12-02: "raul should
+//                     be cc'd on these"), every item, who checked it and when, and what wasn't checked. Once per submit (cult_checklist_mail_log; a reopen clears it). dry: true answers with the
 //                     subject and page instead of sending.
 //   job:'harvest'   - from cult_harvest_check() (hourly; supabase/cultivation.sql): Metrc shows a room harvested and its zones
 //                     are empty for the next run (Gianni, 2026-12-02: "an email is sent to Raul with a link that takes him to
@@ -70,11 +70,14 @@ function button(href: string, label: string) {
   return `<p style="margin:18px 0 4px"><a href="${esc(href)}" style="background:#2f6b45;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600">${esc(label)}</a></p>`;
 }
 
-async function recipients(): Promise<string[]> {
-  const { data, error } = await db.from("cult_checklist_recipients").select("email,active");
+// the active rows: sent to, or copied when marked cc (never someone already on To)
+async function recipients(): Promise<{ to: string[]; cc: string[] }> {
+  const { data, error } = await db.from("cult_checklist_recipients").select("email,active,cc");
   if (error) throw new Error(error.message);
-  const to = (data || []).filter((r: any) => r.active).map((r: any) => r.email);
-  return to.length ? to : ADMIN_EMAIL ? [ADMIN_EMAIL] : [];
+  const on = (data || []).filter((r: any) => r.active), low = (r: any) => String(r.email || "").toLowerCase();
+  const to = on.length && on.some((r: any) => !r.cc) ? on.filter((r: any) => !r.cc).map(low) : ADMIN_EMAIL ? [ADMIN_EMAIL.toLowerCase()] : [];
+  const cc = [...new Set(on.filter((r: any) => r.cc).map(low))].filter((e) => e.includes("@") && !to.includes(e));
+  return { to, cc };
 }
 
 async function checklist(id: number, dry: boolean) {
@@ -115,12 +118,12 @@ async function checklist(id: number, dry: boolean) {
   const html = shell(`${site} ${kind} checklist`, `<p style="margin:0 0 10px">${lead}</p>${note}<table style="width:100%;border-collapse:collapse;font-size:14px">${rows}</table>${button(link, "Open the checklist")}`);
   const subject = `${site} ${kind} checklist submitted (${day})${missed ? `, ${missed} not checked` : ""}`;
   const plain = `${who(l.submitted_by)} submitted the ${site} ${kind} checklist for ${day} at ${clock(l.submitted_at)}: ${done} of ${items.length} checked.\n${l.note ? `Note: ${l.note}\n` : ""}${text}\nOpen the checklist: ${link}\n`;
-  const to = await recipients();
+  const { to, cc } = await recipients();
   if (!to.length) return { sent: 0, why: "no recipients" };
-  if (dry) return { dry: true, recipients: to.length, subject, html };
-  await sendMail(to, subject, html, plain);
-  const { error: lErr } = await db.from("cult_checklist_mail_log").upsert({ list_id: id, sent_to: to, sent_at: new Date().toISOString() });
-  return { sent: to.length, ...(lErr ? { logged: false } : {}) };
+  if (dry) return { dry: true, recipients: to.length, cc: cc.length, subject, html };
+  await sendMail(to, subject, html, plain, cc);
+  const { error: lErr } = await db.from("cult_checklist_mail_log").upsert({ list_id: id, sent_to: [...to, ...cc], sent_at: new Date().toISOString() });
+  return { sent: to.length, cc: cc.length, ...(lErr ? { logged: false } : {}) };
 }
 
 // the people copied on every harvest email (Gianni, 2026-12-02: "yes" to "Copy you on every harvest email from now on, the way
