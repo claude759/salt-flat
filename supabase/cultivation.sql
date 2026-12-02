@@ -279,13 +279,64 @@ revoke all on function public.cult_metrc_touch(text, jsonb) from public;
 grant execute on function public.cult_metrc_touch(text, jsonb) to anon, authenticated;
 
 -- ---------------------------------------------------------------- edits from the page (editors only)
--- What the page can say about the caller: {view, work (crew), edit, email}
+-- The sign-in (Gianni, 2026-12-01: "It's probably time to set up a sign in system (same as BA app with a username[wizardtrees.com
+-- email] and password)"): the BA app's logins (public.profiles, auth.users). An admin is a Wizard Trees admin of every
+-- region in the BA app (profiles.role 'admin', no region): they add people on the People page (the cult-account edge
+-- function). Someone given a temporary password chooses their own at first sign-in (profiles.must_change_password).
+create or replace function public.cult_is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.cult_can_view() and exists (
+    select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin' and coalesce(p.active, true) and p.region is null);
+$$;
+revoke all on function public.cult_is_admin() from public, anon;
+grant execute on function public.cult_is_admin() to authenticated;
+
+-- What the page can say about the caller: {view, work (crew), edit, email, admin (adds people), name, must_change (still on
+-- the temporary password an admin gave them)}
 create or replace function public.cult_whoami()
 returns jsonb language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email());
+  select jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
+    'admin', public.cult_is_admin(),
+    'name', (select p.full_name from public.profiles p where p.id = auth.uid()),
+    'must_change', coalesce((select p.must_change_password from public.profiles p where p.id = auth.uid()), false));
 $$;
 revoke all on function public.cult_whoami() from public, anon;
 grant execute on function public.cult_whoami() to authenticated;
+
+-- the caller chose their own password (the page has just set it): no longer on a temporary one
+create or replace function public.cult_password_changed() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  update public.profiles set must_change_password = false where id = auth.uid();
+  return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.cult_password_changed() from public, anon;
+grant execute on function public.cult_password_changed() to authenticated;
+
+-- the people added on the People page: written only by the cult-account edge function (service role), listed for admins
+-- with whether they have signed in and whether they are still on a temporary password
+create table if not exists public.cult_people (
+  email      text primary key check (email ~ '^[a-z0-9._%+-]+@wizardtrees\.com$'),
+  name       text check (length(name) <= 120),
+  added_by   text,
+  added_at   timestamptz not null default now(),
+  invited_at timestamptz
+);
+alter table public.cult_people enable row level security;
+revoke all on table public.cult_people from anon, authenticated;
+create or replace function public.cult_people_list() returns jsonb
+language plpgsql stable security definer set search_path = public, auth as $$
+begin
+  if not public.cult_is_admin() then raise exception 'not allowed'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('email', c.email, 'name', coalesce(nullif(c.name, ''), p.full_name, c.email), 'added_at', c.added_at,
+             'invited_at', c.invited_at, 'signed_in_at', u.last_sign_in_at, 'temp', coalesce(p.must_change_password, false), 'login', u.id is not null)
+           order by lower(coalesce(nullif(c.name, ''), c.email)))
+      from public.cult_people c left join auth.users u on lower(u.email) = c.email left join public.profiles p on p.id = u.id), '[]'::jsonb);
+end $$;
+revoke all on function public.cult_people_list() from public, anon;
+grant execute on function public.cult_people_list() to authenticated;
 
 -- one room's flip date (null = back to Metrc's), harvest day, map, notes, or turnover days (from a harvest to the next
 -- flip, 1 to 3). Only the keys present in p_set change.

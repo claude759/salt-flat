@@ -844,11 +844,24 @@ launch. The check fails if one of the three pieces is missing.
   and room notes (`cult_rooms.notes`). Step 3 shipped 11/24: the Harvests panel (below). Step 4 shipped 11/24: runs
   (below). Step 5 (veg and dry rooms, labels) waits on Gianni's answers.
 - **No roles yet** (Gianni, 2026-11-24: "My app doesn't really need login stuff yet. I'm just trying to create cleaner
-  more automated Room pages"): one Google sign-in, then anyone at Wizard Trees can do everything on the page. The
+  more automated Room pages"): one sign-in, then anyone at Wizard Trees can do everything on the page. The
   sign-in stays because the page and this repo are public and it keeps the room maps and Metrc's numbers private. Step
   2's crew list and Access were dropped the same day (`cult_editors` and `cult_crew` kept, unused; `cult_can_edit()` and
-  `cult_can_work()` are where roles would come back). Build no login, role or team features until he asks; aim each
-  change at cleaner, more automated room pages.
+  `cult_can_work()` are where roles would come back). Build no role or team features until he asks; aim each change at
+  cleaner, more automated room pages.
+- **Sign-in: a Wizard Trees email and password, the BA app's logins** (Gianni, 2026-12-01: "It's probably time to set up
+  a sign in system (same as BA app with a username[wizardtrees.com email] and password)"; it replaced the Google button).
+  `signInWithPassword` on the same project as the BA app (auth.users, public.profiles), so anyone with a BA app password
+  signs in with it; access is still any @wizardtrees.com login (`cult_can_view`). Someone on a temporary password
+  (`profiles.must_change_password`, from `cult_whoami`'s `must_change`) chooses their own before the page opens
+  (`cult_password_changed`). **People** (`#people`, a top-bar button for admins only: the BA app's admins of every region,
+  `cult_is_admin`): Add a person (name and @wizardtrees.com email) through the `cult-account` edge function
+  (`supabase/functions/cult-account/`, deployed from the repo root with the gateway's sign-in check on): no login gets one
+  with a temporary password ("wt-" and 6 characters, the BA app's), marked `non_ba` (the BA app's trigger makes every new
+  login a BA profile); a Google-only login gets a temporary password; a login that already has a password keeps it and is
+  told to use it. Each is emailed (the BA app's Gmail) and the temporary password shows once on the page; Reset password
+  gives a new one. `cult_people` lists who was added, with their last sign-in. No self-service password reset, as in the
+  BA app: an admin resets it.
 - **Room pages read in one screen** (Gianni, 2026-11-24: "Yes, tidy it", to folding the panels down so a room page reads
   in one screen; then the runs layout, below). Needs attention never folds, and a press on an item opens what it is about
   (the task's row, the crop's trim report, the zones, the map, the flip date, the Growlink tile it names, the runs). Tasks

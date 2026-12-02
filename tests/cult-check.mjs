@@ -41,7 +41,19 @@ ok(/list="strain-list"/.test(html) && /function pickFrom\(/.test(html), 'the zon
   ok(!/\b(?:2504|2548|5324)\b[^\n]{0,20}(?:Zangbanger|Bluebanger|Tidebanger)/i.test(html), 'strain names come from the database, not the page');
 }
 // sign-in and reads: Google -> Supabase, then cult_whoami; the page reads the cult_* tables only, writes only through the RPCs
-ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /signInWithIdToken/.test(html) && /hd: 'wizardtrees\.com'/.test(html), 'sign-in is the Wizard Trees Google flow and the gate asks cult_whoami');
+ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ email, password \}\)/.test(html) && !/signInWithIdToken|accounts\.google\.com\/gsi/.test(html)
+  && /if \(data\.must_change\) \{ gateShow\('gate-setpw'\)/.test(html) && /await sb\.rpc\('cult_password_changed'\);/.test(html),
+  "sign-in is a Wizard Trees email and password (the BA app's logins); someone on a temporary password chooses their own first; the gate asks cult_whoami");
+{   // People (2026-12-01): admins add people; the edge function makes or resets logins, never touching a BA password that exists
+  const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
+  ok(/p\.role = 'admin' and coalesce\(p\.active, true\) and p\.region is null/.test(sql) && /function public\.cult_people_list\(\)[\s\S]*?if not public\.cult_is_admin\(\) then raise exception 'not allowed'/.test(sql)
+    && /revoke all on table public\.cult_people from anon, authenticated/.test(sql), "admins are the BA app's admins of every region; the People list is theirs only");
+  ok(/if \(!p \|\| p\.role !== "admin" \|\| p\.active === false \|\| p\.region\) return null;/.test(fn) && /non_ba: true, must_change_password: true/.test(fn) && /\} else if \(!was\.password\) \{/.test(fn)
+    && /const WT = \/\^\[a-z0-9\._%\+-\]\+@wizardtrees\\\.com\$\/;/.test(fn) && !/@wizardtrees\.com"/.test(fn),
+    "cult-account: admins only, Wizard Trees addresses only, a new login is non-BA and on a temporary password, an existing password is kept");
+  ok(/data-pg="people" hidden>People<\/button>/.test(html) && /nav\.querySelector\('\[data-pg="people"\]'\)\.hidden = !\(S\.me && S\.me\.admin\);/.test(html) && /sb\.functions\.invoke\('cult-account'/.test(html),
+    'the People page is in the top bar for admins only');
+}
 for (const t of ['cult_rooms', 'cult_zones', 'cult_strain_codes', 'cult_metrc_plants', 'cult_metrc_meta', 'cult_task_done'])
   ok(html.includes(`sb.from('${t}')`), `the page reads ${t}`);
 ok(!/\.(?:insert|update|upsert|delete)\(/.test(html), 'the page never writes a table directly');
