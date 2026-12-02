@@ -628,7 +628,9 @@
   .ovg td.ovc:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   .ovg td.ovc.on{box-shadow:inset 0 0 0 2px var(--accent)}
   .ovg tr.ov-chart td{background:var(--panel);text-align:left;white-space:normal;padding:10px 14px}
-  .ovch-h{display:flex;align-items:center;gap:8px;font-size:13px} .ovch-h .btn{margin-left:auto}
+  .ovch-h{display:flex;align-items:center;gap:8px;font-size:13px;flex-wrap:wrap} .ovch-h .btn{margin-left:auto}
+  .gl-span button{padding:3px 9px;font-size:12px}
+  .gl-gh{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
   svg.ovch{display:block;width:100%;height:auto;max-height:230px;margin-top:6px}
   svg.ovch .dk{fill:var(--panel2)} svg.ovch .gr{stroke:var(--line);stroke-width:1}
   svg.ovch .tk{stroke:var(--line);stroke-width:1;stroke-dasharray:2 3}
@@ -1397,11 +1399,12 @@ const CM = (() => {
   }
 
   // a line through the last day's values: x from `t0` to `t1`, a break where readings stopped for over GL.GAP minutes
-  // one reading's last 24 hours for the Overview's graph (Gianni, 2026-11-25: "clickable showing the past 24 hours as a
-  // graph"): the log rows' values, the plan each row was held to (the day number with the lights on, the night one off;
-  // none for CO2 in the dark), and the spans Growlink's schedule had the lights off. rows: cult_growlink_log rows.
-  function glDay(rows, m, lights, E, now) {
-    const t0 = now - 864e5, pts = [], plan = [], dark = [];
+  // one reading's last `days` days (1, 3 or 7; Gianni, 2026-12-02: "24hr, 3days (default), 7days") for the graph the
+  // Overview's cells and the room's tiles open (2026-11-25: "clickable showing the past 24 hours as a graph"): the log
+  // rows' values, the plan each row was held to (the day number with the lights on, the night one off; none for CO2 in
+  // the dark), and the spans Growlink's schedule had the lights off. rows: cult_growlink_log rows.
+  function glDay(rows, m, lights, E, now, days) {
+    const t0 = now - (days > 0 ? days : 1) * 864e5, pts = [], plan = [], dark = [];
     for (const r of rows || []) {
       const t = Date.parse(r && r.at), v = r ? r[m] : null;
       if (!isFinite(t) || t < t0 || t > now || v == null || !isFinite(+v)) continue;
@@ -2507,7 +2510,14 @@ function glHTML(room, V) {
   const o = V.tiles.find(t => t.m === S.glOpen);
   if (o) {
     h += `<div class="gl-d"><b>${esc(o.label)}</b>: ${o.n} of ${o.sensors.length} sensor${o.sensors.length === 1 ? '' : 's'} reading${o.n > 1 ? ', averaged' : ''}`;
-    h += `<div class="gl-graph">${dayGraphHTML(room, S.gl.log, S.gl.now && S.gl.now.lights, o.m, o.unit, now)}</div>`;
+    { // over the range chosen: 24 hours from the room's own copy of the log; 3 or 7 days read for it
+      const days = S.glSpanDays, L = S.glSpan[room.id];
+      const rows = days === 1 ? S.gl.log : L && L.rows && L.days >= days ? L.rows : null;
+      h += `<div class="gl-graph"><div class="gl-gh"><span>Last ${esc(glSpanWord(days))}</span>${glSpanSel()}</div>`
+        + (rows ? dayGraphHTML(room, rows, S.gl.now && S.gl.now.lights, o.m, o.unit, now, days)
+          : `<p class="muted">${L && L.err && !L.busy ? "Couldn't read Growlink's log just now. Choose the range again to retry." : `Reading the last ${esc(glSpanWord(days))}…`}</p>`) + '</div>';
+      if (!rows) glSpanLoad(room.id, days).then(ok => { if (ok) glRefresh(); });
+    }
     h += `<ul>${o.sensors.map(x => `<li>${esc(x.name)}${x.module ? ` <span class="faint">${esc(x.module)}</span>` : ''}: ${esc(CM.glVal(o.m, x.v, o.unit))}${x.at && now - x.at > G.STALE * 6e4 ? ` <span class="faint">at ${esc(CM.glClock(x.at, now))}</span>` : ''}</li>`).join('')}</ul>`;
     if (o.plan != null) h += `<p>This week's ${o.when} plan is ${esc(CM.glVal(o.m, o.plan, o.unit))}; within ${esc(CM.glVal(o.m, G.TOL[o.m], o.unit))} of it counts as on plan.${o.state === 'high' || o.state === 'low' ? ` ${o.state === 'high' ? 'Above' : 'Below'} it${o.since != null ? ` ${o.open ? 'since at least' : 'since'} ${esc(CM.glClock(o.since, now))}` : ''}.` : ''}</p>`;
     else if (o.m === 'co2' && V.lights && !V.lights.on) h += '<p>CO2 is held to the plan only while the lights are on.</p>';
@@ -4059,17 +4069,53 @@ function allVegHTML(today, groups) {
   }
   return h + '</div>';
 }
-/* The Overview's 24-hour graph: a press on a Growlink cell opens it under that room's row (one at a time; the same cell
-   closes it). The room's log for the last 24 hours is read on the first press and again when over 5 minutes old. */
-S.ovOpen = null; S.ovLog = {};
+/* The Growlink graph's range (Gianni, 2026-12-02: "24hr, 3days (default), 7days"): one choice for the Overview's
+   graph and the room's tile graph, 3 days at each visit. A room's log for the range is read on the first open, again when
+   over 5 minutes old (only the rows since), and for a longer range from its start; 1,000 rows a request (the server's
+   cap), so 7 days (about 2,000 five-minute rows) comes in pages. S.glSpan[room]: { days, rows, at, busy, err }. */
+const GL_SPANS = [[1, '24 h'], [3, '3 days'], [7, '7 days']];
+S.glSpanDays = 3; S.glSpan = {};
+const glSpanWord = d => (d === 1 ? '24 hours' : `${d} days`);
+async function glSpanLoad(roomId, days) {
+  if (!sb || !roomId) return false;
+  const L = S.glSpan[roomId], now = Date.now();
+  const covers = L && L.rows && L.days >= days;
+  if (L && L.busy && L.busy >= days) return false;                       // a read in flight covers it
+  if (covers && now - L.at < 5 * 60e3) return false;                     // fresh enough
+  if (L && L.err && now - L.err < 60e3 && covers) return false;
+  const start = covers && L.rows.length ? L.rows[L.rows.length - 1].at : new Date(now - days * 864e5).toISOString();
+  S.glSpan[roomId] = { ...(L || { rows: null, days: 0, at: 0 }), busy: days };
+  const got = [];
+  let after = start, err = null, first = true;
+  for (let page = 0; page < 12; page++) {
+    let q = sb.from('cult_growlink_log').select('at,temp,hum,vpd,co2,light,vwc,ec,sub_temp').eq('room_id', roomId).order('at').limit(1000);
+    q = first && !covers ? q.gte('at', after) : q.gt('at', after);
+    first = false;
+    const r = await q.then(x => x, e => ({ error: { message: String(e && e.message || e) } }));
+    if (r.error) { err = r.error; break; }
+    const rows = r.data || [];
+    got.push(...rows);
+    if (rows.length < 1000) break;
+    after = rows[rows.length - 1].at;
+  }
+  const cur = S.glSpan[roomId];
+  if (err) { S.glSpan[roomId] = { ...cur, busy: 0, err: Date.now() }; return true; }
+  const keepFrom = now - 7 * 864e5 - 3600e3;   // nothing older than the longest range
+  const seen = new Set(), rows = [];
+  for (const x of (covers ? cur.rows || [] : []).concat(got)) { const t = Date.parse(x.at); if (t >= keepFrom && !seen.has(x.at)) { seen.add(x.at); rows.push(x); } }
+  rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  S.glSpan[roomId] = { days: Math.max(days, covers ? cur.days : 0), rows, at: now, busy: 0, err: 0 };
+  return true;
+}
+// the range buttons (24 h, 3 days, 7 days); data-glspan carries the days
+function glSpanSel() {
+  return `<span class="seg gl-span" role="group" aria-label="Range">${GL_SPANS.map(([d, l]) => `<button type="button" data-glspan="${d}" aria-pressed="${S.glSpanDays === d}">${l}</button>`).join('')}</span>`;
+}
+/* The Overview's graph: a press on a Growlink cell opens it under that room's row (one at a time; the same cell closes
+   it), over the range chosen. */
+S.ovOpen = null;
 async function ovLogLoad(roomId) {
-  const L = S.ovLog[roomId];
-  if (L && (L.busy || Date.now() - L.at < 5 * 60e3)) return;
-  S.ovLog[roomId] = { ...(L || { rows: null }), busy: true, at: L ? L.at : 0 };
-  const r = await sb.from('cult_growlink_log').select('at,temp,hum,vpd,co2,light,vwc,ec,sub_temp').eq('room_id', roomId)
-    .gt('at', new Date(Date.now() - 864e5).toISOString()).order('at').limit(1000).then(x => x, e => ({ error: { message: String(e && e.message || e) } }));
-  S.ovLog[roomId] = r.error ? { rows: L ? L.rows : null, err: true, at: Date.now(), busy: false } : { rows: r.data || [], err: false, at: Date.now(), busy: false };
-  ovGlPaint();
+  if (await glSpanLoad(roomId, S.glSpanDays)) ovGlPaint();
 }
 function ovGlPaint() {
   const box = $('ov-gl');
@@ -4078,11 +4124,11 @@ function ovGlPaint() {
 }
 const LA_H = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric' });
 function ovChartHTML(room, gv, m, now) {
-  const GL = CM.GL, L = S.ovLog[room.id], row = S.ovGl.rows && S.ovGl.rows[room.id];
+  const GL = CM.GL, L = S.glSpan[room.id], row = S.ovGl.rows && S.ovGl.rows[room.id], days = S.glSpanDays;
   const t = gv.tiles.find(x => x.m === m), unit = t ? t.unit : GL.UNIT[m];
-  const head = `<div class="ovch-h"><b>${esc(room.name)} · ${esc(GL.LABEL[m])}, last 24 hours</b><button class="btn ghost" type="button" data-ovclose aria-label="Close">×</button></div>`;
-  if (!L || !L.rows) return head + `<p class="muted">${L && L.err ? "Couldn't read Growlink's log. Press the reading again to retry." : 'Reading the last 24 hours…'}</p>`;
-  return head + dayGraphHTML(room, L.rows, row ? row.lights : null, m, unit, now);
+  const head = `<div class="ovch-h"><b>${esc(room.name)} · ${esc(GL.LABEL[m])}, last ${esc(glSpanWord(days))}</b>${glSpanSel()}<button class="btn ghost" type="button" data-ovclose aria-label="Close">×</button></div>`;
+  if (!L || !L.rows || L.days < days) return head + `<p class="muted">${L && L.err && !L.busy ? "Couldn't read Growlink's log. Press the reading again to retry." : `Reading the last ${esc(glSpanWord(days))}…`}</p>`;
+  return head + dayGraphHTML(room, L.rows, row ? row.lights : null, m, unit, now, days);
 }
 // one reading's last 24 hours as a graph, with the plan and the lights-off hours: the Overview's cells and the room page's
 // tiles both open it (Gianni, 2026-11-25: "these should show the same 24 hour view when clicked")
@@ -4091,10 +4137,11 @@ function offWords(m, D, unit) {
   const g = D.avgGap, dir = g > 1e-9 ? 'above' : g < -1e-9 ? 'below' : null;
   return `Off plan ${D.offPct}% of the time${dir ? ` · ${CM.glVal(m, Math.abs(g), unit)} ${dir} it on average` : ''}`;
 }
-function dayGraphHTML(room, rows, lights, m, unit, now) {
-  const D = CM.glDay(rows, m, lights, CM.envRows(room, roomView(room, CM.todayLA()).C), now);
-  if (D.pts.length < 2) return '<p class="muted">Growlink logged no readings of this in the last 24 hours.</p>';
-  return graphHTML(D, m, unit, { label: `${CM.GL.LABEL[m]} over the last 24 hours`, gap: CM.GL.GAP * 6e4 });
+function dayGraphHTML(room, rows, lights, m, unit, now, days) {
+  const n = days > 0 ? days : 1, word = glSpanWord(n);
+  const D = CM.glDay(rows, m, lights, CM.envRows(room, roomView(room, CM.todayLA()).C), now, n);
+  if (D.pts.length < 2) return `<p class="muted">Growlink logged no readings of this in the last ${esc(word)}.</p>`;
+  return graphHTML(D, m, unit, { label: `${CM.GL.LABEL[m]} over the last ${word}`, gap: CM.GL.GAP * 6e4, days: n === 7, six: n === 3 });
 }
 // a reading against its plan as a graph: D in glDay's shape; o: { label, gap (ms between points that breaks the line),
 // days (a tick a day, not every 3 hours), week (no "now"; the hours above and below) }
@@ -4113,9 +4160,10 @@ function graphHTML(D, m, unit, o) {
     svg += `<line class="gr" x1="${pl}" x2="${W - pr}" y1="${f(y)}" y2="${f(y)}"/><text class="ax" x="${pl - 6}" y="${f(y + 4)}" text-anchor="end">${esc(CM.glNum(m, v))}</text>`;
   }
   for (let tt = Math.ceil(D.t0 / 36e5) * 36e5; tt <= D.t1; tt += 36e5) {
-    const ap = LA_H.format(new Date(tt));   // every 3 hours on the grows' clock, or each midnight for a week
-    if (o.days ? !/^12 AM/.test(ap) : !/^(12|3|6|9) /.test(ap)) continue;
-    const lab = o.days ? CM.wday(CM.todayLA(new Date(tt))) : ap;
+    // every 3 hours on the grows' clock; every 6 for 3 days (the day's name at midnight); each midnight for a week
+    const ap = LA_H.format(new Date(tt));
+    if (o.days ? !/^12 AM/.test(ap) : o.six ? !/^(12|6) /.test(ap) : !/^(12|3|6|9) /.test(ap)) continue;
+    const lab = o.days || (o.six && /^12 AM/.test(ap)) ? CM.wday(CM.todayLA(new Date(tt))) : ap;
     svg += `<line class="tk" x1="${f(X(tt))}" x2="${f(X(tt))}" y1="${pt}" y2="${pt + ih}"/><text class="ax" x="${f(X(tt))}" y="${H - 6}" text-anchor="${o.days ? 'start' : 'middle'}">${esc(lab.replace(' ', ' '))}</text>`;
   }
   const path = (pts, gap) => { let d = '', prev = null; for (const [tt, v] of pts) { if (v == null) { prev = null; continue; } d += `${!d || prev == null || tt - prev > gap ? 'M' : 'L'}${f(X(tt))} ${f(Y(v))}`; prev = tt; } return d; };
@@ -4153,6 +4201,16 @@ function ovWire(el) {
   if (ta && !ta.dataset.w) { ta.dataset.w = '1'; ta.addEventListener('click', e => { e.stopPropagation(); addTaskPop(null, ta, ovRooms(CM.todayLA()).flatMap(g => g.rooms.map(x => x.room))); }); }
   for (const b of el.querySelectorAll('[data-veg]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', e => { e.stopPropagation(); goVeg(b.dataset.veg); }); }
   for (const x of el.querySelectorAll('[data-ovclose]')) if (!x.dataset.w) { x.dataset.w = '1'; x.addEventListener('click', e => { e.stopPropagation(); S.ovOpen = null; ovGlPaint(); }); }
+  for (const x of el.querySelectorAll('[data-glspan]')) if (!x.dataset.w) {
+    x.dataset.w = '1';
+    x.addEventListener('click', e => {
+      e.stopPropagation();
+      S.glSpanDays = +x.dataset.glspan;
+      ovGlPaint();
+      const nb = $('ov-gl') && $('ov-gl').querySelector(`[data-glspan="${x.dataset.glspan}"]`); if (nb) nb.focus();
+      if (S.ovOpen) ovLogLoad(S.ovOpen.room);
+    });
+  }
   for (const b of el.querySelectorAll('[data-room]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', () => go(b.dataset.room)); }
   for (const cb of el.querySelectorAll('.tick')) if (!cb.dataset.w) {
     cb.dataset.w = '1';
@@ -4829,6 +4887,13 @@ function renderRoom(room) {
   loadHistory(room.id);
   loadRuns(room).then(ok => { if (!ok || S.room !== room.id) return; if (formOpen()) paintRuns(room); else renderRoom(room); });
   $('gl').addEventListener('click', e => {
+    const sp = e.target.closest('[data-glspan]');
+    if (sp) {
+      S.glSpanDays = +sp.dataset.glspan;
+      glRefresh();
+      const nb = document.querySelector(`#gl [data-glspan="${sp.dataset.glspan}"]`); if (nb) nb.focus();
+      return;
+    }
     const q = e.target.closest('[data-gleq]');
     if (q) {
       S.glEqOpen = !S.glEqOpen;

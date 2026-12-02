@@ -970,6 +970,11 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual([D.dark.length, new Date(D.dark[0][0]).toISOString(), D.min, D.max], [1, '2026-11-25T09:00:00.000Z', 75, 79], 'one dark stretch (1 AM to 1 PM), low and high'); n++;
     assert.deepEqual([D.judged, D.offPct, D.avgGap], [2, 0, 0], 'both readings within 2°F of their plan: never off, no gap'); n++;
     const D2 = CM.glDay([{ at: '2026-11-25T10:00:00Z', temp: 80 }, { at: '2026-11-25T22:00:00Z', temp: 79 }], 'temp', lights, E, now);
+    {   // the range: a reading from 2 days ago is in 3 days, not in 24 hours
+      const old = [{ at: new Date(now - 2 * 864e5).toISOString(), temp: 70 }, { at: new Date(now - 3600e3).toISOString(), temp: 75 }];
+      assert.deepEqual([CM.glDay(old, 'temp', lights, E, now).pts.length, CM.glDay(old, 'temp', lights, E, now, 3).pts.length, CM.glDay(old, 'temp', lights, E, now, 3).t0], [1, 2, now - 3 * 864e5], '24 hours, 3 days'); n++;
+      assert.equal(CM.glDay(old, 'temp', lights, E, now, 7).t0, now - 7 * 864e5); n++;
+    }
     assert.deepEqual([D2.offPct, D2.avgGap], [50, 2.5], 'one of two off (80 against 76), 2.5°F above the plan on average'); n++;
   }
   ok(/m === 'co2' && gv\.lights && !gv\.lights\.on \? 'lights off'/.test(html) && /data-ovm="\$\{m\}" role="button" tabindex="0"/.test(html), "the Overview's Growlink readings open their 24-hour graph; CO2 says lights off in the dark");
@@ -1001,7 +1006,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/gv\.lights\.on \? 'ov-lon' : 'ov-loff'/.test(html) && /td\.ov-lon\{background:var\(--ov-lon\)/.test(html) && /td\.ov-loff\{background:var\(--ov-loff\)/.test(html), "the Overview's lights: on green, off red");
   ok(/id="tm-kind" list="tm-kinds"/.test(html) && /id="tm-text" maxlength="200"/.test(html) && /pickFrom\(KINDS, kd\.value\)/.test(html) && /cal\[i\] = \{ \.\.\.cal\[i\], kind, text, key: t\.key \}/.test(html),
     "a task's editor changes its kind (typable) and words too; a calendar task keeps its key");
-  ok(/<div class="gl-graph">\$\{dayGraphHTML\(room, S\.gl\.log, S\.gl\.now && S\.gl\.now\.lights, o\.m, o\.unit, now\)\}/.test(html) && /return head \+ dayGraphHTML\(room, L\.rows/.test(html), "the room page's tiles open the same 24-hour graph as the Overview");
+  ok(/<div class="gl-graph"><div class="gl-gh">/.test(html) && /dayGraphHTML\(room, rows, S\.gl\.now && S\.gl\.now\.lights, o\.m, o\.unit, now, days\)/.test(html) && /return head \+ dayGraphHTML\(room, L\.rows, row \? row\.lights : null, m, unit, now, days\)/.test(html), "the room page's tiles open the same graph as the Overview, over the range chosen");
+  // the graph's range (Gianni, 2026-12-02: "24hr, 3days (default), 7days"): one choice for both graphs, 3 days at first,
+  // 7 days read in pages past the server's 1,000 rows
+  ok(/const GL_SPANS = \[\[1, '24 h'\], \[3, '3 days'\], \[7, '7 days'\]\];/.test(html) && /S\.glSpanDays = 3;/.test(html), 'the graph offers 24 h, 3 days (the default) and 7 days');
+  ok(/async function glSpanLoad\(roomId, days\)[\s\S]{0,1600}if \(rows\.length < 1000\) break;/.test(html), "a range's log is read in pages of 1,000 rows");
+  ok((html.match(/\$\{glSpanSel\(\)\}/g) || []).length === 2, 'both graphs carry the range buttons');
   ok(/!H\.errAt && !\(W && Object\.values\(W\)\.some\(w => w && w\.hours\)\)\) h \+= '<p class="note">Growlink has no history for this crop yet\.<\/p>'/.test(html), '"no history yet" only when no week has any');
   ok(/function offCell\(a, wk, m\)/.test(html) && (html.match(/<th class="n off-c">Off plan<\/th>/g) || []).length === 4 && /\$\{O\(e\.week, 'co2'\)\}<\/tr>/.test(html), 'Environment targets: each reading has its own Off plan column');
   {   // a week's hours against the plan (Growlink's hourly history)

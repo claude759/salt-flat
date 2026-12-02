@@ -994,6 +994,11 @@ launch. The check fails if one of the three pieces is missing.
   **The room page's Growlink tiles open the same 24-hour graph** as the Overview's cells (Gianni, same day: "these should
   show the same 24 hour view when clicked"): `dayGraphHTML`, from the room's own log read (`S.gl.log`), at the top of the
   tile's details, above its sensors.
+  **The graph's range** (Gianni, 2026-12-02: "24hr, 3days (default), 7days"): buttons beside both graphs' titles; one
+  choice (`S.glSpanDays`) for the Overview's graph and the tiles', 3 days at each visit. `glSpanLoad` reads the room's
+  `cult_growlink_log` for the range (only the rows since when over 5 minutes old; 1,000 rows a request, so 7 days, about
+  2,000 rows, comes in pages); 24 hours on the room page uses its own log copy. Ticks: every 3 hours for 24 hours, every
+  6 for 3 days (the day's name at midnight), each midnight for 7 days. Time off plan counts over the range shown.
   **Time off plan** (Gianni, same day: "a number that shows how often the growlink actual not aligned with the planned
   number. like some sort of average"): over the last 24 hours' readings that had a plan, the share off it (beyond
   `GL.TOL`) and the average gap above or below it (`CM.glDay`'s `offPct`, `avgGap`). The graph's key says "Off plan 38%
