@@ -882,6 +882,10 @@ launch. The check fails if one of the three pieces is missing.
   told to use it. Each is emailed (the BA app's Gmail) and the temporary password shows once on the page; Reset password
   gives a new one. `cult_people` lists who was added, with their last sign-in. No self-service password reset, as in the
   BA app: an admin resets it.
+  **Its own stored sign-in** (`storageKey: 'wt-cultivation-auth'`, 2026-12-02, Gianni: signing into the timesheet app, and the
+  production pipeline app, signed him out of this one): the apps on claude759.github.io share one stored Supabase sign-in by
+  default, and every sign-in clears it first, which each open app takes as a sign-out (so they knocked each other out). This
+  app keeps its own; the others still share theirs. Signing out here no longer signs the others out on this browser.
 - **Signing people out and Remove access** (Gianni, 2026-12-02: "I need to be able to log other users out. I don't want
   them to have to sign in over and over again on the same device, but I also need to be able to log them out", then "Yes,
   plus Remove access"). A sign-in lasts until it is signed out (the project sets no session time limit). People lists the

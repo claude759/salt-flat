@@ -40,6 +40,7 @@ ok(/list="strain-list"/.test(html) && /function pickFrom\(/.test(html), 'the zon
   ok(!/CCL\d{2}-\d{7}[^']*'\s*[,}]\s*(?:token|key)/i.test(html) && !/sb_secret_|service_role|eyJhbGci/.test(html), 'no secret keys in the page');
   ok(!/\b(?:2504|2548|5324)\b[^\n]{0,20}(?:Zangbanger|Bluebanger|Tidebanger)/i.test(html), 'strain names come from the database, not the page');
 }
+ok(/storageKey: 'wt-cultivation-auth'/.test(html), "the app keeps its own sign-in, apart from the other apps on this address (2026-12-02)");
 // sign-in and reads: Google -> Supabase, then cult_whoami; the page reads the cult_* tables only, writes only through the RPCs
 ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ email, password \}\)/.test(html) && !/signInWithIdToken|accounts\.google\.com\/gsi/.test(html)
   && /if \(data\.must_change\) \{ gateShow\('gate-setpw'\)/.test(html) && /await sb\.rpc\('cult_password_changed'\);/.test(html),
