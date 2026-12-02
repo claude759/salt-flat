@@ -1189,7 +1189,8 @@ launch. The check fails if one of the three pieces is missing.
   just starting to use the app now, we shouldn't be sending stuff for older things"). Every cult-notify subject (harvest and
   checklist emails) starts with a leaf (same day: "a little weedleaf symbol in the Subject line for alerts from this app"),
   sent as the RFC 2047 word `=?UTF-8?B?8J+Mvw==?=` after a space, so the subject stays ASCII and never starts with "=?"
-  (denomailer re-encodes a subject that is non-ASCII or starts with "=?", and garbles long ones, as the BA app found). `preview: true` sends a harvest email as "Draft:" to `cult_invite_cc` (Gianni).
+  (denomailer re-encodes a subject that is non-ASCII or starts with "=?", and garbles long ones, as the BA app found). `preview: true` sends a harvest email as "Draft:" to `cult_invite_cc` (Gianni). Every harvest email copies `cult_invite_cc` (Gianni,
+  2026-12-02: "yes" to being copied on every harvest email, the way invites are), never someone already on To.
   **Harvest emails are on from 2026-12-02** (Gianni, 2026-12-02: "yes" to switching them on from today; they were off at
   first, through the Daily Tasks session: "no one should receive any notification yet"): `cult_harvest_settings.emails_from`
   is the first harvest day emailed, and null switches the hourly check off; it is set from Gianni's Mac, on his word. 15th

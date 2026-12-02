@@ -7,7 +7,7 @@
 //   job:'harvest'   - from cult_harvest_check() (hourly; supabase/cultivation.sql): Metrc shows a room harvested and its zones
 //                     are empty for the next run (Gianni, 2026-12-02: "an email is sent to Raul with a link that takes him to
 //                     that rooms strain section to set up a new room"). Emails cult_harvest_recipients a link to the room's
-//                     next run's plan (#room=<id>&nextrun); marks the notice sent; counts each try. dry: true answers with the
+//                     next run's plan (#room=<id>&nextrun), copying cult_invite_cc (Gianni); marks the notice sent; counts each try. dry: true answers with the
 //                     subject and page instead. preview: true sends it as "Draft:" to the people copied on invites
 //                     (cult_invite_cc: Gianni, 2026-12-02: "Send me a draft first"), held notices too, and marks nothing.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
@@ -46,14 +46,14 @@ const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("e
 // non-ASCII or starts with "=?" (and breaks it), so the subject stays ASCII and never starts with "=?"
 const LEAF = " =?UTF-8?B?8J+Mvw==?= ";
 let _smtp: SMTPClient | null = null;
-async function sendMail(to: string[], subject: string, html: string, text: string) {
+async function sendMail(to: string[], subject: string, html: string, text: string, cc: string[] = []) {
   if (!GMAIL_USER || !GMAIL_PASS) throw new Error("email_not_configured");
   _smtp ??= new SMTPClient({
     connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: GMAIL_USER, password: GMAIL_PASS } },
   });
   const flat = html.replace(/\n\s*/g, "");                       // see ba-notify: no '=20' lines
   const ascii = LEAF + subject.replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, ""); // see ba-notify: ASCII subjects (the leaf is ASCII too)
-  await _smtp.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, subject: ascii, content: text, html: flat } as never);
+  await _smtp.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, ...(cc.length ? { cc } : {}), subject: ascii, content: text, html: flat } as never);
 }
 function dropMail() {
   const c = _smtp;
@@ -123,6 +123,14 @@ async function checklist(id: number, dry: boolean) {
   return { sent: to.length, ...(lErr ? { logged: false } : {}) };
 }
 
+// the people copied on every harvest email (Gianni, 2026-12-02: "yes" to "Copy you on every harvest email from now on, the way
+// invites are?"): cult_invite_cc, never someone already on To. A failed read sends uncopied (the answer says cc: 0)
+async function harvestCc(to: string[]) {
+  const { data, error } = await db.from("cult_invite_cc").select("email");
+  if (error) return [] as string[];
+  const on = new Set(to.map((e) => String(e).toLowerCase()));
+  return [...new Set((data || []).map((r: any) => String(r.email || "").toLowerCase()).filter((e: string) => e.includes("@") && !on.has(e)))];
+}
 async function harvest(id: number, dry: boolean, preview = false) {
   if (!Number.isFinite(id)) return { sent: 0, why: "no notice id" };
   const { data: n, error } = await db.from("cult_harvest_notices").select("*").eq("id", id).maybeSingle();
@@ -143,12 +151,13 @@ async function harvest(id: number, dry: boolean, preview = false) {
     + `<p style="margin:0 0 4px">Enter the next run's strains and plants on its plan, then use <b>Copy for text</b> to send them to Art for Metrc.</p>${button(link, `Plan ${room.name}'s next run`)}`
     + `<p style="margin:12px 0 0;font-size:13px;color:#777">Open it in Safari or Chrome, not the preview inside your email app.</p>`);
   const plain = `Metrc shows ${room.name} harvested on ${day}${plants}. Its zones are empty for the next run.\n\nEnter the next run's strains and plants on its plan, then use Copy for text to send them to Art for Metrc:\n${link}`;
-  if (dry) return { dry: true, recipients: to.length, subject, html };
+  const cc = preview ? [] : await harvestCc(to);
+  if (dry) return { dry: true, recipients: to.length, cc: cc.length, subject, html };
   if (preview) { await sendMail(to, subject, html, plain); return { sent: to.length, preview: true }; }
   await db.from("cult_harvest_notices").update({ tries: (n.tries || 0) + 1 }).eq("id", id);
-  await sendMail(to, subject, html, plain);
+  await sendMail(to, subject, html, plain, cc);
   const { error: uErr } = await db.from("cult_harvest_notices").update({ sent_at: new Date().toISOString(), sent_to: to }).eq("id", id);
-  return { sent: to.length, ...(uErr ? { logged: false } : {}) };
+  return { sent: to.length, cc: cc.length, ...(uErr ? { logged: false } : {}) };
 }
 
 Deno.serve(async (req) => {
