@@ -332,8 +332,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /select cron\.schedule\('cult-harvest-check', '23 \* \* \* \*', \$cron\$select public\.cult_harvest_check\(\)\$cron\$\);/.test(sql)
     && /revoke all on table public\.cult_harvest_recipients from anon, authenticated;/.test(sql) && /unique \(room_id, harvest_day\)/.test(sql),
     'the hourly harvest check makes one notice a harvest (recent, nothing in flower, no strains entered since)');
-  ok(/if \(body\.job === "harvest"\) return json\(await harvest\(Number\(body\.id\), body\.dry === true\)\);/.test(fn) && /const day = dayLabel\(n\.harvest_day\), link = `\$\{PAGE_URL\}#room=\$\{room\.id\}&strains`/.test(fn)
-    && /if \(n\.note && !dry\) return \{ sent: 0, why: "not to be emailed" \};/.test(fn) && !/@wizardtrees\.com"/.test(fn), "the harvest email links to the room's Strains panel, once a notice");
+  ok(/if \(body\.job === "harvest"\) return json\(await harvest\(Number\(body\.id\), body\.dry === true, body\.preview === true\)\);/.test(fn) && /const day = dayLabel\(n\.harvest_day\), link = `\$\{PAGE_URL\}#room=\$\{room\.id\}&strains`/.test(fn)
+    && /if \(n\.note && !dry && !preview\) return \{ sent: 0, why: "not to be emailed" \};/.test(fn) && /if \(preview\) \{ await sendMail\(to, subject, html, plain\); return \{ sent: to\.length, preview: true \}; \}/.test(fn) && !/@wizardtrees\.com"/.test(fn), "the harvest email links to the room's Strains panel, once a notice");
   ok(/S\.toStrains = \/\(\?:\^#\|&\)strains\\b\/\.test\(location\.hash\);/.test(html) && /id="zones-copy">Copy for text<\/button>/.test(html) && /copyOut\(strainsText\(V\), zc\)/.test(html)
     && /function metrcCheck\(V\) \{/.test(html) && /return h \+ metrcCheckHTML\(V\);/.test(html) && /data-zp>/.test(html) && /plan_plants: pp \}\);/.test(html),
     'Strains: the link opens it, Plants going in per zone, Copy for text, the Metrc check');
