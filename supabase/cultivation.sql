@@ -821,6 +821,16 @@ grant execute on function public.cult_room_set(text, jsonb) to authenticated;
 
 -- a room's zones become exactly p_zones: [{zone, slot, strain, lights, pack, metrc}] (metrc: the strain Metrc records
 -- the plants under, when it isn't the zone's strain)
+-- every room's zones as they were before each Save zones (a run's strain map, kept once the next run's strains replace it)
+create table if not exists public.cult_zone_history (
+  id          bigserial primary key,
+  room_id     text not null,
+  zones       jsonb not null,
+  replaced_at timestamptz not null default now(),
+  replaced_by text
+);
+alter table public.cult_zone_history enable row level security;
+revoke all on table public.cult_zone_history from anon, authenticated;
 create or replace function public.cult_zones_set(p_room text, p_zones jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
@@ -833,6 +843,9 @@ begin
                 or (z ? 'lights' and jsonb_typeof(z->'lights') not in ('number', 'null'))) then
     raise exception 'each zone needs a zone number, a slot, and a short strain name';
   end if;
+  -- the zones replaced are kept (2026-12-02: a run's strain map once the next run's strains are entered)
+  insert into public.cult_zone_history (room_id, zones, replaced_by)
+  select p_room, jsonb_agg(to_jsonb(z) - 'room_id' order by z.zone, z.slot), public.cult_jwt_email() from public.cult_zones z where z.room_id = p_room having count(*) > 0;
   delete from public.cult_zones where room_id = p_room;
   insert into public.cult_zones (room_id, zone, slot, strain, lights, pack, metrc_strain, updated_at, updated_by)
   select p_room, (z->>'zone')::int, coalesce((z->>'slot')::int, 1), nullif(btrim(coalesce(z->>'strain', '')), ''),

@@ -1131,6 +1131,15 @@ launch. The check fails if one of the three pieces is missing.
   under it what Metrc shows lately and when it was read. Edit zones swaps the table for the zone editor. Its line: what
   is wrong first, then "266 plants · 9 strains on 4 zones · into flower 10/31 (176), 11/3 (90)". Phones move a row's
   lights and For under its name. Nothing is called "not in Metrc" before Metrc is read.
+- **After a harvest the zones are emptied for the next run** (Gianni, 2026-12-02, after a meeting with Raul, the head grower:
+  after a room is harvested "Raul typically fills out a new strain section, which is then sent to Art (our Metrc guy) who puts
+  them into Metrc. So we need to have this app check for when a harvest has been done, update the page so the zones are empty
+  and a new run for that room can be entered"). A room's zones are the last run's (`zonesLast`) when Metrc has a harvest and
+  no zone was saved on or after it: with nothing in flower, its last harvest, and the zones copied from the sheet ("seed")
+  don't count; in flower, the harvest before this run's flip. The map and Strains then show no zones, and Strains offers Enter
+  strains (one blank row per last run's zone with its lights), Same as last run (strains, lights and For, never In Metrc as)
+  and From the plan (the run's plan in Runs and plans). Saving is Save zones as ever; the zones it replaces are kept in
+  `cult_zone_history`. On 2026-12-02 that was 15th Room A (harvested 11/29) and 23rd Room 1 (11/21).
 - **The room map's lights are hollow yellow rings** and no strain colour is yellow (Gianni, 2026-11-24: "are yellow dots
   lights?": a mustard strain's plant dots looked like the lights). Plants are small filled dots in their strain's colour.
 - **Harvests, crop by crop** (step 3, 2026-11-24; Gianni, of every Wizard Trees login seeing each room's harvest and trim

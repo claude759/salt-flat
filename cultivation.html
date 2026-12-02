@@ -94,6 +94,7 @@
   .ck-sub{margin:0 0 6px;font-weight:600;color:var(--accent)}
   .ck-foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px} .ck-foot input{flex:1;min-width:200px}
   .ck-ed td{vertical-align:middle} .ck-ed input[data-c="text"]{width:100%;min-width:240px} .ck-ed .mv{padding:2px 7px}
+  .zl{padding:2px 0 4px} .zl-t{margin:0 0 10px;font-weight:600} .zl-b{display:flex;gap:8px;flex-wrap:wrap}
   .ck-day .ck-date{font-weight:700;color:var(--text);min-width:96px;justify-content:center} .ck-t>span[data-ckt]{cursor:pointer}
   .ckcal{width:288px;max-width:100%} .ckcal-h{display:flex;align-items:center;justify-content:space-between;margin:0 0 6px} .ckcal-h b{font-size:14px}
   .ckcal-g{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center} .ckcal-w{font-size:11px;color:var(--muted);padding:2px 0 4px}
@@ -2249,7 +2250,7 @@ function setLook(v) {
 // only when the job changed them since the last read (cult_metrc_meta.changed_at), or on Refresh (force).
 const READS = {
   rooms: () => sb.from('cult_rooms').select('id,site,name,license,metrc_location,harvest_day,turnover_days,flip_date,env,tasks,veg_tasks,lights,layout,layout_source,notes,active').order('sort'),
-  zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain'),
+  zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,updated_at,updated_by'),
   codes: () => sb.from('cult_strain_codes').select('license,code,name,source'),
   meta: () => sb.from('cult_metrc_meta').select('license,synced_at,changed_at,note'),
   done: () => sb.from('cult_task_done').select('room_id,cycle,task_key,status,note,moved_to,done_at,done_by').gte('cycle', CM.addDays(CM.todayLA(), -200)),
@@ -2535,15 +2536,27 @@ function glRefresh(focus) {
   if (focus) { const b = el.querySelector(`[data-gl="${focus}"]`); if (b) b.focus(); }
   else if (eqf) { const b = el.querySelector('[data-gleq]'); if (b) b.focus(); }
 }
+/* after a harvest the zones are the last run's until the new run's are entered (Gianni, 2026-12-02, after a meeting with
+   Raul, the head grower: "check for when a harvest has been done, update the page so the zones are empty and a new run for
+   that room can be entered"): no zone was saved on or after the harvest before this run (with nothing in flower now, the
+   room's last harvest, and the zones copied from the sheet don't count). Same as last run brings them back. */
+function zonesLast(all, P, C) {
+  if (!all.length || all.some(z => !z.updated_at)) return null;
+  const hv = P.total ? (C.flip ? (P.harvested.find(h => h.day < C.flip) || {}).day : null) : C.lastHarvest && C.lastHarvest.day;
+  if (!CM.isDay(hv)) return null;
+  const since = z => CM.todayLA(new Date(z.updated_at)) >= hv && (P.total > 0 || !/^seed/i.test(z.updated_by || ''));
+  return all.some(since) ? null : { rows: all, hv };
+}
 function roomView(room, today) {
   const P = CM.roomPlants(room, S.plants, S.codes);
   const C = CM.cycle(room, P, today);
-  const zones = S.zones.filter(z => z.room_id === room.id);
+  const all = S.zones.filter(z => z.room_id === room.id), ZL = zonesLast(all, P, C);
+  const zones = ZL ? [] : all;
   const placed = CM.place(zones, P);
   const col = CM.colors(placed);
   const T = CM.tasks(room, C, S.done, today, S.oneoffs);
   const runoff = S.runoff.filter(r => r.room_id === room.id);
-  return { room, P, C, zones, placed, col, T, runoff, lights: zones.reduce((a, z) => a + (+z.lights || 0), 0) };
+  return { room, P, C, zones, zonesLast: ZL, placed, col, T, runoff, lights: zones.reduce((a, z) => a + (+z.lights || 0), 0) };
 }
 
 /* ----- step 3: the room's harvests, crop by crop, from the pipeline's copies of Metrc's harvests and the trim sheets,
@@ -2757,7 +2770,7 @@ function route() {
   S.vegEdit = null;
   if (S.trims) S.trimOpen = null;
   if (!S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && S.rooms.length === 1 && !/(^#|&)overview\b/.test(location.hash)) S.room = S.rooms[0].id;   // one room on: open it, unless the Overview was asked for
-  S.editZones = false; S.arrange = false; S.zoneOpened = false; S.runoffForm = false; S.editNotes = false; S.hvOpen = null; S.hvAll = false;
+  S.editZones = false; S.zedSeed = null; S.arrange = false; S.zoneOpened = false; S.runoffForm = false; S.editNotes = false; S.hvOpen = null; S.hvAll = false;
   S.editEnv = false; S.editCal = false; S.envOff = null; S.planEdit = null; S.planSeed = null; S.mapRun = 'now';
   S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
   closePop();
@@ -4795,7 +4808,9 @@ function renderRoom(room) {
   h += '<div class="pair">';
   h += fpanel('map', 'Room map', mapSum(V), inMetrc, mapv + (canEdit && room.layout && !S.arrange && !PV ? '<button class="btn" type="button" id="arrange">Arrange zones</button>' : ''),
     PV ? mapBody(PV.V, { plan: { r: PV.r, ppl: PV.r.plan && +PV.r.plan.plants_per_light > 0 ? +PV.r.plan.plants_per_light : roomPpl(room, today).v } }) : mapBody(V));
-  h += fpanel('zones', 'Strains', strainsSum(V, cap), '', canEdit && !S.editZones ? '<button class="btn" type="button" id="zones-edit">Edit zones</button>' : '', strainsBody(V, cap, '', canEdit));
+  const pr = V.P.total ? RN.cur : RN.next[0];
+  V.planZones = pr && pr.plan && Array.isArray(pr.plan.zones) && pr.plan.zones.some(z => z.strain) ? pr.plan.zones : null;
+  h += fpanel('zones', 'Strains', strainsSum(V, cap), '', canEdit && !S.editZones && !V.zonesLast ? '<button class="btn" type="button" id="zones-edit">Edit zones</button>' : '', strainsBody(V, cap, '', canEdit));
   h += '</div>';
   h += fpanel('env', 'Environment targets', envSum(E, GH.W), C.week ? `week ${C.week} now · plan from the sheet, Growlink's actual under it` : '',
     canEdit && !S.editEnv ? '<button class="btn" type="button" id="env-edit">Edit targets</button>' : '', S.editEnv ? envEditor(room) : envBody(E, GH.W, GH.D));
@@ -5178,6 +5193,7 @@ function hvSum(HV, today) {
 // then Metrc's plants and strains, the zones they are on, and the days they went into flower
 function strainsSum(V, cap) {
   const { room, P, placed, C } = V, w = [];
+  if (V.zonesLast) w.push(P.total ? "This run's strains not entered" : "Next run's strains not entered");
   const m = S.meta.find(x => x.license === room.license), read = !!(m && m.synced_at);
   for (const c of cap) if (c.over) w.push(`Table ${c.letter} over its lights`);
   if (placed.unplaced.length) w.push(`${placed.unplaced.length} Metrc strain${placed.unplaced.length === 1 ? '' : 's'} on no zone`);
@@ -5207,6 +5223,11 @@ function strainsBody(V, cap, notes, canEdit) {
   const { room, P, placed, col } = V;
   let h = notes || '';
   if (S.editZones) return h + zonesEditor(V);
+  if (V.zonesLast) {   // harvested: the new run's strains go in here
+    h += `<div class="zl"><p class="zl-t">${esc(P.total ? `${num(P.total)} plants in flower here; this run's strains aren't entered yet.` : `Harvested ${CM.short(V.zonesLast.hv)}. Enter the strains going in next.`)}</p>`
+      + (canEdit ? `<div class="zl-b"><button class="btn primary" type="button" data-zseed="blank">Enter strains</button><button class="btn" type="button" data-zseed="last">Same as last run</button>${V.planZones ? '<button class="btn" type="button" data-zseed="plan">From the plan</button>' : ''}</div>` : '') + '</div>';
+    if (!P.total) return h;
+  }
   const m = S.meta.find(x => x.license === room.license), read = !!(m && m.synced_at);
   const shown = new Set();   // each strain number's buttons once, on its first row
   const codes = x => {
@@ -5677,7 +5698,8 @@ function zonesEditor(V) {
     const mi = r.querySelector('input[list="metrc-list"]');
     return { zone: zi.value, name: si.value, ok: si.dataset.ok || '', shown: si.dataset.shown || '', strain: si.dataset.orig || null, lights: li.value === '' ? null : li.value, pack: pi.value,
       metrcAs: mi ? mi.value : null, metrcOk: mi ? mi.dataset.ok || '' : '' }; });
-  const rows = draft || (V.placed.slots.length ? V.placed.slots : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }]);
+  const seed = S.zedSeed && S.zedSeed.room === V.room.id ? S.zedSeed.rows : null;
+  const rows = draft || seed || (V.placed.slots.length ? V.placed.slots : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }]);
   const list = strainChoices(V);
   const mlist = [...new Set(V.P.strains.map(x => x.name))].sort((a, b) => a.localeCompare(b));
   let h = `<datalist id="strain-list">${list.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
@@ -5716,6 +5738,16 @@ function wireRoom(V, canEdit) {
   for (const cb of document.querySelectorAll('#view-room .tick')) cb.addEventListener('click', e => { e.stopPropagation(); markTask(V, cb); });
   const fe = $('flip-edit'); if (fe) fe.addEventListener('click', e => { e.stopPropagation(); flipPop(V, fe); });
   const ze = $('zones-edit'); if (ze) ze.addEventListener('click', () => { S.editZones = true; S.peek.zones = 1; renderRoom(room); });
+  // after a harvest: the new run's strains, blank on the last run's zones (each zone's lights), as last run, or the plan's
+  for (const b of document.querySelectorAll('[data-zseed]')) b.addEventListener('click', () => {
+    const k = b.dataset.zseed, L = V.zonesLast ? V.zonesLast.rows.slice().sort((a, c) => a.zone - c.zone || a.slot - c.slot) : [];
+    let rows;
+    if (k === 'plan' && V.planZones) rows = V.planZones.filter(z => z.strain || z.lights != null).map(z => ({ zone: z.zone, slot: 1, name: z.strain || '', strain: null, lights: z.lights ?? null, pack: '' }));
+    else if (k === 'last') rows = L.map(z => ({ zone: z.zone, slot: z.slot, name: z.strain || '', strain: z.strain || null, lights: z.lights, pack: z.pack || '' }));   // not In Metrc as: that was the last crop's
+    else { const by = new Map(); for (const z of L) by.set(z.zone, (by.get(z.zone) || 0) + (+z.lights || 0)); rows = [...by].map(([zone, l]) => ({ zone, slot: 1, name: '', strain: null, lights: l || null, pack: '' })); }
+    S.zedSeed = { room: room.id, rows: rows.length ? rows : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }] };
+    S.editZones = true; S.peek.zones = 1; renderRoom(room);
+  });
   const ee = $('env-edit'); if (ee) ee.addEventListener('click', e => { e.stopPropagation(); S.editEnv = true; S.peek.env = 1; renderRoom(room); });
   const ce = $('cal-edit'); if (ce) ce.addEventListener('click', e => { e.stopPropagation(); S.editCal = true; S.peek.tasks = 1; renderRoom(room); });
   if (S.editCal) wireCalEditor(room);
@@ -5809,7 +5841,7 @@ function wireZoneEditor(V) {
     box.insertAdjacentHTML('beforeend', zoneRow({ zone: nx, slot: 1, name: '', lights: null, pack: '' }));
     wire(box.lastElementChild);
   });
-  $('zed-cancel').addEventListener('click', () => { S.editZones = false; renderRoom(V.room); });
+  $('zed-cancel').addEventListener('click', () => { S.editZones = false; S.zedSeed = null; renderRoom(V.room); });
   $('zed-save').addEventListener('pointerdown', () => { pressing = true; refusedNow = false; });
   $('zed-save').addEventListener('click', async () => {
     const stop = refusedNow; pressing = refusedNow = false;
@@ -5832,7 +5864,7 @@ function wireZoneEditor(V) {
     $('zed-save').disabled = true;
     const { error } = await sb.rpc('cult_zones_set', { p_room: V.room.id, p_zones: out });
     if (error) { $('zed-save').disabled = false; msg.textContent = "Couldn't save: " + error.message; return; }
-    S.editZones = false;
+    S.editZones = false; S.zedSeed = null;
     S.zones = S.zones.filter(z => z.room_id !== V.room.id).concat(out.map(({ metrc, ...z }) => ({ room_id: V.room.id, ...z, metrc_strain: metrc })));   // kept if the re-read fails
     await loadAll(true, ['zones']); render();   // the room object is new after a reload
   });

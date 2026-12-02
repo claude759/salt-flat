@@ -324,7 +324,16 @@ assert.deepEqual(plC.unplaced, [], 'nothing left over'); assert.deepEqual(plC.mi
 const colC = CM.colors(plC);
 assert.notEqual(colC[CM.key('Pool Party')], colC[CM.key('King Tide 23')], 'each keeps its own colour'); n++;
 assert.equal(CM.place([{ zone: 1, strain: 'Pool Party', metrc_strain: 'Cream' }], { strains: [] }).missing.length, 1, 'a Metrc name Metrc does not have here is reported'); n++;
-ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain'\)/.test(html) && /list="metrc-list"/.test(html), 'the zones read and the editor carry "in Metrc as"');
+ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,updated_at,updated_by'\)/.test(html) && /list="metrc-list"/.test(html), 'the zones read and the editor carry "in Metrc as"');
+// after a harvest (2026-12-02, Raul): the zones are the last run's until the new run's strains are entered; replaced maps are kept
+{ const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
+  ok(/function zonesLast\(all, P, C\) \{[\s\S]{0,420}P\.harvested\.find\(h => h\.day < C\.flip\)[\s\S]{0,260}!\/\^seed\/i\.test\(z\.updated_by \|\| ''\)/.test(html)
+    && /const zones = ZL \? \[\] : all;/.test(html) && /data-zseed="blank">Enter strains<\/button><button class="btn" type="button" data-zseed="last">Same as last run<\/button>/.test(html)
+    && /canEdit && !S\.editZones && !V\.zonesLast \? '<button class="btn" type="button" id="zones-edit">Edit zones<\/button>'/.test(html),
+    'a harvested room shows no zones and offers Enter strains (blank), Same as last run or the plan');
+  ok(/insert into public\.cult_zone_history \(room_id, zones, replaced_by\)[\s\S]{0,200}having count\(\*\) > 0;\s+delete from public\.cult_zones where room_id = p_room;/.test(sql)
+    && /revoke all on table public\.cult_zone_history from anon, authenticated;/.test(sql), 'Save zones keeps the zones it replaces');
+}
 
 // Arrange zones: each table holds a zone (default zone n = table n; 0 = none); a zone repeated on a second table is not
 // drawn twice
