@@ -1107,9 +1107,11 @@ launch. The check fails if one of the three pieces is missing.
   `cult_notes_meetings`), then Flower, Veg and To fix / build. A task (`cult_notes_tasks`) names its room (read from its
   words: "Room B", "R3", the room's own letter or number; one room or none, changed in its editor) and who it is for
   (`@Rick` when adding, typed in part, from the crew list `cult_notes_people`; a name not on it is offered to add first),
-  and is To do, In progress or Done (the button goes round; who and when). **What isn't done carries over by itself**: a
-  task shows from the day it was added until the day it was done ("from yesterday", "from Mon 11/30"); an every-day task
-  shows each day with that day's own status (`cult_notes_daily`). Today and up to 2 weeks ahead can be changed, past days
+  and is To do, In progress or Done (the button goes round; who and when). **What isn't done carries over only from a day the list
+  was used** (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for the closing checklist today"): a task still to do moves to the next day
+  only when something on its facility's list was marked done that day, and on from there while each day holds ("from
+  yesterday", "from Mon 11/30"; `CM.noteShows`, the days from `cult_notes_done_days()`); one in progress stays until it is
+  done; an every-day task shows each day with that day's own status (`cult_notes_daily`). Today and up to 2 weeks ahead can be changed, past days
   only read; the meeting can be edited for the week before too. The room calendars' tasks due today are offered to add
   (their own words; marking one done here marks the calendar's too, `ref` cal|room|cycle|key). A room page shows its room's
   tasks of the day in a Notes panel just before Tasks (`ntRoomHTML`, status buttons only). Live like Checklists (Realtime,

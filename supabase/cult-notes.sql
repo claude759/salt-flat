@@ -222,4 +222,17 @@ end $$;
 revoke all on function public.cult_notes_person_add(text) from public, anon;
 grant execute on function public.cult_notes_person_add(text) to authenticated;
 
+-- the days each facility's list had a task marked done (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be
+-- auto carried over unless it was marked completed the previous day"): the page carries a task still to do over from a day
+-- only when its facility had one. Read with the caller's own rights, so only their facilities.
+create or replace function public.cult_notes_done_days(p_from date, p_to date)
+returns table (site text, day date) language sql stable security invoker set search_path = public as $$
+  select t.site, t.done_day from public.cult_notes_tasks t where t.done_day >= p_from and t.done_day < p_to
+  union
+  select d.site, d.day from public.cult_notes_daily d where d.status = 'done' and d.day >= p_from and d.day < p_to
+  order by 2 desc, 1;
+$$;
+revoke all on function public.cult_notes_done_days(date, date) from public, anon;
+grant execute on function public.cult_notes_done_days(date, date) to authenticated;
+
 notify pgrst, 'reload schema';

@@ -1282,6 +1282,21 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         && /if \(!e\.target\.closest\('\[data-ntcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Notes: the date opens a calendar, up to 2 weeks ahead');
       const blk = html.slice(html.indexOf('/* ----- Notes (#notes'), html.indexOf('/* ----- People (#people'));
       ok(blk.length > 1000 && !/functions\.invoke|cult-notify/.test(blk), 'the Notes page calls no email or notification');
+      // carry-over follows use (2026-12-03): a task still to do moves on only from a day its facility marked something done
+      const U = new Set(['S|2026-12-02', 'S|2026-12-03']), tk = o => ({ id: 1, site: 'S', day: '2026-12-02', status: 'todo', daily: false, ...o });
+      assert.ok(CM.noteShows(tk({}), '2026-12-02', new Set()) && !CM.noteShows(tk({ day: '2026-12-04' }), '2026-12-03', U), 'a task shows from its own day, never before'); n++;
+      assert.ok(!CM.noteShows(tk({ site: 'F' }), '2026-12-03', U), 'nothing marked done at its facility that day: it does not carry over'); n++;
+      assert.ok(CM.noteShows(tk({}), '2026-12-03', U) && CM.noteShows(tk({}), '2026-12-04', U) && !CM.noteShows(tk({}), '2026-12-05', U),
+        'it carries on while each day had something marked done, and stops after a day with nothing'); n++;
+      assert.ok(CM.noteShows(tk({ daily: true }), '2026-12-09', new Set()), 'an every-day task shows every day'); n++;
+      assert.ok(CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-09', new Set())
+        && !CM.noteShows(tk({ status: 'progress', status_at: '2026-12-04T18:00:00Z' }), '2026-12-03', new Set()), 'in progress stays until it is done; before it was started it is to do'); n++;
+      assert.ok(CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-03', U) && !CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-04', U),
+        'a done task shows on the day it was done, not after'); n++;
+      ok(/function public\.cult_notes_done_days\(p_from date, p_to date\)\s+returns table \(site text, day date\) language sql stable security invoker/.test(nt)
+        && nt.includes('grant execute on function public.cult_notes_done_days(date, date) to authenticated;')
+        && /const u = await sb\.rpc\('cult_notes_done_days', \{ p_from: lo, p_to: day \}\);/.test(html) && /return \{ rows: rows\.filter\(x => CM\.noteShows\(x, day, used\)\), daily: d\.data \|\| \[\] \};/.test(html),
+        "Notes: the days each facility marked something done are read in the caller's facilities, and the list follows them");
     }
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
     ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)

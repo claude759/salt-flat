@@ -1170,6 +1170,19 @@ const CM = (() => {
   // ("CUT CLONES", "CUT ZANGBANGER"), transplanting them, the moms, and anything that says veg
   const VEG_TASK = /^\s*cut\b|\bclones?\b|\btransplant|\bmoms?\b|\bmothers?\b|\bveg\b/i;
   function vegTask(text) { return VEG_TASK.test(String(text == null ? '' : text)); }
+  // Notes: whether a facility's list shows a task on a day (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be
+  // auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for
+  // the closing checklist today"). An every-day task, and a task on its own day, always; a task done, on the day it was done;
+  // one in progress, from the day it was started until it is done; a task still to do carries to the next day only when
+  // something on its facility's list was marked done that day (used: a Set of 'site|day'), and on from there while that holds.
+  function noteShows(t, day, used) {
+    if (!t || !isDay(t.day) || !isDay(day) || t.day > day) return false;
+    if (t.daily || t.day === day) return true;
+    if (t.status === 'done' && isDay(t.done_day)) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
+    if (t.status === 'progress' && t.status_at && todayLA(new Date(t.status_at)) <= day) return true;
+    for (let d = t.day; d < day; d = addDays(d, 1)) if (!(used && used.has(`${t.site}|${d}`))) return false;
+    return true;
+  }
 
   // ---- Growlink: the room's live readings (cult_growlink_*, written every 5 minutes by the job on Gianni's Mac, which
   // only reads Growlink) beside the sheet's plan for the week. Times are milliseconds; clocks are the room's (Los Angeles).
@@ -2260,7 +2273,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
@@ -3794,7 +3807,15 @@ async function ntRead(site, day) {
   if (site !== 'all') { tq = tq.eq('site', site); dq = dq.eq('site', site); }   // All: every facility the person sees
   const [t, d] = await Promise.all([tq.order('sort').order('id'), dq]);
   if (t.error || d.error) throw (t.error || d.error);
-  return { rows: t.data || [], daily: d.data || [] };
+  // a task still to do carries over only from the days its facility's list had something marked done (CM.noteShows)
+  const rows = t.data || [], lo = rows.reduce((a, x) => (!x.daily && x.day < day && (!a || x.day < a) ? x.day : a), null);
+  let used = new Set();
+  if (lo) {
+    const u = await sb.rpc('cult_notes_done_days', { p_from: lo, p_to: day });
+    if (u.error) throw u.error;
+    used = new Set((u.data || []).map(x => `${x.site}|${x.day}`));
+  }
+  return { rows: rows.filter(x => CM.noteShows(x, day, used)), daily: d.data || [] };
 }
 const ntTyping = () => { const a = document.activeElement; return !!(S.nt.edit != null || S.nt.mEdit || (a && ['INPUT', 'TEXTAREA'].includes(a.tagName) && a.closest && a.closest('#view-room'))); };
 async function ntLoad() {
@@ -6922,6 +6943,9 @@ function demoClient(D) {
       .concat({ task_id: a.p_id, day: a.p_day, site: t.site, status: a.p_status, status_by: PV, status_at: new Date().toISOString() }); return { ok: true }; },
     cult_notes_meeting_set: a => { T.cult_notes_meetings = T.cult_notes_meetings.filter(x => x.day !== a.p_day).concat({ day: a.p_day, attendees: a.p_attendees, updates: a.p_updates }); return { ok: true }; },
     cult_notes_person_add: a => { if (!T.cult_notes_people.some(x => x.name === a.p_name)) T.cult_notes_people.push({ name: a.p_name, active: true }); return { ok: true, name: a.p_name }; },
+    cult_notes_done_days: a => { const k = new Set(); for (const t of T.cult_notes_tasks) if (!t.deleted_at && t.done_day && t.done_day >= a.p_from && t.done_day < a.p_to) k.add(t.site + '|' + t.done_day);
+      for (const x of T.cult_notes_daily) if (x.status === 'done' && x.day >= a.p_from && x.day < a.p_to) k.add(x.site + '|' + x.day);
+      return [...k].map(s => ({ site: s.split('|')[0], day: s.split('|')[1] })); },
     cult_people_access: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
       if (p) Object.assign(p, a.p_admin ? { admin: true, admin_cult: true } : { admin: false, admin_cult: false, access: { sites: a.p_sites, work: a.p_work, setup: a.p_setup, lists: a.p_lists, yields: a.p_yields } }, { last: { action: 'access', at: now, by: 'Preview' } });
       return { ok: true }; },
