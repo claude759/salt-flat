@@ -1444,6 +1444,17 @@ create table if not exists public.cult_harvest_notices (
 );
 alter table public.cult_harvest_notices enable row level security;
 revoke all on table public.cult_harvest_notices from anon, authenticated;
+-- the switch (Gianni, 2026-12-02, through another session: "Since this feature is just being added today, no one should receive
+-- any notification yet"): emails_from null is off, nothing is emailed or noted; set to a day, only harvests from that day on are
+-- emailed (so turning it on never sends older ones)
+create table if not exists public.cult_harvest_settings (
+  id          boolean primary key default true check (id),
+  emails_from date,
+  updated_at  timestamptz not null default now()
+);
+alter table public.cult_harvest_settings enable row level security;
+revoke all on table public.cult_harvest_settings from anon, authenticated;
+insert into public.cult_harvest_settings (id, emails_from) values (true, null) on conflict (id) do nothing;
 create or replace function public.cult_harvest_due() returns table (room_id text, harvest_day date, plants int)
 language sql stable security definer set search_path = public as $$
   with m as (
@@ -1455,6 +1466,7 @@ language sql stable security definer set search_path = public as $$
     from m
    where m.hv is not null and m.fl = 0 and m.hv >= (now() at time zone 'America/Los_Angeles')::date - 14
      and m.hv >= date '2026-12-02'   -- never a harvest from before the app was in use (Gianni: "we shouldn't be sending stuff for older things")
+     and m.hv >= (select s.emails_from from public.cult_harvest_settings s where s.id)   -- off (null): none
      and not exists (select 1 from public.cult_zones z where z.room_id = m.id
                       and (z.updated_at at time zone 'America/Los_Angeles')::date >= m.hv and coalesce(z.updated_by, '') !~* '^seed');
 $$;
@@ -1463,6 +1475,7 @@ create or replace function public.cult_harvest_check() returns int
 language plpgsql security definer set search_path = public as $$
 declare d record; nid bigint; n int := 0;
 begin
+  if (select s.emails_from from public.cult_harvest_settings s where s.id) is null then return 0; end if;   -- switched off
   for d in select * from public.cult_harvest_due() loop
     nid := null;
     insert into public.cult_harvest_notices (room_id, harvest_day, plants) values (d.room_id, d.harvest_day, d.plants)

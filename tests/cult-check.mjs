@@ -332,6 +332,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /select cron\.schedule\('cult-harvest-check', '23 \* \* \* \*', \$cron\$select public\.cult_harvest_check\(\)\$cron\$\);/.test(sql)
     && /revoke all on table public\.cult_harvest_recipients from anon, authenticated;/.test(sql) && /unique \(room_id, harvest_day\)/.test(sql),
     'the hourly harvest check makes one notice a harvest (recent, nothing in flower, no strains entered since)');
+  ok(/and m\.hv >= \(select s\.emails_from from public\.cult_harvest_settings s where s\.id\)/.test(sql) && /if \(select s\.emails_from from public\.cult_harvest_settings s where s\.id\) is null then return 0; end if;/.test(sql)
+    && /insert into public\.cult_harvest_settings \(id, emails_from\) values \(true, null\)/.test(sql), 'harvest emails have an off switch, off to start (emails_from null)');
   ok(/and m\.hv >= date '2026-12-02'/.test(sql) && /const LEAF = " =\?UTF-8\?B\?8J\+Mvw==\?= ";/.test(fn) && /const ascii = LEAF \+ subject/.test(fn),
     'no harvest email for a harvest from before the app was in use; every alert subject starts with a leaf, as plain ASCII');
   ok(/if \(body\.job === "harvest"\) return json\(await harvest\(Number\(body\.id\), body\.dry === true, body\.preview === true\)\);/.test(fn) && /const day = dayLabel\(n\.harvest_day\), link = `\$\{PAGE_URL\}#room=\$\{room\.id\}&strains`/.test(fn)
@@ -1162,7 +1164,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => use \|\| a\.k !== 'missed'\)/.test(html),
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
-    ok(/<em class="tl-hv\$\{got \? '' : ' plan'\}" style="left:\$\{x\(hd\)\}px"/.test(html) && /const hvAt = s\.k === 'dry' && r\.harvest && s\.a === r\.harvest\.d;/.test(html)
+    ok(/<em class="tl-hv\$\{got \? '' : ' plan'\}" style="left:\$\{x\(hd\)\}px"/.test(html) && /\.tl-hv\{position:absolute;top:8px;height:22px;line-height:18px;transform:translateX\(-100%\)/.test(html) && !/tl-b\.hvl|' hvl'/.test(html)
       && /const hv = got \? ` · harvested \$\{esc\(CM\.wday\(got\)\)\} \(Metrc\)`/.test(html), 'the timeline names each harvest; the line above says when Metrc had it');
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
     ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)

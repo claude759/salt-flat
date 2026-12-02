@@ -957,7 +957,7 @@ launch. The check fails if one of the three pieces is missing.
   today marked in blue, scrolling sideways. Fold choices are kept under `cult.fold2` and the task range under
   `cult.range2`, so each device starts from the new defaults.
   **Harvest on the timeline** (Gianni, 2026-12-02: "where is harvest on here?"): each run's harvest day carries a Harvest
-  label at the start of its Dry (`tl-hv`; solid once Metrc has it, dashed while planned), and once Metrc shows the room
+  label at the end of its Flower, so Dry keeps its own label (`tl-hv`; solid once Metrc has it, dashed while planned), and once Metrc shows the room
   harvested the line above says "harvested <day> (Metrc)" instead of the planned day.
 - **No explanatory notes on the room page** (Gianni, 2026-11-25, of the lines under the map and strains and the blue
   chips: "this is clutter please exclude this kind of thing"). No footnotes saying where data comes from or how it is
@@ -1167,7 +1167,10 @@ launch. The check fails if one of the three pieces is missing.
   just starting to use the app now, we shouldn't be sending stuff for older things"). Every cult-notify subject (harvest and
   checklist emails) starts with a leaf (same day: "a little weedleaf symbol in the Subject line for alerts from this app"),
   sent as the RFC 2047 word `=?UTF-8?B?8J+Mvw==?=` after a space, so the subject stays ASCII and never starts with "=?"
-  (denomailer re-encodes a subject that is non-ASCII or starts with "=?", and garbles long ones, as the BA app found). `preview: true` sends a harvest email as "Draft:" to `cult_invite_cc` (Gianni). The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
+  (denomailer re-encodes a subject that is non-ASCII or starts with "=?", and garbles long ones, as the BA app found). `preview: true` sends a harvest email as "Draft:" to `cult_invite_cc` (Gianni).
+  **Harvest emails are switched off** (Gianni, 2026-12-02, through the Daily Tasks session: "Since this feature is just being
+  added today, no one should receive any notification yet"): `cult_harvest_settings.emails_from` null means the hourly check
+  does nothing; turning it on is setting that day (only harvests from then on are emailed), from Gianni's Mac, on his word. The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
   5,000; Same as last run carries them). Strains has Copy for text (the room, each strain's plants going in, else its lights,
   and zones, and the total, for Raul to paste into a text to Art) and, once any zone has its plants, the Metrc check
   (`metrcCheck`): each strain's plants entered against Metrc's in the room, matched as the zones are; "not in Metrc yet",
