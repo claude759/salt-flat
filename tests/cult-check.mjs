@@ -374,6 +374,22 @@ assert.deepEqual(CM.comingUp(Cn, Tn, today, 30).map(x => [x.date, x.text]), [['2
 assert.deepEqual(CM.comingUp(Cn, Tn, today, 0).map(x => x.text), ['FINAL LEAF PULL'], 'Today: only today'); n++;
 const att = CM.attention(Cn, CM.tasks(room, Cn, [], '2026-11-27'), '2026-11-27', cap, ['a warning']);
 assert.deepEqual(att.map(a => a.k), ['missed', 'over', 'warn'], 'a task not ticked in the last 7 days, an over-full table, the warnings'); n++;
+{ // In progress (2026-12-02, Gianni: "Can we add some more options to the task like in progress?"): who started it and when,
+  // in view with what is due, never "not marked complete"
+  const fk = Tn.find(x => x.text === 'FINAL LEAF PULL');
+  const dP = [{ room_id: room.id, cycle: Cn.flip, task_key: fk.key, status: 'progress', done_by: 'someone', done_at: '2026-11-25T17:00:00Z' }];
+  const TP = CM.tasks(room, Cn, dP, '2026-11-27'), tp = TP.find(x => x.key === fk.key);
+  assert.deepEqual([tp.status, tp.doneBy, tp.doneAt], ['progress', 'someone', '2026-11-25T17:00:00Z'], 'In progress keeps who started it and when'); n++;
+  assert.ok(!CM.attention(Cn, TP, '2026-11-27', cap, []).some(a => a.k === 'missed' && a.key === fk.key), 'In progress is never "not marked complete"'); n++;
+  assert.ok(CM.taskGroups(Cn, TP, '2026-11-27', 7).now.some(x => x.key === fk.key), 'and stays in view with what is due'); n++;
+  const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
+  ok((sql.match(/not in \('open', 'done', 'skipped', 'progress'\) then raise exception 'status must be open, done, skipped or progress'/g) || []).length === 2
+    && /cult_task_done_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql) && /cult_room_tasks_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql),
+    'the database takes In progress for calendar tasks and one-offs');
+  ok(/id="tm-prog">\$\{t\.status === 'progress' \? 'Not in progress' : 'In progress'\}<\/button>/.test(html) && /send\(\{ status: t\.status === 'progress' \? 'open' : 'progress'/.test(html)
+    && (html.match(/\$\{by\}\$\{t\.status === 'progress' \? `<small class="tprog">In progress/g) || []).length === 2 && /!closedRow && t\.status !== 'progress' && t\.date < today \? 'late'/.test(html),
+    "a task's menu sets In progress; the room page's and the Overview's rows say who and when, and it isn't late");
+}
 const harvestedC = CM.cycle(roomM, Pc, '2026-12-14');
 assert.ok(CM.attention(harvestedC, [], '2026-12-14', [], []).some(a => a.k === 'empty' && /3 days ago/.test(a.text)), 'days since the harvest with no next flip'); n++;
 ok(/function buildPrint\(/.test(html) && /Runoff log · week/.test(html) && /&#9744;/.test(html) && /@page\{size:letter portrait/.test(html), 'the door sheet and the weekly runoff log pages print');

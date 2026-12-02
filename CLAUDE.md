@@ -1185,6 +1185,10 @@ launch. The check fails if one of the three pieces is missing.
 - **Tasks.** A tick belongs to the cycle it was made in and still counts after the flip is corrected by up to 3 weeks;
   an untick clears it under every date it is stored under. A past task not ticked shows as not ticked for 3 days, then
   just past.
+  **In progress** (Gianni, 2026-12-02: "Can we add some more options to the task like in progress?", then "Yes, add it"): a
+  task's ⋯ menu has In progress / Not in progress beside Skip (status 'progress' in `cult_task_done` and `cult_room_tasks`);
+  the row (room page and Overview) says "In progress · who · when" in blue and keeps Mark complete; it is never late, never
+  "Not marked complete", and stays in Tasks' now group. Veg tasks have no menu, so no In progress.
 - **Every pick-list is typable** (input + datalist, resolved with `pickFrom`; anything else is refused and the last good
   value stays). The check fails on a `<select>`.
 - **Growlink is read only** (Gianni, 2026-11-24: "this api should be used for read only no writes"). The job uses the API

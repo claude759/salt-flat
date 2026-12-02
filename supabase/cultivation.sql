@@ -236,7 +236,8 @@ create table if not exists public.cult_task_done (
 -- step 2 (crew work): a task can be done, skipped, or left open with a note or a new date (moved_to)
 alter table public.cult_task_done add column if not exists status text not null default 'done';
 alter table public.cult_task_done drop constraint if exists cult_task_done_status_check;
-alter table public.cult_task_done add constraint cult_task_done_status_check check (status in ('open', 'done', 'skipped'));
+-- In progress (Gianni, 2026-12-02: "Can we add some more options to the task like in progress?", then "Yes, add it")
+alter table public.cult_task_done add constraint cult_task_done_status_check check (status in ('open', 'done', 'skipped', 'progress'));
 alter table public.cult_task_done add column if not exists note text check (length(note) <= 500);
 alter table public.cult_task_done add column if not exists moved_to date;
 alter table public.cult_task_done enable row level security;
@@ -912,7 +913,7 @@ begin
   if p_cycle is null or coalesce(length(p_task), 0) not between 1 and 200 then raise exception 'cycle and task needed'; end if;
   if jsonb_typeof(p_set) is distinct from 'object' then raise exception 'p_set must be an object'; end if;
   if exists (select 1 from jsonb_object_keys(p_set) k where k not in ('status', 'note', 'moved_to')) then raise exception 'only status, note and moved_to'; end if;
-  if p_set ? 'status' and coalesce(p_set->>'status', '') not in ('open', 'done', 'skipped') then raise exception 'status must be open, done or skipped'; end if;
+  if p_set ? 'status' and coalesce(p_set->>'status', '') not in ('open', 'done', 'skipped', 'progress') then raise exception 'status must be open, done, skipped or progress'; end if;
   if p_set ? 'note' and (jsonb_typeof(p_set->'note') not in ('string', 'null') or length(coalesce(p_set->>'note', '')) > 500) then raise exception 'a note is up to 500 characters'; end if;
   if p_set ? 'moved_to' and jsonb_typeof(p_set->'moved_to') <> 'null' and coalesce(p_set->>'moved_to', '') !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'moved_to must be a date'; end if;
   insert into public.cult_task_done as d (room_id, cycle, task_key, status, note, moved_to, done_at, done_by)
@@ -937,7 +938,7 @@ create table if not exists public.cult_room_tasks (
   due         date not null,
   kind        text not null default 'ACTION' check (kind ~ '^[A-Z]{2,12}$'),
   text        text not null check (length(text) between 1 and 300),
-  status      text not null default 'open' check (status in ('open', 'done', 'skipped')),
+  status      text not null default 'open' check (status in ('open', 'done', 'skipped', 'progress')),
   note        text check (length(note) <= 500),
   created_at  timestamptz not null default now(),
   created_by  text,
@@ -946,6 +947,8 @@ create table if not exists public.cult_room_tasks (
   deleted_at  timestamptz,
   deleted_by  text
 );
+alter table public.cult_room_tasks drop constraint if exists cult_room_tasks_status_check;
+alter table public.cult_room_tasks add constraint cult_room_tasks_status_check check (status in ('open', 'done', 'skipped', 'progress'));
 create index if not exists cult_room_tasks_room on public.cult_room_tasks (room_id, due);
 alter table public.cult_room_tasks enable row level security;
 drop policy if exists cult_room_tasks_select on public.cult_room_tasks;
@@ -984,7 +987,7 @@ begin
     update public.cult_room_tasks set deleted_at = now(), deleted_by = who where id = p_id;
     return jsonb_build_object('ok', true);
   end if;
-  if p_set ? 'status' and coalesce(p_set->>'status', '') not in ('open', 'done', 'skipped') then raise exception 'status must be open, done or skipped'; end if;
+  if p_set ? 'status' and coalesce(p_set->>'status', '') not in ('open', 'done', 'skipped', 'progress') then raise exception 'status must be open, done, skipped or progress'; end if;
   if p_set ? 'note' and (jsonb_typeof(p_set->'note') not in ('string', 'null') or length(coalesce(p_set->>'note', '')) > 500) then raise exception 'a note is up to 500 characters'; end if;
   if p_set ? 'due' and coalesce(p_set->>'due', '') !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'due must be a date'; end if;
   if p_set ? 'kind' and coalesce(p_set->>'kind', '') !~ '^[A-Z]{2,12}$' then raise exception 'kind must be a word from the list'; end if;

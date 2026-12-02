@@ -294,6 +294,7 @@
   .tasks li.skipped{opacity:.6}
   .tasks li.skipped .x>span{text-decoration:line-through;text-decoration-color:var(--faint)}
   .tasks .tmenu{padding:0 8px;font-size:16px;line-height:1.2}
+  small.tprog{display:block;color:var(--blue);font-weight:600}
   .tasks .tnote{color:var(--muted)!important;font-style:italic}
   .ta{width:100%;background:var(--panel);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;font:inherit;color:inherit;resize:vertical}
   .rnotes{margin:0;white-space:pre-wrap}
@@ -865,7 +866,8 @@ const CM = (() => {
   // done, skipped or open, with a note and a new date (moved_to) either way. The room's one-off tasks (oneOffs) join the
   // list on their due day. Past tasks not done or skipped are "late" for three days, then just past.
   const closed = st => st === 'done' || st === 'skipped';
-  const stateOf = (st, date, today) => st === 'done' ? 'done' : st === 'skipped' ? 'skipped' : date === today ? 'today' : date > today ? 'next' : diff(date, today) <= 3 ? 'late' : 'past';
+  // In progress (2026-12-02): being worked on, never late
+  const stateOf = (st, date, today) => st === 'done' ? 'done' : st === 'skipped' ? 'skipped' : st === 'progress' ? 'progress' : date === today ? 'today' : date > today ? 'next' : diff(date, today) <= 3 ? 'late' : 'past';
   function tasks(room, C, done, today, oneOffs) {
     const out = [];
     if (C && C.flip) {
@@ -888,7 +890,7 @@ const CM = (() => {
         const st = d ? d.status || 'done' : 'open', date = d && isDay(d.moved_to) ? d.moved_to : planned;
         out.push({ src: 'cal', day: dd, kind: String(t.kind || '').toUpperCase(), text: String(t.text || ''), key: k, date, planned,
           moved: date !== planned, status: stateOf(st, date, today), note: d && d.note || null,
-          doneBy: d && closed(st) ? d.done_by : null, doneAt: d && closed(st) ? d.done_at : null, cycles: e ? e.cycles : [] });
+          doneBy: d && (closed(st) || st === 'progress') ? d.done_by : null, doneAt: d && (closed(st) || st === 'progress') ? d.done_at : null, cycles: e ? e.cycles : [] });
       }
     }
     const from = C && C.flip ? addDays(C.flip, -14) : addDays(today, -30);
@@ -896,7 +898,7 @@ const CM = (() => {
       if (!o || o.room_id !== room.id || o.deleted_at || !isDay(o.due) || (o.due < from && closed(o.status))) continue;
       out.push({ src: 'one', id: o.id, day: C && C.flip ? diff(C.flip, o.due) + 1 : null, kind: String(o.kind || 'ACTION').toUpperCase(), text: String(o.text || ''),
         key: `one:${o.id}`, date: o.due, planned: o.due, moved: false, status: stateOf(o.status || 'open', o.due, today), note: o.note || null,
-        doneBy: closed(o.status) ? o.done_by : null, doneAt: closed(o.status) ? o.done_at : null, createdBy: o.created_by || null, cycles: [] });
+        doneBy: closed(o.status) || o.status === 'progress' ? o.done_by : null, doneAt: closed(o.status) || o.status === 'progress' ? o.done_at : null, createdBy: o.created_by || null, cycles: [] });
     }
     return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.day || 0) - (b.day || 0) || a.text.localeCompare(b.text)));
   }
@@ -1114,7 +1116,7 @@ const CM = (() => {
     if (!isDay(today)) return out;
     const end = addDays(today, Math.max(0, days | 0));
     for (const t of T || []) {
-      if (t.status === 'late') out.now.push(t);
+      if (t.status === 'late' || t.status === 'progress') out.now.push(t);   // what is being worked on stays in view
       else if (t.date < today) out.earlier.push(t);
       else if (t.date <= end) out.now.push(t);
       else out.later.push(t);
@@ -1128,7 +1130,7 @@ const CM = (() => {
   // than they have, and the room's warnings (passed in)
   function attention(C, T, today, cap, warnings) {
     const out = [];
-    for (const t of (T || []).filter(x => !closed(x.status) && x.date < today && diff(x.date, today) <= 7))
+    for (const t of (T || []).filter(x => !closed(x.status) && x.status !== 'progress' && x.date < today && diff(x.date, today) <= 7))
       out.push({ k: 'missed', date: t.date, key: t.key, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
     if (C && (C.state === 'empty' || C.state === 'harvested') && C.lastHarvest && !(C.typed && C.typed > C.lastHarvest.day)) {
       const n = diff(C.lastHarvest.day, today);
@@ -1956,7 +1958,7 @@ const CM = (() => {
         if (cutD > today) cutD = today;
       }
       const cut = cutD ? { d: cutD, src: cutDone ? 'tick' : plan && realDay(plan.cut_by) ? 'plan' : cutTask ? 'task' : 'est', done: cutDone,
-        task: cutTask ? cutTask.key : null, late: !!(cutTask && !cutDone && cutTask.status !== 'skipped' && cutD < today) } : null;
+        task: cutTask ? cutTask.key : null, late: !!(cutTask && !cutDone && cutTask.status !== 'skipped' && cutTask.status !== 'progress' && cutD < today) } : null;
       const trD = plan && realDay(plan.transplant_on) ? plan.transplant_on : trTask ? trTask.date : cutD ? addDays(cutD, ROOT_DAYS) : null;
       const tr = trD ? { d: flipD ? minDay(trD, flipD) : trD, src: plan && realDay(plan.transplant_on) ? 'plan' : trTask ? 'task' : 'est', done: !!(trTask && trTask.status === 'done') } : null;
       const hv = flipD ? addDays(flipD, H - 1) : null;
@@ -4238,11 +4240,11 @@ function ovTaskRow(t, room, canWork, today, band) {
   const act = !canWork ? '' : t.status === 'done' ? `<button class="lnk tick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`
     : t.status === 'skipped' ? '' : `<button class="btn tick" type="button" data-done="1" ${data}>Mark complete</button>`;
   const kind = String(t.kind || 'TASK').toUpperCase();
-  const st = t.status === 'done' ? 'done' : !closedRow && t.date < today ? 'late' : '';
+  const st = t.status === 'done' ? 'done' : !closedRow && t.status !== 'progress' && t.date < today ? 'late' : '';
   return `<tr class="b${band}${closedRow ? ' closed' : ''}">${ovDateTd(t.date, st, today)}`
     + `<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
     + `<td class="ov-day">${t.day != null ? `Day ${t.day}` : ''}</td><td class="ov-k ${kind === 'ACTION' ? 'act' : ''}">${esc(kind)}</td>`
-    + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}</td>`
+    + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${t.status === 'progress' ? `<small class="tprog">In progress${t.doneBy ? ` · ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : ''}</td>`
     + `<td class="tact"><span class="ov-ta">${act}${canWork ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" data-room-id="${esc(room.id)}" aria-label="Edit ${esc(t.text)}">&#8943;</button>` : ''}</span></td></tr>`;
 }
 /* Growlink on the Overview: every switched-on room's cult_growlink_now row (no log, no equipment), read when the Overview
@@ -5100,7 +5102,7 @@ const flipRow = t => `<li class="next"><div class="d"><b>${esc(CM.wday(t.date))}
 function tasksSum(V, today) {
   const { C, T } = V;
   if (!T.length) return 'The task calendar starts at the next flip';
-  const late = T.filter(t => t.status !== 'done' && t.status !== 'skipped' && t.date < today && CM.diff(t.date, today) <= 7).length;
+  const late = T.filter(t => t.status !== 'done' && t.status !== 'skipped' && t.status !== 'progress' && t.date < today && CM.diff(t.date, today) <= 7).length;
   const due = T.filter(t => t.status === 'today').length;
   const nx = CM.comingUp(C, T, today, 400)[0];
   const parts = [];
@@ -5446,7 +5448,7 @@ function taskRow(t, canWork) {
   const act = !canWork ? '' : t.status === 'done' ? `<button class="lnk tick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`
     : t.status === 'skipped' ? '' : `<button class="btn tick" type="button" data-done="1" ${data}>Mark complete</button>`;
   return `<li class="${t.status}"><div class="d"><b>${esc(CM.wday(t.date))}</b>${t.day != null ? `Day ${t.day}` : ''}</div>
-    <div class="x"><span><span class="kind ${k}">${esc(CM.nice(t.kind || 'Task'))}</span>${esc(tidy(t.text))}${t.src === 'one' ? ' <span class="faint">one-off</span>' : ''}</span>${by}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${t.status === 'today' ? '<small>Today</small>' : t.status === 'late' ? '<small style="color:var(--amber)">Not marked complete yet</small>' : ''}</div>
+    <div class="x"><span><span class="kind ${k}">${esc(CM.nice(t.kind || 'Task'))}</span>${esc(tidy(t.text))}${t.src === 'one' ? ' <span class="faint">one-off</span>' : ''}</span>${by}${t.status === 'progress' ? `<small class="tprog">In progress${t.doneBy ? ` · ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : ''}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${t.status === 'today' ? '<small>Today</small>' : t.status === 'late' ? '<small style="color:var(--amber)">Not marked complete yet</small>' : ''}</div>
     <span class="tact">${act}</span>${canWork ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" aria-label="More for ${esc(t.text)}">&#8943;</button>` : ''}</li>`;
 }
 /* ----- step 2: a task's menu (note, new date, skip; delete a one-off), Add a task, the runoff log and room notes.
@@ -5469,7 +5471,7 @@ function taskMenu(V, key, anchor) {
     <label>Move to<input type="date" id="tm-date" value="${esc(t.date)}"></label></div><div class="pickmsg" id="tm-msg"></div>
     <div class="ed act">${t.src === 'one' && (canEdit || mine) ? '<button class="btn ghost" type="button" id="tm-del">Delete</button>'
       : t.src !== 'one' && canEdit && !CAL_KEEP.test(String(t.text || '').trim()) ? '<button class="btn ghost" type="button" id="tm-rm">Remove from calendar</button>' : ''}<span class="grow"></span>
-      <button class="btn" type="button" id="tm-skip">${t.status === 'skipped' ? 'Not skipped' : 'Skip'}</button><button class="btn primary" type="button" id="tm-save">Save</button></div>`;
+      <button class="btn" type="button" id="tm-prog">${t.status === 'progress' ? 'Not in progress' : 'In progress'}</button><button class="btn" type="button" id="tm-skip">${t.status === 'skipped' ? 'Not skipped' : 'Skip'}</button><button class="btn primary" type="button" id="tm-save">Save</button></div>`;
   showPop(h, anchor);
   const msg = $('tm-msg'), kd = $('tm-kind');
   const kindOk = () => { const p = pickFrom(KINDS, kd.value); if (p) { kd.value = p; kd.dataset.ok = p; return true; } msg.textContent = `"${kd.value.trim()}" isn't a kind on the list. Kept ${kd.dataset.ok}.`; kd.value = kd.dataset.ok; return false; };
@@ -5514,6 +5516,9 @@ function taskMenu(V, key, anchor) {
     if (await send(patch) && reworded && t.src !== 'one') { await loadAll(true, ['rooms']); render(); }
   });
   $('tm-skip').addEventListener('click', () => send({ status: t.status === 'skipped' ? 'open' : 'skipped', ...(($('tm-note').value.trim() !== (t.note || '')) ? { note: $('tm-note').value.trim() || null } : {}) }));
+  // In progress (Gianni, 2026-12-02: "Can we add some more options to the task like in progress?"): who started it and when show
+  // on the row; it stays open for Mark complete and is never counted late
+  $('tm-prog').addEventListener('click', () => send({ status: t.status === 'progress' ? 'open' : 'progress', ...(($('tm-note').value.trim() !== (t.note || '')) ? { note: $('tm-note').value.trim() || null } : {}) }));
   const del = $('tm-del'); if (del) del.addEventListener('click', () => { if (confirm('Delete this task?')) send({ delete: true }); });
   // a calendar task out of the room's calendar, every cycle from now on (Gianni, 2026-11-27: "From the overview page we
   // should be able to add/remove tasks from any facility seemlessly"); Skip is for this cycle only
