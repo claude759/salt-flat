@@ -1030,6 +1030,12 @@ launch. The check fails if one of the three pieces is missing.
   each room's Needs attention (`roomWarns` and `roomAttn`, the same code as the room page; Growlink from the Overview's
   copy of the live rows, so off-plan readings that need the log show on the room page only) and its veg tasks not marked
   complete in the last 7 days, by site, each room's name opening it.
+  **Alerts follow use** (Gianni, 2026-12-02: "since that app isn't fully in use yet, we shouldn't have this many alerts"):
+  a facility's task reminders (Not marked complete, Veg tasks not marked complete) and its rooms' setup items (no next flip,
+  tables given more lights than they have, Metrc strains on no zone, a harvest not on the trim sheets) show on Alerts and in
+  its count only once someone there has marked a task complete, skipped, moved or noted one in the last 30 days
+  (`tasksInUse`, `USE_DAYS`); Growlink's problems and the crew questions always show. A room page keeps its setup items and
+  hides only the task reminders until then.
 - **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, the top bar's Checklists; Gianni, 2026-12-01, with the
   Opening and Closing Checklist SOPs: "a thing the growers are supposed to complete each day for each location", several
   growers working one list "simultaneously (like a google sheet)", tracking "who checked off which part and when", and

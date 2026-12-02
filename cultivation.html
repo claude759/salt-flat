@@ -3904,11 +3904,19 @@ async function qLoad(force) {
 }
 // a room's alerts: its Needs attention (Growlink from the Overview's copy of every room's live row), and its veg tasks
 // not marked complete in the last 7 days, in one line
+/* alerts follow use (Gianni, 2026-12-02: "since that app isn't fully in use yet, we shouldn't have this many alerts"): a
+   facility's task reminders and setup items count once someone there has marked a task complete, skipped, moved or noted
+   one in the last 30 days; Growlink's problems and the crew questions always do */
+const USE_DAYS = 30;
+function tasksInUse(site) {
+  const cut = Date.now() - USE_DAYS * 864e5, rooms = new Set((S.allRooms || S.rooms).filter(r => r.site === site).map(r => r.id));
+  return S.done.some(d => rooms.has(d.room_id) && d.done_at && Date.parse(d.done_at) > cut);
+}
 function alertItems(x, today, now) {
-  const out = roomAttn(x.V, x.RN, today).map(a => a.text);
+  const use = tasksInUse(x.room.site), out = use ? roomAttn(x.V, x.RN, today).map(a => a.text) : [];
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
   if (row) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null }));
-  const late = vegOf(x, today).rows.filter(t => t.late && CM.diff(t.date, today) <= 7);
+  const late = use ? vegOf(x, today).rows.filter(t => t.late && CM.diff(t.date, today) <= 7) : [];
   if (late.length) out.push(`Veg: ${late.length} task${late.length === 1 ? '' : 's'} not marked complete (${[...new Set(late.map(t => CM.short(t.date)))].join(', ')})`);
   return out;
 }
@@ -4761,7 +4769,7 @@ function renderRoom(room) {
   if (S.planEdit && !RN.next.some(r => r.key === S.planEdit)) { S.planEdit = null; S.planSeed = null; }   // its run moved (a new flip day): the form closes
   S.attWhere = new Map(warns);
   const cap = CM.capacity(room.layout, placed);
-  const att = roomAttn(V, RN, today, warns);
+  const use = tasksInUse(room.site), att = roomAttn(V, RN, today, warns).filter(a => use || a.k !== 'missed');   // task reminders follow use
   S.attBase = att;
   const attAll = att.concat(glAtt(GV));
   S.attShown = attAll;   // the Now box counts them before the panel is drawn

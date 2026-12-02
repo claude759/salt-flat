@@ -1081,7 +1081,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const warns = roomWarns\(V, RN\), nx = RN\.next\[0\];/.test(html) && /const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttn\(V, RN, today, warns\);/.test(html) && /const out = roomAttn\(x\.V, x\.RN, today\)\.map\(a => a\.text\);/.test(html),
+    ok(/const warns = roomWarns\(V, RN\), nx = RN\.next\[0\];/.test(html) && /const cap = CM\.capacity\(room\.layout, placed\);\n  const use = tasksInUse\(room\.site\), att = roomAttn\(V, RN, today, warns\)/.test(html) && /out = use \? roomAttn\(x\.V, x\.RN, today\)\.map\(a => a\.text\) : \[\];/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
@@ -1104,6 +1104,11 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'the email function needs the secret, mails the recipients the server keeps, once a submit, and names no address');
     ok(/const plan = \/\(\?:\^#\|&\)plan\\b\/\.test\(location\.hash\);/.test(html) && /data-typg="plan" aria-pressed="\$\{plan\}">Plan a room<\/button>/.test(html)
       && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
+    // alerts follow use (2026-12-02): a facility's task reminders and setup items once it marks tasks; Growlink and questions always
+    ok(/function tasksInUse\(site\) \{[\s\S]{0,260}S\.done\.some\(d => rooms\.has\(d\.room_id\) && d\.done_at && Date\.parse\(d\.done_at\) > cut\)/.test(html)
+      && /const use = tasksInUse\(x\.room\.site\), out = use \? roomAttn\(x\.V, x\.RN, today\)\.map\(a => a\.text\) : \[\];/.test(html)
+      && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => use \|\| a\.k !== 'missed'\)/.test(html),
+      'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
     ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)
       && /data-calday="\$\{d\}"\$\{d > today \? ' disabled' : ''\}/.test(html) && /if \(!e\.target\.closest\('\[data-ckcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Checklists: the date opens a calendar of the month');
