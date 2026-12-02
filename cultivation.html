@@ -327,7 +327,7 @@
 
   .ed{display:grid;gap:6px}
   .ed .row{display:grid;grid-template-columns:56px minmax(0,1fr) 66px minmax(0,84px) minmax(0,110px) 30px;gap:6px;align-items:center}
-  #zed .row{grid-template-columns:56px minmax(0,1fr) 62px 70px minmax(0,84px) minmax(0,110px) 30px}
+  #zed .row{grid-template-columns:56px minmax(0,1fr) 62px 70px minmax(0,130px) 30px}
   .mc{margin:10px 0 0;padding:8px 12px;border-radius:8px;font-size:13px} .mc-0{background:var(--panel2);color:var(--muted)} .mc-ok{background:var(--accent-soft);color:var(--accent);font-weight:600}
   .mc-w{background:var(--amber-soft);color:var(--amber)} .mc-w ul{margin:4px 0 0;padding-left:18px}
   .ed .row.h{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
@@ -506,6 +506,8 @@
   .tl-b.clip{border-top-left-radius:0;border-bottom-left-radius:0}
   .tl-today{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--blue);z-index:2}
   .tl-m{position:absolute;top:31px;width:7px;height:7px;margin-left:-3.5px;transform:rotate(45deg);background:var(--text);display:inline-block;z-index:1}
+  .tl-hv{position:absolute;top:8px;height:22px;line-height:18px;margin-left:1px;padding:0 6px;border:2px solid var(--text);border-radius:5px;background:var(--panel);color:var(--text);font-size:11px;font-style:normal;font-weight:700;white-space:nowrap;z-index:2;box-sizing:border-box}
+  .tl-hv.plan{border-style:dashed;color:var(--muted)} .tl-b.hvl{padding-left:66px}
   .tl-m.w{background:var(--amber);width:9px;height:9px;margin-left:-4.5px;top:30px}
   .tl-t{position:absolute;top:11px;font-size:11.5px;font-style:normal;color:var(--muted);white-space:nowrap;margin-left:5px;padding:0 4px;font-weight:600;background:var(--panel);border-radius:4px;z-index:3}
   .rn-strip{display:flex;gap:10px;align-items:stretch;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px}
@@ -4425,7 +4427,8 @@ function runLineHTML(V, RN, est, canEdit) {
   else what = 'Empty';
   const flip = C.flip ? ` · flip ${esc(CM.wday(C.flip))}${C.source === 'typed' && C.metrcFirst && C.metrcFirst !== C.flip ? esc(` (as typed; Metrc ${CM.short(C.metrcFirst)})`) : C.source === 'metrc' ? " (Metrc's)" : ''}` : '';
   const change = canEdit ? ` <button class="lnk" type="button" id="flip-edit">${C.flip ? 'Change' : 'Set the flip'}</button>` : '';
-  const hv = C.flip ? ` · harvest ${esc(CM.wday(C.harvestDate))}, <span id="hv-est">${esc(hvTile(C, est))}</span>` : '';
+  const got = C.state === 'harvested' && C.lastHarvest && CM.isDay(C.lastHarvest.day) ? C.lastHarvest.day : null;
+  const hv = got ? ` · harvested ${esc(CM.wday(got))} (Metrc)` : C.flip ? ` · harvest ${esc(CM.wday(C.harvestDate))}, <span id="hv-est">${esc(hvTile(C, est))}</span>` : '';
   return `<b id="now-k">${name}</b> · ${what}${flip}${change}${hv}`;
 }
 
@@ -4477,12 +4480,19 @@ function timelineHTML(V, RN, today) {
     st.forEach((s, i) => {
       if (s.z <= W0 || s.a >= W1) return;
       const L = x(s.a < W0 ? W0 : s.a), w = x(s.z) - L;
-      const cls = `tl-b s-${s.k}${s.rec ? '' : ' plan'}${s.join === 'r' ? ' jr' : s.join === 'l' ? ' jl' : ''}${s.a < W0 ? ' clip' : ''}`;
+      const hvAt = s.k === 'dry' && r.harvest && s.a === r.harvest.d;   // the Harvest marker sits at the start of Dry
+      const cls = `tl-b s-${s.k}${s.rec ? '' : ' plan'}${s.join === 'r' ? ' jr' : s.join === 'l' ? ' jl' : ''}${s.a < W0 ? ' clip' : ''}${hvAt ? ' hvl' : ''}`;
       let label = w > 44 && !(s.join === 'l' && st[i - 1] && st[i - 1].k === s.k) ? NAME[s.k] : '';
       if (label && r === cur && s.k === 'flower' && C.state === 'flower') label = `Flower · day ${C.day} of ${C.H}`;
       const tip = `${runName(r)} · ${NAME[s.k]} ${mon(s.a)} to ${mon(CM.addDays(s.z, -1))} · ${s.rec ? 'happened' : 'planned'}${s.est ? ' (a day of it worked out)' : ''}`;
       b += `<i class="${cls}" style="left:${L}px;width:${w}px" title="${esc(tip)}">${esc(label)}</i>`;
     });
+    // the harvest day, named on the bar (Gianni, 2026-12-02: "where is harvest on here?"): solid once Metrc has it, dashed while planned
+    const hd = r.harvest && CM.isDay(r.harvest.d) ? r.harvest.d : null;
+    if (hd && hd >= W0 && hd < W1) {
+      const got = r.harvest.src === 'metrc';
+      b += `<em class="tl-hv${got ? '' : ' plan'}" style="left:${x(hd)}px" title="${esc(got ? `${runName(r)} harvested ${md(hd)}${r.harvest.last && r.harvest.last !== hd ? ` to ${md(r.harvest.last)}` : ''} (Metrc)` : `${runName(r)}: harvest planned ${md(hd)}`)}">Harvest</em>`;
+    }
     const marks = [];
     for (const e of r.entered || []) marks.push([e.d, `${num(e.n)} clones entered in Metrc ${md(e.d)}`]);
     for (const e of r.intoFlower || []) marks.push([e.d, `${num(e.n)} plants into flower ${md(e.d)} (Metrc)`]);
@@ -5332,16 +5342,15 @@ function strainsBody(V, cap, notes, canEdit) {
     return ks.map(d => `${CM.short(d)}${counts && ks.length > 1 ? ` (${num(x.days[d])})` : ''}`).join(', ');
   };
   const sw = n => { const c = n ? col[CM.key(n)] : null; return c ? `<i class="sw" style="background:${c}"></i>` : ''; };
-  const withFor = placed.slots.some(z => z.pack);
   const rows = [];
   for (const z of placed.slots) {
-    const ph = [z.lights ? `${num(z.lights)} light${+z.lights === 1 ? '' : 's'}` : '', z.pack || ''].filter(Boolean).join(' · ');   // on phones, where those columns go
+    const ph = z.lights ? `${num(z.lights)} light${+z.lights === 1 ? '' : 's'}` : '';   // on phones, where the Lights column goes
     rows.push(`<tr><td><b>${z.zone}</b></td><td><span class="snm">${sw(z.name)}${esc(z.name || '')}</span>${z.metrcAs ? ` <span class="faint">in Metrc as ${esc(z.metrcAs)}</span>` : ''}${read && (z.strain || z.metrcAs) && !z.metrc ? ' <span class="faint">not in Metrc</span>' : ''}${codes(z.metrc)}${ph ? `<small class="sph">${esc(ph)}</small>` : ''}</td>`
-      + `<td class="n slt">${num(z.lights)}</td><td class="n">${z.metrc ? num(z.plants) : ''}</td><td class="muted">${esc(days(z.metrc, (rowsOf.get(CM.key(z.metrc ? z.metrc.name : '')) || 0) < 2, z.plants))}</td>${withFor ? `<td class="muted sfor">${esc(z.pack || '')}</td>` : ''}</tr>`);
+      + `<td class="n slt">${num(z.lights)}</td><td class="n">${z.metrc ? num(z.plants) : ''}</td><td class="muted">${esc(days(z.metrc, (rowsOf.get(CM.key(z.metrc ? z.metrc.name : '')) || 0) < 2, z.plants))}</td></tr>`);
   }
   for (const x of placed.unplaced)
-    rows.push(`<tr><td class="faint">-</td><td><span class="snm">${sw(x.name)}${esc(x.name)}</span>${codes(x)} <span style="color:var(--amber)">on no zone</span></td><td class="slt"></td><td class="n">${num(x.plants)}</td><td class="muted">${esc(days(x, true))}</td>${withFor ? '<td class="sfor"></td>' : ''}</tr>`);
-  h += rows.length ? `<div class="wrapx"><table class="t"><thead><tr><th>Zone</th><th>Strain</th><th class="n slt">Lights</th><th class="n">Plants</th><th>Into flower</th>${withFor ? '<th class="sfor">For</th>' : ''}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+    rows.push(`<tr><td class="faint">-</td><td><span class="snm">${sw(x.name)}${esc(x.name)}</span>${codes(x)} <span style="color:var(--amber)">on no zone</span></td><td class="slt"></td><td class="n">${num(x.plants)}</td><td class="muted">${esc(days(x, true))}</td></tr>`);
+  h += rows.length ? `<div class="wrapx"><table class="t"><thead><tr><th>Zone</th><th>Strain</th><th class="n slt">Lights</th><th class="n">Plants</th><th>Into flower</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : `<p class="muted" style="margin:0">No zones set for this room, and nothing in flower here in Metrc.</p>`;
   if (!placed.slots.length && placed.unplaced.length) h += '<p class="note">No zones are set for this room yet: Edit zones says which strain is on which zone.</p>';
   return h + metrcCheckHTML(V);
@@ -5838,10 +5847,10 @@ function pickFrom(list, typed) {
 }
 function zonesEditor(V) {
   const box = $('zed');   // already open: a redraw (a tick, Refresh, another save) keeps what was typed and not saved yet
-  const draft = box && [...box.querySelectorAll('.row:not(.h)')].map(r => { const [zi, si, li, pi] = r.querySelectorAll('input:not([data-zp])');
+  const draft = box && [...box.querySelectorAll('.row:not(.h)')].map(r => { const [zi, si, li] = r.querySelectorAll('input:not([data-zp])');
     const mi = r.querySelector('input[list="metrc-list"]');
     const pz = r.querySelector('[data-zp]');
-    return { zone: zi.value, name: si.value, ok: si.dataset.ok || '', shown: si.dataset.shown || '', strain: si.dataset.orig || null, lights: li.value === '' ? null : li.value, pp: pz && pz.value !== '' ? pz.value : null, pack: pi.value,
+    return { zone: zi.value, name: si.value, ok: si.dataset.ok || '', shown: si.dataset.shown || '', strain: si.dataset.orig || null, lights: li.value === '' ? null : li.value, pp: pz && pz.value !== '' ? pz.value : null, pack: r.dataset.pack || '',
       metrcAs: mi ? mi.value : null, metrcOk: mi ? mi.dataset.ok || '' : '' }; });
   const seed = S.zedSeed && S.zedSeed.room === V.room.id ? S.zedSeed.rows : null;
   const rows = draft || seed || (V.placed.slots.length ? V.placed.slots : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }]);
@@ -5849,7 +5858,7 @@ function zonesEditor(V) {
   const mlist = [...new Set(V.P.strains.map(x => x.name))].sort((a, b) => a.localeCompare(b));
   let h = `<datalist id="strain-list">${list.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
     <datalist id="metrc-list">${mlist.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><div class="ed" id="zed">
-    <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span>Plants</span><span class="pk">For</span><span class="pk">In Metrc as</span><span></span></div>`;
+    <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span>Plants</span><span class="pk">In Metrc as</span><span></span></div>`;
   for (const z of rows) h += zoneRow(z);
   h += `</div><div class="pickmsg" id="zed-msg"></div><div class="ed act"><button class="btn" type="button" id="zed-add">Add a row</button><span class="grow"></span>
     <button class="btn ghost" type="button" id="zed-cancel">Cancel</button><button class="btn primary" type="button" id="zed-save">Save zones</button></div>
@@ -5857,11 +5866,10 @@ function zonesEditor(V) {
   return h;
 }
 function zoneRow(z) {
-  return `<div class="row"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
+  return `<div class="row" data-pack="${esc(z.pack || '')}"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
     <input type="text" list="strain-list" value="${esc(z.name || '')}" data-ok="${esc(z.ok != null ? z.ok : z.name || '')}" data-shown="${esc(z.shown != null ? z.shown : z.name || '')}" data-orig="${esc(z.strain || '')}" aria-label="Strain" autocomplete="off">
     <input type="number" min="0" max="100" step="0.5" value="${z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
     <input type="number" min="0" max="5000" step="1" value="${z.pp != null ? esc(z.pp) : z.planned != null ? esc(z.planned) : ''}" aria-label="Plants going in" data-zp>
-    <input class="pk" type="text" value="${esc(z.pack || '')}" maxlength="40" aria-label="Grown for" placeholder="jar, mylars">
     <input class="pk" type="text" list="metrc-list" value="${esc(z.metrcAs || '')}" data-ok="${esc(z.metrcOk != null ? z.metrcOk : z.metrcAs || '')}" aria-label="In Metrc as" autocomplete="off" placeholder="same">
     <button class="btn ghost" type="button" data-del aria-label="Remove row">×</button></div>`;
 }
@@ -5995,7 +6003,7 @@ function wireZoneEditor(V) {
     if (stop) return;   // Save pressed straight from a strain box that refused its text: the reason stays on screen, nothing is saved
     const out = [], slots = {};
     for (const r of box.querySelectorAll('.row:not(.h)')) {
-      const [zi, si, li, pi, mi] = r.querySelectorAll('input:not([data-zp])'), pz = r.querySelector('[data-zp]');
+      const [zi, si, li] = r.querySelectorAll('input:not([data-zp])'), mi = r.querySelector('input[list="metrc-list"]'), pz = r.querySelector('[data-zp]');
       if (!check(si) || (mi && !checkM(mi))) return;
       const zone = Math.round(+zi.value);
       if (!(zone >= 1 && zone <= 20)) { msg.textContent = 'Each row needs a zone number from 1 to 20.'; zi.focus(); return; }
@@ -6004,10 +6012,10 @@ function wireZoneEditor(V) {
       if (lights != null && !(lights >= 0 && lights <= 100)) { msg.textContent = 'Lights must be a number from 0 to 100.'; li.focus(); return; }
       const pp = !pz || pz.value === '' ? null : +pz.value;
       if (pp != null && !(Number.isInteger(pp) && pp >= 0 && pp <= 5000)) { msg.textContent = 'Plants must be a whole number from 0 to 5,000.'; pz.focus(); return; }
-      if (!si.value.trim() && lights == null && !pi.value.trim() && pp == null) continue;
+      if (!si.value.trim() && lights == null && pp == null) continue;
       slots[zone] = (slots[zone] || 0) + 1;
       if (slots[zone] > 9) { msg.textContent = `Zone ${zone} has more than 9 rows.`; return; }
-      out.push({ zone, slot: slots[zone], strain: same(si) ? si.dataset.orig : (si.value.trim() || null), lights, pack: pi.value.trim() || null,
+      out.push({ zone, slot: slots[zone], strain: same(si) ? si.dataset.orig : (si.value.trim() || null), lights, pack: r.dataset.pack || null,
         metrc: mi && mi.value.trim() ? mi.value.trim() : null, plan_plants: pp });
     }
     $('zed-save').disabled = true;

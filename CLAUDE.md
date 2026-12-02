@@ -956,6 +956,9 @@ launch. The check fails if one of the three pieces is missing.
   folded. The Now box is gone. The timeline is a column a day (26 px) under month, weekday and date rows like a calendar,
   today marked in blue, scrolling sideways. Fold choices are kept under `cult.fold2` and the task range under
   `cult.range2`, so each device starts from the new defaults.
+  **Harvest on the timeline** (Gianni, 2026-12-02: "where is harvest on here?"): each run's harvest day carries a Harvest
+  label at the start of its Dry (`tl-hv`; solid once Metrc has it, dashed while planned), and once Metrc shows the room
+  harvested the line above says "harvested <day> (Metrc)" instead of the planned day.
 - **No explanatory notes on the room page** (Gianni, 2026-11-25, of the lines under the map and strains and the blue
   chips: "this is clutter please exclude this kind of thing"). No footnotes saying where data comes from or how it is
   placed (the diagram's source, how dots are placed, how zones count, "Plants are Metrc's...", "Harvested here lately",
@@ -1140,6 +1143,8 @@ launch. The check fails if one of the three pieces is missing.
   under it what Metrc shows lately and when it was read. Edit zones swaps the table for the zone editor. Its line: what
   is wrong first, then "266 plants · 9 strains on 4 zones · into flower 10/31 (176), 11/3 (90)". Phones move a row's
   lights and For under its name. Nothing is called "not in Metrc" before Metrc is read.
+  **No For column** (Gianni, 2026-12-02: "this column feels unnecessary"): neither the Strains table nor the zone editor shows
+  For (`cult_zones.pack`); a zone keeps what it had when the zones are saved (`data-pack`).
 - **After a harvest the zones are emptied for the next run** (Gianni, 2026-12-02, after a meeting with Raul, the head grower:
   after a room is harvested "Raul typically fills out a new strain section, which is then sent to Art (our Metrc guy) who puts
   them into Metrc. So we need to have this app check for when a harvest has been done, update the page so the zones are empty

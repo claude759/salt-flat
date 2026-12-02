@@ -640,7 +640,8 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(/\(x\.parts \|\| \[x\]\)\.filter\(r => r\.code && !shown\.has\(r\.code\)\)/.test(html), 'each strain number gets its own button, never a joined one');
   ok(/C\.notes\.find\(n => n\.k === 'old-typed' \|\| n\.k === 'next-typed'\)/.test(html), "the folded line says a typed flip's cycle as the note does");
   ok(/read && \(z\.strain \|\| z\.metrcAs\) && !z\.metrc/.test(html) && /placed\.missing\.length && S\.meta\.some\(x => x\.license === room\.license && x\.synced_at\)/.test(html), "nothing is called 'not in Metrc' before Metrc is read");
-  ok(/const withFor = placed\.slots\.some\(z => z\.pack\);/.test(html) && /<small class="sph">/.test(html), 'For shows only when a zone has one; on phones a row keeps its lights and For under its name');
+  ok(!/withFor|aria-label="Grown for"/.test(html) && /<small class="sph">/.test(html) && /pack: r\.dataset\.pack \|\| null,/.test(html),
+    'no For column, in the table or the editor (Gianni, 2026-12-02: "this column feels unnecessary"); a save keeps what a zone had; on phones a row keeps its lights under its name');
   // the map: lights are hollow rings and no strain is yellow (Gianni 2026-11-24: "are yellow dots lights?")
   ok(/fill="none" stroke="var\(--light\)"/.test(html) && !/#d9b23c|#a8a83b/i.test((html.match(/const PALETTE = \[[^\]]*\]/) || [''])[0]), 'lights are hollow rings; no strain colour is yellow');
   ok(/function paintAtt\(list\)/.test(html) && /paintAtt\(all\);/.test((html.match(/function glRefresh[\s\S]*?\n\}/) || [''])[0]) && /paintAtt\(all\);/.test((html.match(/function paintHv[\s\S]*?\n\}/) || [''])[0]), 'Needs attention drawn again keeps a focused item focused');
@@ -1160,6 +1161,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /const use = tasksInUse\(x\.room\.site\), out = use \? roomAttn\(x\.V, x\.RN, today\)\.map\(a => a\.text\) : \[\];/.test(html)
       && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => use \|\| a\.k !== 'missed'\)/.test(html),
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
+    // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
+    ok(/<em class="tl-hv\$\{got \? '' : ' plan'\}" style="left:\$\{x\(hd\)\}px"/.test(html) && /const hvAt = s\.k === 'dry' && r\.harvest && s\.a === r\.harvest\.d;/.test(html)
+      && /const hv = got \? ` · harvested \$\{esc\(CM\.wday\(got\)\)\} \(Metrc\)`/.test(html), 'the timeline names each harvest; the line above says when Metrc had it');
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
     ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)
       && /data-calday="\$\{d\}"\$\{d > today \? ' disabled' : ''\}/.test(html) && /if \(!e\.target\.closest\('\[data-ckcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Checklists: the date opens a calendar of the month');
