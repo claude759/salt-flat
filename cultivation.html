@@ -3609,6 +3609,7 @@ async function ppAct(fn, args, said) {
 }
 const PP_LAST = { signout: 'Signed out of one device', signout_all: 'Signed out everywhere', remove: 'Access removed', restore: 'Access restored',
   admin_on: 'Made an admin', admin_off: 'Admin taken away', delete: 'Login deleted', undelete: 'Login restored' };
+const PP_SHOWN = new Set(['signout', 'signout_all', 'restore', 'undelete']);
 const ppCount = n => (n >= 1000 ? '1,000+' : String(n)) + (n === 1 ? ' sign-in' : ' sign-ins');
 const ppDay = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: '2-digit' }) });
 function ppDevHTML(r) {
@@ -3638,25 +3639,29 @@ function renderPeople() {
   else if (!P.rows) h += '<p class="muted" style="margin:0">Reading the list…</p>';
   else if (!P.rows.length) h += '<p class="muted" style="margin:0">Nobody yet.</p>';
   else {
-    h += '<div class="wrapx"><table class="t pp-t"><thead><tr><th>Name</th><th>Signed in</th><th></th></tr></thead><tbody>';
+    h += '<div class="wrapx"><table class="t pp-t"><thead><tr><th>Name</th><th>Status</th><th></th></tr></thead><tbody>';
     for (const r of P.rows) {
       const id = r.id || '', gone = !!(r.banned || r.deleted_at), tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
         + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '');
-      const st = !r.login ? 'No login yet' : r.signed_in_at ? `Last signed in ${whenSaid(r.signed_in_at)}${r.temp ? ' · still on a temporary password' : ''}` : `Not signed in yet${r.invited_at ? ` · invited ${whenSaid(r.invited_at)}` : ''}`;
-      const sub = r.login ? [r.signins ? ppCount(r.signins) + ' open' : r.signed_in_at ? 'Not signed in anywhere' : '', r.seen_at ? 'opened the app ' + whenSaid(r.seen_at) : ''].filter(Boolean).join(' · ') : '';
-      const l = r.last, last = gone ? `Login deleted${r.deleted_by ? ' by ' + r.deleted_by : ''}${r.deleted_at ? ' ' + whenSaid(r.deleted_at) : ''}` : r.removed_at ? `Access removed by ${r.removed_by || 'an admin'} ${whenSaid(r.removed_at)}` : l && PP_LAST[l.action] ? `${PP_LAST[l.action]} by ${l.by || 'an admin'} ${whenSaid(l.at)}` : '';
-      const acts = [], ba = !!(S.me && S.me.ba_admin);
-      if (gone) { if (ba && id && !r.self) acts.push(`<button class="btn" type="button" data-ppundel="${esc(id)}">Restore login</button>`); }
+      // one line about this app (Gianni, 2026-12-02: "this looks weird", of a past sign-in to another app beside "still on a
+      // temporary password" and "Not signed in anywhere"): opened it, else invited and not opened yet; then the open
+      // sign-ins, and the newest sign-out or restore (who, when). Admin changes show only as the Admin tag.
+      const st = !r.login ? 'No login yet' : r.seen_at ? `Opened the app ${whenSaid(r.seen_at)}` : r.invited_at ? `Invited ${whenSaid(r.invited_at)} · hasn't opened it yet` : `Added ${whenSaid(r.added_at)} · hasn't opened it yet`;
+      const sub = r.login && r.signins ? ppCount(r.signins) + ' open' : '';
+      const l = r.last, last = gone ? `Login deleted${r.deleted_by ? ' by ' + r.deleted_by : ''}${r.deleted_at ? ' ' + whenSaid(r.deleted_at) : ''}` : r.removed_at ? `Access removed by ${r.removed_by || 'an admin'} ${whenSaid(r.removed_at)}`
+        : l && PP_SHOWN.has(l.action) ? `${PP_LAST[l.action]} by ${l.by || 'an admin'} ${whenSaid(l.at)}` : '';
+      const acts = [];
+      if (gone) { if (id && !r.self) acts.push(`<button class="btn" type="button" data-ppundel="${esc(id)}">Restore login</button>`); }
       else {
       if (id && r.signins) acts.push(`<button class="btn ghost" type="button" data-ppdev="${esc(id)}">${P.open === id ? 'Hide sign-ins' : 'Sign-ins'}</button>`);
       if (id && r.signins && (!r.self || r.signins > 1)) acts.push(`<button class="btn ghost" type="button" data-ppout="${esc(id)}">${r.self ? 'Sign out my other devices' : 'Sign out everywhere'}</button>`);
       if (id && !r.self && !r.admin) acts.push(r.removed_at ? `<button class="btn" type="button" data-pprest="${esc(id)}">Restore access</button>` : `<button class="btn ghost" type="button" data-pprm="${esc(id)}">Remove access</button>`);
       if (!r.admin_ba && !r.removed_at && !(r.self && r.admin_cult)) acts.push(`<button class="btn ghost" type="button" data-ppadm="${esc(r.email)}" data-on="${r.admin_cult ? '0' : '1'}">${r.admin_cult ? 'Remove admin' : 'Make admin'}</button>`);
       if (r.added && r.login && !r.removed_at) acts.push(`<button class="btn ghost" type="button" data-ppreset="${esc(r.email)}">Reset password</button>`);
-      if (ba && id && !r.self && !r.admin) acts.push(`<button class="btn ghost" type="button" data-ppdel="${esc(id)}">Delete login</button>`);
+      if (id && !r.self && !r.admin) acts.push(`<button class="btn ghost" type="button" data-ppdel="${esc(id)}">Delete login</button>`);
       }
       h += `<tr><td><b>${esc(r.name || r.email)}</b>${tags}<small>${esc(r.email)}</small></td>`
-        + `<td><span class="${r.signed_in_at && !r.temp ? '' : 'muted'}">${esc(st)}</span>${sub && !gone ? `<small>${esc(sub)}</small>` : ''}${last ? `<small class="${r.removed_at || gone ? 'pp-w' : ''}">${esc(last)}</small>` : ''}</td>`
+        + `<td><span class="${r.seen_at ? '' : 'muted'}">${esc(st)}</span>${sub && !gone ? `<small>${esc(sub)}</small>` : ''}${last ? `<small class="${r.removed_at || gone ? 'pp-w' : ''}">${esc(last)}</small>` : ''}</td>`
         + `<td><div class="pp-acts">${acts.join('')}</div></td></tr>`;
       if (id && P.open === id) h += `<tr class="pp-devrow"><td colspan="3">${ppDevHTML(r)}</td></tr>`;
     }
@@ -3718,7 +3723,7 @@ function renderPeople() {
     b.disabled = true;
     ppAct('cult_people_admin', { p_email: b.dataset.ppadm, p_on: on }, () => on ? `${r.name} is an admin now: they see People the next time they open the app.` : `${r.name} isn't an admin now.`);
   });
-  // Delete login (the BA app's admins only): signed out everywhere, password gone, and no Wizard Trees app lets them sign in
+  // Delete login (any admin; Gianni, 2026-12-02: "Let them delete too"): signed out everywhere, password gone, and no Wizard Trees app lets them sign in
   // until Restore login, which emails a new temporary password (Gianni, 2026-12-02)
   for (const b of el.querySelectorAll('[data-ppdel]')) b.addEventListener('click', async () => {
     const r = who(b.dataset.ppdel);

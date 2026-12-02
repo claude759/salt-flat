@@ -75,11 +75,11 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
     && /revoke all on table public\.cult_deleted from anon, authenticated;/.test(sql), "admins are the BA app's admins of every region or this app's own (cult_admins), set on the People page");
   ok(/function public\.cult_people_admin[\s\S]*?if not public\.cult_is_admin\(\)[\s\S]*?restore it first[\s\S]*?if uid = auth\.uid\(\) then raise exception/.test(sql)
     && /select lower\(u\.email\), public\.cult_admin_of\(u\.id\) into em, adm from auth\.users u where u\.id = p_user;/.test(sql), "any admin makes or unmakes this app's admins, never their own; admins can't be removed");
-  ok(/if \(!by\.ba\) return \{ err:/.test(fn) && /if \(id === by\.id\) return \{ err:/.test(fn) && /An admin's login can't be deleted here/.test(fn)
+  ok(!/by\.ba\b/.test(fn) && /if \(id === by\.id\) return \{ err:/.test(fn) && /An admin's login can't be deleted here/.test(fn)
     && /ban_duration: "876000h", password: crypto\.randomUUID\(\) \+ crypto\.randomUUID\(\)/.test(fn) && /await by\.as\.rpc\("cult_people_signout", \{ p_user: t\.id \}\)/.test(fn)
     && /ban_duration: "none", password: pw/.test(fn) && /if \(was && await deletedLogin\(was\.id\)\) return json\(DELETED, 400\);/.test(fn) && /if \(await deletedLogin\(was\.id\)\) return json\(DELETED, 400\);/.test(fn),
-    "Delete login: the BA app's admins only, never yourself or an admin; banned, password gone, signed out; Restore login emails a new one");
-  ok(/if \(ba && id && !r\.self && !r\.admin\) acts\.push\(`<button class="btn ghost" type="button" data-ppdel=/.test(html) && /ppCall\(\{ action: 'invite', email, name, admin: \$\('pp-admin'\)\.checked \}\)/.test(html)
+    "Delete login: any admin, never yourself or an admin; banned, password gone, signed out; Restore login emails a new one");
+  ok(/if \(id && !r\.self && !r\.admin\) acts\.push\(`<button class="btn ghost" type="button" data-ppdel=/.test(html) && !/S\.me\.ba_admin/.test(html) && /ppCall\(\{ action: 'invite', email, name, admin: \$\('pp-admin'\)\.checked \}\)/.test(html)
     && /ppCall\(\{ action: 'delete', user_id: r\.id \}\)/.test(html) && /ppCall\(\{ action: 'undelete', user_id: r\.id \}\)/.test(html), 'People: Admin when adding someone, Make admin, Delete login and Restore login');
   ok(/sb\.rpc\('cult_people_sessions', \{ p_user: id \}\)/.test(html) && /ppAct\('cult_people_signout', \{ p_user: r\.id \}/.test(html) && /ppAct\('cult_people_remove', \{ p_user: r\.id \}/.test(html)
     && /if \(id && !r\.self && !r\.admin\) acts\.push/.test(html), 'People: sign-ins by device, Sign out, Remove access (never yourself or an admin)');

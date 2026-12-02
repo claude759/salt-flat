@@ -855,7 +855,9 @@ launch. The check fails if one of the three pieces is missing.
   signs in with it; access is still any @wizardtrees.com login (`cult_can_view`). Admins are the BA app's admins of every
   region plus this app's own (`cult_admins`, by email: the Admin box when adding someone, Make admin / Remove admin on People,
   any admin, never your own; Gianni, 2026-12-02: Antonio, Scott, Victoria and Raul "All with full admin access"; `cult_admin_of`,
-  `cult_is_admin`, which cult-account also asks as the caller). Someone on a temporary password
+  `cult_is_admin`, which cult-account also asks as the caller). A People row's status is about this app only: "Opened the
+  app <when>" (`cult_seen`), else "Invited <when> · hasn't opened it yet", then its open sign-ins and the newest sign-out or
+  restore (Gianni, same day: "this looks weird" of a sign-in to another app beside "still on a temporary password"). Someone on a temporary password
   (`profiles.must_change_password`, from `cult_whoami`'s `must_change`) chooses their own before the page opens
   (`cult_password_changed`). **People** (`#people`, a top-bar button for admins only: the BA app's admins of every region,
   `cult_is_admin`): Add a person (name and @wizardtrees.com email) through the `cult-account` edge function
@@ -881,8 +883,7 @@ launch. The check fails if one of the three pieces is missing.
   minute and as it comes to the front, so it shows the sign-in again ("You were signed out") or says their access was
   removed within a minute.
   **Delete login** (Gianni, 2026-12-02: "a delete user option as well, that signs them out and deletes there login
-  credentials so they can't get back in"): the BA app's admins of every region only (whoami's `ba_admin`), never yourself or
-  an admin. cult-account bans the login, gives it a password nobody knows and ends its sign-ins, so it can't sign in to any
+  credentials so they can't get back in"; then "Let them delete too"): any admin of this app, never yourself or an admin. cult-account bans the login, gives it a password nobody knows and ends its sign-ins, so it can't sign in to any
   Wizard Trees app (BA app included); the account and its history stay (`cult_deleted`, shown "Login deleted"), since
   deleting the account itself would delete its history in the BA app. Restore login lifts the ban and emails a new temporary
   password; Add and Reset password refuse a deleted login until then.

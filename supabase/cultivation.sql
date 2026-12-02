@@ -325,8 +325,7 @@ create table if not exists public.cult_admins (
 );
 alter table public.cult_admins enable row level security;
 revoke all on table public.cult_admins from anon, authenticated;
--- a login is an admin here when it is one of the BA app's admins of every region (they alone may delete a login, which
--- locks someone out of every Wizard Trees app) or listed in cult_admins
+-- a login is an admin here when it is one of the BA app's admins of every region or listed in cult_admins
 create or replace function public.cult_ba_admin_of(p_user uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.profiles p where p.id = p_user and p.role = 'admin' and coalesce(p.active, true) and p.region is null);
@@ -380,7 +379,7 @@ revoke all on function public.cult_session_state() from public, anon;
 grant execute on function public.cult_session_state() to authenticated;
 
 -- What the page can say about the caller: {view, work (crew), edit, email, admin (adds people), name, must_change (still on
--- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access), ba_admin (may delete a login)}
+-- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access), ba_admin (one of the BA app's admins of every region)}
 create or replace function public.cult_whoami()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
@@ -438,7 +437,7 @@ language sql security definer set search_path = public as $$
 $$;
 revoke all on function public.cult_people_note(uuid, text, text, text) from public, anon, authenticated;
 
--- logins deleted on the People page (the BA app's admins only, through the cult-account edge function): the login is
+-- logins deleted on the People page (any admin, through the cult-account edge function): the login is
 -- banned, given a password nobody knows and signed out everywhere, so it can't sign in to any Wizard Trees app; its history
 -- stays, and Restore login lifts the ban and emails a new temporary password
 create table if not exists public.cult_deleted (

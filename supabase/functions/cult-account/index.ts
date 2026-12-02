@@ -13,7 +13,8 @@
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
 //     emailed and returned once.
 //   action:'delete' {user_id} - Delete login (Gianni, 2026-12-02: "a delete user option as well, that signs them out and
-//     deletes there login credentials so they can't get back in"): the BA app's admins only, never yourself or an admin.
+//     deletes there login credentials so they can't get back in"): any admin of this app ("Let them delete too"), never
+//     yourself or an admin.
 //     Bans the login, gives it a password nobody knows and ends its sign-ins (cult_people_signout), so it can't sign in to
 //     any Wizard Trees app; its history stays (cult_deleted, cult_people_log).
 //   action:'undelete' {user_id} - Restore login: lifts the ban and emails a new temporary password, returned once.
@@ -85,8 +86,8 @@ function resetMail(name: string, email: string, pw: string) {
   return { subject: "A new password for the Wizard Trees cultivation app", html, text };
 }
 
-// the caller, from the bearer token: an admin of this app (cult_is_admin, asked as them), or nobody. ba: one of the BA app's
-// admins of every region, who alone may delete a login. as: a client acting as the caller, for the People functions.
+// the caller, from the bearer token: an admin of this app (cult_is_admin, asked as them), or nobody. as: a client acting as
+// the caller, for the People functions.
 async function caller(req: Request) {
   const authz = req.headers.get("Authorization") ?? "";
   if (!authz.startsWith("Bearer ")) return null;
@@ -95,9 +96,8 @@ async function caller(req: Request) {
   const as = createClient(SB_URL, ANON, { global: { headers: { Authorization: authz } }, auth: { persistSession: false, autoRefreshToken: false } });
   const { data: ok, error: aErr } = await as.rpc("cult_is_admin");
   if (aErr || ok !== true) return null;
-  const { data: p } = await db.from("profiles").select("full_name,role,region,active").eq("id", data.user.id).maybeSingle();
-  return { id: data.user.id, email: String(data.user.email || "").toLowerCase(), name: (p?.full_name as string) || null,
-    ba: !!p && p.role === "admin" && p.active !== false && !p.region, as };
+  const { data: p } = await db.from("profiles").select("full_name").eq("id", data.user.id).maybeSingle();
+  return { id: data.user.id, email: String(data.user.email || "").toLowerCase(), name: (p?.full_name as string) || null, as };
 }
 type By = NonNullable<Awaited<ReturnType<typeof caller>>>;
 async function findLogin(email: string) {
@@ -174,9 +174,8 @@ async function reset(b: any) {
   return json({ ok: true, temp_password: pw, emailed });
 }
 
-// Delete login / Restore login: the BA app's admins only; never yourself; never an admin
+// Delete login / Restore login: any admin of this app; never yourself; never an admin
 async function target(by: By, b: any): Promise<{ err?: Response; id?: string; email?: string; name?: string }> {
-  if (!by.ba) return { err: json({ ok: false, error: "forbidden", message: "Only the BA app's admins (of every region) can delete or restore a login." }, 403) };
   const id = String(b.user_id ?? "");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return { err: json({ ok: false, error: "bad_input", message: "Which login?" }, 400) };
   if (id === by.id) return { err: json({ ok: false, error: "self", message: "You can't delete your own login." }, 400) };
