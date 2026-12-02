@@ -557,7 +557,7 @@
   .rn-fn{font-size:12px;color:var(--muted);margin:8px 0 0}
   .rn-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
   .note.w{color:var(--amber)}
-  .ped .row{grid-template-columns:56px minmax(0,1fr) 70px 30px}
+  .ped .row{grid-template-columns:56px minmax(0,1fr) 70px 76px 30px}
   .ped-f{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
   .ped-f label{display:grid;gap:2px;font-size:11.5px;color:var(--muted)}
   .ped-f label small{font-size:11px;color:var(--faint)}
@@ -568,6 +568,10 @@
     .rn-arrow{display:none}
     .tl-key{display:none}
     .ped-f{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ped .row{grid-template-columns:48px minmax(0,1fr) minmax(0,1fr) 30px;row-gap:4px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+    .ped .row.h{border-bottom:0;padding-bottom:0}
+    .ped .row.h>span:nth-child(2){display:none}
+    .ped .row>input[list]{grid-column:1/-1;order:-1}   /* phones: the strain on its own line, zone, lights and plants under it */
     .mapv{margin-left:0}
   }
   /* the simpler room page: the run's line, a day-a-column timeline, the map beside the strains, More */
@@ -2595,16 +2599,34 @@ function glRefresh(focus) {
   if (focus) { const b = el.querySelector(`[data-gl="${focus}"]`); if (b) b.focus(); }
   else if (eqf) { const b = el.querySelector('[data-gleq]'); if (b) b.focus(); }
 }
+// the plan of the run Metrc has in flower here: the plan with strains whose day is within 3 weeks of the flip, the nearest
+// (CM.runs' rule for a run's plan)
+function planZonesOf(room, C) {
+  const e = S.runsBy[room.id];
+  if (!e || !Array.isArray(e.plans) || !CM.isDay(C.flip)) return null;
+  let best = null, bd = Infinity;
+  for (const p of e.plans) {
+    if (!p || p.deleted_at || !Array.isArray(p.zones) || !p.zones.some(z => z && z.strain)) continue;
+    const ds = [CM.planFlip(p), CM.planDay(p)].filter(d => CM.isDay(d)).map(d => Math.abs(CM.diff(C.flip, d)));
+    const d = ds.length ? Math.min(...ds) : Infinity;
+    if (d <= 21 && d < bd) { best = p; bd = d; }
+  }
+  return best;
+}
 function roomView(room, today) {
   const P = CM.roomPlants(room, S.plants, S.codes);
   const C = CM.cycle(room, P, today);
   const all = S.zones.filter(z => z.room_id === room.id), ZL = CM.zonesLast(all, P, C);   // after a harvest: CM.zonesLast
-  const zones = ZL ? [] : all;
+  // in flower with no zones saved since the harvest before it: the run's plan holds its strains (Gianni, 2026-12-02: the new run
+  // is entered on its plan), so they are the room's zones until Edit zones saves the room's own
+  const PZ = ZL && P.total ? planZonesOf(room, C) : null;
+  const zones = PZ ? PZ.zones.filter(z => z && (z.strain || z.lights != null)).map(z => ({ room_id: room.id, zone: +z.zone, slot: +z.slot || 1, strain: z.strain || null, lights: z.lights ?? null,
+    pack: null, metrc_strain: null, plan_plants: z.plants ?? null, updated_at: null, updated_by: 'plan' })) : ZL ? [] : all;
   const placed = CM.place(zones, P);
   const col = CM.colors(placed);
   const T = CM.tasks(room, C, S.done, today, S.oneoffs);
   const runoff = S.runoff.filter(r => r.room_id === room.id);
-  return { room, P, C, zones, zonesLast: ZL, placed, col, T, runoff, lights: zones.reduce((a, z) => a + (+z.lights || 0), 0) };
+  return { room, P, C, zones, zonesLast: PZ ? null : ZL, zonesPlan: PZ ? PZ.run_key : null, placed, col, T, runoff, lights: zones.reduce((a, z) => a + (+z.lights || 0), 0) };
 }
 
 /* ----- step 3: the room's harvests, crop by crop, from the pipeline's copies of Metrc's harvests and the trim sheets,
@@ -2822,8 +2844,9 @@ function route() {
   if (!S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && S.rooms.length === 1 && !/(^#|&)overview\b/.test(location.hash)) S.room = S.rooms[0].id;   // one room on: open it, unless the Overview was asked for
   S.editZones = false; S.zedSeed = null; S.arrange = false; S.zoneOpened = false; S.runoffForm = false; S.editNotes = false; S.hvOpen = null; S.hvAll = false;
   S.editEnv = false; S.editCal = false; S.envOff = null; S.planEdit = null; S.planSeed = null; S.mapRun = 'now';
-  S.toStrains = /(?:^#|&)strains\b/.test(location.hash); S.toStrainsAt = Date.now(); S.toStrainsY = null;   // the harvest email's link: the room's Strains panel, open
-  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
+  S.toStrains = /(?:^#|&)strains\b/.test(location.hash); S.toStrainsAt = Date.now(); S.toStrainsY = null;   // the first harvest drafts' link: the room's Strains panel, open
+  S.toPlan = /(?:^#|&)nextrun\b/.test(location.hash) ? { at: Date.now(), y: null, open: true } : null;   // the harvest email's link: the next run's plan
+  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : S.toPlan ? { runs: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
   closePop();
   render();
 }
@@ -4877,12 +4900,12 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
     const rows = [...zs.entries()].sort((a, b) => a[0] - b[0]).map(([zn, list]) => ({ zone: zn, has: hasOf(zn),
       strains: list.filter(z => z.name).map(z => ({ name: z.name, lights: z.lights, color: col[CM.key(z.name)] })),
       right: list.some(z => z.metrc) ? `${num(list.reduce((a, z) => a + (z.plants || 0), 0))} plants` : '' }));
-    if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows);
+    if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows) + metrcCheckHTML(V);
     h += `<div class="rn-btns"><button class="btn" type="button" data-runact="print">Print door sheet</button></div>`;
   } else {
     const [cw, warn] = cutWords(r, today, tasksInUse(room.site));
     if (r.cut) h += `<div class="rn-mt${warn ? ' w' : r.cut.done ? '' : ' q'}">${esc(r.cut.done ? `Clones cut ${CM.wday(r.cut.d)}` : `Cut by ${CM.wday(r.cut.d)}${cw ? `: ${cw}` : ''}`)}</div>`;
-    if (S.planEdit && S.planEdit === r.key) h += planFormHTML(V, RN, r, today);
+    if (S.planEdit && S.planEdit === (r.key || (r === RN.next[0] ? NOKEY : null))) h += planFormHTML(V, RN, r, today);
     else {
       const ppl = r.plan && +r.plan.plants_per_light > 0 ? { v: +r.plan.plants_per_light, src: 'set on the plan' } : roomPpl(room, today);
       const pz = r.plan && Array.isArray(r.plan.zones) ? r.plan.zones.filter(z => z.strain || z.lights != null) : [];
@@ -4891,18 +4914,21 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
         const zs = new Map();
         for (const z of pz) { if (!zs.has(z.zone)) zs.set(z.zone, []); zs.get(z.zone).push(z); }
         let total = 0;
+        const typed = z => z.plants != null && z.plants !== '', allTyped = pz.every(typed);   // the plants typed on the plan, else lights x plants per light
         const rows = [...zs.entries()].sort((a, b) => a[0] - b[0]).map(([zn, list]) => {
-          const n = list.reduce((a, z) => a + Math.round((+z.lights || 0) * ppl.v), 0); total += n;
-          return { zone: zn, has: hasOf(zn), strains: list.map(z => ({ name: z.strain, lights: z.lights, color: z.strain ? pc[CM.key(z.strain)] : null })), right: n ? `≈ ${num(n)} clones` : '' };
+          const n = list.reduce((a, z) => a + (typed(z) ? +z.plants : Math.round((+z.lights || 0) * ppl.v)), 0); total += n;
+          return { zone: zn, has: hasOf(zn), strains: list.map(z => ({ name: z.strain, lights: z.lights, color: z.strain ? pc[CM.key(z.strain)] : null })), right: n ? (list.every(typed) ? `${num(n)} plants` : `≈ ${num(n)} clones`) : '' };
         });
-        h += zonesHTML(rows) + `<p class="rn-fn">${esc(`≈ ${num(total)} clones at ${num(ppl.v)} a light (${ppl.src}).`)}${r.plan.note ? ` ${esc(r.plan.note)}` : ''}</p>`;
+        h += zonesHTML(rows) + `<p class="rn-fn">${esc(allTyped ? `${num(total)} plants going in.` : `≈ ${num(total)} clones at ${num(ppl.v)} a light (${ppl.src}).`)}${r.plan.note ? ` ${esc(r.plan.note)}` : ''}</p>`;
       } else h += !planRead ? `<p class="rn-fn">${planErr ? "The planned runs couldn't be read: press Refresh." : 'Reading the planned runs...'}</p>`
         : `<p class="rn-fn">${r.plan ? 'No strains planned yet.' : 'Not planned yet.'} Plan run picks the strains for each zone; Same as last run copies the run before it.</p>`;
-      if (planRead && (canEdit || canWork)) {
+      const canCopy = pz.some(z => z.strain);   // Copy for text (Gianni, 2026-12-02): the run's strains and plants, for a text to Art
+      if (planRead && (canEdit || canWork || canCopy)) {
         h += '<div class="rn-btns">';
         if (canEdit) h += `<button class="btn" type="button" data-runact="plan" data-key="${esc(r.key || '')}">${r.plan ? 'Edit plan' : 'Plan run'}</button>`
           + `<button class="btn" type="button" data-runact="same" data-key="${esc(r.key || '')}">Same as last run</button>`
           + `<button class="btn" type="button" data-runact="flip" data-key="${esc(r.key || '')}">Edit flip date</button>`;
+        if (canCopy) h += `<button class="btn" type="button" data-runact="copy" data-key="${esc(r.key || '')}">Copy for text</button>`;
         if (canWork && r.cut && r.cut.task && !r.cut.done) h += `<button class="btn" type="button" data-runact="cut" data-task="${esc(r.cut.task)}">Mark clones cut</button>`;
         h += '</div>';
       }
@@ -4941,19 +4967,19 @@ function runsPanelHTML(V, RN, canEdit, canWork, today) {
 function planFormHTML(V, RN, r, today) {
   const box = $('ped');
   const plan = r.plan || {};
-  const draft = box && box.dataset.key === r.key ? {
-    rows: [...box.querySelectorAll('.row:not(.h)')].map(x => { const [zi, si, li] = x.querySelectorAll('input'); return { zone: zi.value, strain: si.value, ok: si.dataset.ok || '', orig: si.dataset.orig || '', lights: li.value }; }),
+  const draft = box && box.dataset.key === (r.key || '') ? {
+    rows: [...box.querySelectorAll('.row:not(.h)')].map(x => { const [zi, si, li, pi] = x.querySelectorAll('input'); return { zone: zi.value, strain: si.value, ok: si.dataset.ok || '', orig: si.dataset.orig || '', lights: li.value, plants: pi ? pi.value : '' }; }),
     flip: $('ped-flip').value, cut: $('ped-cut').value, tr: $('ped-tr').value, ppl: $('ped-ppl').value, note: $('ped-note').value } : null;
-  const seed = S.planSeed && S.planSeed.key === r.key ? S.planSeed.rows : null;
+  const seed = S.planSeed && S.planSeed.key === (r.key || NOKEY) ? S.planSeed.rows : null;
   const rows = draft ? draft.rows : (seed || (Array.isArray(plan.zones) && plan.zones.length ? plan.zones : [{ zone: 1, strain: '', lights: null }]))
-    .map(z => ({ zone: z.zone, strain: z.strain || '', ok: z.ok != null ? z.ok : z.strain || '', orig: z.orig != null ? z.orig : z.strain || '', lights: z.lights == null ? '' : z.lights }));
+    .map(z => ({ zone: z.zone, strain: z.strain || '', ok: z.ok != null ? z.ok : z.strain || '', orig: z.orig != null ? z.orig : z.strain || '', lights: z.lights == null ? '' : z.lights, plants: z.plants == null ? '' : z.plants }));
   const list = strainChoices(V), ppl = roomPpl(V.room, today);
   const val = (d, k, v) => esc(draft ? draft[k] : v || '');
   let h = `<datalist id="plan-strains">${list.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><div class="ed ped" id="ped" data-key="${esc(r.key || '')}">
-    <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span></span></div>`;
+    <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span>Plants</span><span></span></div>`;
   for (const z of rows) h += planRow(z);
   h += `</div><div class="ped-f">
-    <label>Flip <input type="date" id="ped-flip" value="${val(draft, 'flip', plan.flip_on)}"><small>blank: ${r.flip && r.flip.src === 'lined' ? `lined up, ${esc(md(r.flip.d))}` : r.flip && r.flip.src === 'key' ? `the plan's day, ${esc(md(r.flip.d))}` : 'lined up on the harvest'}</small></label>
+    <label>Flip <input type="date" id="ped-flip" value="${val(draft, 'flip', plan.flip_on)}"><small>${!r.flip ? 'needed: the day it flips' : `blank: ${r.flip.src === 'lined' ? `lined up, ${esc(md(r.flip.d))}` : r.flip.src === 'key' ? `the plan's day, ${esc(md(r.flip.d))}` : 'lined up on the harvest'}`}</small></label>
     <label>Cut by <input type="date" id="ped-cut" value="${val(draft, 'cut', plan.cut_by)}"><small>blank: ${r.cut && r.cut.src !== 'plan' ? esc(md(r.cut.d)) : 'the calendar'}</small></label>
     <label>Transplant <input type="date" id="ped-tr" value="${val(draft, 'tr', plan.transplant_on)}"><small>blank: ${CM.ROOT_DAYS} days after the cut</small></label>
     <label>Plants per light <input type="number" id="ped-ppl" min="0.5" max="50" step="0.1" value="${val(draft, 'ppl', plan.plants_per_light)}" placeholder="${esc(num(ppl.v))}"><small>blank: ${esc(num(ppl.v))} (${esc(ppl.src)})</small></label>
@@ -4961,14 +4987,39 @@ function planFormHTML(V, RN, r, today) {
     <div class="pickmsg" id="ped-msg"></div>
     <div class="ed act"><button class="btn" type="button" id="ped-add">Add a row</button><button class="btn" type="button" id="ped-same">Same as last run</button><span class="grow"></span>
     ${r.plan ? '<button class="btn ghost" type="button" id="ped-del">Delete plan</button>' : ''}<button class="btn ghost" type="button" id="ped-cancel">Cancel</button><button class="btn primary" type="button" id="ped-save">Save plan</button></div>
-    <p class="note">Strain: start typing and pick from the list. Lights: the lights over that strain (halves allowed). Zones count left to right from the main entrance.</p>`;
+    <p class="note">Strain: start typing and pick from the list. Lights: the lights over that strain (halves allowed). Plants: the plants going in. Zones count left to right from the main entrance.</p>`;
   return h;
 }
 function planRow(z) {
   return `<div class="row"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
-    <input type="text" list="plan-strains" value="${esc(z.strain || '')}" data-ok="${esc(z.ok != null ? z.ok : z.strain || '')}" data-orig="${esc(z.orig != null ? z.orig : z.strain || '')}" aria-label="Strain" autocomplete="off">
-    <input type="number" min="0" max="100" step="0.5" value="${z.lights === '' || z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
+    <input type="text" list="plan-strains" placeholder="Strain" value="${esc(z.strain || '')}" data-ok="${esc(z.ok != null ? z.ok : z.strain || '')}" data-orig="${esc(z.orig != null ? z.orig : z.strain || '')}" aria-label="Strain" autocomplete="off">
+    <input type="number" min="0" max="100" step="0.5" placeholder="Lights" value="${z.lights === '' || z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
+    <input type="number" min="0" max="5000" step="1" placeholder="Plants" value="${z.plants === '' || z.plants == null ? '' : esc(z.plants)}" aria-label="Plants going in">
     <button class="btn ghost" type="button" data-pdel aria-label="Remove row">×</button></div>`;
+}
+const NOKEY = '~next';   // S.planEdit for a next run with no flip day yet (its lined-up day passed): its form asks for one
+// a run's plan, summed: its strains and the plants typed (null: no strain planned)
+function nxPlanned(r) {
+  const z = r && r.plan && Array.isArray(r.plan.zones) ? r.plan.zones.filter(x => x && x.strain) : [];
+  return z.length ? { strains: new Set(z.map(x => CM.key(x.strain))).size, plants: z.reduce((a, x) => a + (+x.plants || 0), 0) } : null;
+}
+// the last run's zones and their lights, strains blank: where a new run's plan starts after a harvest
+function lastZoneRows(V) {
+  const L = (V.zonesLast ? V.zonesLast.rows : V.placed.slots).filter(z => z.lights != null || z.strain || z.name).slice().sort((a, b) => a.zone - b.zone || (a.slot || 1) - (b.slot || 1));
+  return L.length ? L.map(z => ({ zone: z.zone, strain: '', lights: z.lights == null ? '' : z.lights, plants: '' })) : [{ zone: 1, strain: '', lights: '', plants: '' }];
+}
+// after a harvest (Plan Run N under Strains, or the harvest email's link; Gianni, 2026-12-02: "this new run should naturally be
+// entered in the run section"): the next run's card under Runs and plans, its plan form open for someone who can change the
+// room (a plan with no strains yet starts from the last run's zones), in view
+function toNextPlan(room) {
+  const t = CM.todayLA(), V = roomView(room, t), RN = runsOf(V, t), nx = RN.next[0], e = S.runsBy[room.id] || {};
+  S.peek.runs = 1;
+  if (S.me && S.me.edit && nx && e.at && !formOpen()) {
+    S.planEdit = nx.key || NOKEY;
+    S.planSeed = nxPlanned(nx) ? null : { key: S.planEdit, rows: lastZoneRows(V) };
+  }
+  S.toPlan = { at: Date.now(), y: null };
+  renderRoom(room);
 }
 // the run before a planned one, as plan rows (Same as last run): the planned run before it when that has strains, else
 // the room's zones now
@@ -4976,8 +5027,9 @@ function zonesBefore(V, RN, key) {
   const i = RN.next.findIndex(r => r.key === key);
   const prev = i > 0 ? RN.next[i - 1] : null;
   if (prev && prev.plan && Array.isArray(prev.plan.zones) && prev.plan.zones.some(z => z.strain))
-    return { name: runName(prev), rows: prev.plan.zones.map(z => ({ zone: z.zone, strain: z.strain || '', lights: z.lights == null ? '' : z.lights })) };
-  return { name: RN.cur ? runName(RN.cur) : RN.past.length ? runName(RN.past[RN.past.length - 1]) : 'The room', rows: V.placed.slots.filter(z => z.name || z.lights != null).map(z => ({ zone: z.zone, strain: z.name || '', lights: z.lights == null ? '' : z.lights })) };
+    return { name: runName(prev), rows: prev.plan.zones.map(z => ({ zone: z.zone, strain: z.strain || '', lights: z.lights == null ? '' : z.lights, plants: z.plants ?? '' })) };
+  const src = V.zonesLast ? V.zonesLast.rows.slice().sort((a, b) => a.zone - b.zone || a.slot - b.slot).map(z => ({ zone: z.zone, name: z.strain || '', lights: z.lights, planned: z.plan_plants })) : V.placed.slots;   // after a harvest: the run just harvested
+  return { name: RN.cur ? runName(RN.cur) : RN.past.length ? runName(RN.past[RN.past.length - 1]) : 'The room', rows: src.filter(z => z.name || z.lights != null).map(z => ({ zone: z.zone, strain: z.name || '', lights: z.lights == null ? '' : z.lights, plants: z.planned ?? '' })) };
 }
 function wirePlanForm(V, RN) {
   const box = $('ped'); if (!box) return;
@@ -5032,16 +5084,18 @@ function wirePlanForm(V, RN) {
     if (stop) return;   // Save pressed straight from a strain box that refused its text: the reason stays, nothing is saved
     const zones = [], slots = {};
     for (const x of box.querySelectorAll('.row:not(.h)')) {
-      const [zi, si, li] = x.querySelectorAll('input');
+      const [zi, si, li, pi] = x.querySelectorAll('input');
       if (!check(si)) return;
       const zone = Math.round(+zi.value);
       if (!(zone >= 1 && zone <= 20)) { msg.textContent = 'Each row needs a zone number from 1 to 20.'; zi.focus(); return; }
       const lights = li.value === '' ? null : +li.value;
       if (lights != null && !(lights >= 0 && lights <= 100)) { msg.textContent = 'Lights must be a number from 0 to 100.'; li.focus(); return; }
-      if (!si.value.trim() && lights == null) continue;
+      const plants = !pi || pi.value === '' ? null : +pi.value;
+      if (plants != null && !(Number.isInteger(plants) && plants >= 0 && plants <= 5000)) { msg.textContent = 'Plants must be a whole number from 0 to 5000.'; pi.focus(); return; }
+      if (!si.value.trim() && lights == null && plants == null) continue;
       slots[zone] = (slots[zone] || 0) + 1;
       if (slots[zone] > 9) { msg.textContent = `Zone ${zone} has more than 9 rows.`; return; }
-      zones.push({ zone, slot: slots[zone], strain: si.value.trim() || null, lights });
+      zones.push({ zone, slot: slots[zone], strain: si.value.trim() || null, lights, ...(plants != null ? { plants } : {}) });
     }
     const d = id => { const v = $(id).value; return v ? v : null; };
     const flip = d('ped-flip'), cut = d('ped-cut'), tr = d('ped-tr');
@@ -5087,9 +5141,10 @@ function wireRuns(V, RN, canEdit, root) {
     e.stopPropagation();
     const a = b.dataset.runact, key = b.dataset.key || null;
     if (a === 'print') { printPop(V, b); return; }
+    if (a === 'copy') { const r = RN.next.find(x => (x.key || '') === (key || '')); if (r && r.plan) copyOut(planText(V.room, r), b); return; }
     if (S.planEdit && ['plan', 'same', 'flip', 'new'].includes(a) && key !== S.planEdit) { alert('Save or cancel the plan that is open first.'); return; }
-    if (a === 'plan') { S.planEdit = key || (RN.next[0] && RN.next[0].key) || null; S.planSeed = null; if (!S.planEdit) { runFlipPop(V, RN, key, b); return; } renderRoom(V.room); return; }
-    if (a === 'same') { S.planEdit = key; S.planSeed = { key, rows: zonesBefore(V, RN, key).rows }; if (!key) { runFlipPop(V, RN, key, b); return; } renderRoom(V.room); return; }
+    if (a === 'plan') { S.planEdit = key || (RN.next[0] && RN.next[0].key) || NOKEY; S.planSeed = null; renderRoom(V.room); return; }   // a run with no flip yet: its form asks for one
+    if (a === 'same') { S.planEdit = key || NOKEY; S.planSeed = { key: S.planEdit, rows: zonesBefore(V, RN, key).rows }; renderRoom(V.room); return; }
     if (a === 'flip') { runFlipPop(V, RN, key, b); return; }
     if (a === 'delorph') {
       if (!confirm('Delete this plan? It belongs to no run now.')) return;
@@ -5179,7 +5234,8 @@ function renderRoom(room) {
   for (const z of placed.slots) if (z.metrcAs && z.metrc) { const k = z.metrc.name; if (!as.has(k)) as.set(k, []); as.get(k).push(z); }
   for (const [mname, zs] of as) zoneNotes.push(`Metrc records ${zs.map(z => z.name).join(' and ')} (zone ${[...new Set(zs.map(z => z.zone))].join(', ')}) as ${mname}${zs.length > 1 ? ', so its plants are split between them by lights' : ''}.`);
   const warns = roomWarns(V, RN), nx = RN.next[0];
-  if (S.planEdit && !RN.next.some(r => r.key === S.planEdit)) { S.planEdit = null; S.planSeed = null; }   // its run moved (a new flip day): the form closes
+  if (S.planEdit && !RN.next.some((r, i) => (r.key || (i ? null : NOKEY)) === S.planEdit)) { S.planEdit = null; S.planSeed = null; }   // its run moved (a new flip day): the form closes
+  V.nx = nx || null;
   S.attWhere = new Map(warns);
   const cap = CM.capacity(room.layout, placed);
   const use = tasksInUse(room.site), att = roomAttn(V, RN, today, warns).filter(a => use || a.k !== 'missed');   // task reminders follow use
@@ -5208,10 +5264,7 @@ function renderRoom(room) {
   h += '<div class="pair">';
   h += fpanel('map', 'Room map', mapSum(V), inMetrc, mapv + (canEdit && room.layout && !S.arrange && !PV ? '<button class="btn" type="button" id="arrange">Arrange zones</button>' : ''),
     PV ? mapBody(PV.V, { plan: { r: PV.r, ppl: PV.r.plan && +PV.r.plan.plants_per_light > 0 ? +PV.r.plan.plants_per_light : roomPpl(room, today).v } }) : mapBody(V));
-  const pr = V.P.total ? RN.cur : RN.next[0];
-  V.planZones = pr && pr.plan && Array.isArray(pr.plan.zones) && pr.plan.zones.some(z => z.strain) ? pr.plan.zones : null;
-  const copyB = !S.editZones && !V.zonesLast && V.zones.some(z => z.strain) ? '<button class="btn" type="button" id="zones-copy">Copy for text</button>' : '';
-  h += fpanel('zones', 'Strains', strainsSum(V, cap), '', copyB + (canEdit && !S.editZones && !V.zonesLast ? '<button class="btn" type="button" id="zones-edit">Edit zones</button>' : ''), strainsBody(V, cap, '', canEdit));
+  h += fpanel('zones', 'Strains', strainsSum(V, cap), '', canEdit && !S.editZones && !V.zonesLast ? '<button class="btn" type="button" id="zones-edit">Edit zones</button>' : '', strainsBody(V, cap, '', canEdit));
   h += '</div>';
   h += fpanel('env', 'Environment targets', envSum(E, GH.W), C.week ? `week ${C.week} now · plan from the sheet, Growlink's actual under it` : '',
     canEdit && !S.editEnv ? '<button class="btn" type="button" id="env-edit">Edit targets</button>' : '', S.editEnv ? envEditor(room) : envBody(E, GH.W, GH.D));
@@ -5232,10 +5285,23 @@ function renderRoom(room) {
     if (sp && Date.now() - S.toStrainsAt < 10e3 && (S.toStrainsY == null || Math.abs(window.scrollY - S.toStrainsY) < 4)) setTimeout(() => { sp.scrollIntoView({ block: 'start' }); S.toStrainsY = window.scrollY; }, 60);
     else S.toStrains = false;
   }
+  // the next run's plan (Plan Run N under Strains, or the harvest email's link): its card in view while the room loads, until
+  // the reader scrolls (or 10 seconds pass)
+  if (S.toPlan) {
+    const f = $('ped'), tg = f ? f.closest('.rn-card') : document.querySelector('[data-p="runs"]');
+    const under = () => { const b = $('top'); return b && getComputedStyle(b).position === 'sticky' ? b.offsetHeight : 0; };   // the top bar sticks: the card's title would go under it
+    if (tg && Date.now() - S.toPlan.at < 10e3 && (S.toPlan.y == null || Math.abs(window.scrollY - S.toPlan.y) < 4)) setTimeout(() => { window.scrollTo({ top: Math.max(0, tg.getBoundingClientRect().top + window.scrollY - under() - 8) }); if (S.toPlan) S.toPlan.y = window.scrollY; }, 60);
+    else if (!S.toPlan.open) S.toPlan = null;
+  }
   if (S.planEdit && $('ped')) { const c = $('ped').closest('.rn-card'), st = c && c.parentElement; if (st && (c.offsetLeft < st.scrollLeft || c.offsetLeft + c.offsetWidth > st.scrollLeft + st.clientWidth)) st.scrollLeft = c.offsetLeft - st.offsetLeft; }
   wireHv(room);
   loadHistory(room.id);
-  loadRuns(room).then(ok => { if (!ok || S.room !== room.id) return; if (formOpen()) paintRuns(room); else renderRoom(room); });
+  loadRuns(room).then(ok => {
+    if (S.room !== room.id) return;
+    if (S.toPlan && S.toPlan.open && (S.runsBy[room.id] || {}).at && !formOpen()) { toNextPlan(room); return; }   // the harvest email's link: the next run's plan, once the plans are read
+    if (!ok) return;
+    if (formOpen()) paintRuns(room); else renderRoom(room);
+  });
   $('gl').addEventListener('click', e => {
     const sp = e.target.closest('[data-glspan]');
     if (sp) {
@@ -5608,7 +5674,7 @@ function hvSum(HV, today) {
 // then Metrc's plants and strains, the zones they are on, and the days they went into flower
 function strainsSum(V, cap) {
   const { room, P, placed, C } = V, w = [], fromM = !!(V.zonesLast && V.zonesLast.metrc);   // a past harvest: the new run is Metrc's
-  if (V.zonesLast && !fromM) w.push(P.total ? "This run's strains not entered" : "Next run's strains not entered");
+  if (V.zonesLast && !fromM && (P.total || !nxPlanned(V.nx))) w.push(P.total ? "This run's strains not entered" : "Next run's strains not entered");
   const m = S.meta.find(x => x.license === room.license), read = !!(m && m.synced_at);
   for (const c of cap) if (c.over) w.push(`Table ${c.letter} over its lights`);
   if (placed.unplaced.length && !fromM) w.push(`${placed.unplaced.length} Metrc strain${placed.unplaced.length === 1 ? '' : 's'} on no zone`);
@@ -5638,12 +5704,16 @@ function strainsBody(V, cap, notes, canEdit) {
   const { room, P, placed, col } = V, fromM = !!(V.zonesLast && V.zonesLast.metrc);
   let h = notes || '';
   if (S.editZones) return h + zonesEditor(V);
-  if (V.zonesLast) {   // harvested: the new run's strains go in here (after a past harvest, they are Metrc's: From Metrc puts them on zones)
-    const t = fromM ? (P.total ? `${num(P.total)} plants in flower here in Metrc.` : `Harvested ${CM.short(V.zonesLast.hv)}. Nothing in flower here in Metrc yet.`)
-      : P.total ? `${num(P.total)} plants in flower here; this run's strains aren't entered yet.` : `Harvested ${CM.short(V.zonesLast.hv)}. Enter the strains going in next.`;
-    h += `<div class="zl"><p class="zl-t">${esc(t)}</p>`
-      + (canEdit ? `<div class="zl-b">${fromM && P.total ? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc</button>' : ''}<button class="btn${fromM ? '' : ' primary'}" type="button" data-zseed="blank">Enter strains</button><button class="btn" type="button" data-zseed="last">Same as last run</button>${V.planZones ? '<button class="btn" type="button" data-zseed="plan">From the plan</button>' : ''}</div>` : '') + '</div>';
-    if (!P.total) return h;
+  if (V.zonesLast && !P.total) {   // harvested: the next run is entered on its plan, under Runs and plans (Gianni, 2026-12-02); after a
+    // past harvest it will be Metrc's (CM.zonesLast's metrc), so the button is there but not pressed on anyone
+    const nx = V.nx, pz = nxPlanned(nx), nm = nx && nx.n ? `Run ${nx.n}` : 'the next run', Nm = nm[0].toUpperCase() + nm.slice(1);
+    const t = `Harvested ${CM.short(V.zonesLast.hv)}.${pz ? ` ${Nm}: ${pz.strains} strain${pz.strains === 1 ? '' : 's'}${pz.plants ? `, ${num(pz.plants)} plants` : ''} planned.` : fromM ? ' Nothing in flower here in Metrc yet.' : ''}`;
+    const b = pz ? `Open ${nm}'s plan` : canEdit ? `Plan ${nm}` : fromM ? '' : `See ${nm}`;
+    return h + `<div class="zl"><p class="zl-t">${esc(t)}</p>` + (b ? `<div class="zl-b"><button class="btn${pz || fromM ? '' : ' primary'}" type="button" data-toplan>${esc(b)}</button></div>` : '') + '</div>';
+  }
+  if (V.zonesLast) {   // in flower with no plan for this run: its strains go in here (after a past harvest they are Metrc's: From Metrc puts them on zones)
+    h += `<div class="zl"><p class="zl-t">${esc(fromM ? `${num(P.total)} plants in flower here in Metrc.` : `${num(P.total)} plants in flower here; this run's strains aren't entered yet.`)}</p>`
+      + (canEdit ? `<div class="zl-b">${fromM && P.total ? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc</button>' : ''}<button class="btn${fromM ? '' : ' primary'}" type="button" data-zseed="blank">Enter strains</button><button class="btn" type="button" data-zseed="last">Same as last run</button></div>` : '') + '</div>';
   }
   const m = S.meta.find(x => x.license === room.license), read = !!(m && m.synced_at);
   const shown = new Set();   // each strain number's buttons once, on its first row
@@ -5676,7 +5746,7 @@ function strainsBody(V, cap, notes, canEdit) {
   h += rows.length ? `<div class="wrapx"><table class="t"><thead><tr><th>Zone</th><th>Strain</th><th class="n slt">Lights</th><th class="n">Plants</th><th>Into flower</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : `<p class="muted" style="margin:0">No zones set for this room, and nothing in flower here in Metrc.</p>`;
   if (!placed.slots.length && placed.unplaced.length && !V.zonesLast) h += '<p class="note">No zones are set for this room yet: Edit zones says which strain is on which zone.</p>';
-  return h + metrcCheckHTML(V);
+  return h;
 }
 /* the Metrc check (Gianni, 2026-12-02: "some sort of checker that confirms what's in metrc = what Raul entered"): each strain's
    plants going in (the zones' Plants) against Metrc's plants in this room, matched as the zones are (In Metrc as, strain
@@ -5707,20 +5777,20 @@ function metrcCheckHTML(V) {
   return `<div class="mc mc-w"><b>${esc(`Metrc doesn't match: ${num(K.entered)} plants entered, ${num(K.metrc)} in Metrc.`)}</b><ul>${K.off.map(r => `<li>${esc(say(r))}</li>`).join('')}</ul></div>`;
 }
 // Copy for text (Gianni, 2026-12-02: "a copy for txt button that let's him copy the new run and paste them into a text to Art"):
-// the room's strains with their plants going in (else lights) and zones, and the total
-function strainsText(V) {
+// a planned run's strains with their plants going in (else lights) and zones, and the total, from its card
+function planText(room, r) {
   const by = new Map();
-  for (const z of V.placed.slots) {
-    if (!z.strain && !z.metrcAs) continue;
-    const name = z.name || z.strain, k = CM.key(name), r = by.get(k) || { name, plants: 0, typed: false, lights: 0, zones: [] };
-    if (z.planned != null) { r.plants += z.planned; r.typed = true; }
-    r.lights += +z.lights || 0;
-    if (!r.zones.includes(z.zone)) r.zones.push(z.zone);
-    by.set(k, r);
+  for (const z of (r.plan && Array.isArray(r.plan.zones) ? r.plan.zones : [])) {
+    if (!z || !z.strain) continue;
+    const k = CM.key(z.strain), x = by.get(k) || { name: z.strain, plants: 0, typed: false, lights: 0, zones: [] };
+    if (z.plants != null && z.plants !== '') { x.plants += +z.plants; x.typed = true; }
+    x.lights += +z.lights || 0;
+    if (!x.zones.includes(+z.zone)) x.zones.push(+z.zone);
+    by.set(k, x);
   }
-  const L = [...by.values()], tot = L.reduce((a, r) => a + r.plants, 0);
-  return `${V.room.name}: ${V.zonesLast || !V.P.total ? 'next run' : 'this run'}\n`
-    + L.map(r => `${r.name}: ${r.typed ? `${r.plants} plant${r.plants === 1 ? '' : 's'}` : `${num(r.lights)} lights`} (zone ${r.zones.join(', ')})`).join('\n')
+  const L = [...by.values()], tot = L.reduce((a, x) => a + x.plants, 0);
+  return `${room.name}: ${runName(r)}${r.flip ? `, flips ${CM.short(r.flip.d)}` : ''}\n`
+    + L.map(x => `${x.name}: ${x.typed ? `${x.plants} plant${x.plants === 1 ? '' : 's'}` : `${num(x.lights)} lights`} (zone ${x.zones.join(', ')})`).join('\n')
     + `\nTotal: ${tot ? `${tot} plants, ` : ''}${L.length} strain${L.length === 1 ? '' : 's'}`;
 }
 async function copyOut(text, btn) {
@@ -6215,15 +6285,14 @@ function wireRoom(V, canEdit) {
   for (const cb of document.querySelectorAll('#view-room .tick')) cb.addEventListener('click', e => { e.stopPropagation(); markTask(V, cb); });
   const fe = $('flip-edit'); if (fe) fe.addEventListener('click', e => { e.stopPropagation(); flipPop(V, fe); });
   const ze = $('zones-edit'); if (ze) ze.addEventListener('click', () => { S.editZones = true; S.peek.zones = 1; renderRoom(room); });
-  const zc = $('zones-copy'); if (zc) zc.addEventListener('click', e => { e.stopPropagation(); copyOut(strainsText(V), zc); });
-  // after a harvest: the new run's strains, blank on the last run's zones (each zone's lights), as last run, or the plan's
+  for (const b of document.querySelectorAll('#view-room [data-toplan]')) b.addEventListener('click', e => { e.stopPropagation(); toNextPlan(room); });
+  // in flower with no plan for the run: its strains, blank on the last run's zones (each zone's lights), or as last run
   for (const b of document.querySelectorAll('[data-zseed]')) b.addEventListener('click', () => {
     const k = b.dataset.zseed, L = V.zonesLast ? V.zonesLast.rows.slice().sort((a, c) => a.zone - c.zone || a.slot - c.slot) : [];
     let rows;
     // From Metrc (a past harvest): each strain Metrc has in the room with its plants; the zones are typed (Metrc has none).
     // A strain number with no name yet goes in In Metrc as, for the strain to be typed
     if (k === 'metrc') rows = V.P.strains.filter(x => x.plants > 0).map(x => ({ zone: null, slot: 1, name: x.named ? x.name : '', strain: null, lights: null, pp: x.plants, pack: '', metrcAs: x.named ? '' : x.name }));
-    else if (k === 'plan' && V.planZones) rows = V.planZones.filter(z => z.strain || z.lights != null).map(z => ({ zone: z.zone, slot: 1, name: z.strain || '', strain: null, lights: z.lights ?? null, pack: '' }));
     else if (k === 'last') rows = L.map(z => ({ zone: z.zone, slot: z.slot, name: z.strain || '', strain: z.strain || null, lights: z.lights, pp: z.plan_plants ?? null, pack: z.pack || '' }));   // not In Metrc as: that was the last crop's
     else { const by = new Map(); for (const z of L) by.set(z.zone, (by.get(z.zone) || 0) + (+z.lights || 0)); rows = [...by].map(([zone, l]) => ({ zone, slot: 1, name: '', strain: null, lights: l || null, pack: '' })); }
     S.zedSeed = { room: room.id, rows: rows.length ? rows : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }] };

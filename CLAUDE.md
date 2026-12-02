@@ -1169,9 +1169,9 @@ launch. The check fails if one of the three pieces is missing.
   them into Metrc. So we need to have this app check for when a harvest has been done, update the page so the zones are empty
   and a new run for that room can be entered"). A room's zones are the last run's (`zonesLast`) when Metrc has a harvest and
   no zone was saved on or after it: with nothing in flower, its last harvest, and the zones copied from the sheet ("seed")
-  don't count; in flower, the harvest before this run's flip. The map and Strains then show no zones, and Strains offers Enter
-  strains (one blank row per last run's zone with its lights), Same as last run (strains, lights and For, never In Metrc as)
-  and From the plan (the run's plan in Runs and plans). Saving is Save zones as ever; the zones it replaces are kept in
+  don't count; in flower, the harvest before this run's flip. The map and Strains then show no zones; in flower with no plan for the run, Strains
+  offers Enter strains (one blank row per last run's zone with its lights) and Same as last run (strains, lights and plants,
+  never In Metrc as). Saving is Save zones as ever; the zones it replaces are kept in
   `cult_zone_history`. On 2026-12-02 that was 15th Room A (harvested 11/29) and 23rd Room 1 (11/21).
   **The harvest email, Copy for text and the Metrc check** (Gianni, same day: "the sheet notices when a harvest has happened
   any empties the room -> an email is sent to Raul with a link that takes him to that rooms strain section to set up a new
@@ -1180,7 +1180,7 @@ launch. The check fails if one of the three pieces is missing.
   emailing Art). Hourly (`cron` cult-harvest-check, :23) `cult_harvest_check()` makes one `cult_harvest_notices` row per room
   Metrc shows harvested in the last 14 days with nothing in flower and no zones saved by a person since (`cult_harvest_due`,
   the SQL twin of `zonesLast`), and cult-notify (job 'harvest') emails `cult_harvest_recipients` (Raul; server-side only) a
-  link to the room's Strains panel (`#room=<id>&strains`, which opens it and keeps it in view while the room loads). An unsent
+  link that opens the next run's plan (`#room=<id>&nextrun`, below; `&strains`, the first drafts' link, still opens Strains). An unsent
   notice is retried hourly, 5 tries in 2 days. The two harvests there at go-live (15th Room A 11/29, 23rd Room 1 11/21) were
   held (`note` set), not emailed, and none ever will be: no harvest before 2026-12-02 is emailed (Gianni: "Considering we are
   just starting to use the app now, we shouldn't be sending stuff for older things"). Every cult-notify subject (harvest and
@@ -1190,10 +1190,19 @@ launch. The check fails if one of the three pieces is missing.
   **Harvest emails are switched off** (Gianni, 2026-12-02, through the Daily Tasks session: "Since this feature is just being
   added today, no one should receive any notification yet"): `cult_harvest_settings.emails_from` null means the hourly check
   does nothing; turning it on is setting that day (only harvests from then on are emailed), from Gianni's Mac, on his word. The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
-  5,000; Same as last run carries them). Strains has Copy for text (the room, each strain's plants going in, else its lights,
-  and zones, and the total, for Raul to paste into a text to Art) and, once any zone has its plants, the Metrc check
-  (`metrcCheck`): each strain's plants entered against Metrc's in the room, matched as the zones are; "not in Metrc yet",
-  "Metrc matches", or what doesn't match, in amber.
+  5,000; Same as last run carries them).
+  **The new run is entered on its plan** (Gianni, 2026-12-02: "this new run should naturally be entered in the run section",
+  then "Yes, build it"). After a harvest the Strains panel says only "Harvested 11/29" and Plan Run N (`data-toplan`,
+  `toNextPlan`), which opens the next run's plan form in Runs and plans, seeded with the last run's zones and lights, strains
+  blank (`lastZoneRows`); a run whose lined-up flip has passed opens it too and needs its Flip at Save (`NOKEY`). The plan
+  form has Plants per row (`cult_run_save` takes `plants`, whole numbers to 5,000). A planned run's card has Copy for text
+  (`planText`: the room and run, each strain's plants going in, else its lights, and zones, and the total, for Raul to paste
+  into a text to Art). Once Metrc has the run in flower and no zones were saved since the harvest before it, its plan's
+  strains are the room's zones (`planZonesOf`: the plan with strains within 21 days of the flip; Edit zones saves them as the
+  room's own), and the card of the run in the room has the Metrc check (`metrcCheck`): each strain's plants entered against
+  Metrc's in the room, matched as the zones are; "not in Metrc yet", "Metrc matches", or what doesn't match, in amber. The
+  harvest email's link (`#room=<id>&nextrun`) opens that form once the plans are read (`S.toPlan`). After a past harvest
+  (below) Plan Run N is there but not the primary button, and the panel says nothing is in flower in Metrc yet.
   **Harvests before 2026-12-02 take the new run from Metrc** (Gianni, 2026-12-02, of 23rd Room 1's 11/21 harvest: "In the
   future starting today, Raul will input the new strain for the new run and send to Art, but for past stuff you can just get
   this info from METRC"). `CM.zonesLast` (in the model, tested) marks a harvest before `CM.RAUL_FROM` (2026-12-02) `metrc`:

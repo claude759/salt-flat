@@ -336,19 +336,27 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /insert into public\.cult_harvest_settings \(id, emails_from\) values \(true, null\)/.test(sql), 'harvest emails have an off switch, off to start (emails_from null)');
   ok(/and m\.hv >= date '2026-12-02'/.test(sql) && /const LEAF = " =\?UTF-8\?B\?8J\+Mvw==\?= ";/.test(fn) && /const ascii = LEAF \+ subject/.test(fn),
     'no harvest email for a harvest from before the app was in use; every alert subject starts with a leaf, as plain ASCII');
-  ok(/if \(body\.job === "harvest"\) return json\(await harvest\(Number\(body\.id\), body\.dry === true, body\.preview === true\)\);/.test(fn) && /const day = dayLabel\(n\.harvest_day\), link = `\$\{PAGE_URL\}#room=\$\{room\.id\}&strains`/.test(fn)
-    && /if \(n\.note && !dry && !preview\) return \{ sent: 0, why: "not to be emailed" \};/.test(fn) && /if \(preview\) \{ await sendMail\(to, subject, html, plain\); return \{ sent: to\.length, preview: true \}; \}/.test(fn) && !/@wizardtrees\.com"/.test(fn), "the harvest email links to the room's Strains panel, once a notice");
-  ok(/S\.toStrains = \/\(\?:\^#\|&\)strains\\b\/\.test\(location\.hash\);/.test(html) && /id="zones-copy">Copy for text<\/button>/.test(html) && /copyOut\(strainsText\(V\), zc\)/.test(html)
-    && /function metrcCheck\(V\) \{/.test(html) && /return h \+ metrcCheckHTML\(V\);/.test(html) && /data-zp>/.test(html) && /plan_plants: pp \}\);/.test(html),
-    'Strains: the link opens it, Plants going in per zone, Copy for text, the Metrc check');
+  ok(/if \(body\.job === "harvest"\) return json\(await harvest\(Number\(body\.id\), body\.dry === true, body\.preview === true\)\);/.test(fn) && /const day = dayLabel\(n\.harvest_day\), link = `\$\{PAGE_URL\}#room=\$\{room\.id\}&nextrun`/.test(fn)
+    && /if \(n\.note && !dry && !preview\) return \{ sent: 0, why: "not to be emailed" \};/.test(fn) && /if \(preview\) \{ await sendMail\(to, subject, html, plain\); return \{ sent: to\.length, preview: true \}; \}/.test(fn) && !/@wizardtrees\.com"/.test(fn), "the harvest email links to the room's next run's plan, once a notice");
+  ok(/S\.toStrains = \/\(\?:\^#\|&\)strains\\b\/\.test\(location\.hash\);/.test(html) && /S\.toPlan = \/\(\?:\^#\|&\)nextrun\\b\/\.test\(location\.hash\) \? \{ at: Date\.now\(\), y: null, open: true \} : null;/.test(html)
+    && /data-runact="copy" data-key="\$\{esc\(r\.key \|\| ''\)\}">Copy for text<\/button>/.test(html) && /copyOut\(planText\(V\.room, r\), b\)/.test(html) && !/zones-copy|strainsText/.test(html)
+    && /function metrcCheck\(V\) \{/.test(html) && /h \+= zonesHTML\(rows\) \+ metrcCheckHTML\(V\);/.test(html) && !/return h \+ metrcCheckHTML\(V\);/.test(html) && /data-zp>/.test(html) && /plan_plants: pp \}\);/.test(html),
+    "the harvest link opens the next run's plan (the first drafts' link, Strains); Copy for text on a planned run's card, the Metrc check on the run in the room's");
   ok(/\(z->>'plan_plants'\)::int, now\(\), public\.cult_jwt_email\(\)/.test(sql), 'Save zones keeps the plants going in');
 }
 // after a harvest (2026-12-02, Raul): the zones are the last run's until the new run's strains are entered; replaced maps are kept
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
   ok(/ZL = CM\.zonesLast\(all, P, C\);/.test(html) && !/^function zonesLast\(/m.test(html)
-    && /const zones = ZL \? \[\] : all;/.test(html) && /data-zseed="blank">Enter strains<\/button><button class="btn" type="button" data-zseed="last">Same as last run<\/button>/.test(html)
+    && /const PZ = ZL && P\.total \? planZonesOf\(room, C\) : null;/.test(html) && /updated_at: null, updated_by: 'plan' \}\)\) : ZL \? \[\] : all;/.test(html) && /zonesLast: PZ \? null : ZL, zonesPlan:/.test(html)
+    && /data-zseed="blank">Enter strains<\/button><button class="btn" type="button" data-zseed="last">Same as last run<\/button>/.test(html) && !/data-zseed="plan"/.test(html)
     && /canEdit && !S\.editZones && !V\.zonesLast \? '<button class="btn" type="button" id="zones-edit">Edit zones<\/button>'/.test(html),
-    'a harvested room shows no zones and offers Enter strains (blank), Same as last run or the plan');
+    "a harvested room shows no zones; in flower, its run's plan holds the zones, else Enter strains (blank) or Same as last run");
+  ok(/data-toplan>/.test(html) && /function toNextPlan\(room\) \{/.test(html) && /S\.planEdit = nx\.key \|\| NOKEY;/.test(html) && /S\.planSeed = nxPlanned\(nx\) \? null : \{ key: S\.planEdit, rows: lastZoneRows\(V\) \};/.test(html)
+    && /aria-label="Plants going in">\n    <button class="btn ghost" type="button" data-pdel/.test(html) && /\.\.\.\(plants != null \? \{ plants \} : \{\}\)/.test(html)
+    && /S\.planEdit = key \|\| \(RN\.next\[0\] && RN\.next\[0\]\.key\) \|\| NOKEY;/.test(html),
+    "after a harvest the next run is entered on its plan (Plan Run N opens its form, seeded with the last run's zones; a run with no flip yet too), plants per row");
+  ok(/if \(z - array\['zone', 'slot', 'strain', 'lights', 'plants'\]\) <> '\{\}'::jsonb then/.test(sql) && /raise exception 'plants are whole numbers from 0 to 5000'/.test(sql)
+    && /\|\| case when pl is null then '\{\}'::jsonb else jsonb_build_object\('plants', pl::int\) end\);/.test(sql), 'a run plan keeps the plants per row (whole numbers to 5,000)');
   ok(/insert into public\.cult_zone_history \(room_id, zones, replaced_by\)[\s\S]{0,200}having count\(\*\) > 0;\s+delete from public\.cult_zones where room_id = p_room;/.test(sql)
     && /revoke all on table public\.cult_zone_history from anon, authenticated;/.test(sql), 'Save zones keeps the zones it replaces');
 }
@@ -374,7 +382,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 }
 { ok(/fromM && P\.total \? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc<\/button>' : ''/.test(html)
     && /Nothing in flower here in Metrc yet\./.test(html) && /if \(k === 'metrc'\) rows = V\.P\.strains\.filter\(x => x\.plants > 0\)/.test(html)
-    && /if \(V\.zonesLast && !fromM\) w\.push/.test(html) && /placed\.unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
+    && /if \(V\.zonesLast && !fromM && \(P\.total \|\| !nxPlanned\(V\.nx\)\)\) w\.push/.test(html) && /placed\.unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
     && /' and nothing in flower here in Metrc since'/.test(html),
     'after a past harvest the Strains panel takes the new run from Metrc (From Metrc fills the zone editor) and asks no one for it');
   ok(/function cutWords\(r, today, use = true\)/.test(html) && /: \['', false\];   \/\/ a task reminder: follows use/.test(html)
@@ -647,7 +655,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(!/<details/.test(html), 'no <details> (the page redraws whole)');
   ok(!/\$\('view-room'\)\.addEventListener/.test(rr) && /\$\('view-room'\)\.addEventListener\('click'/.test(html), "the room page's one listener is bound once, not in renderRoom");
   ok(!/renderRoom/.test((html.match(/function foldToggle[\s\S]*?\n\}/) || [''])[0]), 'a fold never redraws the page (nothing typed is lost)');
-  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : \{\}/.test(html), 'a zone link opens the map for the visit (the harvest link, Strains)');
+  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : S\.toPlan \? \{ runs: 1 \} : \{\}/.test(html), "a zone link opens the map for the visit (the harvest link, Runs and plans)");
   ok(/<button type="button" class="ago" data-ai="\$\{i\}">/.test(html) && /function attGo\(i\)/.test(html), 'a Needs attention item opens what it is about');
   ok(/const formIn = k => \(k === 'map' && !!S\.arrange\) \|\| \(k === 'zones' && !!S\.editZones\) \|\| \(k === 'env' && !!S\.editEnv\) \|\| \(k === 'tasks' && !!S\.editCal\) \|\| \(k === 'runoff' && !!S\.runoffForm\) \|\| \(k === 'notes' && !!S\.editNotes\) \|\| \(k === 'runs' && !!S\.planEdit\);/.test(html), 'a panel with a form open stays open');
   // from the review of the folded page

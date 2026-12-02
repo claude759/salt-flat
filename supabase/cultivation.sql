@@ -1245,7 +1245,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   who text := public.cult_jwt_email();
   la date := (now() at time zone 'America/Los_Angeles')::date;
-  k text; f text; d date; z jsonb; zn int; sl int; li numeric; seen text[] := '{}';
+  k text; f text; d date; z jsonb; zn int; sl int; li numeric; pl numeric; seen text[] := '{}';
   cur public.cult_runs; fresh boolean; saved public.cult_runs;
   v_flip date; v_cut date; v_tr date; v_ppl numeric; v_zones jsonb := '[]'; v_note text;
 begin
@@ -1282,8 +1282,8 @@ begin
     if jsonb_typeof(p_run->'zones') is distinct from 'array' then raise exception 'zones must be a list'; end if;
     if jsonb_array_length(p_run->'zones') > 180 then raise exception 'a run plans at most 20 zones of 9 strains'; end if;
     for z in select e from jsonb_array_elements(p_run->'zones') e loop
-      if jsonb_typeof(z) <> 'object' then raise exception 'a zone has only zone, slot, strain and lights'; end if;
-      if (z - array['zone', 'slot', 'strain', 'lights']) <> '{}'::jsonb then raise exception 'a zone has only zone, slot, strain and lights'; end if;
+      if jsonb_typeof(z) <> 'object' then raise exception 'a zone has only zone, slot, strain, lights and plants'; end if;
+      if (z - array['zone', 'slot', 'strain', 'lights', 'plants']) <> '{}'::jsonb then raise exception 'a zone has only zone, slot, strain, lights and plants'; end if;
       if coalesce(z->>'zone', '') !~ '^([1-9]|1[0-9]|20)$' then raise exception 'a zone is 1 to 20'; end if;
       if coalesce(z->>'slot', '1') !~ '^[1-9]$' then raise exception 'a slot is 1 to 9'; end if;
       if coalesce(jsonb_typeof(z->'strain'), 'null') not in ('string', 'null') or length(coalesce(z->>'strain', '')) > 80 then
@@ -1292,12 +1292,16 @@ begin
       if coalesce(jsonb_typeof(z->'lights'), 'null') not in ('number', 'null') then raise exception 'lights must be a number'; end if;
       li := (z->>'lights')::numeric;
       if li < 0 or li > 100 then raise exception 'lights are 0 to 100'; end if;
+      if coalesce(jsonb_typeof(z->'plants'), 'null') not in ('number', 'null') then raise exception 'plants must be a whole number'; end if;
+      pl := (z->>'plants')::numeric;
+      if pl < 0 or pl > 5000 or pl <> trunc(pl) then raise exception 'plants are whole numbers from 0 to 5000'; end if;
       zn := (z->>'zone')::int;
       sl := coalesce((z->>'slot')::int, 1);
       if format('%s/%s', zn, sl) = any(seen) then raise exception 'zone % slot % is planned twice', zn, sl; end if;
       seen := seen || format('%s/%s', zn, sl);
       v_zones := v_zones || jsonb_build_array(jsonb_build_object('zone', zn, 'slot', sl,
-                   'strain', nullif(btrim(coalesce(z->>'strain', '')), ''), 'lights', li));
+                   'strain', nullif(btrim(coalesce(z->>'strain', '')), ''), 'lights', li)
+                   || case when pl is null then '{}'::jsonb else jsonb_build_object('plants', pl::int) end);
     end loop;
     select coalesce(jsonb_agg(e order by (e->>'zone')::int, (e->>'slot')::int), '[]'::jsonb) into v_zones
       from jsonb_array_elements(v_zones) e;

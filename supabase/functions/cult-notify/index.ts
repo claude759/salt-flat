@@ -7,7 +7,7 @@
 //   job:'harvest'   - from cult_harvest_check() (hourly; supabase/cultivation.sql): Metrc shows a room harvested and its zones
 //                     are empty for the next run (Gianni, 2026-12-02: "an email is sent to Raul with a link that takes him to
 //                     that rooms strain section to set up a new room"). Emails cult_harvest_recipients a link to the room's
-//                     Strains panel (#room=<id>&strains); marks the notice sent; counts each try. dry: true answers with the
+//                     next run's plan (#room=<id>&nextrun); marks the notice sent; counts each try. dry: true answers with the
 //                     subject and page instead. preview: true sends it as "Draft:" to the people copied on invites
 //                     (cult_invite_cc: Gianni, 2026-12-02: "Send me a draft first"), held notices too, and marks nothing.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
@@ -137,12 +137,12 @@ async function harvest(id: number, dry: boolean, preview = false) {
   if (pErr) throw new Error(pErr.message);
   const to = (rs || []).filter((r: any) => preview || r.active).map((r: any) => r.email);
   if (!to.length) return { sent: 0, why: "no recipients" };
-  const day = dayLabel(n.harvest_day), link = `${PAGE_URL}#room=${room.id}&strains`, plants = n.plants ? ` (${n.plants} plants)` : "";
+  const day = dayLabel(n.harvest_day), link = `${PAGE_URL}#room=${room.id}&nextrun`, plants = n.plants ? ` (${n.plants} plants)` : "";
   const subject = `${preview ? "Draft: " : ""}${room.name} was harvested: set up the next run`;
   const html = shell(`${room.name} was harvested`, `<p style="margin:0 0 12px">Metrc shows <b>${esc(room.name)}</b> harvested on <b>${esc(day)}</b>${esc(plants)}. Its zones are empty for the next run.</p>`
-    + `<p style="margin:0 0 4px">Enter the next run's strains and plants, then use <b>Copy for text</b> to send them to Art for Metrc.</p>${button(link, `Set up ${room.name}`)}`
+    + `<p style="margin:0 0 4px">Enter the next run's strains and plants on its plan, then use <b>Copy for text</b> to send them to Art for Metrc.</p>${button(link, `Plan ${room.name}'s next run`)}`
     + `<p style="margin:12px 0 0;font-size:13px;color:#777">Open it in Safari or Chrome, not the preview inside your email app.</p>`);
-  const plain = `Metrc shows ${room.name} harvested on ${day}${plants}. Its zones are empty for the next run.\n\nEnter the next run's strains and plants, then use Copy for text to send them to Art for Metrc:\n${link}`;
+  const plain = `Metrc shows ${room.name} harvested on ${day}${plants}. Its zones are empty for the next run.\n\nEnter the next run's strains and plants on its plan, then use Copy for text to send them to Art for Metrc:\n${link}`;
   if (dry) return { dry: true, recipients: to.length, subject, html };
   if (preview) { await sendMail(to, subject, html, plain); return { sent: to.length, preview: true }; }
   await db.from("cult_harvest_notices").update({ tries: (n.tries || 0) + 1 }).eq("id", id);
