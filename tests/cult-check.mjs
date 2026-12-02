@@ -79,6 +79,8 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
     && /ban_duration: "876000h", password: crypto\.randomUUID\(\) \+ crypto\.randomUUID\(\)/.test(fn) && /await by\.as\.rpc\("cult_people_signout", \{ p_user: t\.id \}\)/.test(fn)
     && /ban_duration: "none", password: pw/.test(fn) && /if \(was && await deletedLogin\(was\.id\)\) return json\(DELETED, 400\);/.test(fn) && /if \(await deletedLogin\(was\.id\)\) return json\(DELETED, 400\);/.test(fn),
     "Delete login: any admin, never yourself or an admin; banned, password gone, signed out; Restore login emails a new one");
+  ok(/revoke all on table public\.cult_invite_cc from anon, authenticated;/.test(sql) && /const cc = await inviteCc\(email\);[\s\S]{0,200}await sendMail\(email, m\.subject, m\.html, m\.text, cc\)/.test(fn)
+    && /\.\.\.\(cc\.length \? \{ cc \} : \{\}\)/.test(fn), 'every invite email copies cult_invite_cc (set on the server, never in this repo)');
   ok(/if \(id && !r\.self && !r\.admin\) acts\.push\(`<button class="btn ghost" type="button" data-ppdel=/.test(html) && !/S\.me\.ba_admin/.test(html) && /ppCall\(\{ action: 'invite', email, name, admin: \$\('pp-admin'\)\.checked \}\)/.test(html)
     && /ppCall\(\{ action: 'delete', user_id: r\.id \}\)/.test(html) && /ppCall\(\{ action: 'undelete', user_id: r\.id \}\)/.test(html), 'People: Admin when adding someone, Make admin, Delete login and Restore login');
   ok(/sb\.rpc\('cult_people_sessions', \{ p_user: id \}\)/.test(html) && /ppAct\('cult_people_signout', \{ p_user: r\.id \}/.test(html) && /ppAct\('cult_people_remove', \{ p_user: r\.id \}/.test(html)

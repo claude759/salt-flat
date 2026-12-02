@@ -405,6 +405,15 @@ end $$;
 revoke all on function public.cult_password_changed() from public, anon;
 grant execute on function public.cult_password_changed() to authenticated;
 
+-- who is copied on every invite email (Gianni, 2026-12-02: "when an invite to a user is sent I should be cc'd"): read by
+-- the cult-account edge function (service role); set from Gianni's Mac, never listed in this repo
+create table if not exists public.cult_invite_cc (
+  email    text primary key check (email ~ '^[a-z0-9._%+-]+@wizardtrees\.com$'),
+  added_at timestamptz not null default now()
+);
+alter table public.cult_invite_cc enable row level security;
+revoke all on table public.cult_invite_cc from anon, authenticated;
+
 -- the people added on the People page: written only by the cult-account edge function (service role), listed for admins
 -- with whether they have signed in and whether they are still on a temporary password
 create table if not exists public.cult_people (

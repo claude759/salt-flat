@@ -857,7 +857,9 @@ launch. The check fails if one of the three pieces is missing.
   any admin, never your own; Gianni, 2026-12-02: Antonio, Scott, Victoria and Raul "All with full admin access"; `cult_admin_of`,
   `cult_is_admin`, which cult-account also asks as the caller). A People row's status is about this app only: "Opened the
   app <when>" (`cult_seen`), else "Invited <when> · hasn't opened it yet", then its open sign-ins and the newest sign-out or
-  restore (Gianni, same day: "this looks weird" of a sign-in to another app beside "still on a temporary password"). Someone on a temporary password
+  restore (Gianni, same day: "this looks weird" of a sign-in to another app beside "still on a temporary password"). Every
+  invite email copies the addresses in `cult_invite_cc` (Gianni, same day: "when an invite to a user is sent I should be
+  cc'd"; set from his Mac, never in this repo); resets and restored logins aren't copied. Someone on a temporary password
   (`profiles.must_change_password`, from `cult_whoami`'s `must_change`) chooses their own before the page opens
   (`cult_password_changed`). **People** (`#people`, a top-bar button for admins only: the BA app's admins of every region,
   `cult_is_admin`): Add a person (name and @wizardtrees.com email) through the `cult-account` edge function

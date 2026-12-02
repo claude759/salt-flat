@@ -10,6 +10,8 @@
 //     profile), so a grower never shows up as a brand ambassador. Emails the person (the BA app's Gmail account) and returns
 //     the temporary password once, for the admin to hand over if the email doesn't arrive. dry: says what would happen and
 //     changes nothing. admin: true also makes them an admin of this app (cult_people_admin) and says so in the email.
+//     Every invite email copies the addresses in cult_invite_cc (Gianni, 2026-12-02: "when an invite to a user is sent I
+//     should be cc'd"), set from his Mac; dry says how many it would copy.
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
 //     emailed and returned once.
 //   action:'delete' {user_id} - Delete login (Gianni, 2026-12-02: "a delete user option as well, that signs them out and
@@ -45,11 +47,11 @@ const esc = (s: unknown) =>
 const tempPw = () => "wt-" + crypto.randomUUID().replace(/-/g, "").slice(0, 6);   // the BA app's temporary passwords
 const WT = /^[a-z0-9._%+-]+@wizardtrees\.com$/;
 
-async function sendMail(to: string, subject: string, html: string, text: string) {
+async function sendMail(to: string, subject: string, html: string, text: string, cc: string[] = []) {
   if (!GMAIL_USER || !GMAIL_PASS) throw new Error("email_not_configured");
   const c = new SMTPClient({ connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: GMAIL_USER, password: GMAIL_PASS } } });
   try {
-    await c.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, subject: subject.replace(/[^\x20-\x7E]/g, ""), content: text, html: html.replace(/\n\s*/g, "") } as never);
+    await c.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, ...(cc.length ? { cc } : {}), subject: subject.replace(/[^\x20-\x7E]/g, ""), content: text, html: html.replace(/\n\s*/g, "") } as never);
   } finally { await c.close(); }
 }
 function shell(title: string, body: string) {
@@ -124,6 +126,12 @@ async function deletedLogin(id: string) {
   return !!data;
 }
 const DELETED = { ok: false, error: "deleted", message: "Their login was deleted. Press Restore login first." };
+// the addresses copied on every invite (cult_invite_cc), never the person invited
+async function inviteCc(to: string) {
+  const { data, error } = await db.from("cult_invite_cc").select("email");
+  if (error) return [] as string[];
+  return (data || []).map((r: any) => String(r.email || "").toLowerCase()).filter((e: string) => WT.test(e) && e !== to);
+}
 
 async function invite(by: By, b: any) {
   const email = String(b.email ?? "").trim().toLowerCase(), name = String(b.name ?? "").trim().slice(0, 120), dry = b.dry === true, admin = b.admin === true;
@@ -132,7 +140,7 @@ async function invite(by: By, b: any) {
   if (was && await removedLogin(was.id)) return json(REMOVED, 400);
   if (was && await deletedLogin(was.id)) return json(DELETED, 400);
   const what = !was ? "new login" : was.password ? "has a password" : "no password yet";
-  if (dry) return json({ ok: true, dry: true, what });
+  if (dry) return json({ ok: true, dry: true, what, cc: (await inviteCc(email)).length });
   let pw: string | null = null, created = false;
   if (!was) {
     pw = tempPw();
@@ -152,8 +160,9 @@ async function invite(by: By, b: any) {
   let made = false;
   if (admin) { const { error: aErr } = await by.as.rpc("cult_people_admin", { p_email: email, p_on: true }); made = !aErr; }
   let emailed = false;
-  try { const m = inviteMail(name || was?.name || "", email, pw, made); await sendMail(email, m.subject, m.html, m.text); emailed = true; } catch (_) { /* the admin has the password */ }
-  return json({ ok: true, what, created, temp_password: pw, emailed, listed: !cErr, admin: made });
+  const cc = await inviteCc(email);
+  try { const m = inviteMail(name || was?.name || "", email, pw, made); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
+  return json({ ok: true, what, created, temp_password: pw, emailed, listed: !cErr, admin: made, cc: cc.length });
 }
 
 async function reset(b: any) {
