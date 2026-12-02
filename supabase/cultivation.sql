@@ -31,9 +31,41 @@ $$;
 revoke all on function public.cult_jwt_email() from public, anon;
 grant execute on function public.cult_jwt_email() to authenticated;
 
+-- Signing people out and removing access (Gianni, 2026-12-02: "I need to be able to log other users out. I don't want them
+-- to have to sign in over and over again on the same device, but I also need to be able to log them out", then "Yes, plus
+-- Remove access"). A sign-in lasts until it is signed out (the project sets no time limit). An admin ends someone's
+-- sign-ins on the People page (cult_people_signout deletes their auth.sessions rows, which ends the refresh token), and
+-- every read and save below also needs the caller's own sign-in to still exist (cult_session_live), so it stops within a
+-- minute instead of when the hour-long token runs out. Remove access (cult_removed) shuts someone out of this app only,
+-- until an admin restores them; the BA app and the other apps keep their own rules.
+create table if not exists public.cult_removed (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  email      text not null,
+  removed_at timestamptz not null default now(),
+  removed_by text
+);
+alter table public.cult_removed enable row level security;   -- no policies: read through cult_whoami() and cult_people_list()
+revoke all on table public.cult_removed from anon, authenticated;
+
+-- the caller's sign-in (the token's session_id), and whether it is still open
+create or replace function public.cult_session_id() returns uuid
+language sql stable set search_path = public as $$
+  select case when auth.jwt() ->> 'session_id' ~ '^[0-9a-fA-F-]{36}$' then (auth.jwt() ->> 'session_id')::uuid end;
+$$;
+revoke all on function public.cult_session_id() from public, anon;
+grant execute on function public.cult_session_id() to authenticated;
+create or replace function public.cult_session_live() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from auth.sessions s where s.id = public.cult_session_id() and s.user_id = auth.uid()
+    and (s.not_after is null or s.not_after > now()));
+$$;
+revoke all on function public.cult_session_live() from public, anon;
+grant execute on function public.cult_session_live() to authenticated;
+
 create or replace function public.cult_can_view()
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.is_staff();
+  select public.is_staff() and public.cult_session_live()
+    and not exists (select 1 from public.cult_removed r where r.user_id = auth.uid());
 $$;
 revoke all on function public.cult_can_view() from public, anon;
 grant execute on function public.cult_can_view() to authenticated;
@@ -291,15 +323,53 @@ $$;
 revoke all on function public.cult_is_admin() from public, anon;
 grant execute on function public.cult_is_admin() to authenticated;
 
+-- who has opened the app (2026-12-02): the People page lists them beside the people added there, so an admin can sign
+-- anyone out. Kept at most every 10 minutes a person; a failure here never stops the page.
+create table if not exists public.cult_seen (
+  user_id  uuid primary key references auth.users(id) on delete cascade,
+  email    text not null,
+  first_at timestamptz not null default now(),
+  last_at  timestamptz not null default now()
+);
+alter table public.cult_seen enable row level security;
+revoke all on table public.cult_seen from anon, authenticated;
+create or replace function public.cult_seen_touch() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not (public.is_staff() and public.cult_session_live()) then return; end if;
+  begin
+    insert into public.cult_seen as s (user_id, email) select u.id, lower(u.email) from auth.users u where u.id = auth.uid()
+    on conflict (user_id) do update set last_at = now(), email = excluded.email where s.last_at < now() - interval '10 minutes';
+  exception when others then null;
+  end;
+end $$;
+revoke all on function public.cult_seen_touch() from public, anon;
+grant execute on function public.cult_seen_touch() to authenticated;
+
+-- what the page asks every minute: is this sign-in still open, and may it still use the app
+create or replace function public.cult_session_state()
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.cult_seen_touch();
+  return jsonb_build_object('live', public.cult_session_live(), 'view', public.cult_can_view(),
+    'removed', exists (select 1 from public.cult_removed r where r.user_id = auth.uid()));
+end $$;
+revoke all on function public.cult_session_state() from public, anon;
+grant execute on function public.cult_session_state() to authenticated;
+
 -- What the page can say about the caller: {view, work (crew), edit, email, admin (adds people), name, must_change (still on
--- the temporary password an admin gave them)}
+-- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access)}
 create or replace function public.cult_whoami()
-returns jsonb language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.cult_seen_touch();
+  return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
     'admin', public.cult_is_admin(),
     'name', (select p.full_name from public.profiles p where p.id = auth.uid()),
-    'must_change', coalesce((select p.must_change_password from public.profiles p where p.id = auth.uid()), false));
-$$;
+    'must_change', coalesce((select p.must_change_password from public.profiles p where p.id = auth.uid()), false),
+    'live', public.cult_session_live(),
+    'removed', exists (select 1 from public.cult_removed r where r.user_id = auth.uid()));
+end $$;
 revoke all on function public.cult_whoami() from public, anon;
 grant execute on function public.cult_whoami() to authenticated;
 
@@ -325,18 +395,130 @@ create table if not exists public.cult_people (
 );
 alter table public.cult_people enable row level security;
 revoke all on table public.cult_people from anon, authenticated;
+-- what admins did on the People page (sign-outs, removals, restores); the newest is shown under each person
+create table if not exists public.cult_people_log (
+  id       bigserial primary key,
+  at       timestamptz not null default now(),
+  by_email text,
+  by_name  text,
+  user_id  uuid,
+  email    text,
+  action   text not null check (action in ('signout', 'signout_all', 'remove', 'restore')),
+  detail   text
+);
+alter table public.cult_people_log enable row level security;
+revoke all on table public.cult_people_log from anon, authenticated;
+create index if not exists cult_people_log_user on public.cult_people_log (user_id, at desc);
+create or replace function public.cult_people_note(p_user uuid, p_email text, p_action text, p_detail text) returns void
+language sql security definer set search_path = public as $$
+  insert into public.cult_people_log (by_email, by_name, user_id, email, action, detail)
+  values (public.cult_jwt_email(), (select p.full_name from public.profiles p where p.id = auth.uid()), p_user, p_email, p_action, p_detail);
+$$;
+revoke all on function public.cult_people_note(uuid, text, text, text) from public, anon, authenticated;
+
+-- the People list (admins only): the people added here, everyone who has opened the app and everyone removed, with their
+-- open sign-ins (counted to 1,000), whether they are an admin or the caller, and the newest sign-out, removal or restore
 create or replace function public.cult_people_list() returns jsonb
 language plpgsql stable security definer set search_path = public, auth as $$
 begin
   if not public.cult_is_admin() then raise exception 'not allowed'; end if;
   return coalesce((
-    select jsonb_agg(jsonb_build_object('email', c.email, 'name', coalesce(nullif(c.name, ''), p.full_name, c.email), 'added_at', c.added_at,
-             'invited_at', c.invited_at, 'signed_in_at', u.last_sign_in_at, 'temp', coalesce(p.must_change_password, false), 'login', u.id is not null)
-           order by lower(coalesce(nullif(c.name, ''), c.email)))
-      from public.cult_people c left join auth.users u on lower(u.email) = c.email left join public.profiles p on p.id = u.id), '[]'::jsonb);
+    with x as (
+      select c.email, nullif(c.name, '') as name, c.added_at, c.invited_at, true as added from public.cult_people c
+      union all
+      select lower(u.email), null, null, null, false from auth.users u
+       where u.id in (select s.user_id from public.cult_seen s union select r.user_id from public.cult_removed r)
+         and lower(u.email) not in (select c.email from public.cult_people c))
+    select jsonb_agg(jsonb_build_object('email', x.email, 'name', coalesce(x.name, p.full_name, x.email), 'added', x.added, 'added_at', x.added_at,
+             'invited_at', x.invited_at, 'signed_in_at', u.last_sign_in_at, 'temp', coalesce(p.must_change_password, false), 'login', u.id is not null,
+             'id', u.id, 'self', u.id = auth.uid(), 'admin', coalesce(p.role = 'admin' and coalesce(p.active, true) and p.region is null, false),
+             'seen_at', s.last_at, 'removed_at', r.removed_at, 'removed_by', r.removed_by,
+             'signins', (select count(*) from (select 1 from auth.sessions z where z.user_id = u.id and (z.not_after is null or z.not_after > now()) limit 1000) q),
+             'last', (select jsonb_build_object('action', l.action, 'at', l.at, 'by', coalesce(l.by_name, l.by_email), 'detail', l.detail)
+                        from public.cult_people_log l where l.user_id = u.id order by l.at desc limit 1))
+           order by lower(coalesce(x.name, p.full_name, x.email)))
+      from x left join auth.users u on lower(u.email) = x.email left join public.profiles p on p.id = u.id
+        left join public.cult_seen s on s.user_id = u.id left join public.cult_removed r on r.user_id = u.id), '[]'::jsonb);
 end $$;
 revoke all on function public.cult_people_list() from public, anon;
 grant execute on function public.cult_people_list() to authenticated;
+
+-- one person's open sign-ins, the 25 used most lately (device from the browser's user agent, which the page names), and
+-- which one is the caller's own
+create or replace function public.cult_people_sessions(p_user uuid) returns jsonb
+language plpgsql stable security definer set search_path = public, auth as $$
+declare cur uuid := public.cult_session_id();
+begin
+  if not public.cult_is_admin() then raise exception 'not allowed'; end if;
+  return jsonb_build_object(
+    'total', (select count(*) from (select 1 from auth.sessions z where z.user_id = p_user and (z.not_after is null or z.not_after > now()) limit 5000) q),
+    'rows', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'created_at', z.created_at, 'last_at', z.last_at, 'ua', z.ua, 'current', z.id = cur) order by z.last_at desc)
+      from (select s.id, s.created_at, greatest(s.created_at, s.updated_at, s.refreshed_at at time zone 'UTC') as last_at, left(s.user_agent, 300) as ua
+              from auth.sessions s where s.user_id = p_user and (s.not_after is null or s.not_after > now())
+              order by 3 desc limit 25) z), '[]'::jsonb));
+end $$;
+revoke all on function public.cult_people_sessions(uuid) from public, anon;
+grant execute on function public.cult_people_sessions(uuid) to authenticated;
+
+-- sign someone out: one sign-in (p_session), or every one (a login with more than 2,000 open is a server job's, refused);
+-- never the caller's own sign-in on this device (Sign out at the top does that). They can sign in again with their password.
+create or replace function public.cult_people_signout(p_user uuid, p_session uuid default null) returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare cur uuid := public.cult_session_id(); em text; n int := 0; tot int;
+begin
+  if not public.cult_is_admin() then raise exception 'Only an admin can sign people out'; end if;
+  select lower(u.email) into em from auth.users u where u.id = p_user;
+  if em is null then raise exception 'There is no such login'; end if;
+  if p_session is not null then
+    if p_session = cur then raise exception 'That is this device: use Sign out at the top of the page'; end if;
+    delete from auth.sessions s where s.id = p_session and s.user_id = p_user;
+    get diagnostics n = row_count;
+  else
+    select count(*) into tot from (select 1 from auth.sessions s where s.user_id = p_user limit 2001) q;
+    if tot > 2000 then raise exception 'This login has more than 2,000 sign-ins open (server jobs use it), so it can''t be signed out from here'; end if;
+    delete from auth.sessions s where s.user_id = p_user and s.id is distinct from cur;
+    get diagnostics n = row_count;
+  end if;
+  perform public.cult_people_note(p_user, em, case when p_session is null then 'signout_all' else 'signout' end,
+    n || case when n = 1 then ' sign-in' else ' sign-ins' end);
+  return jsonb_build_object('ok', true, 'signed_out', n);
+end $$;
+revoke all on function public.cult_people_signout(uuid, uuid) from public, anon;
+grant execute on function public.cult_people_signout(uuid, uuid) to authenticated;
+
+-- Remove access: this app only, until restored; never the caller, never an admin (admins are set in the BA app)
+create or replace function public.cult_people_remove(p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare em text; adm boolean; n int;
+begin
+  if not public.cult_is_admin() then raise exception 'Only an admin can remove access'; end if;
+  if p_user = auth.uid() then raise exception 'You can''t remove your own access'; end if;
+  select lower(u.email), coalesce(p.role = 'admin' and coalesce(p.active, true) and p.region is null, false) into em, adm
+    from auth.users u left join public.profiles p on p.id = u.id where u.id = p_user;
+  if em is null then raise exception 'There is no such login'; end if;
+  if adm then raise exception 'An admin can''t be removed here: admins are set in the BA app'; end if;
+  insert into public.cult_removed (user_id, email, removed_by)
+  values (p_user, em, coalesce((select p.full_name from public.profiles p where p.id = auth.uid()), public.cult_jwt_email()))
+  on conflict (user_id) do nothing;
+  get diagnostics n = row_count;
+  if n > 0 then perform public.cult_people_note(p_user, em, 'remove', null); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.cult_people_remove(uuid) from public, anon;
+grant execute on function public.cult_people_remove(uuid) to authenticated;
+
+create or replace function public.cult_people_restore(p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare em text; n int;
+begin
+  if not public.cult_is_admin() then raise exception 'Only an admin can restore access'; end if;
+  delete from public.cult_removed r where r.user_id = p_user returning r.email into em;
+  get diagnostics n = row_count;
+  if n > 0 then perform public.cult_people_note(p_user, em, 'restore', null); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.cult_people_restore(uuid) from public, anon;
+grant execute on function public.cult_people_restore(uuid) to authenticated;
 
 -- one room's flip date (null = back to Metrc's), harvest day, map, notes, or turnover days (from a harvest to the next
 -- flip, 1 to 3). Only the keys present in p_set change.

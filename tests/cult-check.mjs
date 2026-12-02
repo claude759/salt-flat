@@ -54,6 +54,24 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
   ok(/data-pg="people" hidden>People<\/button>/.test(html) && /nav\.querySelector\('\[data-pg="people"\]'\)\.hidden = !\(S\.me && S\.me\.admin\);/.test(html) && /sb\.functions\.invoke\('cult-account'/.test(html),
     'the People page is in the top bar for admins only');
 }
+{   // Sign out and Remove access (2026-12-02): every read needs an open sign-in and no removal; admins end sign-ins, remove access
+  const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
+  ok(/function public\.cult_can_view\(\)[\s\S]{0,160}select public\.is_staff\(\) and public\.cult_session_live\(\)\s+and not exists \(select 1 from public\.cult_removed r where r\.user_id = auth\.uid\(\)\);/.test(sql)
+    && /from auth\.sessions s where s\.id = public\.cult_session_id\(\) and s\.user_id = auth\.uid\(\)/.test(sql), "every read needs the caller's sign-in still open and their access not removed");
+  for (const f of ['cult_people_sessions(uuid)', 'cult_people_signout(uuid, uuid)', 'cult_people_remove(uuid)', 'cult_people_restore(uuid)', 'cult_session_state()', 'cult_whoami()'])
+    ok(sql.includes(`revoke all on function public.${f} from public, anon;`) && sql.includes(`grant execute on function public.${f} to authenticated;`), `${f}: signed-in callers only`);
+  ok(/function public\.cult_people_signout[\s\S]*?if not public\.cult_is_admin\(\)[\s\S]*?if p_session = cur then raise exception[\s\S]*?if tot > 2000 then raise exception[\s\S]*?s\.id is distinct from cur/.test(sql)
+    && /revoke all on function public\.cult_people_note\(uuid, text, text, text\) from public, anon, authenticated;/.test(sql), "sign-outs are admins' only, never this device's own sign-in nor a server job's thousands, and logged");
+  ok(/function public\.cult_people_remove[\s\S]*?if p_user = auth\.uid\(\) then raise exception[\s\S]*?if adm then raise exception/.test(sql) && /revoke all on table public\.cult_removed from anon, authenticated;/.test(sql),
+    'nobody removes their own access or an admin\'s');
+  ok(/async function removedLogin\(/.test(fn) && /if \(was && await removedLogin\(was\.id\)\) return json\(REMOVED, 400\);/.test(fn) && /if \(await removedLogin\(was\.id\)\) return json\(REMOVED, 400\);/.test(fn),
+    "cult-account won't add or reset someone whose access was removed");
+  ok(/sessTimer = setInterval\(sessCheck, 60e3\)/.test(html) && /sb\.rpc\('cult_session_state'\)/.test(html) && /if \(data && data\.live === false\) \{ sessGone\(\); return; \}/.test(html)
+    && /data && data\.removed \? "Your access to the cultivation app was removed/.test(html) && /if \(wasOut\) gateErr\(OUT_SAID\);/.test(html),
+    'the page asks every minute and as it comes to the front, then shows the sign-in again or says the access was removed');
+  ok(/sb\.rpc\('cult_people_sessions', \{ p_user: id \}\)/.test(html) && /ppAct\('cult_people_signout', \{ p_user: r\.id \}/.test(html) && /ppAct\('cult_people_remove', \{ p_user: r\.id \}/.test(html)
+    && /if \(id && !r\.self && !r\.admin\) acts\.push/.test(html), 'People: sign-ins by device, Sign out, Remove access (never yourself or an admin)');
+}
 for (const t of ['cult_rooms', 'cult_zones', 'cult_strain_codes', 'cult_metrc_plants', 'cult_metrc_meta', 'cult_task_done'])
   ok(html.includes(`sb.from('${t}')`), `the page reads ${t}`);
 ok(!/\.(?:insert|update|upsert|delete)\(/.test(html), 'the page never writes a table directly');
@@ -65,6 +83,19 @@ ok(/15 \* 60e3/.test(html) && /visibilityState === 'visible'/.test(html), 'the p
 // ---- the pure model
 const src = html.split('/* ===== CULT MODEL START =====')[1].split('/* ===== CULT MODEL END ===== */')[0];
 const CM = new Function(`/*${src}; return CM;`)();
+{   // a sign-in's device on the People page (2026-12-02)
+  const UA = { ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1',
+    gmail: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    crios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
+    mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    macsafari: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+    edge: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+    android: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    wv: 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36' };
+  assert.deepEqual([UA.ios, UA.gmail, UA.crios, UA.mac, UA.macsafari, UA.edge, UA.android, UA.wv, 'node', ''].map(CM.device),
+    ['iPhone · Safari', 'iPhone · inside another app', 'iPhone · Chrome', 'Mac · Chrome', 'Mac · Safari', 'Windows computer · Edge', 'Android phone · Chrome',
+     'Android phone · inside another app', 'A server job', 'Unknown device'], "a sign-in's device from its user agent"); n++;
+}
 
 // dates stay plain YYYY-MM-DD at UTC+14
 assert.equal(CM.addDays('2026-10-29', 62), '2026-12-30'); n++;

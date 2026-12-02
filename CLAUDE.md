@@ -862,6 +862,21 @@ launch. The check fails if one of the three pieces is missing.
   told to use it. Each is emailed (the BA app's Gmail) and the temporary password shows once on the page; Reset password
   gives a new one. `cult_people` lists who was added, with their last sign-in. No self-service password reset, as in the
   BA app: an admin resets it.
+- **Signing people out and Remove access** (Gianni, 2026-12-02: "I need to be able to log other users out. I don't want
+  them to have to sign in over and over again on the same device, but I also need to be able to log them out", then "Yes,
+  plus Remove access"). A sign-in lasts until it is signed out (the project sets no session time limit). People lists the
+  people added, everyone who has opened the app (`cult_seen`, kept by `cult_whoami` and the minute check at most every 10
+  minutes) and everyone removed, each with their open sign-ins and the newest sign-out, removal or restore
+  (`cult_people_log`). Sign-ins shows a person's 25 used most lately by device (`cult_people_sessions`, the user agent named
+  by `CM.device`); Sign out ends one and Sign out everywhere ends them all (`cult_people_signout` deletes their
+  `auth.sessions` rows: never the admin's own sign-in on this device, and a login with more than 2,000 open is a server
+  job's and refused). That ends the login, so it also signs them out of the other Wizard Trees apps on those devices; they
+  can sign in again with their password. Remove access (`cult_removed`, `cult_people_remove` / `cult_people_restore`;
+  never yourself or an admin, admins are set in the BA app) shuts someone out of this app only until restored, and
+  cult-account won't add or reset them meanwhile. Every read and save needs the caller's sign-in still open and not
+  removed (`cult_can_view`: `cult_session_live`, evaluated once a query), and the page asks `cult_session_state` every
+  minute and as it comes to the front, so it shows the sign-in again ("You were signed out") or says their access was
+  removed within a minute.
 - **Room pages read in one screen** (Gianni, 2026-11-24: "Yes, tidy it", to folding the panels down so a room page reads
   in one screen; then the runs layout, below). Needs attention never folds, and a press on an item opens what it is about
   (the task's row, the crop's trim report, the zones, the map, the flip date, the Growlink tile it names, the runs). Tasks

@@ -115,6 +115,12 @@
   .pp-add input{min-width:200px}
   .pp-res{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-soft)} .pp-res code{font-size:15px;font-weight:700}
   .pp-t td{vertical-align:middle} .pp-t td small{display:block;color:var(--muted)}
+  .pp-tag{display:inline-block;margin-left:6px;padding:0 7px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:11px;font-weight:700;line-height:17px;vertical-align:1px}
+  .pp-tag.w{background:var(--amber-soft);color:var(--amber)} .pp-t td small.pp-w{color:var(--amber)}
+  .pp-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end} .pp-note{margin:0 0 10px}
+  .pp-devrow td{padding-top:0} .pp-devs{padding:8px 10px;border-radius:8px;background:var(--panel2)}
+  .pp-dev{width:100%;border-collapse:collapse} .pp-dev td{padding:5px 6px;vertical-align:middle;font-size:13px} .pp-dev td:last-child{text-align:right;white-space:nowrap}
+  @media (max-width:640px){.pp-t thead{display:none}.pp-t,.pp-t tbody,.pp-t tr,.pp-t td{display:block;width:auto}.pp-t tr{padding:8px 0;border-bottom:1px solid var(--line)}table.t.pp-t td{border:0;padding:2px 0}.pp-acts{justify-content:flex-start;margin-top:4px}.pp-dev,.pp-dev tbody,.pp-dev tr,.pp-dev td{display:block}.pp-dev tr{padding:4px 0}.pp-dev td{padding:1px 0}.pp-dev td:last-child{text-align:left}}
   .err{color:var(--amber);font-size:13px;margin-top:10px}
 
   /* rooms overview */
@@ -680,7 +686,7 @@
       <form id="np-form" class="pw-form"><label>New password (8 or more characters)<input type="password" id="np1" autocomplete="new-password" required></label>
         <label>Confirm<input type="password" id="np2" autocomplete="new-password" required></label>
         <button class="btn primary" type="submit" id="np-go">Save password</button></form></div>
-    <div id="gate-noaccess" hidden><p>This account can't open the cultivation rooms. Ask Gianni.</p><p class="faint" id="gate-email"></p>
+    <div id="gate-noaccess" hidden><p id="gate-na">This account can't open the cultivation rooms. Ask Gianni.</p><p class="faint" id="gate-email"></p>
       <button class="btn" type="button" id="gate-out">Use another account</button></div>
     <div class="err" id="gate-err"></div>
   </div>
@@ -2146,9 +2152,23 @@ const CM = (() => {
     return { run, rows, t0: tr.d, anchor, est: tr.src === 'est', end, pastFlip: !!(run.flip && isDay(run.flip.d) && end > run.flip.d), n: L.length };
   }
 
+  // a sign-in's device, from its browser's user agent: "iPhone · Safari", "Mac · Chrome", "iPhone · inside another app" (an
+  // email or text app's own browser), "A server job"
+  function device(ua) {
+    const u = String(ua || '');
+    if (!u.trim()) return 'Unknown device';
+    if (!/^(?:Mozilla|Opera)\//.test(u)) return /node|deno|undici|python|curl|axios|okhttp|go-http|supabase|postgrest/i.test(u) ? 'A server job' : 'Another program';
+    const os = /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? (/Mobile/.test(u) ? 'Android phone' : 'Android tablet')
+      : /CrOS/.test(u) ? 'Chromebook' : /Windows/.test(u) ? 'Windows computer' : /Macintosh|Mac OS X/.test(u) ? 'Mac' : /Linux/.test(u) ? 'Linux computer' : 'Computer';
+    const br = /; wv\)/.test(u) ? 'inside another app' : /Edg(?:e|A|iOS)?\//.test(u) ? 'Edge' : /SamsungBrowser\//.test(u) ? 'Samsung Internet' : /OPR\/|Opera/.test(u) ? 'Opera'
+      : /FxiOS\/|Firefox\//.test(u) ? 'Firefox' : /CriOS\/|Chrome\//.test(u) ? 'Chrome' : /Version\/[\d.]+.*Safari\//.test(u) ? 'Safari'
+      : /iPhone|iPad|Android/.test(u) ? 'inside another app' : 'a browser';
+    return os + ' · ' + br;
+  }
+
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait,
-    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule };
+    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
 
@@ -3543,11 +3563,14 @@ function ckEdWire(tpl) {
     await ckLoad(); renderChecklist();
   });
 }
-/* ----- People (#people; admins only: the BA app's admins of every region): who has a login for this app. Add a person (a
-   @wizardtrees.com email and their name) makes their login with a temporary password, or tells someone who already has the
-   BA app's password to use it, and emails them (the cult-account edge function); Reset password gives a new temporary one.
-   The temporary password shows here once, to hand over if the email doesn't arrive. ----- */
-S.pp = { rows: null, err: null, busy: false, res: null };
+/* ----- People (#people; admins only: the BA app's admins of every region): the people added here, everyone who has opened
+   the app and everyone removed. Add a person (a @wizardtrees.com email and their name) makes their login with a temporary
+   password, or tells someone who already has the BA app's password to use it, and emails them (the cult-account edge
+   function); Reset password gives a new temporary one. The temporary password shows here once, to hand over if the email
+   doesn't arrive. Sign-ins lists a person's open sign-ins by device; Sign out ends one, Sign out everywhere ends them all
+   (Gianni, 2026-12-02: "I need to be able to log other users out"), and Remove access shuts them out of this app until
+   Restore access (the cult_people_* functions). ----- */
+S.pp = { rows: null, err: null, busy: false, res: null, open: null, dev: {}, note: '' };
 async function ppLoad() {
   const P = S.pp;
   if (!sb || P.busy) return;
@@ -3566,6 +3589,41 @@ async function ppCall(body) {
   }
   return data && data.ok ? data : { ok: false, message: (data && (data.message || data.error)) || 'No answer.' };
 }
+// one person's open sign-ins (the 25 used most lately)
+async function ppDevLoad(id) {
+  const P = S.pp, D = P.dev[id] || (P.dev[id] = { rows: null, total: 0, err: null, busy: false });
+  if (!sb || D.busy) return;
+  D.busy = true;
+  const r = await sb.rpc('cult_people_sessions', { p_user: id });
+  D.busy = false;
+  if (r.error) D.err = r.error.message; else { D.err = null; D.rows = (r.data && r.data.rows) || []; D.total = (r.data && r.data.total) || 0; }
+  if (S.people && !S.room && P.open === id) renderPeople();
+}
+// a sign-out, a removal or a restore; then the list (and the open sign-ins) are read again
+async function ppAct(fn, args, said) {
+  const P = S.pp, r = await sb.rpc(fn, args);
+  P.note = r.error ? "Couldn't do that: " + r.error.message : said(r.data || {});
+  P.dev = {};
+  renderPeople(); ppLoad();
+  if (P.open) ppDevLoad(P.open);
+}
+const PP_LAST = { signout: 'Signed out of one device', signout_all: 'Signed out everywhere', remove: 'Access removed', restore: 'Access restored' };
+const ppCount = n => (n >= 1000 ? '1,000+' : String(n)) + (n === 1 ? ' sign-in' : ' sign-ins');
+const ppDay = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: '2-digit' }) });
+function ppDevHTML(r) {
+  const D = S.pp.dev[r.id];
+  if (!D || (!D.rows && !D.err)) return '<div class="pp-devs muted">Reading their sign-ins…</div>';
+  if (D.err) return `<div class="pp-devs warn">${esc("Couldn't read their sign-ins: " + D.err)}</div>`;
+  if (!D.rows.length) return '<div class="pp-devs muted">Not signed in anywhere.</div>';
+  let h = '<div class="pp-devs"><table class="pp-dev"><tbody>';
+  for (const x of D.rows) h += `<tr><td><b>${esc(CM.device(x.ua))}</b>${x.current ? '<span class="pp-tag">This device</span>' : ''}</td>`
+    + `<td class="muted">Last used ${esc(whenSaid(x.last_at))} · signed in ${esc(ppDay(x.created_at))}</td>`
+    + `<td>${x.current ? '' : `<button class="btn ghost" type="button" data-ppsess="${esc(x.id)}" data-ppuser="${esc(r.id)}">Sign out</button>`}</td></tr>`;
+  h += '</tbody></table>';
+  const more = D.total - D.rows.length;
+  if (more > 0) h += `<p class="muted" style="margin:6px 0 0">${ppCount(more)} used longer ago aren't listed; ${r.self ? 'Sign out my other devices' : 'Sign out everywhere'} ends them too.</p>`;
+  return h + '</div>';
+}
 function renderPeople() {
   const el = $('view-room'), P = S.pp;
   if (!P.rows && !P.busy && !P.err) ppLoad();
@@ -3574,21 +3632,31 @@ function renderPeople() {
     + `<label>Wizard Trees email<input type="email" id="pp-email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="their Wizard Trees email"></label>`
     + `<button class="btn primary" type="button" id="pp-add">Add and email them</button></div><div class="pickmsg" id="pp-msg"></div>`
     + (P.res ? `<div class="pp-res">${P.res}</div>` : '') + '</div></div>';
-  h += '<div class="panel"><h3>People added here</h3><div class="pbody">';
+  h += '<div class="panel"><h3>Added or signed in</h3><div class="pbody">' + (P.note ? `<div class="pp-res pp-note">${esc(P.note)}</div>` : '');
   if (P.err) h += `<p class="warn">${esc("Couldn't read the list: " + P.err)}</p>`;
   else if (!P.rows) h += '<p class="muted" style="margin:0">Reading the list…</p>';
-  else if (!P.rows.length) h += '<p class="muted" style="margin:0">Nobody added yet. Anyone with a Wizard Trees login (the BA app\'s) can sign in already.</p>';
+  else if (!P.rows.length) h += '<p class="muted" style="margin:0">Nobody yet.</p>';
   else {
     h += '<div class="wrapx"><table class="t pp-t"><thead><tr><th>Name</th><th>Signed in</th><th></th></tr></thead><tbody>';
     for (const r of P.rows) {
+      const id = r.id || '', tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '') + (r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '');
       const st = !r.login ? 'No login yet' : r.signed_in_at ? `Last signed in ${whenSaid(r.signed_in_at)}${r.temp ? ' · still on a temporary password' : ''}` : `Not signed in yet${r.invited_at ? ` · invited ${whenSaid(r.invited_at)}` : ''}`;
-      h += `<tr><td><b>${esc(r.name || r.email)}</b><small>${esc(r.email)}</small></td><td class="${r.signed_in_at && !r.temp ? '' : 'muted'}">${esc(st)}</td>`
-        + `<td style="white-space:nowrap">${r.login ? `<button class="btn ghost" type="button" data-ppreset="${esc(r.email)}">Reset password</button>` : ''}</td></tr>`;
+      const sub = r.login ? [r.signins ? ppCount(r.signins) + ' open' : r.signed_in_at ? 'Not signed in anywhere' : '', r.seen_at ? 'opened the app ' + whenSaid(r.seen_at) : ''].filter(Boolean).join(' · ') : '';
+      const l = r.last, last = r.removed_at ? `Access removed by ${r.removed_by || 'an admin'} ${whenSaid(r.removed_at)}` : l && PP_LAST[l.action] ? `${PP_LAST[l.action]} by ${l.by || 'an admin'} ${whenSaid(l.at)}` : '';
+      const acts = [];
+      if (id && r.signins) acts.push(`<button class="btn ghost" type="button" data-ppdev="${esc(id)}">${P.open === id ? 'Hide sign-ins' : 'Sign-ins'}</button>`);
+      if (id && r.signins && (!r.self || r.signins > 1)) acts.push(`<button class="btn ghost" type="button" data-ppout="${esc(id)}">${r.self ? 'Sign out my other devices' : 'Sign out everywhere'}</button>`);
+      if (id && !r.self && !r.admin) acts.push(r.removed_at ? `<button class="btn" type="button" data-pprest="${esc(id)}">Restore access</button>` : `<button class="btn ghost" type="button" data-pprm="${esc(id)}">Remove access</button>`);
+      if (r.added && r.login && !r.removed_at) acts.push(`<button class="btn ghost" type="button" data-ppreset="${esc(r.email)}">Reset password</button>`);
+      h += `<tr><td><b>${esc(r.name || r.email)}</b>${tags}<small>${esc(r.email)}</small></td>`
+        + `<td><span class="${r.signed_in_at && !r.temp ? '' : 'muted'}">${esc(st)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}${last ? `<small class="${r.removed_at ? 'pp-w' : ''}">${esc(last)}</small>` : ''}</td>`
+        + `<td><div class="pp-acts">${acts.join('')}</div></td></tr>`;
+      if (id && P.open === id) h += `<tr class="pp-devrow"><td colspan="3">${ppDevHTML(r)}</td></tr>`;
     }
     h += '</tbody></table></div>';
   }
   el.innerHTML = h + '</div></div>';
-  const msg = $('pp-msg');
+  const msg = $('pp-msg'), who = id => (P.rows || []).find(x => x.id === id) || {};
   $('pp-add').addEventListener('click', async () => {
     const name = $('pp-name').value.trim(), email = $('pp-email').value.trim().toLowerCase(), b = $('pp-add');
     if (!name) { msg.textContent = 'Type their name.'; $('pp-name').focus(); return; }
@@ -3609,6 +3677,37 @@ function renderPeople() {
     if (!r.ok) { b.disabled = false; msg.textContent = "Couldn't reset it: " + r.message; return; }
     P.res = `${esc(row ? row.name : email)}'s new temporary password is <code>${esc(r.temp_password)}</code>${r.emailed ? ' (emailed to them too)' : " (the email didn't go out: hand it over)"}, shown only now.`;
     P.rows = null; renderPeople(); ppLoad();
+  });
+  for (const b of el.querySelectorAll('[data-ppdev]')) b.addEventListener('click', () => {
+    const id = b.dataset.ppdev;
+    P.open = P.open === id ? null : id;
+    if (P.open && !(P.dev[id] && P.dev[id].rows)) ppDevLoad(id);
+    renderPeople();
+  });
+  for (const b of el.querySelectorAll('[data-ppsess]')) b.addEventListener('click', () => {
+    const r = who(b.dataset.ppuser);
+    b.disabled = true;
+    ppAct('cult_people_signout', { p_user: b.dataset.ppuser, p_session: b.dataset.ppsess }, d => !d.signed_out ? 'That sign-in had already ended.'
+      : r.self ? 'Signed you out of that device.' : `Signed ${r.name || 'them'} out of that device. They can sign in again with their password.`);
+  });
+  for (const b of el.querySelectorAll('[data-ppout]')) b.addEventListener('click', () => {
+    const r = who(b.dataset.ppout);
+    if (!confirm(r.self ? 'Sign yourself out on every other device? This one stays signed in.'
+      : `Sign ${r.name} out on every device? They can sign in again with their password. It also signs them out of the other Wizard Trees apps on those devices.`)) return;
+    b.disabled = true;
+    ppAct('cult_people_signout', { p_user: r.id }, d => !d.signed_out ? (r.self ? 'You had no other sign-ins open.' : `${r.name} had no sign-ins open.`)
+      : r.self ? `Signed you out of ${ppCount(d.signed_out)} on other devices.` : `Signed ${r.name} out of ${ppCount(d.signed_out)}. They can sign in again with their password.`);
+  });
+  for (const b of el.querySelectorAll('[data-pprm]')) b.addEventListener('click', () => {
+    const r = who(b.dataset.pprm);
+    if (!confirm(`Remove ${r.name}'s access to the cultivation app? Within a minute it stops working for them on every device, and they can't get back in until you restore them. Their other Wizard Trees apps aren't affected.`)) return;
+    b.disabled = true;
+    ppAct('cult_people_remove', { p_user: r.id }, () => `${r.name} can't use the cultivation app now. Restore access lets them back in.`);
+  });
+  for (const b of el.querySelectorAll('[data-pprest]')) b.addEventListener('click', () => {
+    const r = who(b.dataset.pprest);
+    b.disabled = true;
+    ppAct('cult_people_restore', { p_user: r.id }, () => `${r.name} can use the cultivation app again.`);
   });
 }
 S.qs = { rows: null, err: null, at: 0, busy: false }; S.qEdit = null; S.qDraft = {};
@@ -5684,6 +5783,8 @@ async function startApp() {
   route();
   clearInterval(pollTimer);
   pollTimer = setInterval(async () => { if (document.visibilityState === 'visible' && !formOpen()) { if (await loadAll(true) && !formOpen()) render(); } }, 15 * 60e3);
+  clearInterval(sessTimer);
+  sessTimer = setInterval(sessCheck, 60e3);
   clearInterval(glTimer);
   glTimer = setInterval(async () => {
     if (document.visibilityState !== 'visible') return;
@@ -5765,9 +5866,11 @@ const gateShow = which => { for (const id of ['gate-loading', 'gate-signin', 'ga
 async function openApp() {
   const { data, error } = await sb.rpc('cult_whoami');
   if (error) { gateShow(null); gateErr(/function|does not exist|schema cache/i.test(error.message) ? "The cultivation app isn't set up on the server yet. Ask Gianni." : "Couldn't reach the database. Check your connection and refresh."); return; }
+  if (data && data.live === false) { sessGone(); return; }   // this sign-in was ended (an admin signed it out): sign in again
   if (!data || !data.view) {
     const { data: { user } } = await sb.auth.getUser();
     gateShow('gate-noaccess');
+    $('gate-na').textContent = data && data.removed ? "Your access to the cultivation app was removed. Ask an admin if that's a mistake." : "This account can't open the cultivation rooms. Ask Gianni.";
     $('gate-email').textContent = user && user.email ? 'Signed in as ' + user.email : '';
     return;
   }
@@ -5804,9 +5907,31 @@ $('np-form').addEventListener('submit', async e => {
   startApp();
 });
 function signOut() {
+  S.leaving = true;
   if (!sb) { location.reload(); return; }
   sb.auth.signOut({ scope: 'local' }).finally(() => location.reload());   // this device only
 }
+/* An admin can end someone's sign-ins or remove their access on the People page (Gianni, 2026-12-02). The database then
+   refuses their reads at once; the page asks every minute while it is in front, and as it comes back to the front, and
+   shows the sign-in again (saying they were signed out) or says their access was removed. */
+const outNote = () => { try { sessionStorage.setItem('cult.out', '1'); } catch (e) { /* the note is a nicety */ } };
+const OUT_SAID = 'You were signed out. Sign in again.';
+function sessGone() {
+  S.leaving = true; outNote();
+  if (!sb || S.demo) { location.reload(); return; }
+  sb.auth.signOut({ scope: 'local' }).finally(() => location.reload());
+}
+let sessTimer = 0;
+async function sessCheck() {
+  if (!sb || !S.loadedAt || S.leaving || document.visibilityState !== 'visible') return;
+  let r;
+  try { r = await sb.rpc('cult_session_state'); } catch (e) { return; }
+  const d = r && !r.error ? r.data : null;
+  if (!d || S.leaving) return;   // offline, or no answer: asked again in a minute
+  if (d.live === false) sessGone();
+  else if (d.removed) { S.leaving = true; location.reload(); }   // the gate then says their access was removed
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sessCheck(); });
 $('signout').addEventListener('click', signOut);
 $('gate-out').addEventListener('click', signOut);
 // local preview only: on localhost, ?demo=<file>.json reads the rooms from that file beside the page, with no sign-in and no
@@ -5824,7 +5949,16 @@ function demoClient(D) {
     return b;
   };
   const RPC = {
-    cult_whoami: () => ({ view: true, work: true, edit: true, email: PV }),
+    cult_whoami: () => ({ view: true, work: true, edit: true, email: PV, live: true, ...(D.whoami || {}) }),
+    cult_session_state: () => D.session || { live: true, view: true, removed: false },
+    cult_people_sessions: a => { const L = (D.sessions || {})[a.p_user] || []; return { total: L.length, rows: L }; },
+    cult_people_signout: a => { D.sessions = D.sessions || {}; const L = D.sessions[a.p_user] || [], keep = L.filter(x => (a.p_session ? x.id !== a.p_session : x.current)), now = new Date().toISOString();
+      D.sessions[a.p_user] = keep; const p = (D.people || []).find(x => x.id === a.p_user);
+      if (p) Object.assign(p, { signins: keep.length, last: { action: a.p_session ? 'signout' : 'signout_all', at: now, by: 'Preview' } }); return { ok: true, signed_out: L.length - keep.length }; },
+    cult_people_remove: a => { const p = (D.people || []).find(x => x.id === a.p_user), now = new Date().toISOString();
+      if (p) Object.assign(p, { removed_at: now, removed_by: 'Preview', last: { action: 'remove', at: now, by: 'Preview' } }); return { ok: true }; },
+    cult_people_restore: a => { const p = (D.people || []).find(x => x.id === a.p_user), now = new Date().toISOString();
+      if (p) Object.assign(p, { removed_at: null, removed_by: null, last: { action: 'restore', at: now, by: 'Preview' } }); return { ok: true }; },
     cult_task_set: a => { let d = T.cult_task_done.find(x => x.room_id === a.p_room && x.cycle === a.p_cycle && x.task_key === a.p_task);
       if (!d) T.cult_task_done.push(d = { room_id: a.p_room, cycle: a.p_cycle, task_key: a.p_task, status: 'open', note: null, moved_to: null });
       Object.assign(d, a.p_set, { done_at: new Date().toISOString(), done_by: PV });
@@ -5863,18 +5997,25 @@ function demoClient(D) {
     auth: { signOut: async () => ({}), getUser: async () => ({ data: { user: null } }) } };
 }
 async function initGate() {
+  let wasOut = false;   // signed out by an admin (or elsewhere) just before this load
+  try { wasOut = sessionStorage.getItem('cult.out') === '1'; sessionStorage.removeItem('cult.out'); } catch (e) { /* no note */ }
   const demo = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).get('demo');
   if (demo && /^[\w.-]+\.json$/.test(demo)) {
-    try { sb = demoClient(await (await fetch(demo, { cache: 'no-store' })).json()); }
+    let D;
+    try { D = await (await fetch(demo, { cache: 'no-store' })).json(); }
     catch (e) { $('gate-loading').hidden = true; gateErr('Could not read ' + demo + ': ' + e.message); return; }
+    sb = demoClient(D); S.demo = true;
+    if (wasOut) { gateShow('gate-signin'); gateErr(OUT_SAID); return; }
+    if (D.whoami) { openApp(); return; }   // the preview of the gate, and of an admin's pages
     S.me = { view: true, edit: true }; startApp(); return;
   }
   if (!window.supabase || !window.supabase.createClient) { $('gate-loading').hidden = true; gateErr('Could not load the page. Check your connection and refresh.'); return; }
   sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
-  sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && S.loadedAt) location.reload(); });
+  sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && S.loadedAt) { if (!S.leaving) outNote(); location.reload(); } });
   const { data: { session } } = await sb.auth.getSession();
   if (session) { openApp(); return; }
   gateShow('gate-signin');
+  if (wasOut) gateErr(OUT_SAID);
   $('si-email').focus();
 }
 initGate();

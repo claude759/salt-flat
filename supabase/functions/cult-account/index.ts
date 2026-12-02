@@ -11,6 +11,7 @@
 //     changes nothing.
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
 //     emailed and returned once.
+// Neither touches someone whose access was removed on the People page (cult_removed, 2026-12-02) until an admin restores it.
 // Self-contained (no _shared import). Deploy from the repo root (the gateway checks the sign-in token):
 //   supabase functions deploy cult-account --project-ref dhiqhgtmelxwelyoowle --use-api
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -94,10 +95,19 @@ async function findLogin(email: string) {
   return { id: p.id as string, name: p.full_name as string | null, password: providers.includes("email") };
 }
 
+// someone whose access was removed on the People page is not added or given a password until an admin restores them
+async function removedLogin(id: string) {
+  const { data, error } = await db.from("cult_removed").select("user_id").eq("user_id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!data;
+}
+const REMOVED = { ok: false, error: "removed", message: "Their access was removed. Press Restore access first." };
+
 async function invite(by: { email: string }, b: any) {
   const email = String(b.email ?? "").trim().toLowerCase(), name = String(b.name ?? "").trim().slice(0, 120), dry = b.dry === true;
   if (!WT.test(email)) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
   const was = await findLogin(email);
+  if (was && await removedLogin(was.id)) return json(REMOVED, 400);
   const what = !was ? "new login" : was.password ? "has a password" : "no password yet";
   if (dry) return json({ ok: true, dry: true, what });
   let pw: string | null = null, created = false;
@@ -128,6 +138,7 @@ async function reset(b: any) {
   if (!c) return json({ ok: false, error: "not_listed", message: "Add them on the People page first." }, 400);
   const was = await findLogin(email);
   if (!was) return json({ ok: false, error: "no_login", message: "They have no login yet. Add them again." }, 400);
+  if (await removedLogin(was.id)) return json(REMOVED, 400);
   const pw = tempPw();
   const { error } = await db.auth.admin.updateUserById(was.id, { password: pw });
   if (error) return json({ ok: false, error: "password_failed", message: error.message }, 400);
