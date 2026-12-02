@@ -843,16 +843,29 @@ launch. The check fails if one of the three pieces is missing.
   cup ml, feed pH and EC, tray ml, runoff pH and EC; runoff % = tray / cup, worked out by the database; no future days),
   and room notes (`cult_rooms.notes`). Step 3 shipped 11/24: the Harvests panel (below). Step 4 shipped 11/24: runs
   (below). Step 5 (veg and dry rooms, labels) waits on Gianni's answers.
-- **No roles yet** (Gianni, 2026-11-24: "My app doesn't really need login stuff yet. I'm just trying to create cleaner
-  more automated Room pages"): one sign-in, then anyone at Wizard Trees can do everything on the page. The
-  sign-in stays because the page and this repo are public and it keeps the room maps and Metrc's numbers private. Step
-  2's crew list and Access were dropped the same day (`cult_editors` and `cult_crew` kept, unused; `cult_can_edit()` and
-  `cult_can_work()` are where roles would come back). Build no role or team features until he asks; aim each change at
-  cleaner, more automated room pages.
+- **Facilities and permissions per person** (Gianni, 2026-12-02: "we should be able to add someone as a non-admin and give
+  them specific privleges and assign them to a specific facility so they can only see that stuff", then "Yes, build it" to
+  the mockup; it replaced "No roles yet" of 2026-11-24). Admins (the BA app's admins of every region and `cult_admins`) see
+  and do everything. Anyone else needs a `cult_access` row: the facilities they see (one or more) and what they may do there:
+  Check off tasks and checklists (`can_work`: ticks, notes, moves, one-off tasks, runoff, the crew questions), Change room
+  setup (`can_setup`, which includes checking off: targets, task calendar, zones, map, dates, runs, veg schedule, strain
+  names), Edit checklists (`can_lists`: the shared opening and closing templates, and reopening), See Trim Yields
+  (`can_yields`: the page only; room pages still show their own harvests). **A login with neither can't open the app** (the
+  gate says to ask an admin); it shows on People once it has opened the app, with "No access". Set with Admin or Pick what
+  they can do when adding someone, and Change access on each row (`cult_people_access`, any admin; never your own admin or
+  the BA app's admins). **The database keeps everyone to their facilities**: each table's read policy
+  (`cult_my_sites`, `cult_my_rooms`, `cult_my_licenses`, asked once a query as `(select ...)::text[]`), `cult_room_history`'s
+  room check, and `cult_scope_guard` triggers on every table the page writes ("That room or facility isn't one of yours"; jobs
+  and admins aren't checked). Permissions: `cult_may`, `cult_can_work` / `cult_can_edit` / `cult_can_lists` /
+  `cult_can_yields`. The page reloads an open page when the person's access changes (`cult_acc_sig`, the minute check).
+  Overview's facility buttons, Checklists' and the Veg pages show only their facilities; Trim Yields hides without its
+  permission; Add a task's Every cycle needs room setup. Tested with a rolled-back run as a 25th-only user (sees 3 rooms;
+  saves elsewhere refused), an unlisted login (nothing) and an admin (12 rooms).
 - **Sign-in: a Wizard Trees email and password, the BA app's logins** (Gianni, 2026-12-01: "It's probably time to set up
   a sign in system (same as BA app with a username[wizardtrees.com email] and password)"; it replaced the Google button).
   `signInWithPassword` on the same project as the BA app (auth.users, public.profiles), so anyone with a BA app password
-  signs in with it; access is still any @wizardtrees.com login (`cult_can_view`). Admins are the BA app's admins of every
+  signs in with it; what they see and do is set per person on People (below; until 2026-12-02 any @wizardtrees.com login
+  could open it). Admins are the BA app's admins of every
   region plus this app's own (`cult_admins`, by email: the Admin box when adding someone, Make admin / Remove admin on People,
   any admin, never your own; Gianni, 2026-12-02: Antonio, Scott, Victoria and Raul "All with full admin access"; `cult_admin_of`,
   `cult_is_admin`, which cult-account also asks as the caller). A People row's status is about this app only: "Opened the

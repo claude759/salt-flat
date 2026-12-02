@@ -56,7 +56,7 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
 }
 {   // Sign out and Remove access (2026-12-02): every read needs an open sign-in and no removal; admins end sign-ins, remove access
   const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
-  ok(/function public\.cult_can_view\(\)[\s\S]{0,160}select public\.is_staff\(\) and public\.cult_session_live\(\)\s+and not exists \(select 1 from public\.cult_removed r where r\.user_id = auth\.uid\(\)\);/.test(sql)
+  ok(/function public\.cult_can_view\(\)[\s\S]{0,160}select public\.is_staff\(\) and public\.cult_session_live\(\)\s+and not exists \(select 1 from public\.cult_removed r where r\.user_id = auth\.uid\(\)\) and public\.cult_may\('view'\);/.test(sql)
     && /from auth\.sessions s where s\.id = public\.cult_session_id\(\) and s\.user_id = auth\.uid\(\)/.test(sql), "every read needs the caller's sign-in still open and their access not removed");
   for (const f of ['cult_people_sessions(uuid)', 'cult_people_signout(uuid, uuid)', 'cult_people_remove(uuid)', 'cult_people_restore(uuid)', 'cult_session_state()', 'cult_whoami()'])
     ok(sql.includes(`revoke all on function public.${f} from public, anon;`) && sql.includes(`grant execute on function public.${f} to authenticated;`), `${f}: signed-in callers only`);
@@ -69,6 +69,31 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
   ok(/sessTimer = setInterval\(sessCheck, 60e3\)/.test(html) && /sb\.rpc\('cult_session_state'\)/.test(html) && /if \(data && data\.live === false\) \{ sessGone\(\); return; \}/.test(html)
     && /data && data\.removed \? "Your access to the cultivation app was removed/.test(html) && /if \(wasOut\) gateErr\(OUT_SAID\);/.test(html),
     'the page asks every minute and as it comes to the front, then shows the sign-in again or says the access was removed');
+  // facilities and permissions (2026-12-02): a login needs an admin or a cult_access row; reads and saves stay in its facilities
+  { const veg = readFileSync(new URL('../supabase/cult-veg.sql', import.meta.url), 'utf8'), gl = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8'),
+      ck = readFileSync(new URL('../supabase/cult-checklists.sql', import.meta.url), 'utf8'), all = sql + veg + gl + ck;
+    ok(/revoke all on table public\.cult_access from anon, authenticated;/.test(sql) && /revoke all on function public\.cult_may\(text\) from public, anon, authenticated;/.test(sql)
+      && /when 'work' then a\.can_work or a\.can_setup when 'setup' then a\.can_setup/.test(sql), 'cult_access: what each non-admin may do, read only through the functions');
+    for (const [t, k] of [['cult_rooms', 'site = any((select public.cult_my_sites())::text[])'], ['cult_zones', 'room_id = any((select public.cult_my_rooms())::text[])'],
+      ['cult_task_done', 'room_id = any'], ['cult_strain_codes', 'license = any'], ['cult_metrc_plants', 'license = any'], ['cult_metrc_meta', 'license = any'], ['cult_room_tasks', 'room_id = any'],
+      ['cult_runoff', 'room_id = any'], ['cult_metrc_batches', 'license = any'], ['cult_runs', 'room_id = any'], ['cult_questions', 'room_id = any'], ['cult_metrc_veg', 'license = any'],
+      ['cult_metrc_veg_meta', 'license = any'], ['cult_growlink_now', 'room_id = any'], ['cult_growlink_log', 'room_id = any'], ['cult_growlink_hourly', 'room_id = any'],
+      ['cult_checklists', 'site = any'], ['cult_checklist_ticks', 'l.site = any']]) {
+      const m = all.match(new RegExp(`create policy ${t}_select on public\\.${t} for select to authenticated using \\((.*)\\);`));
+      ok(m && m[1].includes(k) && m[1].includes('public.cult_can_view()'), `${t}: read only in the caller's facilities`);
+    }
+    ok(/foreach t in array array\['cult_rooms', 'cult_zones', 'cult_task_done', 'cult_room_tasks', 'cult_runoff', 'cult_runs', 'cult_strain_codes', 'cult_questions'\]/.test(sql)
+      && /foreach t in array array\['cult_checklists', 'cult_checklist_ticks'\]/.test(ck) && /raise exception 'That room or facility isn''t one of yours'/.test(sql),
+      'saves stay in the caller\'s facilities (cult_scope_guard on every table the page writes)');
+    ok(/if not \(public\.cult_can_view\(\) and p_room = any\(public\.cult_my_rooms\(\)\)\) then raise exception 'not allowed'/.test(sql)
+      && (ck.match(/if not public\.cult_can_lists\(\) then raise exception 'not allowed'/g) || []).length === 2, "a room's history only in their facilities; editing checklists is its own permission");
+    ok(/function public\.cult_people_access[\s\S]*?if not public\.cult_is_admin\(\)[\s\S]*?cult_ba_admin_of\(uid\)[\s\S]*?if uid = auth\.uid\(\) then raise exception[\s\S]*?Pick at least one facility/.test(sql),
+      "Change access: admins only, never the BA app's admins or your own admin, at least one facility");
+    ok(/by\.as\.rpc\("cult_people_access"/.test(fn) && /ppCall\(\{ action: 'invite', email, name, access: acc \}\)/.test(html) && /ppAct\('cult_people_access', \{ p_email: r\.email, p_admin: a\.admin/.test(html),
+      'People: Add a person and Change access set Admin, or facilities and permissions');
+    ok(/data && data\.listed === false \? "Your account isn't set up for the cultivation app yet/.test(html) && /d\.acc !== S\.me\.acc\) \{ S\.leaving = true; location\.reload\(\); \}/.test(html)
+      && /nav\.querySelector\('\[data-pg="trims"\]'\)\.hidden = !\(S\.me && S\.me\.yields !== false\);/.test(html), 'a login with no access is told so; a change of access reloads their page; Trim Yields needs its permission');
+  }
   // this app's own admins and Delete login (2026-12-02)
   ok(/function public\.cult_is_admin\(\) returns boolean\s+language sql stable security definer set search_path = public as \$\$\s+select public\.cult_can_view\(\) and public\.cult_admin_of\(auth\.uid\(\)\);/.test(sql)
     && /revoke all on table public\.cult_admins from anon, authenticated;/.test(sql) && /revoke all on function public\.cult_admin_of\(uuid\) from public, anon, authenticated;/.test(sql)
@@ -81,8 +106,8 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
     "Delete login: any admin, never yourself or an admin; banned, password gone, signed out; Restore login emails a new one");
   ok(/revoke all on table public\.cult_invite_cc from anon, authenticated;/.test(sql) && /const cc = await inviteCc\(email\);[\s\S]{0,200}await sendMail\(email, m\.subject, m\.html, m\.text, cc\)/.test(fn)
     && /\.\.\.\(cc\.length \? \{ cc \} : \{\}\)/.test(fn), 'every invite email copies cult_invite_cc (set on the server, never in this repo)');
-  ok(/if \(id && !r\.self && !r\.admin\) acts\.push\(`<button class="btn ghost" type="button" data-ppdel=/.test(html) && !/S\.me\.ba_admin/.test(html) && /ppCall\(\{ action: 'invite', email, name, admin: \$\('pp-admin'\)\.checked \}\)/.test(html)
-    && /ppCall\(\{ action: 'delete', user_id: r\.id \}\)/.test(html) && /ppCall\(\{ action: 'undelete', user_id: r\.id \}\)/.test(html), 'People: Admin when adding someone, Make admin, Delete login and Restore login');
+  ok(/if \(id && !r\.self && !r\.admin\) acts\.push\(`<button class="btn ghost" type="button" data-ppdel=/.test(html) && !/S\.me\.ba_admin/.test(html) && /ppCall\(\{ action: 'invite', email, name, access: acc \}\)/.test(html)
+    && /ppCall\(\{ action: 'delete', user_id: r\.id \}\)/.test(html) && /ppCall\(\{ action: 'undelete', user_id: r\.id \}\)/.test(html), 'People: Admin or facilities when adding someone, Delete login and Restore login');
   ok(/sb\.rpc\('cult_people_sessions', \{ p_user: id \}\)/.test(html) && /ppAct\('cult_people_signout', \{ p_user: r\.id \}/.test(html) && /ppAct\('cult_people_remove', \{ p_user: r\.id \}/.test(html)
     && /if \(id && !r\.self && !r\.admin\) acts\.push/.test(html), 'People: sign-ins by device, Sign out, Remove access (never yourself or an admin)');
 }
@@ -357,7 +382,8 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
 {
   const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
   const body = f => (sql.match(new RegExp(`function public\\.${f}\\(\\)[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$`)) || [])[1] || '';
-  ok(/^\s*select public\.cult_can_view\(\);\s*$/.test(body('cult_can_edit')) && /^\s*select public\.cult_can_view\(\);\s*$/.test(body('cult_can_work')), 'editing and ticking are open to whoever can open the page');
+  ok(/^\s*select public\.cult_can_view\(\) and public\.cult_may\('setup'\);\s*$/.test(body('cult_can_edit')) && /^\s*select public\.cult_can_view\(\) and public\.cult_may\('work'\);\s*$/.test(body('cult_can_work')),
+    'room setup and checking off follow each person\'s permissions (2026-12-02; before, whoever could open the page)');
   ok(/drop function if exists public\.cult_crew_list\(\)/.test(sql) && !/create or replace function public\.cult_crew_list/.test(sql), 'the list of Wizard Trees accounts is no longer handed out');
 }
 
@@ -498,7 +524,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   // the database side
   const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
   const fn = (sql.match(/create or replace function public\.cult_room_history\(p_room text\)[\s\S]*?end \$\$;/) || [''])[0];
-  ok(/security definer set search_path = public/.test(fn) && /if not public\.cult_can_view\(\) then raise exception 'not allowed'/.test(fn), 'the history is read only by whoever can open the page');
+  ok(/security definer set search_path = public/.test(fn) && /if not \(public\.cult_can_view\(\) and p_room = any\(public\.cult_my_rooms\(\)\)\) then raise exception 'not allowed'/.test(fn), 'the history is read only by whoever can open the page, for their facilities');
   ok(/revoke all on function public\.cult_room_history\(text\) from public, anon;/.test(sql) && /grant execute on function public\.cult_room_history\(text\) to authenticated;/.test(sql), 'not by anon');
   ok(/archived_date is null/.test(fn) && /coalesce\(h\.wet_weight, 0\) > 0/.test(fn) && /'\^F\(\[0-9A-Z\]\)\$'/.test(fn), "voided and weightless harvests are left out; 'F1-' and 'FA-' are rooms 1 and A");
   ok(/r\.site = 'O'/.test(fn) && /\\mroom\\s\*' \|\| rk/.test(fn) && /'site_harvests'/.test(fn) && /'room', upper\(btrim\(t\.room\)\)/.test(fn), "Olympic's lines, lines naming the room, and the other rooms' harvest days go to the page");
@@ -760,7 +786,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
 {
   const sql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');
   for (const t of ['cult_growlink_now', 'cult_growlink_log', 'cult_growlink_meta']) {
-    ok(new RegExp(`create policy ${t}_select on public\\.${t} for select to authenticated using \\(public\\.cult_can_view\\(\\)\\)`).test(sql), `${t}: any Wizard Trees login reads it`);
+    ok(new RegExp(`create policy ${t}_select on public\\.${t} for select to authenticated using \\(public\\.cult_can_view\\(\\)${t === 'cult_growlink_meta' ? '' : ' and room_id = any\\(\\(select public\\.cult_my_rooms\\(\\)\\)::text\\[\\]\\)'}\\)`).test(sql),
+      `${t}: read by whoever can open the page${t === 'cult_growlink_meta' ? '' : ', for their facilities\' rooms'}`);
     ok(new RegExp(`revoke insert, update, delete on table public\\.${t} from anon, authenticated`).test(sql), `${t}: nobody writes it but the job`);
   }
   ok(/function public\.cult_growlink_save\(p_token text[\s\S]*?raise exception 'bad token'/.test(sql), 'the save checks the job token first');
@@ -887,7 +914,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
 }
 {
   const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
-  ok(/create policy cult_runs_select on public\.cult_runs for select to authenticated using \(public\.cult_can_view\(\) and deleted_at is null\)/.test(sql)
+  ok(/create policy cult_runs_select on public\.cult_runs for select to authenticated using \(public\.cult_can_view\(\) and deleted_at is null and room_id = any/.test(sql)
     && /revoke insert, update, delete on table public\.cult_runs from anon, authenticated/.test(sql), 'runs: read by whoever can open the page, written only through the functions');
   ok(/function public\.cult_run_save\(p_room text, p_run jsonb\)[\s\S]*?if not public\.cult_can_edit\(\) then raise exception 'not allowed'/.test(sql)
     && /function public\.cult_run_delete\(p_room text, p_key text\)[\s\S]*?if not public\.cult_can_edit\(\) then raise exception 'not allowed'/.test(sql), 'saving or deleting a run needs edit');
@@ -1068,8 +1095,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ok(/revoke insert, update, delete on table public\.cult_checklist_templates, public\.cult_checklists, public\.cult_checklist_ticks from anon, authenticated/.test(sql)
       && /revoke all on table public\.cult_checklist_recipients, public\.cult_checklist_mail_log from anon, authenticated/.test(sql)
       && ['cult_checklist_open', 'cult_checklist_tick', 'cult_checklist_submit'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_work\\(\\) then raise exception 'not allowed'`).test(sql))
-      && ['cult_checklist_reopen', 'cult_checklist_template_set'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_edit\\(\\) then raise exception 'not allowed'`).test(sql)),
-      'checklists are written only through their functions (checking and submitting: any grower; reopening and the templates: editors); who gets the email is the server\'s only');
+      && ['cult_checklist_reopen', 'cult_checklist_template_set'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_lists\\(\\) then raise exception 'not allowed'`).test(sql)),
+      'checklists are written only through their functions (checking and submitting: whoever may check off; reopening and the templates: Edit checklists); who gets the email is the server\'s only');
     ok(/perform public\.cult_notify\('checklist', l\.id\);/.test(sql) && /if l\.status <> 'open' then raise exception 'this checklist was already submitted'/.test(sql) && /add table public\.cult_checklist_ticks/.test(sql)
       && (sql.match(/"key": "o\d+"/g) || []).length === 14 && (sql.match(/"key": "c\d+"/g) || []).length === 16,
       'a submit locks the list and asks for the email; checks follow live; the SOPs make 14 opening and 16 closing items');

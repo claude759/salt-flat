@@ -62,18 +62,75 @@ $$;
 revoke all on function public.cult_session_live() from public, anon;
 grant execute on function public.cult_session_live() to authenticated;
 
+-- Facilities and permissions (Gianni, 2026-12-02: "we should be able to add someone as a non-admin and give them specific
+-- privleges and assign them to a specific facility so they can only see that stuff", then "Yes, build it"). Admins (the BA
+-- app's admins of every region and cult_admins, below) see and do everything. Anyone else needs a cult_access row: the
+-- facilities they see (one or more) and what they may do there; a login with neither can't open the app (until then any
+-- Wizard Trees login could). Set on the People page (cult_people_access). Each table's read policy keeps rows to the
+-- caller's facilities (cult_my_sites, cult_my_rooms, cult_my_licenses, asked once a query) and cult_scope_guard keeps saves
+-- there. These are plpgsql so they can stand before the tables and functions they read.
+create table if not exists public.cult_access (
+  email      text primary key check (email ~ '^[a-z0-9._%+-]+@wizardtrees\.com$'),
+  sites      text[] not null check (cardinality(sites) > 0),
+  can_work   boolean not null default true,    -- check off tasks and checklists, notes, runoff, the crew questions
+  can_setup  boolean not null default false,   -- room setup: targets, task calendar, zones, map, dates, runs, veg schedule, strain names
+  can_lists  boolean not null default false,   -- edit the checklists and reopen submitted ones
+  can_yields boolean not null default false,   -- the Trim Yields page
+  updated_by text,
+  updated_at timestamptz not null default now()
+);
+alter table public.cult_access enable row level security;
+revoke all on table public.cult_access from anon, authenticated;
+-- may the caller: 'view', 'work' (setup includes it), 'setup', 'lists', 'yields'; an admin may do everything
+create or replace function public.cult_may(p_what text) returns boolean
+language plpgsql stable security definer set search_path = public, auth as $$
+declare a public.cult_access;
+begin
+  if auth.uid() is null then return false; end if;
+  if public.cult_admin_of(auth.uid()) then return true; end if;
+  select x.* into a from public.cult_access x join auth.users u on lower(u.email) = x.email where u.id = auth.uid();
+  if not found then return false; end if;
+  return case p_what when 'view' then true when 'work' then a.can_work or a.can_setup when 'setup' then a.can_setup
+    when 'lists' then a.can_lists when 'yields' then a.can_yields else false end;
+end $$;
+revoke all on function public.cult_may(text) from public, anon, authenticated;
+-- the caller's facilities (every one for an admin), and their rooms and Metrc licenses
+create or replace function public.cult_my_sites() returns text[]
+language plpgsql stable security definer set search_path = public, auth as $$
+begin
+  if auth.uid() is null then return '{}'; end if;
+  if public.cult_admin_of(auth.uid()) then return (select coalesce(array_agg(distinct r.site), '{}') from public.cult_rooms r); end if;
+  return coalesce((select x.sites from public.cult_access x join auth.users u on lower(u.email) = x.email where u.id = auth.uid()), '{}');
+end $$;
+create or replace function public.cult_my_rooms() returns text[]
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return (select coalesce(array_agg(r.id), '{}') from public.cult_rooms r where r.site = any(public.cult_my_sites()));
+end $$;
+create or replace function public.cult_my_licenses() returns text[]
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return (select coalesce(array_agg(distinct r.license), '{}') from public.cult_rooms r where r.site = any(public.cult_my_sites()) and r.license is not null);
+end $$;
+revoke all on function public.cult_my_sites() from public, anon;
+grant execute on function public.cult_my_sites() to authenticated;
+revoke all on function public.cult_my_rooms() from public, anon;
+grant execute on function public.cult_my_rooms() to authenticated;
+revoke all on function public.cult_my_licenses() from public, anon;
+grant execute on function public.cult_my_licenses() to authenticated;
+
 create or replace function public.cult_can_view()
 returns boolean language sql stable security definer set search_path = public as $$
   select public.is_staff() and public.cult_session_live()
-    and not exists (select 1 from public.cult_removed r where r.user_id = auth.uid());
+    and not exists (select 1 from public.cult_removed r where r.user_id = auth.uid()) and public.cult_may('view');
 $$;
 revoke all on function public.cult_can_view() from public, anon;
 grant execute on function public.cult_can_view() to authenticated;
 
--- no roles yet (Gianni 2026-11-24): everyone who can open the page can change it. Was: universal admins + cult_editors.
+-- room setup (Gianni, 2026-12-02: each person's own permissions; from 2026-11-24 until then everyone could change everything)
 create or replace function public.cult_can_edit()
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.cult_can_view();
+  select public.cult_can_view() and public.cult_may('setup');
 $$;
 revoke all on function public.cult_can_edit() from public, anon;
 grant execute on function public.cult_can_edit() to authenticated;
@@ -89,10 +146,23 @@ revoke all on table public.cult_crew from public, anon, authenticated;
 
 create or replace function public.cult_can_work()
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.cult_can_view();
+  select public.cult_can_view() and public.cult_may('work');
 $$;
 revoke all on function public.cult_can_work() from public, anon;
 grant execute on function public.cult_can_work() to authenticated;
+-- edit the checklists (and reopen submitted ones), and the Trim Yields page
+create or replace function public.cult_can_lists()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.cult_can_view() and public.cult_may('lists');
+$$;
+revoke all on function public.cult_can_lists() from public, anon;
+grant execute on function public.cult_can_lists() to authenticated;
+create or replace function public.cult_can_yields()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.cult_can_view() and public.cult_may('yields');
+$$;
+revoke all on function public.cult_can_yields() from public, anon;
+grant execute on function public.cult_can_yields() to authenticated;
 
 -- ---------------------------------------------------------------- rooms
 -- One row per flower room. id: site letter + room (S1 = 23rd Room 1, F2 = 25th Room 2, IA = 15th Room A,
@@ -129,7 +199,7 @@ alter table public.cult_rooms drop constraint if exists cult_rooms_turnover_days
 alter table public.cult_rooms add constraint cult_rooms_turnover_days_check check (turnover_days between 1 and 3);
 alter table public.cult_rooms enable row level security;
 drop policy if exists cult_rooms_select on public.cult_rooms;
-create policy cult_rooms_select on public.cult_rooms for select to authenticated using (public.cult_can_view());
+create policy cult_rooms_select on public.cult_rooms for select to authenticated using (public.cult_can_view() and site = any((select public.cult_my_sites())::text[]));
 revoke insert, update, delete on table public.cult_rooms from anon, authenticated;   -- writes go through cult_room_set()
 
 -- Zones: one row per strain on a table (a zone can hold two or three strains). zone = the table number on the room
@@ -150,7 +220,7 @@ create table if not exists public.cult_zones (
 alter table public.cult_zones add column if not exists metrc_strain text check (length(metrc_strain) <= 80);
 alter table public.cult_zones enable row level security;
 drop policy if exists cult_zones_select on public.cult_zones;
-create policy cult_zones_select on public.cult_zones for select to authenticated using (public.cult_can_view());
+create policy cult_zones_select on public.cult_zones for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_zones from anon, authenticated;   -- writes go through cult_zones_set()
 
 -- Task check-offs: one row per task done, for one cycle of a room (cycle = that cycle's flip date).
@@ -170,7 +240,7 @@ alter table public.cult_task_done add column if not exists note text check (leng
 alter table public.cult_task_done add column if not exists moved_to date;
 alter table public.cult_task_done enable row level security;
 drop policy if exists cult_task_done_select on public.cult_task_done;
-create policy cult_task_done_select on public.cult_task_done for select to authenticated using (public.cult_can_view());
+create policy cult_task_done_select on public.cult_task_done for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_task_done from anon, authenticated;
 
 -- Strain codes: 23rd, 15th and Olympic name strains in Metrc by number (2504). One name per license and code.
@@ -187,7 +257,7 @@ create table if not exists public.cult_strain_codes (
 );
 alter table public.cult_strain_codes enable row level security;
 drop policy if exists cult_strain_codes_select on public.cult_strain_codes;
-create policy cult_strain_codes_select on public.cult_strain_codes for select to authenticated using (public.cult_can_view());
+create policy cult_strain_codes_select on public.cult_strain_codes for select to authenticated using (public.cult_can_view() and license = any((select public.cult_my_licenses())::text[]));
 revoke insert, update, delete on table public.cult_strain_codes from anon, authenticated;
 
 -- ---------------------------------------------------------------- Metrc (written by the Mac job only)
@@ -208,7 +278,7 @@ alter table public.cult_metrc_plants drop constraint if exists cult_metrc_plants
 alter table public.cult_metrc_plants add constraint cult_metrc_plants_state_check check (state in ('flowering', 'harvested', 'destroyed', 'left'));
 alter table public.cult_metrc_plants enable row level security;
 drop policy if exists cult_metrc_plants_select on public.cult_metrc_plants;
-create policy cult_metrc_plants_select on public.cult_metrc_plants for select to authenticated using (public.cult_can_view());
+create policy cult_metrc_plants_select on public.cult_metrc_plants for select to authenticated using (public.cult_can_view() and license = any((select public.cult_my_licenses())::text[]));
 revoke insert, update, delete on table public.cult_metrc_plants from anon, authenticated;
 
 create table if not exists public.cult_metrc_meta (
@@ -222,7 +292,7 @@ create table if not exists public.cult_metrc_meta (
 );
 alter table public.cult_metrc_meta enable row level security;
 drop policy if exists cult_metrc_meta_select on public.cult_metrc_meta;
-create policy cult_metrc_meta_select on public.cult_metrc_meta for select to authenticated using (public.cult_can_view());
+create policy cult_metrc_meta_select on public.cult_metrc_meta for select to authenticated using (public.cult_can_view() and license = any((select public.cult_my_licenses())::text[]));
 revoke insert, update, delete on table public.cult_metrc_meta from anon, authenticated;
 
 create table if not exists public.cult_job_secret (
@@ -367,25 +437,37 @@ end $$;
 revoke all on function public.cult_seen_touch() from public, anon;
 grant execute on function public.cult_seen_touch() to authenticated;
 
--- what the page asks every minute: is this sign-in still open, and may it still use the app
+-- what the caller may see and do, in one line; the page reloads when it changes (an admin changed their access)
+create or replace function public.cult_acc_sig() returns text
+language sql stable security definer set search_path = public as $$
+  select concat_ws('|', public.cult_is_admin(), array_to_string(public.cult_my_sites(), ','), public.cult_can_work(), public.cult_can_edit(),
+    public.cult_can_lists(), public.cult_can_yields());
+$$;
+revoke all on function public.cult_acc_sig() from public, anon;
+grant execute on function public.cult_acc_sig() to authenticated;
+
+-- what the page asks every minute: is this sign-in still open, may it still use the app, and its access (acc)
 create or replace function public.cult_session_state()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   perform public.cult_seen_touch();
-  return jsonb_build_object('live', public.cult_session_live(), 'view', public.cult_can_view(),
+  return jsonb_build_object('live', public.cult_session_live(), 'view', public.cult_can_view(), 'acc', public.cult_acc_sig(),
     'removed', exists (select 1 from public.cult_removed r where r.user_id = auth.uid()));
 end $$;
 revoke all on function public.cult_session_state() from public, anon;
 grant execute on function public.cult_session_state() to authenticated;
 
 -- What the page can say about the caller: {view, work (crew), edit, email, admin (adds people), name, must_change (still on
--- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access), ba_admin (one of the BA app's admins of every region)}
+-- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access), ba_admin (one of the BA app's admins of every region), lists, yields, listed
+-- (an admin, or given access on People), sites (their facilities)}
 create or replace function public.cult_whoami()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   perform public.cult_seen_touch();
   return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
     'admin', public.cult_is_admin(), 'ba_admin', public.cult_can_view() and public.cult_ba_admin_of(auth.uid()),
+    'lists', public.cult_can_lists(), 'yields', public.cult_can_yields(), 'listed', public.cult_may('view'),
+    'sites', to_jsonb(case when public.cult_can_view() then public.cult_my_sites() else '{}'::text[] end), 'acc', public.cult_acc_sig(),
     'name', (select p.full_name from public.profiles p where p.id = auth.uid()),
     'must_change', coalesce((select p.must_change_password from public.profiles p where p.id = auth.uid()), false),
     'live', public.cult_session_live(),
@@ -433,7 +515,7 @@ create table if not exists public.cult_people_log (
   by_name  text,
   user_id  uuid,
   email    text,
-  action   text not null check (action in ('signout', 'signout_all', 'remove', 'restore', 'admin_on', 'admin_off', 'delete', 'undelete')),
+  action   text not null check (action in ('signout', 'signout_all', 'remove', 'restore', 'admin_on', 'admin_off', 'delete', 'undelete', 'access')),
   detail   text
 );
 alter table public.cult_people_log enable row level security;
@@ -458,25 +540,30 @@ create table if not exists public.cult_deleted (
 alter table public.cult_deleted enable row level security;
 revoke all on table public.cult_deleted from anon, authenticated;
 
--- the People list (admins only): the people added here, everyone who has opened the app and everyone removed, with their
+-- the People list (admins only): the people added here or given access, everyone who has opened the app and everyone
+-- removed, with their access,
 -- open sign-ins (counted to 1,000), whether they are an admin or the caller, and the newest sign-out, removal or restore
 create or replace function public.cult_people_list() returns jsonb
 language plpgsql stable security definer set search_path = public, auth as $$
 begin
   if not public.cult_is_admin() then raise exception 'not allowed'; end if;
   return coalesce((
-    with x as (
-      select c.email, nullif(c.name, '') as name, c.added_at, c.invited_at, true as added from public.cult_people c
-      union all
-      select lower(u.email), null, null, null, false from auth.users u
+    with e as (
+      select c.email from public.cult_people c
+      union select a.email from public.cult_access a
+      union select lower(u.email) from auth.users u
        where u.id in (select s.user_id from public.cult_seen s union select r.user_id from public.cult_removed r)
-         and lower(u.email) not in (select c.email from public.cult_people c))
+    ), x as (
+      select e.email, nullif(c.name, '') as name, c.added_at, c.invited_at, c.email is not null as added
+        from e left join public.cult_people c on c.email = e.email)
     select jsonb_agg(jsonb_build_object('email', x.email, 'name', coalesce(x.name, p.full_name, x.email), 'added', x.added, 'added_at', x.added_at,
              'invited_at', x.invited_at, 'signed_in_at', u.last_sign_in_at, 'temp', coalesce(p.must_change_password, false), 'login', u.id is not null,
              'id', u.id, 'self', u.id = auth.uid(), 'admin_ba', coalesce(public.cult_ba_admin_of(u.id), false),
              'admin_cult', exists (select 1 from public.cult_admins a where a.email = x.email),
              'admin', coalesce(public.cult_ba_admin_of(u.id), false) or exists (select 1 from public.cult_admins a where a.email = x.email),
              'banned', coalesce(u.banned_until > now(), false), 'deleted_at', dl.deleted_at, 'deleted_by', dl.deleted_by,
+             'access', (select jsonb_build_object('sites', a.sites, 'work', a.can_work or a.can_setup, 'setup', a.can_setup, 'lists', a.can_lists, 'yields', a.can_yields)
+                          from public.cult_access a where a.email = x.email),
              'seen_at', s.last_at, 'removed_at', r.removed_at, 'removed_by', r.removed_by,
              'signins', (select count(*) from (select 1 from auth.sessions z where z.user_id = u.id and (z.not_after is null or z.not_after > now()) limit 1000) q),
              'last', (select jsonb_build_object('action', l.action, 'at', l.at, 'by', coalesce(l.by_name, l.by_email), 'detail', l.detail)
@@ -590,6 +677,40 @@ begin
 end $$;
 revoke all on function public.cult_people_admin(text, boolean) from public, anon;
 grant execute on function public.cult_people_admin(text, boolean) to authenticated;
+
+-- Change access (any admin; 2026-12-02): Admin, or the facilities (one or more) and what they may do there. Never your own
+-- admin away; the BA app's admins are set there; someone whose access was removed is restored first.
+create or replace function public.cult_people_access(p_email text, p_admin boolean, p_sites text[] default null, p_work boolean default true,
+  p_setup boolean default false, p_lists boolean default false, p_yields boolean default false) returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare em text := lower(trim(coalesce(p_email, ''))); uid uuid; me text; ss text[];
+begin
+  if not public.cult_is_admin() then raise exception 'Only an admin can change what people can do'; end if;
+  if em !~ '^[a-z0-9._%+-]+@wizardtrees\.com$' then raise exception 'Use a Wizard Trees email'; end if;
+  select u.id into uid from auth.users u where lower(u.email) = em;
+  if uid is not null and public.cult_ba_admin_of(uid) then raise exception 'They are an admin in the BA app, so they are an admin here'; end if;
+  if uid is not null and exists (select 1 from public.cult_removed r where r.user_id = uid) then raise exception 'Their access was removed: restore it first'; end if;
+  me := coalesce((select p.full_name from public.profiles p where p.id = auth.uid()), public.cult_jwt_email());
+  if p_admin then
+    insert into public.cult_admins (email, added_by) values (em, me) on conflict (email) do nothing;
+    perform public.cult_people_note(uid, em, 'access', 'Admin');
+    return jsonb_build_object('ok', true);
+  end if;
+  if uid = auth.uid() then raise exception 'You can''t take away your own admin'; end if;
+  select array_agg(distinct x order by x) into ss from unnest(coalesce(p_sites, '{}'::text[])) x where x in (select r.site from public.cult_rooms r);
+  if ss is null then raise exception 'Pick at least one facility'; end if;
+  delete from public.cult_admins a where a.email = em;
+  insert into public.cult_access (email, sites, can_work, can_setup, can_lists, can_yields, updated_by, updated_at)
+  values (em, ss, coalesce(p_work, true) or coalesce(p_setup, false), coalesce(p_setup, false), coalesce(p_lists, false), coalesce(p_yields, false), me, now())
+  on conflict (email) do update set sites = excluded.sites, can_work = excluded.can_work, can_setup = excluded.can_setup, can_lists = excluded.can_lists,
+    can_yields = excluded.can_yields, updated_by = excluded.updated_by, updated_at = excluded.updated_at;
+  perform public.cult_people_note(uid, em, 'access', array_to_string(ss, ' ')
+    || case when coalesce(p_work, true) or coalesce(p_setup, false) then ' work' else '' end || case when p_setup then ' setup' else '' end
+    || case when p_lists then ' lists' else '' end || case when p_yields then ' yields' else '' end);
+  return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean) from public, anon;
+grant execute on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean) to authenticated;
 
 -- one room's flip date (null = back to Metrc's), harvest day, map, notes, or turnover days (from a harvest to the next
 -- flip, 1 to 3). Only the keys present in p_set change.
@@ -812,7 +933,7 @@ create table if not exists public.cult_room_tasks (
 create index if not exists cult_room_tasks_room on public.cult_room_tasks (room_id, due);
 alter table public.cult_room_tasks enable row level security;
 drop policy if exists cult_room_tasks_select on public.cult_room_tasks;
-create policy cult_room_tasks_select on public.cult_room_tasks for select to authenticated using (public.cult_can_view() and deleted_at is null);
+create policy cult_room_tasks_select on public.cult_room_tasks for select to authenticated using (public.cult_can_view() and deleted_at is null and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_room_tasks from anon, authenticated;
 
 create or replace function public.cult_room_task_add(p_room text, p_due date, p_kind text, p_text text)
@@ -889,7 +1010,7 @@ create table if not exists public.cult_runoff (
 create index if not exists cult_runoff_room on public.cult_runoff (room_id, day);
 alter table public.cult_runoff enable row level security;
 drop policy if exists cult_runoff_select on public.cult_runoff;
-create policy cult_runoff_select on public.cult_runoff for select to authenticated using (public.cult_can_view() and deleted_at is null);
+create policy cult_runoff_select on public.cult_runoff for select to authenticated using (public.cult_can_view() and deleted_at is null and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_runoff from anon, authenticated;
 
 create or replace function public.cult_runoff_add(p_room text, p_row jsonb)
@@ -960,7 +1081,7 @@ create or replace function public.cult_room_history(p_room text)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare r public.cult_rooms; rk text; ts text;
 begin
-  if not public.cult_can_view() then raise exception 'not allowed'; end if;
+  if not (public.cult_can_view() and p_room = any(public.cult_my_rooms())) then raise exception 'not allowed'; end if;
   select * into r from public.cult_rooms where id = p_room;
   if not found then raise exception 'unknown room'; end if;
   rk := upper(substr(r.id, 2));
@@ -1016,7 +1137,7 @@ create table if not exists public.cult_metrc_batches (
 );
 alter table public.cult_metrc_batches enable row level security;
 drop policy if exists cult_metrc_batches_select on public.cult_metrc_batches;
-create policy cult_metrc_batches_select on public.cult_metrc_batches for select to authenticated using (public.cult_can_view());
+create policy cult_metrc_batches_select on public.cult_metrc_batches for select to authenticated using (public.cult_can_view() and license = any((select public.cult_my_licenses())::text[]));
 revoke insert, update, delete on table public.cult_metrc_batches from anon, authenticated;   -- written by cult_metrc_batches_save()
 
 -- the job's batch rows for the licenses in p_licenses (each replaced whole; [] empties one). Moves those licenses'
@@ -1094,7 +1215,7 @@ create table if not exists public.cult_runs (
 );
 alter table public.cult_runs enable row level security;
 drop policy if exists cult_runs_select on public.cult_runs;
-create policy cult_runs_select on public.cult_runs for select to authenticated using (public.cult_can_view() and deleted_at is null);
+create policy cult_runs_select on public.cult_runs for select to authenticated using (public.cult_can_view() and deleted_at is null and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_runs from anon, authenticated;   -- writes go through cult_run_save() and cult_run_delete()
 
 -- save one run of a room. p_run: {run_key, flip_on, cut_by, transplant_on, plants_per_light, zones, note}; only the keys
@@ -1224,7 +1345,7 @@ create table if not exists public.cult_questions (
 );
 alter table public.cult_questions enable row level security;
 drop policy if exists cult_questions_select on public.cult_questions;
-create policy cult_questions_select on public.cult_questions for select to authenticated using (public.cult_can_view() and closed_at is null);
+create policy cult_questions_select on public.cult_questions for select to authenticated using (public.cult_can_view() and closed_at is null and (room_id = any((select public.cult_my_rooms())::text[]) or (room_id is null and (site is null or site = any((select public.cult_my_sites())::text[])))));
 revoke insert, update, delete on table public.cult_questions from anon, authenticated;
 grant select on table public.cult_questions to authenticated;
 
@@ -1243,5 +1364,37 @@ begin
 end $$;
 revoke all on function public.cult_question_answer(bigint, text) from public, anon;
 grant execute on function public.cult_question_answer(bigint, text) to authenticated;
+
+-- saves stay inside the saver's facilities (2026-12-02): every save from the page goes through a cult_* function, and these
+-- triggers check the row's room, facility or license against the caller's; jobs and seeds, with no signed-in caller, and
+-- admins aren't checked
+create or replace function public.cult_scope_row_ok(p_table text, j jsonb) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if p_table = 'cult_checklist_ticks' then
+    return exists (select 1 from public.cult_checklists l where l.id = (j->>'list_id')::bigint and l.site = any(public.cult_my_sites()));
+  end if;
+  if p_table = 'cult_rooms' then return (j->>'site') = any(public.cult_my_sites()); end if;
+  if j->>'room_id' is not null then return (j->>'room_id') = any(public.cult_my_rooms()); end if;
+  if j->>'license' is not null then return (j->>'license') = any(public.cult_my_licenses()); end if;
+  if j->>'site' is not null then return (j->>'site') = any(public.cult_my_sites()); end if;
+  return true;
+end $$;
+revoke all on function public.cult_scope_row_ok(text, jsonb) from public, anon, authenticated;
+create or replace function public.cult_scope_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not public.cult_admin_of(auth.uid()) then
+    if tg_op <> 'INSERT' and not public.cult_scope_row_ok(tg_table_name, to_jsonb(old)) then raise exception 'That room or facility isn''t one of yours'; end if;
+    if tg_op <> 'DELETE' and not public.cult_scope_row_ok(tg_table_name, to_jsonb(new)) then raise exception 'That room or facility isn''t one of yours'; end if;
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+revoke all on function public.cult_scope_guard() from public, anon, authenticated;
+do $$ declare t text; begin
+  foreach t in array array['cult_rooms', 'cult_zones', 'cult_task_done', 'cult_room_tasks', 'cult_runoff', 'cult_runs', 'cult_strain_codes', 'cult_questions'] loop
+    execute format('create or replace trigger cult_scope_guard before insert or update or delete on public.%I for each row execute function public.cult_scope_guard()', t);
+  end loop;
+end $$;
 
 notify pgrst, 'reload schema';

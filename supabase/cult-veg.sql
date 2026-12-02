@@ -18,7 +18,7 @@ create table if not exists public.cult_metrc_veg (
 );
 alter table public.cult_metrc_veg enable row level security;
 drop policy if exists cult_metrc_veg_select on public.cult_metrc_veg;
-create policy cult_metrc_veg_select on public.cult_metrc_veg for select to authenticated using (public.cult_can_view());
+create policy cult_metrc_veg_select on public.cult_metrc_veg for select to authenticated using (public.cult_can_view() and license = any((select public.cult_my_licenses())::text[]));
 revoke insert, update, delete on table public.cult_metrc_veg from anon, authenticated;   -- written by cult_metrc_veg_save()
 
 create table if not exists public.cult_metrc_veg_meta (
@@ -29,7 +29,7 @@ create table if not exists public.cult_metrc_veg_meta (
 );
 alter table public.cult_metrc_veg_meta enable row level security;
 drop policy if exists cult_metrc_veg_meta_select on public.cult_metrc_veg_meta;
-create policy cult_metrc_veg_meta_select on public.cult_metrc_veg_meta for select to authenticated using (public.cult_can_view());
+create policy cult_metrc_veg_meta_select on public.cult_metrc_veg_meta for select to authenticated using (public.cult_can_view() and license = any((select public.cult_my_licenses())::text[]));
 revoke insert, update, delete on table public.cult_metrc_veg_meta from anon, authenticated;
 
 -- p_meta: [{license, covered_to, note}] for the licenses read this run; each one's rows in p_rows replace its set whole

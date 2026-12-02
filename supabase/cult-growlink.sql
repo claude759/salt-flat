@@ -28,7 +28,7 @@ alter table public.cult_growlink_now add column if not exists note text;   -- a 
 alter table public.cult_growlink_now add column if not exists equipment jsonb;   -- a table made before equipment
 alter table public.cult_growlink_now enable row level security;
 drop policy if exists cult_growlink_now_select on public.cult_growlink_now;
-create policy cult_growlink_now_select on public.cult_growlink_now for select to authenticated using (public.cult_can_view());
+create policy cult_growlink_now_select on public.cult_growlink_now for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_growlink_now from anon, authenticated;
 
 -- each room's averages at each run's newest reading (every 5 minutes), kept 35 days: how long a reading has been off
@@ -49,7 +49,7 @@ create table if not exists public.cult_growlink_log (
 create index if not exists cult_growlink_log_at on public.cult_growlink_log (at);   -- the 35-day prune
 alter table public.cult_growlink_log enable row level security;
 drop policy if exists cult_growlink_log_select on public.cult_growlink_log;
-create policy cult_growlink_log_select on public.cult_growlink_log for select to authenticated using (public.cult_can_view());
+create policy cult_growlink_log_select on public.cult_growlink_log for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_growlink_log from anon, authenticated;
 
 -- one row: when the job last ran, and what it could not do
@@ -169,7 +169,7 @@ create table if not exists public.cult_growlink_hourly (
 create index if not exists cult_growlink_hourly_hour on public.cult_growlink_hourly (hour);
 alter table public.cult_growlink_hourly enable row level security;
 drop policy if exists cult_growlink_hourly_select on public.cult_growlink_hourly;
-create policy cult_growlink_hourly_select on public.cult_growlink_hourly for select to authenticated using (public.cult_can_view());
+create policy cult_growlink_hourly_select on public.cult_growlink_hourly for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_growlink_hourly from anon, authenticated;
 
 -- p_rows: [{growlink, hour, lit, temp, hum, vpd, co2, light, n}] (at most 5000); each hour filed under the app room of

@@ -145,6 +145,9 @@
   .pp-tag{display:inline-block;margin-left:6px;padding:0 7px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:11px;font-weight:700;line-height:17px;vertical-align:1px}
   .pp-tag.w{background:var(--amber-soft);color:var(--amber)} .pp-t td small.pp-w{color:var(--amber)}
   .pp-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end} .pp-note{margin:0 0 10px}
+  .pp-acc{display:grid;gap:9px;margin:12px 0 2px} .pp-accr{display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap}
+  .pp-accl{min-width:72px;font-size:12.5px;color:var(--muted)} .pp-chks{display:flex;gap:6px 16px;flex-wrap:wrap} .pp-chks label{display:inline-flex;gap:6px;align-items:center;font-size:13.5px}
+  .pp-accp[hidden]{display:none} .pp-acc .seg button{padding:5px 12px} @media (max-width:640px){.pp-accl{min-width:100%}}
   .pp-devrow td{padding-top:0} .pp-devs{padding:8px 10px;border-radius:8px;background:var(--panel2)}
   .pp-dev{width:100%;border-collapse:collapse} .pp-dev td{padding:5px 6px;vertical-align:middle;font-size:13px} .pp-dev td:last-child{text-align:right;white-space:nowrap}
   @media (max-width:640px){.pp-t thead{display:none}.pp-t,.pp-t tbody,.pp-t tr,.pp-t td{display:block;width:auto}.pp-t tr{padding:8px 0;border-bottom:1px solid var(--line)}table.t.pp-t td{border:0;padding:2px 0}.pp-acts{justify-content:flex-start;margin-top:4px}.pp-dev,.pp-dev tbody,.pp-dev tr,.pp-dev td{display:block}.pp-dev tr{padding:4px 0}.pp-dev td{padding:1px 0}.pp-dev td:last-child{text-align:left}}
@@ -2743,7 +2746,7 @@ function route() {
   // a site's Veg room (Gianni, 2026-11-25: "actually veg should be a room", then "Yes, build it"): #veg=<site>
   const vg = location.hash.match(/(?:^#|&)veg=([A-Z])\b/);
   S.veg = !S.room && vg && S.rooms.some(r => r.site === vg[1]) ? vg[1] : null;
-  S.trims = !S.room && !S.veg && /(?:^#|&)trims\b/.test(location.hash);   // Trim Yields
+  S.trims = !S.room && !S.veg && /(?:^#|&)trims\b/.test(location.hash) && !!(S.me && S.me.yields !== false);   // Trim Yields (with its permission)
   S.alerts = !S.room && !S.veg && !S.trims && /(?:^#|&)alerts\b/.test(location.hash);   // Alerts
   S.check = !S.room && !S.veg && !S.trims && !S.alerts && /(?:^#|&)check\b/.test(location.hash);   // Checklists
   S.people = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && /(?:^#|&)people\b/.test(location.hash) && !!(S.me && S.me.admin);   // People
@@ -2772,6 +2775,7 @@ function topNav() {
   const nav = $('topnav'), on = S.room || S.veg ? '' : S.trims ? 'trims' : S.alerts ? 'alerts' : S.check ? 'check' : S.people ? 'people' : 'overview';
   document.body.classList.toggle('pg-check', on === 'check');
   nav.querySelector('[data-pg="people"]').hidden = !(S.me && S.me.admin);
+  nav.querySelector('[data-pg="trims"]').hidden = !(S.me && S.me.yields !== false);
   nav.hidden = !S.rooms.length;
   for (const b of nav.querySelectorAll('[data-pg]')) b.setAttribute('aria-pressed', String(b.dataset.pg === on));
   if (!S.rooms.length) return;
@@ -2898,7 +2902,9 @@ function renderRooms() {
   if (!S.rooms.length) { el.innerHTML = '<div class="empty">No rooms are switched on yet.</div>'; return; }
   const canWork = !!(S.me && (S.me.work || S.me.edit));
   const groups = ovShown(today), views = groups.flatMap(g => g.rooms), veg = S.ovf === 'veg';
-  const seg = `<span class="seg ovf" role="group" aria-label="Show">${OVF.map(([k, l]) => `<button type="button" data-ovf="${k}" aria-pressed="${S.ovf === k}">${esc(l)}</button>`).join('')}</span>`;
+  const ovfs = OVF.filter(([k]) => k === 'all' || k === 'veg' || (S.allRooms || S.rooms).some(r => r.site === k));
+  if (!ovfs.some(([k]) => k === S.ovf)) S.ovf = 'all';   // a facility kept on the device that isn't theirs (now)
+  const seg = `<span class="seg ovf" role="group" aria-label="Show">${ovfs.map(([k, l]) => `<button type="button" data-ovf="${k}" aria-pressed="${S.ovf === k}">${esc(l)}</button>`).join('')}</span>`;
   const sub = veg ? `Veg · ${groups.length} ${groups.length === 1 ? 'facility' : 'facilities'}` : `${views.length} room${views.length === 1 ? '' : 's'}`;
   let h = `<div class="rhead"><div><h1>Overview</h1><div class="sub">${esc(`${sub} · ${CM.wday(today)}`)}</div></div><span class="grow"></span>${seg}</div>`;
   if (veg) { el.innerHTML = h + allVegHTML(today, groups); vegWire(el); ovfWire(el); ovVegLoad(); return; }
@@ -3450,7 +3456,7 @@ setInterval(() => { if (S.check && !S.room && !document.hidden) ckLoad(); }, 20e
 function renderChecklist() {
   const el = $('view-room'), C = S.ck, today = CM.todayLA();
   if (!C.at && !C.busy) ckLoad();
-  const canWork = !!(S.me && (S.me.work || S.me.edit)), canEdit = !!(S.me && S.me.edit);
+  const canWork = !!(S.me && (S.me.work || S.me.edit)), canEdit = !!(S.me && (S.me.lists === undefined ? S.me.edit : S.me.lists));
   const site = SITES.find(x => x.id === C.site), kindW = C.kind === 'open' ? 'Opening' : 'Closing';
   const tpl = (C.tpls || []).find(t => t.kind === C.kind) || null, L = C.list;
   const items = L ? (Array.isArray(L.items) ? L.items : []) : tpl && Array.isArray(tpl.items) ? tpl.items : [];
@@ -3657,7 +3663,7 @@ function ckEdWire(tpl) {
    doesn't arrive. Sign-ins lists a person's open sign-ins by device; Sign out ends one, Sign out everywhere ends them all
    (Gianni, 2026-12-02: "I need to be able to log other users out"), and Remove access shuts them out of this app until
    Restore access (the cult_people_* functions). ----- */
-S.pp = { rows: null, err: null, busy: false, res: null, open: null, dev: {}, note: '' };
+S.pp = { rows: null, err: null, busy: false, res: null, open: null, dev: {}, note: '', form: null, accOpen: null, accDraft: null };
 async function ppLoad() {
   const P = S.pp;
   if (!sb || P.busy) return;
@@ -3695,7 +3701,37 @@ async function ppAct(fn, args, said) {
   if (P.open) ppDevLoad(P.open);
 }
 const PP_LAST = { signout: 'Signed out of one device', signout_all: 'Signed out everywhere', remove: 'Access removed', restore: 'Access restored',
-  admin_on: 'Made an admin', admin_off: 'Admin taken away', delete: 'Login deleted', undelete: 'Login restored' };
+  admin_on: 'Made an admin', admin_off: 'Admin taken away', delete: 'Login deleted', undelete: 'Login restored', access: 'Access changed' };
+/* what someone may do (Gianni, 2026-12-02: "add someone as a non-admin and give them specific privleges and assign them to a
+   specific facility so they can only see that stuff"): Admin, or the facilities they see (one or more) and these. The
+   database keeps their reads and saves to those facilities (cult_access, cult_people_access). */
+const PP_CAN = [['work', 'Check off tasks and checklists'], ['setup', 'Change room setup'], ['lists', 'Edit checklists'], ['yields', 'See Trim Yields']];
+const PP_CHIP = { work: 'Tasks and checklists', setup: 'Room setup', lists: 'Checklist editing', yields: 'Trim Yields' };
+const ppSites = () => SITES.filter(x => (S.allRooms || S.rooms).some(r => r.site === x.id));
+const ppAccOf = r => (r.admin ? { admin: true, sites: [], work: true } : r.access ? { admin: false, ...r.access } : { admin: false, sites: [], work: true });
+function ppAccessHTML(a) {
+  return `<div class="pp-acc" data-ppaccbox><div class="pp-accr"><span class="pp-accl">Access</span><span class="seg" role="group" aria-label="Access">`
+    + `<button type="button" data-ppaa="1" aria-pressed="${!!a.admin}">Admin</button><button type="button" data-ppaa="0" aria-pressed="${!a.admin}">Pick what they can do</button></span></div>`
+    + `<div class="pp-accp"${a.admin ? ' hidden' : ''}><div class="pp-accr"><span class="pp-accl">Facilities</span><span class="pp-chks">`
+    + ppSites().map(x => `<label><input type="checkbox" data-ppsite="${x.id}"${(a.sites || []).includes(x.id) ? ' checked' : ''}>${esc(facShort(x.id))}</label>`).join('') + '</span></div>'
+    + `<div class="pp-accr"><span class="pp-accl">Can</span><span class="pp-chks">${PP_CAN.map(([k, l]) => `<label><input type="checkbox" data-ppcan="${k}"${a[k] ? ' checked' : ''}>${esc(l)}</label>`).join('')}</span></div></div></div>`;
+}
+function ppAccessRead(box) {
+  const c = k => { const i = box.querySelector(`[data-ppcan="${k}"]`); return !!(i && i.checked); };
+  return { admin: box.querySelector('[data-ppaa="1"]').getAttribute('aria-pressed') === 'true', sites: [...box.querySelectorAll('[data-ppsite]:checked')].map(i => i.dataset.ppsite),
+    work: c('work') || c('setup'), setup: c('setup'), lists: c('lists'), yields: c('yields') };
+}
+// each change is kept (keep(a)) so a redraw of the page doesn't lose it; room setup includes checking off
+function ppAccessWire(box, keep) {
+  for (const b of box.querySelectorAll('[data-ppaa]')) b.addEventListener('click', () => {
+    for (const x of box.querySelectorAll('[data-ppaa]')) x.setAttribute('aria-pressed', String(x === b));
+    box.querySelector('.pp-accp').hidden = b.dataset.ppaa === '1'; keep(ppAccessRead(box));
+  });
+  for (const i of box.querySelectorAll('input[type="checkbox"]')) i.addEventListener('change', () => {
+    if (i.dataset.ppcan === 'setup' && i.checked) box.querySelector('[data-ppcan="work"]').checked = true;
+    keep(ppAccessRead(box));
+  });
+}
 const PP_SHOWN = new Set(['signout', 'signout_all', 'restore', 'undelete']);
 const ppCount = n => (n >= 1000 ? '1,000+' : String(n)) + (n === 1 ? ' sign-in' : ' sign-ins');
 const ppDay = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: '2-digit' }) });
@@ -3717,9 +3753,11 @@ function renderPeople() {
   const el = $('view-room'), P = S.pp;
   if (!P.rows && !P.busy && !P.err) ppLoad();
   let h = '<div class="rhead"><div><h1>People</h1><div class="sub">Who can sign in to the cultivation app</div></div></div>';
-  h += `<div class="panel"><h3>Add a person</h3><div class="pbody"><div class="pp-add"><label>Name<input type="text" id="pp-name" maxlength="120" autocomplete="off"></label>`
-    + `<label>Wizard Trees email<input type="email" id="pp-email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="their Wizard Trees email"></label>`
-    + `<label class="pp-chk"><input type="checkbox" id="pp-admin">Admin</label><button class="btn primary" type="button" id="pp-add">Add and email them</button></div><div class="pickmsg" id="pp-msg"></div>`
+  const F = P.form || (P.form = { name: '', email: '', acc: { admin: false, sites: [], work: true } });
+  h += `<div class="panel"><h3>Add a person</h3><div class="pbody"><div class="pp-add"><label>Name<input type="text" id="pp-name" maxlength="120" autocomplete="off" value="${esc(F.name)}"></label>`
+    + `<label>Wizard Trees email<input type="email" id="pp-email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="their Wizard Trees email" value="${esc(F.email)}"></label></div>`
+    + `<div id="pp-addacc">${ppAccessHTML(F.acc)}</div>`
+    + `<div class="pp-add" style="margin-top:12px"><button class="btn primary" type="button" id="pp-add">Add and email them</button></div><div class="pickmsg" id="pp-msg"></div>`
     + (P.res ? `<div class="pp-res">${P.res}</div>` : '') + '</div></div>';
   h += '<div class="panel"><h3>Added or signed in</h3><div class="pbody">' + (P.note ? `<div class="pp-res pp-note">${esc(P.note)}</div>` : '');
   if (P.err) h += `<p class="warn">${esc("Couldn't read the list: " + P.err)}</p>`;
@@ -3728,8 +3766,10 @@ function renderPeople() {
   else {
     h += '<div class="wrapx"><table class="t pp-t"><thead><tr><th>Name</th><th>Status</th><th></th></tr></thead><tbody>';
     for (const r of P.rows) {
-      const id = r.id || '', gone = !!(r.banned || r.deleted_at), tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
-        + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '');
+      const id = r.id || '', gone = !!(r.banned || r.deleted_at), ac = r.access, tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
+        + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '')
+        + (r.admin || gone || r.removed_at ? '' : ac ? (ac.sites || []).map(x => `<span class="pp-tag">${esc(facShort(x))}</span>`).join('') + PP_CAN.filter(([k]) => ac[k]).map(([k]) => `<span class="pp-tag">${esc(PP_CHIP[k])}</span>`).join('')
+          : '<span class="pp-tag w">No access</span>');
       // one line about this app (Gianni, 2026-12-02: "this looks weird", of a past sign-in to another app beside "still on a
       // temporary password" and "Not signed in anywhere"): opened it, else invited and not opened yet; then the open
       // sign-ins, and the newest sign-out or restore (who, when). Admin changes show only as the Admin tag.
@@ -3743,7 +3783,7 @@ function renderPeople() {
       if (id && r.signins) acts.push(`<button class="btn ghost" type="button" data-ppdev="${esc(id)}">${P.open === id ? 'Hide sign-ins' : 'Sign-ins'}</button>`);
       if (id && r.signins && (!r.self || r.signins > 1)) acts.push(`<button class="btn ghost" type="button" data-ppout="${esc(id)}">${r.self ? 'Sign out my other devices' : 'Sign out everywhere'}</button>`);
       if (id && !r.self && !r.admin) acts.push(r.removed_at ? `<button class="btn" type="button" data-pprest="${esc(id)}">Restore access</button>` : `<button class="btn ghost" type="button" data-pprm="${esc(id)}">Remove access</button>`);
-      if (!r.admin_ba && !r.removed_at && !(r.self && r.admin_cult)) acts.push(`<button class="btn ghost" type="button" data-ppadm="${esc(r.email)}" data-on="${r.admin_cult ? '0' : '1'}">${r.admin_cult ? 'Remove admin' : 'Make admin'}</button>`);
+      if (!r.admin_ba && !r.removed_at && !r.self) acts.push(`<button class="btn ghost" type="button" data-ppacc="${esc(r.email)}">${P.accOpen === r.email ? 'Close' : 'Change access'}</button>`);
       if (r.added && r.login && !r.removed_at) acts.push(`<button class="btn ghost" type="button" data-ppreset="${esc(r.email)}">Reset password</button>`);
       if (id && !r.self && !r.admin) acts.push(`<button class="btn ghost" type="button" data-ppdel="${esc(id)}">Delete login</button>`);
       }
@@ -3751,20 +3791,27 @@ function renderPeople() {
         + `<td><span class="${r.seen_at ? '' : 'muted'}">${esc(st)}</span>${sub && !gone ? `<small>${esc(sub)}</small>` : ''}${last ? `<small class="${r.removed_at || gone ? 'pp-w' : ''}">${esc(last)}</small>` : ''}</td>`
         + `<td><div class="pp-acts">${acts.join('')}</div></td></tr>`;
       if (id && P.open === id) h += `<tr class="pp-devrow"><td colspan="3">${ppDevHTML(r)}</td></tr>`;
+      if (P.accOpen === r.email && !gone) h += `<tr class="pp-devrow"><td colspan="3"><div class="pp-devs" id="pp-accrow">${ppAccessHTML(P.accDraft || ppAccOf(r))}`
+        + `<div class="pp-acts" style="justify-content:flex-start;margin-top:10px"><button class="btn primary" type="button" data-ppaccsave="${esc(r.email)}">Save access</button><button class="btn ghost" type="button" data-ppacc="${esc(r.email)}">Cancel</button></div></div></td></tr>`;
     }
     h += '</tbody></table></div>';
   }
   el.innerHTML = h + '</div></div>';
   const msg = $('pp-msg'), who = id => (P.rows || []).find(x => x.id === id) || {};
+  $('pp-name').addEventListener('input', e => { F.name = e.target.value; });
+  $('pp-email').addEventListener('input', e => { F.email = e.target.value; });
+  ppAccessWire($('pp-addacc'), a => { F.acc = a; });
   $('pp-add').addEventListener('click', async () => {
-    const name = $('pp-name').value.trim(), email = $('pp-email').value.trim().toLowerCase(), b = $('pp-add');
+    const name = $('pp-name').value.trim(), email = $('pp-email').value.trim().toLowerCase(), b = $('pp-add'), acc = ppAccessRead($('pp-addacc'));
     if (!name) { msg.textContent = 'Type their name.'; $('pp-name').focus(); return; }
     if (!/^[a-z0-9._%+-]+@wizardtrees\.com$/.test(email)) { msg.textContent = 'Use their @wizardtrees.com email.'; $('pp-email').focus(); return; }
+    if (!acc.admin && !acc.sites.length) { msg.textContent = 'Pick at least one facility (or Admin).'; return; }
     b.disabled = true; msg.textContent = 'Adding…';
-    const r = await ppCall({ action: 'invite', email, name, admin: $('pp-admin').checked });
+    const r = await ppCall({ action: 'invite', email, name, access: acc });
     b.disabled = false; msg.textContent = '';
     if (!r.ok) { msg.textContent = "Couldn't add them: " + r.message; return; }
-    const adm = r.admin ? ' They are an admin here.' : '';
+    P.form = null;
+    const adm = r.admin ? ' They are an admin here.' : r.access === false ? ` Their access didn't save${r.access_error ? ` (${esc(r.access_error)})` : ''}: set it with Change access.` : '';
     P.res = r.temp_password ? `${esc(name)} is added${r.emailed ? ' and emailed' : ", but the email didn't go out"}. Their temporary password is <code>${esc(r.temp_password)}</code>, shown only now; they choose their own when they first sign in.${adm}`
       : `${esc(name)} already has a Wizard Trees login with a password (the BA app's), so it stays as it is. ${r.emailed ? 'They were emailed to sign in with it.' : "The email didn't go out: tell them to sign in with their BA app password."}${adm}`;
     P.rows = null; renderPeople(); ppLoad();
@@ -3804,11 +3851,15 @@ function renderPeople() {
     b.disabled = true;
     ppAct('cult_people_remove', { p_user: r.id }, () => `${r.name} can't use the cultivation app now. Restore access lets them back in.`);
   });
-  for (const b of el.querySelectorAll('[data-ppadm]')) b.addEventListener('click', () => {
-    const on = b.dataset.on === '1', r = (P.rows || []).find(x => x.email === b.dataset.ppadm) || {};
-    if (!on && !confirm(`Take away ${r.name}'s admin? They keep using the app, without the People page.`)) return;
-    b.disabled = true;
-    ppAct('cult_people_admin', { p_email: b.dataset.ppadm, p_on: on }, () => on ? `${r.name} is an admin now: they see People the next time they open the app.` : `${r.name} isn't an admin now.`);
+  // Change access: Admin, or their facilities and what they may do there; it applies within a minute on their open pages
+  for (const b of el.querySelectorAll('[data-ppacc]')) b.addEventListener('click', () => { P.accOpen = P.accOpen === b.dataset.ppacc ? null : b.dataset.ppacc; P.accDraft = null; renderPeople(); });
+  const ar = $('pp-accrow'); if (ar) ppAccessWire(ar, a => { P.accDraft = a; });
+  for (const b of el.querySelectorAll('[data-ppaccsave]')) b.addEventListener('click', () => {
+    const r = (P.rows || []).find(x => x.email === b.dataset.ppaccsave) || {}, a = ppAccessRead($('pp-accrow'));
+    if (!a.admin && !a.sites.length) { P.note = 'Pick at least one facility (or Admin).'; renderPeople(); return; }
+    b.disabled = true; P.accOpen = null; P.accDraft = null;
+    ppAct('cult_people_access', { p_email: r.email, p_admin: a.admin, p_sites: a.admin ? null : a.sites, p_work: a.work, p_setup: a.setup, p_lists: a.lists, p_yields: a.yields },
+      () => `Saved ${r.name}'s access. Their open pages pick it up within a minute.`);
   });
   // Delete login (any admin; Gianni, 2026-12-02: "Let them delete too"): signed out everywhere, password gone, and no Wizard Trees app lets them sign in
   // until Restore login, which emails a new temporary password (Gianni, 2026-12-02)
@@ -5329,7 +5380,7 @@ function addTaskPop(V, anchor, rooms) {
     <div class="pform">${rooms ? `<label>Room<input type="text" id="at-room" list="room-list" value="${esc(names.length === 1 ? names[0] : '')}" data-ok="${esc(names.length === 1 ? names[0] : '')}" autocomplete="off" placeholder="Type a room"></label>` : ''}<label>Due<input type="date" id="at-due" value="${today}"></label>
     <label>Kind<input type="text" id="at-kind" list="kind-list" value="Action" data-ok="Action" autocomplete="off"></label>
     <label>Task<input type="text" id="at-text" maxlength="300" placeholder="What needs doing"></label>
-    <div class="at-rep"><span>Repeat</span><span class="seg" role="group" aria-label="Repeat"><button type="button" data-atrep="once" aria-pressed="true">Once</button><button type="button" data-atrep="every" aria-pressed="false">Every cycle</button></span></div></div>
+    ${S.me && S.me.edit ? '<div class="at-rep"><span>Repeat</span><span class="seg" role="group" aria-label="Repeat"><button type="button" data-atrep="once" aria-pressed="true">Once</button><button type="button" data-atrep="every" aria-pressed="false">Every cycle</button></span></div>' : ''}</div>
     <div class="pickmsg" id="at-msg"></div><div class="ed act"><span class="grow"></span><button class="btn primary" type="button" id="at-save">Add</button></div>`;
   showPop(h, anchor);
   // Every cycle: the task goes on the room's calendar at the day of flower its date falls on this cycle
@@ -5995,7 +6046,8 @@ async function openApp() {
   if (!data || !data.view) {
     const { data: { user } } = await sb.auth.getUser();
     gateShow('gate-noaccess');
-    $('gate-na').textContent = data && data.removed ? "Your access to the cultivation app was removed. Ask an admin if that's a mistake." : "This account can't open the cultivation rooms. Ask Gianni.";
+    $('gate-na').textContent = data && data.removed ? "Your access to the cultivation app was removed. Ask an admin if that's a mistake."
+      : data && data.listed === false ? "Your account isn't set up for the cultivation app yet. Ask an admin to add you on the People page." : "This account can't open the cultivation rooms. Ask Gianni.";
     $('gate-email').textContent = user && user.email ? 'Signed in as ' + user.email : '';
     return;
   }
@@ -6054,7 +6106,8 @@ async function sessCheck() {
   const d = r && !r.error ? r.data : null;
   if (!d || S.leaving) return;   // offline, or no answer: asked again in a minute
   if (d.live === false) sessGone();
-  else if (d.removed) { S.leaving = true; location.reload(); }   // the gate then says their access was removed
+  else if (d.removed || d.view === false) { S.leaving = true; location.reload(); }   // the gate then says why
+  else if (d.acc && S.me && S.me.acc && d.acc !== S.me.acc) { S.leaving = true; location.reload(); }   // an admin changed their facilities or permissions
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sessCheck(); });
 $('signout').addEventListener('click', signOut);
@@ -6074,7 +6127,7 @@ function demoClient(D) {
     return b;
   };
   const RPC = {
-    cult_whoami: () => ({ view: true, work: true, edit: true, email: PV, live: true, ...(D.whoami || {}) }),
+    cult_whoami: () => ({ view: true, work: true, edit: true, lists: true, yields: true, listed: true, email: PV, live: true, ...(D.whoami || {}) }),
     cult_session_state: () => D.session || { live: true, view: true, removed: false },
     cult_people_sessions: a => { const L = (D.sessions || {})[a.p_user] || []; return { total: L.length, rows: L }; },
     cult_people_signout: a => { D.sessions = D.sessions || {}; const L = D.sessions[a.p_user] || [], keep = L.filter(x => (a.p_session ? x.id !== a.p_session : x.current)), now = new Date().toISOString();
@@ -6108,6 +6161,9 @@ function demoClient(D) {
     cult_checklist_reopen: a => { const l = T.cult_checklists.find(x => x.id === a.p_list); Object.assign(l, { status: 'open', submitted_by: null, submitted_at: null }); return { ok: true }; },
     cult_checklist_template_set: a => { const t = T.cult_checklist_templates.find(x => x.kind === a.p_kind); Object.assign(t, { title: a.p_title, items: a.p_items }); return { ok: true }; },
     cult_people_list: () => D.people || [],
+    cult_people_access: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
+      if (p) Object.assign(p, a.p_admin ? { admin: true, admin_cult: true } : { admin: false, admin_cult: false, access: { sites: a.p_sites, work: a.p_work, setup: a.p_setup, lists: a.p_lists, yields: a.p_yields } }, { last: { action: 'access', at: now, by: 'Preview' } });
+      return { ok: true }; },
     cult_people_admin: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
       if (p) Object.assign(p, { admin_cult: a.p_on, admin: a.p_on || !!p.admin_ba, last: { action: a.p_on ? 'admin_on' : 'admin_off', at: now, by: 'Preview' } }); return { ok: true, changed: true }; },
     cult_question_answer: a => { const q = T.cult_questions.find(x => x.id === a.p_id); Object.assign(q, { answer: a.p_answer || null, answered_by: a.p_answer ? PV : null, answered_at: a.p_answer ? new Date().toISOString() : null }); return { ok: true }; },
@@ -6137,7 +6193,7 @@ async function initGate() {
     sb = demoClient(D); S.demo = true;
     if (wasOut) { gateShow('gate-signin'); gateErr(OUT_SAID); return; }
     if (D.whoami) { openApp(); return; }   // the preview of the gate, and of an admin's pages
-    S.me = { view: true, edit: true }; startApp(); return;
+    S.me = { view: true, work: true, edit: true, lists: true, yields: true }; startApp(); return;
   }
   if (!window.supabase || !window.supabase.createClient) { $('gate-loading').hidden = true; gateErr('Could not load the page. Check your connection and refresh.'); return; }
   sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });

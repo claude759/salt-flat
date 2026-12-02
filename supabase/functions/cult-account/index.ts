@@ -9,7 +9,9 @@
 //     is told to sign in with it. A login made here is marked non_ba (the BA app's trigger makes every new login a BA
 //     profile), so a grower never shows up as a brand ambassador. Emails the person (the BA app's Gmail account) and returns
 //     the temporary password once, for the admin to hand over if the email doesn't arrive. dry: says what would happen and
-//     changes nothing. admin: true also makes them an admin of this app (cult_people_admin) and says so in the email.
+//     changes nothing. access: {admin, sites, work, setup, lists, yields} sets what they may do (cult_people_access, asked as
+//     the admin; 2026-12-02: Admin, or their facilities and permissions), and the email says when they are an admin;
+//     admin: true alone is Admin.
 //     Every invite email copies the addresses in cult_invite_cc (Gianni, 2026-12-02: "when an invite to a user is sent I
 //     should be cc'd"), set from his Mac; dry says how many it would copy.
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
@@ -134,7 +136,8 @@ async function inviteCc(to: string) {
 }
 
 async function invite(by: By, b: any) {
-  const email = String(b.email ?? "").trim().toLowerCase(), name = String(b.name ?? "").trim().slice(0, 120), dry = b.dry === true, admin = b.admin === true;
+  const email = String(b.email ?? "").trim().toLowerCase(), name = String(b.name ?? "").trim().slice(0, 120), dry = b.dry === true;
+  const acc = b.access && typeof b.access === "object" ? b.access : b.admin === true ? { admin: true } : null;
   if (!WT.test(email)) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
   const was = await findLogin(email);
   if (was && await removedLogin(was.id)) return json(REMOVED, 400);
@@ -157,12 +160,17 @@ async function invite(by: By, b: any) {
     await db.from("profiles").update({ must_change_password: true }).eq("id", was.id);
   }
   const { error: cErr } = await db.from("cult_people").upsert({ email, name: name || was?.name || null, added_by: by.email, invited_at: new Date().toISOString() }, { onConflict: "email" });
-  let made = false;
-  if (admin) { const { error: aErr } = await by.as.rpc("cult_people_admin", { p_email: email, p_on: true }); made = !aErr; }
+  let made = false, given: boolean | null = null, accErr: string | null = null;
+  if (acc) {
+    const { error: aErr } = await by.as.rpc("cult_people_access", { p_email: email, p_admin: acc.admin === true,
+      p_sites: Array.isArray(acc.sites) ? acc.sites.map(String) : null, p_work: acc.work !== false, p_setup: acc.setup === true,
+      p_lists: acc.lists === true, p_yields: acc.yields === true });
+    given = !aErr; accErr = aErr ? aErr.message : null; made = given && acc.admin === true;
+  }
   let emailed = false;
   const cc = await inviteCc(email);
   try { const m = inviteMail(name || was?.name || "", email, pw, made); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
-  return json({ ok: true, what, created, temp_password: pw, emailed, listed: !cErr, admin: made, cc: cc.length });
+  return json({ ok: true, what, created, temp_password: pw, emailed, listed: !cErr, admin: made, access: given, access_error: accErr, cc: cc.length });
 }
 
 async function reset(b: any) {

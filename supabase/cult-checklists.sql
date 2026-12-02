@@ -62,9 +62,9 @@ alter table public.cult_checklist_mail_log enable row level security;
 drop policy if exists cult_checklist_templates_select on public.cult_checklist_templates;
 create policy cult_checklist_templates_select on public.cult_checklist_templates for select to authenticated using (public.cult_can_view());
 drop policy if exists cult_checklists_select on public.cult_checklists;
-create policy cult_checklists_select on public.cult_checklists for select to authenticated using (public.cult_can_view());
+create policy cult_checklists_select on public.cult_checklists for select to authenticated using (public.cult_can_view() and site = any((select public.cult_my_sites())::text[]));
 drop policy if exists cult_checklist_ticks_select on public.cult_checklist_ticks;
-create policy cult_checklist_ticks_select on public.cult_checklist_ticks for select to authenticated using (public.cult_can_view());
+create policy cult_checklist_ticks_select on public.cult_checklist_ticks for select to authenticated using (public.cult_can_view() and exists (select 1 from public.cult_checklists l where l.id = list_id and l.site = any((select public.cult_my_sites())::text[])));
 revoke insert, update, delete on table public.cult_checklist_templates, public.cult_checklists, public.cult_checklist_ticks from anon, authenticated;
 revoke all on table public.cult_checklist_recipients, public.cult_checklist_mail_log from anon, authenticated;
 grant select on table public.cult_checklist_templates, public.cult_checklists, public.cult_checklist_ticks to authenticated;
@@ -210,7 +210,7 @@ grant execute on function public.cult_checklist_submit(bigint, text) to authenti
 create or replace function public.cult_checklist_reopen(p_list bigint) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.cult_can_edit() then raise exception 'not allowed'; end if;
+  if not public.cult_can_lists() then raise exception 'not allowed'; end if;
   update public.cult_checklists set status = 'open', submitted_by = null, submitted_at = null where id = p_list and status = 'submitted';
   if not found then raise exception 'this checklist is not submitted'; end if;
   delete from public.cult_checklist_mail_log where list_id = p_list;
@@ -223,7 +223,7 @@ grant execute on function public.cult_checklist_reopen(bigint) to authenticated;
 create or replace function public.cult_checklist_template_set(p_kind text, p_title text, p_items jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.cult_can_edit() then raise exception 'not allowed'; end if;
+  if not public.cult_can_lists() then raise exception 'not allowed'; end if;
   if p_kind not in ('open', 'close') then raise exception 'no such checklist'; end if;
   if length(btrim(coalesce(p_title, ''))) not between 1 and 80 then raise exception 'the title is 1 to 80 characters'; end if;
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) not between 1 and 80 then raise exception 'a checklist has 1 to 80 items'; end if;
@@ -240,5 +240,12 @@ begin
 end $$;
 revoke all on function public.cult_checklist_template_set(text, text, jsonb) from public, anon;
 grant execute on function public.cult_checklist_template_set(text, text, jsonb) to authenticated;
+
+-- saves stay inside the saver's facilities (cult_scope_guard, in cultivation.sql)
+do $$ declare t text; begin
+  foreach t in array array['cult_checklists', 'cult_checklist_ticks'] loop
+    execute format('create or replace trigger cult_scope_guard before insert or update or delete on public.%I for each row execute function public.cult_scope_guard()', t);
+  end loop;
+end $$;
 
 notify pgrst, 'reload schema';
