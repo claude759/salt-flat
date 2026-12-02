@@ -112,7 +112,7 @@
   .pw-form input{font-size:16px;padding:9px 11px}
   .pw-form .btn{padding:10px 14px;font-weight:700}
   .pp-add{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end} .pp-add label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
-  .pp-add input{min-width:200px}
+  .pp-add input{min-width:200px} .pp-add label.pp-chk{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:var(--text);padding-bottom:8px} .pp-add label.pp-chk input{min-width:0}
   .pp-res{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-soft)} .pp-res code{font-size:15px;font-weight:700}
   .pp-t td{vertical-align:middle} .pp-t td small{display:block;color:var(--muted)}
   .pp-tag{display:inline-block;margin-left:6px;padding:0 7px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:11px;font-weight:700;line-height:17px;vertical-align:1px}
@@ -3607,7 +3607,8 @@ async function ppAct(fn, args, said) {
   renderPeople(); ppLoad();
   if (P.open) ppDevLoad(P.open);
 }
-const PP_LAST = { signout: 'Signed out of one device', signout_all: 'Signed out everywhere', remove: 'Access removed', restore: 'Access restored' };
+const PP_LAST = { signout: 'Signed out of one device', signout_all: 'Signed out everywhere', remove: 'Access removed', restore: 'Access restored',
+  admin_on: 'Made an admin', admin_off: 'Admin taken away', delete: 'Login deleted', undelete: 'Login restored' };
 const ppCount = n => (n >= 1000 ? '1,000+' : String(n)) + (n === 1 ? ' sign-in' : ' sign-ins');
 const ppDay = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: '2-digit' }) });
 function ppDevHTML(r) {
@@ -3630,7 +3631,7 @@ function renderPeople() {
   let h = '<div class="rhead"><div><h1>People</h1><div class="sub">Who can sign in to the cultivation app</div></div></div>';
   h += `<div class="panel"><h3>Add a person</h3><div class="pbody"><div class="pp-add"><label>Name<input type="text" id="pp-name" maxlength="120" autocomplete="off"></label>`
     + `<label>Wizard Trees email<input type="email" id="pp-email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="their Wizard Trees email"></label>`
-    + `<button class="btn primary" type="button" id="pp-add">Add and email them</button></div><div class="pickmsg" id="pp-msg"></div>`
+    + `<label class="pp-chk"><input type="checkbox" id="pp-admin">Admin</label><button class="btn primary" type="button" id="pp-add">Add and email them</button></div><div class="pickmsg" id="pp-msg"></div>`
     + (P.res ? `<div class="pp-res">${P.res}</div>` : '') + '</div></div>';
   h += '<div class="panel"><h3>Added or signed in</h3><div class="pbody">' + (P.note ? `<div class="pp-res pp-note">${esc(P.note)}</div>` : '');
   if (P.err) h += `<p class="warn">${esc("Couldn't read the list: " + P.err)}</p>`;
@@ -3639,17 +3640,23 @@ function renderPeople() {
   else {
     h += '<div class="wrapx"><table class="t pp-t"><thead><tr><th>Name</th><th>Signed in</th><th></th></tr></thead><tbody>';
     for (const r of P.rows) {
-      const id = r.id || '', tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '') + (r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '');
+      const id = r.id || '', gone = !!(r.banned || r.deleted_at), tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
+        + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '');
       const st = !r.login ? 'No login yet' : r.signed_in_at ? `Last signed in ${whenSaid(r.signed_in_at)}${r.temp ? ' · still on a temporary password' : ''}` : `Not signed in yet${r.invited_at ? ` · invited ${whenSaid(r.invited_at)}` : ''}`;
       const sub = r.login ? [r.signins ? ppCount(r.signins) + ' open' : r.signed_in_at ? 'Not signed in anywhere' : '', r.seen_at ? 'opened the app ' + whenSaid(r.seen_at) : ''].filter(Boolean).join(' · ') : '';
-      const l = r.last, last = r.removed_at ? `Access removed by ${r.removed_by || 'an admin'} ${whenSaid(r.removed_at)}` : l && PP_LAST[l.action] ? `${PP_LAST[l.action]} by ${l.by || 'an admin'} ${whenSaid(l.at)}` : '';
-      const acts = [];
+      const l = r.last, last = gone ? `Login deleted${r.deleted_by ? ' by ' + r.deleted_by : ''}${r.deleted_at ? ' ' + whenSaid(r.deleted_at) : ''}` : r.removed_at ? `Access removed by ${r.removed_by || 'an admin'} ${whenSaid(r.removed_at)}` : l && PP_LAST[l.action] ? `${PP_LAST[l.action]} by ${l.by || 'an admin'} ${whenSaid(l.at)}` : '';
+      const acts = [], ba = !!(S.me && S.me.ba_admin);
+      if (gone) { if (ba && id && !r.self) acts.push(`<button class="btn" type="button" data-ppundel="${esc(id)}">Restore login</button>`); }
+      else {
       if (id && r.signins) acts.push(`<button class="btn ghost" type="button" data-ppdev="${esc(id)}">${P.open === id ? 'Hide sign-ins' : 'Sign-ins'}</button>`);
       if (id && r.signins && (!r.self || r.signins > 1)) acts.push(`<button class="btn ghost" type="button" data-ppout="${esc(id)}">${r.self ? 'Sign out my other devices' : 'Sign out everywhere'}</button>`);
       if (id && !r.self && !r.admin) acts.push(r.removed_at ? `<button class="btn" type="button" data-pprest="${esc(id)}">Restore access</button>` : `<button class="btn ghost" type="button" data-pprm="${esc(id)}">Remove access</button>`);
+      if (!r.admin_ba && !r.removed_at && !(r.self && r.admin_cult)) acts.push(`<button class="btn ghost" type="button" data-ppadm="${esc(r.email)}" data-on="${r.admin_cult ? '0' : '1'}">${r.admin_cult ? 'Remove admin' : 'Make admin'}</button>`);
       if (r.added && r.login && !r.removed_at) acts.push(`<button class="btn ghost" type="button" data-ppreset="${esc(r.email)}">Reset password</button>`);
+      if (ba && id && !r.self && !r.admin) acts.push(`<button class="btn ghost" type="button" data-ppdel="${esc(id)}">Delete login</button>`);
+      }
       h += `<tr><td><b>${esc(r.name || r.email)}</b>${tags}<small>${esc(r.email)}</small></td>`
-        + `<td><span class="${r.signed_in_at && !r.temp ? '' : 'muted'}">${esc(st)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}${last ? `<small class="${r.removed_at ? 'pp-w' : ''}">${esc(last)}</small>` : ''}</td>`
+        + `<td><span class="${r.signed_in_at && !r.temp ? '' : 'muted'}">${esc(st)}</span>${sub && !gone ? `<small>${esc(sub)}</small>` : ''}${last ? `<small class="${r.removed_at || gone ? 'pp-w' : ''}">${esc(last)}</small>` : ''}</td>`
         + `<td><div class="pp-acts">${acts.join('')}</div></td></tr>`;
       if (id && P.open === id) h += `<tr class="pp-devrow"><td colspan="3">${ppDevHTML(r)}</td></tr>`;
     }
@@ -3662,11 +3669,12 @@ function renderPeople() {
     if (!name) { msg.textContent = 'Type their name.'; $('pp-name').focus(); return; }
     if (!/^[a-z0-9._%+-]+@wizardtrees\.com$/.test(email)) { msg.textContent = 'Use their @wizardtrees.com email.'; $('pp-email').focus(); return; }
     b.disabled = true; msg.textContent = 'Adding…';
-    const r = await ppCall({ action: 'invite', email, name });
+    const r = await ppCall({ action: 'invite', email, name, admin: $('pp-admin').checked });
     b.disabled = false; msg.textContent = '';
     if (!r.ok) { msg.textContent = "Couldn't add them: " + r.message; return; }
-    P.res = r.temp_password ? `${esc(name)} is added${r.emailed ? ' and emailed' : ", but the email didn't go out"}. Their temporary password is <code>${esc(r.temp_password)}</code>, shown only now; they choose their own when they first sign in.`
-      : `${esc(name)} already has a Wizard Trees login with a password (the BA app's), so it stays as it is. ${r.emailed ? 'They were emailed to sign in with it.' : "The email didn't go out: tell them to sign in with their BA app password."}`;
+    const adm = r.admin ? ' They are an admin here.' : '';
+    P.res = r.temp_password ? `${esc(name)} is added${r.emailed ? ' and emailed' : ", but the email didn't go out"}. Their temporary password is <code>${esc(r.temp_password)}</code>, shown only now; they choose their own when they first sign in.${adm}`
+      : `${esc(name)} already has a Wizard Trees login with a password (the BA app's), so it stays as it is. ${r.emailed ? 'They were emailed to sign in with it.' : "The email didn't go out: tell them to sign in with their BA app password."}${adm}`;
     P.rows = null; renderPeople(); ppLoad();
   });
   for (const b of el.querySelectorAll('[data-ppreset]')) b.addEventListener('click', async () => {
@@ -3703,6 +3711,31 @@ function renderPeople() {
     if (!confirm(`Remove ${r.name}'s access to the cultivation app? Within a minute it stops working for them on every device, and they can't get back in until you restore them. Their other Wizard Trees apps aren't affected.`)) return;
     b.disabled = true;
     ppAct('cult_people_remove', { p_user: r.id }, () => `${r.name} can't use the cultivation app now. Restore access lets them back in.`);
+  });
+  for (const b of el.querySelectorAll('[data-ppadm]')) b.addEventListener('click', () => {
+    const on = b.dataset.on === '1', r = (P.rows || []).find(x => x.email === b.dataset.ppadm) || {};
+    if (!on && !confirm(`Take away ${r.name}'s admin? They keep using the app, without the People page.`)) return;
+    b.disabled = true;
+    ppAct('cult_people_admin', { p_email: b.dataset.ppadm, p_on: on }, () => on ? `${r.name} is an admin now: they see People the next time they open the app.` : `${r.name} isn't an admin now.`);
+  });
+  // Delete login (the BA app's admins only): signed out everywhere, password gone, and no Wizard Trees app lets them sign in
+  // until Restore login, which emails a new temporary password (Gianni, 2026-12-02)
+  for (const b of el.querySelectorAll('[data-ppdel]')) b.addEventListener('click', async () => {
+    const r = who(b.dataset.ppdel);
+    if (!confirm(`Delete ${r.name}'s login? They're signed out everywhere, their password stops working, and they can't sign in to any Wizard Trees app (this one, the BA app and the others) until you restore it. Their history stays.`)) return;
+    b.disabled = true;
+    const x = await ppCall({ action: 'delete', user_id: r.id });
+    P.note = !x.ok ? "Couldn't delete it: " + x.message : `${r.name}'s login is deleted: they're signed out everywhere and can't sign in to any Wizard Trees app. Restore login undoes it.`;
+    P.dev = {}; renderPeople(); ppLoad();
+  });
+  for (const b of el.querySelectorAll('[data-ppundel]')) b.addEventListener('click', async () => {
+    const r = who(b.dataset.ppundel);
+    if (!confirm(`Restore ${r.name}'s login? They get a new temporary password by email.`)) return;
+    b.disabled = true;
+    const x = await ppCall({ action: 'undelete', user_id: r.id });
+    if (!x.ok) { P.note = "Couldn't restore it: " + x.message; renderPeople(); return; }
+    P.note = ''; P.res = `${esc(r.name)}'s login is back. Their temporary password is <code>${esc(x.temp_password)}</code>${x.emailed ? ' (emailed to them too)' : " (the email didn't go out: hand it over)"}, shown only now.`;
+    renderPeople(); ppLoad();
   });
   for (const b of el.querySelectorAll('[data-pprest]')) b.addEventListener('click', () => {
     const r = who(b.dataset.pprest);
@@ -5983,6 +6016,8 @@ function demoClient(D) {
     cult_checklist_reopen: a => { const l = T.cult_checklists.find(x => x.id === a.p_list); Object.assign(l, { status: 'open', submitted_by: null, submitted_at: null }); return { ok: true }; },
     cult_checklist_template_set: a => { const t = T.cult_checklist_templates.find(x => x.kind === a.p_kind); Object.assign(t, { title: a.p_title, items: a.p_items }); return { ok: true }; },
     cult_people_list: () => D.people || [],
+    cult_people_admin: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
+      if (p) Object.assign(p, { admin_cult: a.p_on, admin: a.p_on || !!p.admin_ba, last: { action: a.p_on ? 'admin_on' : 'admin_off', at: now, by: 'Preview' } }); return { ok: true, changed: true }; },
     cult_question_answer: a => { const q = T.cult_questions.find(x => x.id === a.p_id); Object.assign(q, { answer: a.p_answer || null, answered_by: a.p_answer ? PV : null, answered_at: a.p_answer ? new Date().toISOString() : null }); return { ok: true }; },
     cult_run_save: a => { let r = T.cult_runs.find(x => x.room_id === a.p_room && x.run_key === a.p_run.run_key && !x.deleted_at);
       if (!r) T.cult_runs.push(r = { room_id: a.p_room, run_key: a.p_run.run_key, flip_on: null, cut_by: null, transplant_on: null, plants_per_light: null, zones: [], note: null });
@@ -5992,8 +6027,11 @@ function demoClient(D) {
       .concat({ license: a.p_license, code: a.p_code, name: a.p_name, source: 'confirmed' }); return { ok: true }; },
   };
   return { from: t => q(T[t] || []), rpc: async (n, a) => ({ data: RPC[n] ? RPC[n](a || {}) : null, error: RPC[n] ? null : { message: 'unknown ' + n } }),
-    functions: { invoke: async (n, o) => ({ data: o.body.action === 'invite' && /^old/.test(o.body.email) ? { ok: true, what: 'has a password', temp_password: null, emailed: true }
-      : { ok: true, what: 'new login', temp_password: 'wt-' + 'abc123', emailed: true }, error: null }) },
+    functions: { invoke: async (n, o) => { const b = o.body, p = (D.people || []).find(x => x.id === b.user_id), now = new Date().toISOString();
+      if (b.action === 'delete') { if (p) Object.assign(p, { banned: true, deleted_at: now, deleted_by: 'Preview', signins: 0, last: { action: 'delete', at: now, by: 'Preview' } }); return { data: { ok: true, signed_out: 1 }, error: null }; }
+      if (b.action === 'undelete') { if (p) Object.assign(p, { banned: false, deleted_at: null, deleted_by: null, temp: true, last: { action: 'undelete', at: now, by: 'Preview' } }); return { data: { ok: true, temp_password: 'wt-' + 'xyz789', emailed: true }, error: null }; }
+      return { data: b.action === 'invite' && /^old/.test(b.email) ? { ok: true, what: 'has a password', temp_password: null, emailed: true, admin: !!b.admin }
+        : { ok: true, what: 'new login', temp_password: 'wt-' + 'abc123', emailed: true, admin: !!b.admin }, error: null }; } },
     auth: { signOut: async () => ({}), getUser: async () => ({ data: { user: null } }) } };
 }
 async function initGate() {

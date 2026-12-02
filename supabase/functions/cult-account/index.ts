@@ -1,17 +1,24 @@
 // cult-account: the cultivation page's People page (Gianni, 2026-12-01: "It's probably time to set up a sign in system (same as
 // BA app with a username[wizardtrees.com email] and password)"). The logins are the BA app's (auth.users, public.profiles).
-// Called by the page with the signed-in person's token; only a Wizard Trees admin of every region (profiles.role 'admin',
-// active, no region: the BA app's) may use it.
+// Called by the page with the signed-in person's token; only an admin of the cultivation app may use it (cult_is_admin, asked
+// as the caller: the BA app's admins of every region and the people made admins on the People page, signed in and not
+// removed).
 //   action:'invite' {email, name, dry?} - a @wizardtrees.com address only. Someone with no login gets one with a temporary
 //     password; someone whose login has no password (they signed in with Google) gets a temporary one; either chooses their
 //     own at first sign-in (profiles.must_change_password). Someone who already has a password (the BA app's) keeps it and
 //     is told to sign in with it. A login made here is marked non_ba (the BA app's trigger makes every new login a BA
 //     profile), so a grower never shows up as a brand ambassador. Emails the person (the BA app's Gmail account) and returns
 //     the temporary password once, for the admin to hand over if the email doesn't arrive. dry: says what would happen and
-//     changes nothing.
+//     changes nothing. admin: true also makes them an admin of this app (cult_people_admin) and says so in the email.
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
 //     emailed and returned once.
-// Neither touches someone whose access was removed on the People page (cult_removed, 2026-12-02) until an admin restores it.
+//   action:'delete' {user_id} - Delete login (Gianni, 2026-12-02: "a delete user option as well, that signs them out and
+//     deletes there login credentials so they can't get back in"): the BA app's admins only, never yourself or an admin.
+//     Bans the login, gives it a password nobody knows and ends its sign-ins (cult_people_signout), so it can't sign in to
+//     any Wizard Trees app; its history stays (cult_deleted, cult_people_log).
+//   action:'undelete' {user_id} - Restore login: lifts the ban and emails a new temporary password, returned once.
+// Invite and reset don't touch someone whose access was removed (cult_removed) or whose login was deleted until an admin
+// restores it.
 // Self-contained (no _shared import). Deploy from the repo root (the gateway checks the sign-in token):
 //   supabase functions deploy cult-account --project-ref dhiqhgtmelxwelyoowle --use-api
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -21,7 +28,8 @@ const PAGE_URL = "https://claude759.github.io/salt-flat/cultivation.html";
 const GMAIL_USER = Deno.env.get("GMAIL_USER") ?? "";
 const GMAIL_PASS = Deno.env.get("GMAIL_APP_PASSWORD") ?? "";
 const FROM_NAME = Deno.env.get("GMAIL_FROM_NAME") ?? "Wizard Trees";
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+const SB_URL = Deno.env.get("SUPABASE_URL")!, ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
+const db = createClient(SB_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 const cors: Record<string, string> = {
@@ -55,17 +63,19 @@ const tip = `<p style="margin:0 0 14px;padding:9px 12px;background:#fff6e5;borde
 const creds = (email: string, pw: string) => `<div style="background:#f2f6f3;border-radius:10px;padding:12px 14px;margin:12px 0">
   <div style="font-size:12px;color:#555">Your login</div><b style="font-size:15px">${esc(email)}</b>
   <div style="font-size:12px;color:#555;margin-top:6px">Temporary password</div><b style="font-size:15px">${esc(pw)}</b></div>`;
-function inviteMail(name: string, email: string, pw: string | null) {
+const ADMIN_LINE = "You're an admin: on the People page you can add people, reset passwords and sign people out.";
+function inviteMail(name: string, email: string, pw: string | null, admin = false) {
   const hi = `Hi ${esc(name || "there")},`;
+  const adm = admin ? `<p style="margin:0 0 12px">${esc(ADMIN_LINE)}</p>` : "", admT = admin ? `\n\n${ADMIN_LINE}` : "";
   if (!pw) {
     const html = shell("You're set up on the cultivation app", `<p style="margin:0 0 12px">${hi} you can now use the Wizard Trees cultivation app: the rooms, the daily opening and closing checklists and the alerts.</p>
-      <p style="margin:0 0 12px">Sign in with the email and password you already use for the Wizard Trees field app (<b>${esc(email)}</b>).</p>${button}${tip}`);
-    const text = `${name ? `Hi ${name}` : "Hi"}, you can now use the Wizard Trees cultivation app. Sign in with the email and password you already use for the Wizard Trees field app (${email}).\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.`;
+      <p style="margin:0 0 12px">Sign in with the email and password you already use for the Wizard Trees field app (<b>${esc(email)}</b>).</p>${adm}${button}${tip}`);
+    const text = `${name ? `Hi ${name}` : "Hi"}, you can now use the Wizard Trees cultivation app. Sign in with the email and password you already use for the Wizard Trees field app (${email}).${admT}\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.`;
     return { subject: "You're set up on the Wizard Trees cultivation app", html, text };
   }
   const html = shell("You're set up on the cultivation app", `<p style="margin:0 0 12px">${hi} you're set up on the Wizard Trees cultivation app: the rooms, the daily opening and closing checklists and the alerts.</p>
-    ${button}${tip}${creds(email, pw)}<p style="margin:0;color:#777;font-size:13px">You'll choose your own password the first time you sign in.</p>`);
-  const text = `${name ? `Hi ${name}` : "Hi"}, you're set up on the Wizard Trees cultivation app.\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.\n\nLogin: ${email}\nTemporary password: ${pw} (you'll choose your own when you first sign in)`;
+    ${adm}${button}${tip}${creds(email, pw)}<p style="margin:0;color:#777;font-size:13px">You'll choose your own password the first time you sign in.</p>`);
+  const text = `${name ? `Hi ${name}` : "Hi"}, you're set up on the Wizard Trees cultivation app.${admT}\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.\n\nLogin: ${email}\nTemporary password: ${pw} (you'll choose your own when you first sign in)`;
   return { subject: "You're set up on the Wizard Trees cultivation app", html, text };
 }
 function resetMail(name: string, email: string, pw: string) {
@@ -75,16 +85,21 @@ function resetMail(name: string, email: string, pw: string) {
   return { subject: "A new password for the Wizard Trees cultivation app", html, text };
 }
 
-// the caller, from the bearer token: an active admin of every region, or nobody
+// the caller, from the bearer token: an admin of this app (cult_is_admin, asked as them), or nobody. ba: one of the BA app's
+// admins of every region, who alone may delete a login. as: a client acting as the caller, for the People functions.
 async function caller(req: Request) {
   const authz = req.headers.get("Authorization") ?? "";
   if (!authz.startsWith("Bearer ")) return null;
   const { data, error } = await db.auth.getUser(authz.slice(7));
   if (error || !data?.user) return null;
-  const { data: p } = await db.from("profiles").select("id,email,role,region,active").eq("id", data.user.id).maybeSingle();
-  if (!p || p.role !== "admin" || p.active === false || p.region) return null;
-  return { id: p.id as string, email: String(p.email || data.user.email || "") };
+  const as = createClient(SB_URL, ANON, { global: { headers: { Authorization: authz } }, auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: ok, error: aErr } = await as.rpc("cult_is_admin");
+  if (aErr || ok !== true) return null;
+  const { data: p } = await db.from("profiles").select("full_name,role,region,active").eq("id", data.user.id).maybeSingle();
+  return { id: data.user.id, email: String(data.user.email || "").toLowerCase(), name: (p?.full_name as string) || null,
+    ba: !!p && p.role === "admin" && p.active !== false && !p.region, as };
 }
+type By = NonNullable<Awaited<ReturnType<typeof caller>>>;
 async function findLogin(email: string) {
   const { data: p, error } = await db.from("profiles").select("id,email,full_name,role,non_ba,region").eq("email", email).maybeSingle();
   if (error) throw new Error(error.message);
@@ -102,12 +117,20 @@ async function removedLogin(id: string) {
   return !!data;
 }
 const REMOVED = { ok: false, error: "removed", message: "Their access was removed. Press Restore access first." };
+// a login deleted on the People page (cult_deleted) stays deleted until Restore login
+async function deletedLogin(id: string) {
+  const { data, error } = await db.from("cult_deleted").select("user_id").eq("user_id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!data;
+}
+const DELETED = { ok: false, error: "deleted", message: "Their login was deleted. Press Restore login first." };
 
-async function invite(by: { email: string }, b: any) {
-  const email = String(b.email ?? "").trim().toLowerCase(), name = String(b.name ?? "").trim().slice(0, 120), dry = b.dry === true;
+async function invite(by: By, b: any) {
+  const email = String(b.email ?? "").trim().toLowerCase(), name = String(b.name ?? "").trim().slice(0, 120), dry = b.dry === true, admin = b.admin === true;
   if (!WT.test(email)) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
   const was = await findLogin(email);
   if (was && await removedLogin(was.id)) return json(REMOVED, 400);
+  if (was && await deletedLogin(was.id)) return json(DELETED, 400);
   const what = !was ? "new login" : was.password ? "has a password" : "no password yet";
   if (dry) return json({ ok: true, dry: true, what });
   let pw: string | null = null, created = false;
@@ -126,9 +149,11 @@ async function invite(by: { email: string }, b: any) {
     await db.from("profiles").update({ must_change_password: true }).eq("id", was.id);
   }
   const { error: cErr } = await db.from("cult_people").upsert({ email, name: name || was?.name || null, added_by: by.email, invited_at: new Date().toISOString() }, { onConflict: "email" });
+  let made = false;
+  if (admin) { const { error: aErr } = await by.as.rpc("cult_people_admin", { p_email: email, p_on: true }); made = !aErr; }
   let emailed = false;
-  try { const m = inviteMail(name || was?.name || "", email, pw); await sendMail(email, m.subject, m.html, m.text); emailed = true; } catch (_) { /* the admin has the password */ }
-  return json({ ok: true, what, created, temp_password: pw, emailed, listed: !cErr });
+  try { const m = inviteMail(name || was?.name || "", email, pw, made); await sendMail(email, m.subject, m.html, m.text); emailed = true; } catch (_) { /* the admin has the password */ }
+  return json({ ok: true, what, created, temp_password: pw, emailed, listed: !cErr, admin: made });
 }
 
 async function reset(b: any) {
@@ -139,12 +164,54 @@ async function reset(b: any) {
   const was = await findLogin(email);
   if (!was) return json({ ok: false, error: "no_login", message: "They have no login yet. Add them again." }, 400);
   if (await removedLogin(was.id)) return json(REMOVED, 400);
+  if (await deletedLogin(was.id)) return json(DELETED, 400);
   const pw = tempPw();
   const { error } = await db.auth.admin.updateUserById(was.id, { password: pw });
   if (error) return json({ ok: false, error: "password_failed", message: error.message }, 400);
   await db.from("profiles").update({ must_change_password: true }).eq("id", was.id);
   let emailed = false;
   try { const m = resetMail(c.name || was.name || "", email, pw); await sendMail(email, m.subject, m.html, m.text); emailed = true; } catch (_) { /* the admin has the password */ }
+  return json({ ok: true, temp_password: pw, emailed });
+}
+
+// Delete login / Restore login: the BA app's admins only; never yourself; never an admin
+async function target(by: By, b: any): Promise<{ err?: Response; id?: string; email?: string; name?: string }> {
+  if (!by.ba) return { err: json({ ok: false, error: "forbidden", message: "Only the BA app's admins (of every region) can delete or restore a login." }, 403) };
+  const id = String(b.user_id ?? "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return { err: json({ ok: false, error: "bad_input", message: "Which login?" }, 400) };
+  if (id === by.id) return { err: json({ ok: false, error: "self", message: "You can't delete your own login." }, 400) };
+  const { data: u, error } = await db.auth.admin.getUserById(id);
+  if (error || !u?.user) return { err: json({ ok: false, error: "no_login", message: "There is no such login." }, 400) };
+  const email = String(u.user.email || "").toLowerCase();
+  const { data: p } = await db.from("profiles").select("full_name,role,region,active").eq("id", id).maybeSingle();
+  const { data: a } = await db.from("cult_admins").select("email").eq("email", email).maybeSingle();
+  if ((p && p.role === "admin" && p.active !== false && !p.region) || a) return { err: json({ ok: false, error: "admin", message: "An admin's login can't be deleted here." }, 400) };
+  return { id, email, name: (p?.full_name as string) || email };
+}
+async function note(by: By, id: string, email: string, action: string, detail: string | null = null) {
+  await db.from("cult_people_log").insert({ by_email: by.email, by_name: by.name, user_id: id, email, action, detail });
+}
+async function del(by: By, b: any) {
+  const t = await target(by, b);
+  if (t.err) return t.err;
+  const { error } = await db.auth.admin.updateUserById(t.id!, { ban_duration: "876000h", password: crypto.randomUUID() + crypto.randomUUID() });
+  if (error) return json({ ok: false, error: "delete_failed", message: error.message }, 400);
+  const so = await by.as.rpc("cult_people_signout", { p_user: t.id });   // ends every sign-in (logged as a sign-out)
+  await db.from("cult_deleted").upsert({ user_id: t.id, email: t.email, deleted_at: new Date().toISOString(), deleted_by: by.name || by.email }, { onConflict: "user_id" });
+  await note(by, t.id!, t.email!, "delete");
+  return json({ ok: true, signed_out: so.error ? null : (so.data?.signed_out ?? 0), signout_error: so.error?.message ?? null });
+}
+async function undel(by: By, b: any) {
+  const t = await target(by, b);
+  if (t.err) return t.err;
+  const pw = tempPw();
+  const { error } = await db.auth.admin.updateUserById(t.id!, { ban_duration: "none", password: pw });
+  if (error) return json({ ok: false, error: "restore_failed", message: error.message }, 400);
+  await db.from("profiles").update({ must_change_password: true }).eq("id", t.id);
+  await db.from("cult_deleted").delete().eq("user_id", t.id);
+  await note(by, t.id!, t.email!, "undelete");
+  let emailed = false;
+  try { const m = resetMail(t.name!, t.email!, pw); await sendMail(t.email!, m.subject, m.html, m.text); emailed = true; } catch (_) { /* the admin has the password */ }
   return json({ ok: true, temp_password: pw, emailed });
 }
 
@@ -156,6 +223,8 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     if (b.action === "invite") return await invite(by, b);
     if (b.action === "reset") return await reset(b);
+    if (b.action === "delete") return await del(by, b);
+    if (b.action === "undelete") return await undel(by, b);
     return json({ ok: false, error: "unknown action" }, 400);
   } catch (e) {
     return json({ ok: false, error: String((e as Error)?.message || e) }, 500);

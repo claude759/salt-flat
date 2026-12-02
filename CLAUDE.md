@@ -852,7 +852,10 @@ launch. The check fails if one of the three pieces is missing.
 - **Sign-in: a Wizard Trees email and password, the BA app's logins** (Gianni, 2026-12-01: "It's probably time to set up
   a sign in system (same as BA app with a username[wizardtrees.com email] and password)"; it replaced the Google button).
   `signInWithPassword` on the same project as the BA app (auth.users, public.profiles), so anyone with a BA app password
-  signs in with it; access is still any @wizardtrees.com login (`cult_can_view`). Someone on a temporary password
+  signs in with it; access is still any @wizardtrees.com login (`cult_can_view`). Admins are the BA app's admins of every
+  region plus this app's own (`cult_admins`, by email: the Admin box when adding someone, Make admin / Remove admin on People,
+  any admin, never your own; Gianni, 2026-12-02: Antonio, Scott, Victoria and Raul "All with full admin access"; `cult_admin_of`,
+  `cult_is_admin`, which cult-account also asks as the caller). Someone on a temporary password
   (`profiles.must_change_password`, from `cult_whoami`'s `must_change`) chooses their own before the page opens
   (`cult_password_changed`). **People** (`#people`, a top-bar button for admins only: the BA app's admins of every region,
   `cult_is_admin`): Add a person (name and @wizardtrees.com email) through the `cult-account` edge function
@@ -877,6 +880,12 @@ launch. The check fails if one of the three pieces is missing.
   removed (`cult_can_view`: `cult_session_live`, evaluated once a query), and the page asks `cult_session_state` every
   minute and as it comes to the front, so it shows the sign-in again ("You were signed out") or says their access was
   removed within a minute.
+  **Delete login** (Gianni, 2026-12-02: "a delete user option as well, that signs them out and deletes there login
+  credentials so they can't get back in"): the BA app's admins of every region only (whoami's `ba_admin`), never yourself or
+  an admin. cult-account bans the login, gives it a password nobody knows and ends its sign-ins, so it can't sign in to any
+  Wizard Trees app (BA app included); the account and its history stay (`cult_deleted`, shown "Login deleted"), since
+  deleting the account itself would delete its history in the BA app. Restore login lifts the ban and emails a new temporary
+  password; Add and Reset password refuse a deleted login until then.
 - **Room pages read in one screen** (Gianni, 2026-11-24: "Yes, tidy it", to folding the panels down so a room page reads
   in one screen; then the runs layout, below). Needs attention never folds, and a press on an item opens what it is about
   (the task's row, the crop's trim report, the zones, the map, the flip date, the Growlink tile it names, the runs). Tasks

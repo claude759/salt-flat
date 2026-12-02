@@ -315,10 +315,32 @@ grant execute on function public.cult_metrc_touch(text, jsonb) to anon, authenti
 -- email] and password)"): the BA app's logins (public.profiles, auth.users). An admin is a Wizard Trees admin of every
 -- region in the BA app (profiles.role 'admin', no region): they add people on the People page (the cult-account edge
 -- function). Someone given a temporary password chooses their own at first sign-in (profiles.must_change_password).
+-- Admins of this app besides the BA app's admins of every region (Gianni, 2026-12-02: invites to Antonio, Scott, Victoria
+-- and Raul "All with full admin access"): set on the People page (Admin when adding someone, Make admin / Remove admin), by
+-- email so it can be set before they first sign in. Never listed in this repo.
+create table if not exists public.cult_admins (
+  email    text primary key check (email ~ '^[a-z0-9._%+-]+@wizardtrees\.com$'),
+  added_by text,
+  added_at timestamptz not null default now()
+);
+alter table public.cult_admins enable row level security;
+revoke all on table public.cult_admins from anon, authenticated;
+-- a login is an admin here when it is one of the BA app's admins of every region (they alone may delete a login, which
+-- locks someone out of every Wizard Trees app) or listed in cult_admins
+create or replace function public.cult_ba_admin_of(p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles p where p.id = p_user and p.role = 'admin' and coalesce(p.active, true) and p.region is null);
+$$;
+revoke all on function public.cult_ba_admin_of(uuid) from public, anon, authenticated;
+create or replace function public.cult_admin_of(p_user uuid) returns boolean
+language sql stable security definer set search_path = public, auth as $$
+  select public.cult_ba_admin_of(p_user)
+    or exists (select 1 from public.cult_admins a join auth.users u on lower(u.email) = a.email where u.id = p_user);
+$$;
+revoke all on function public.cult_admin_of(uuid) from public, anon, authenticated;
 create or replace function public.cult_is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.cult_can_view() and exists (
-    select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin' and coalesce(p.active, true) and p.region is null);
+  select public.cult_can_view() and public.cult_admin_of(auth.uid());
 $$;
 revoke all on function public.cult_is_admin() from public, anon;
 grant execute on function public.cult_is_admin() to authenticated;
@@ -358,13 +380,13 @@ revoke all on function public.cult_session_state() from public, anon;
 grant execute on function public.cult_session_state() to authenticated;
 
 -- What the page can say about the caller: {view, work (crew), edit, email, admin (adds people), name, must_change (still on
--- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access)}
+-- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access), ba_admin (may delete a login)}
 create or replace function public.cult_whoami()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   perform public.cult_seen_touch();
   return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
-    'admin', public.cult_is_admin(),
+    'admin', public.cult_is_admin(), 'ba_admin', public.cult_can_view() and public.cult_ba_admin_of(auth.uid()),
     'name', (select p.full_name from public.profiles p where p.id = auth.uid()),
     'must_change', coalesce((select p.must_change_password from public.profiles p where p.id = auth.uid()), false),
     'live', public.cult_session_live(),
@@ -403,7 +425,7 @@ create table if not exists public.cult_people_log (
   by_name  text,
   user_id  uuid,
   email    text,
-  action   text not null check (action in ('signout', 'signout_all', 'remove', 'restore')),
+  action   text not null check (action in ('signout', 'signout_all', 'remove', 'restore', 'admin_on', 'admin_off', 'delete', 'undelete')),
   detail   text
 );
 alter table public.cult_people_log enable row level security;
@@ -415,6 +437,18 @@ language sql security definer set search_path = public as $$
   values (public.cult_jwt_email(), (select p.full_name from public.profiles p where p.id = auth.uid()), p_user, p_email, p_action, p_detail);
 $$;
 revoke all on function public.cult_people_note(uuid, text, text, text) from public, anon, authenticated;
+
+-- logins deleted on the People page (the BA app's admins only, through the cult-account edge function): the login is
+-- banned, given a password nobody knows and signed out everywhere, so it can't sign in to any Wizard Trees app; its history
+-- stays, and Restore login lifts the ban and emails a new temporary password
+create table if not exists public.cult_deleted (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  email      text not null,
+  deleted_at timestamptz not null default now(),
+  deleted_by text
+);
+alter table public.cult_deleted enable row level security;
+revoke all on table public.cult_deleted from anon, authenticated;
 
 -- the People list (admins only): the people added here, everyone who has opened the app and everyone removed, with their
 -- open sign-ins (counted to 1,000), whether they are an admin or the caller, and the newest sign-out, removal or restore
@@ -431,14 +465,18 @@ begin
          and lower(u.email) not in (select c.email from public.cult_people c))
     select jsonb_agg(jsonb_build_object('email', x.email, 'name', coalesce(x.name, p.full_name, x.email), 'added', x.added, 'added_at', x.added_at,
              'invited_at', x.invited_at, 'signed_in_at', u.last_sign_in_at, 'temp', coalesce(p.must_change_password, false), 'login', u.id is not null,
-             'id', u.id, 'self', u.id = auth.uid(), 'admin', coalesce(p.role = 'admin' and coalesce(p.active, true) and p.region is null, false),
+             'id', u.id, 'self', u.id = auth.uid(), 'admin_ba', coalesce(public.cult_ba_admin_of(u.id), false),
+             'admin_cult', exists (select 1 from public.cult_admins a where a.email = x.email),
+             'admin', coalesce(public.cult_ba_admin_of(u.id), false) or exists (select 1 from public.cult_admins a where a.email = x.email),
+             'banned', coalesce(u.banned_until > now(), false), 'deleted_at', dl.deleted_at, 'deleted_by', dl.deleted_by,
              'seen_at', s.last_at, 'removed_at', r.removed_at, 'removed_by', r.removed_by,
              'signins', (select count(*) from (select 1 from auth.sessions z where z.user_id = u.id and (z.not_after is null or z.not_after > now()) limit 1000) q),
              'last', (select jsonb_build_object('action', l.action, 'at', l.at, 'by', coalesce(l.by_name, l.by_email), 'detail', l.detail)
                         from public.cult_people_log l where l.user_id = u.id order by l.at desc limit 1))
            order by lower(coalesce(x.name, p.full_name, x.email)))
       from x left join auth.users u on lower(u.email) = x.email left join public.profiles p on p.id = u.id
-        left join public.cult_seen s on s.user_id = u.id left join public.cult_removed r on r.user_id = u.id), '[]'::jsonb);
+        left join public.cult_seen s on s.user_id = u.id left join public.cult_removed r on r.user_id = u.id
+        left join public.cult_deleted dl on dl.user_id = u.id), '[]'::jsonb);
 end $$;
 revoke all on function public.cult_people_list() from public, anon;
 grant execute on function public.cult_people_list() to authenticated;
@@ -486,17 +524,16 @@ end $$;
 revoke all on function public.cult_people_signout(uuid, uuid) from public, anon;
 grant execute on function public.cult_people_signout(uuid, uuid) to authenticated;
 
--- Remove access: this app only, until restored; never the caller, never an admin (admins are set in the BA app)
+-- Remove access: this app only, until restored; never the caller, never an admin
 create or replace function public.cult_people_remove(p_user uuid) returns jsonb
 language plpgsql security definer set search_path = public, auth as $$
 declare em text; adm boolean; n int;
 begin
   if not public.cult_is_admin() then raise exception 'Only an admin can remove access'; end if;
   if p_user = auth.uid() then raise exception 'You can''t remove your own access'; end if;
-  select lower(u.email), coalesce(p.role = 'admin' and coalesce(p.active, true) and p.region is null, false) into em, adm
-    from auth.users u left join public.profiles p on p.id = u.id where u.id = p_user;
+  select lower(u.email), public.cult_admin_of(u.id) into em, adm from auth.users u where u.id = p_user;
   if em is null then raise exception 'There is no such login'; end if;
-  if adm then raise exception 'An admin can''t be removed here: admins are set in the BA app'; end if;
+  if adm then raise exception 'An admin can''t be removed: take away their admin first (the BA app''s admins are set there)'; end if;
   insert into public.cult_removed (user_id, email, removed_by)
   values (p_user, em, coalesce((select p.full_name from public.profiles p where p.id = auth.uid()), public.cult_jwt_email()))
   on conflict (user_id) do nothing;
@@ -519,6 +556,32 @@ begin
 end $$;
 revoke all on function public.cult_people_restore(uuid) from public, anon;
 grant execute on function public.cult_people_restore(uuid) to authenticated;
+
+-- Make admin / Remove admin (any admin): this app's admins only (the BA app's are set there); never your own admin away,
+-- never someone whose access was removed
+create or replace function public.cult_people_admin(p_email text, p_on boolean) returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare em text := lower(trim(coalesce(p_email, ''))); uid uuid; n int;
+begin
+  if not public.cult_is_admin() then raise exception 'Only an admin can change who is an admin'; end if;
+  if em !~ '^[a-z0-9._%+-]+@wizardtrees\.com$' then raise exception 'Use a Wizard Trees email'; end if;
+  select u.id into uid from auth.users u where lower(u.email) = em;
+  if p_on then
+    if uid is not null and exists (select 1 from public.cult_removed r where r.user_id = uid) then raise exception 'Their access was removed: restore it first'; end if;
+    insert into public.cult_admins (email, added_by)
+    values (em, coalesce((select p.full_name from public.profiles p where p.id = auth.uid()), public.cult_jwt_email()))
+    on conflict (email) do nothing;
+    get diagnostics n = row_count;
+  else
+    if uid = auth.uid() then raise exception 'You can''t take away your own admin'; end if;
+    delete from public.cult_admins a where a.email = em;
+    get diagnostics n = row_count;
+  end if;
+  if n > 0 then perform public.cult_people_note(uid, em, case when p_on then 'admin_on' else 'admin_off' end, null); end if;
+  return jsonb_build_object('ok', true, 'changed', n > 0);
+end $$;
+revoke all on function public.cult_people_admin(text, boolean) from public, anon;
+grant execute on function public.cult_people_admin(text, boolean) to authenticated;
 
 -- one room's flip date (null = back to Metrc's), harvest day, map, notes, or turnover days (from a harvest to the next
 -- flip, 1 to 3). Only the keys present in p_set change.
