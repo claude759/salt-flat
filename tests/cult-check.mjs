@@ -855,8 +855,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
   ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks, next 30 days\$\{canWork \?/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
   ok(/function ovTaskRow\(t, room, canWork, today, band\)[\s\S]*?>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
-  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
-    'the top bar has buttons for Overview, Trim Yields and Alerts (they replaced the page selector)');
+  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
+    'the top bar has buttons for Overview, Trim Yields, Checklists and Alerts (they replaced the page selector)');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /data-atrep="every"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
@@ -1004,6 +1004,23 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const L = { on: '06:00', off: '18:00' }, at = h => Date.parse(`2026-11-27T${h}:00-08:00`);
     assert.deepEqual([CM.glLights(L, at('05:30')).on, CM.glLights(L, at('06:30')).on, CM.glLights(L, at('17:59')).on, CM.glLights(L, at('18:00')).on, CM.glLights({ on: '20:00', off: '08:00' }, at('02:00')).on],
       [false, true, true, false, true], 'light hours as typed: on from the on time to the off time, across midnight too'); n++;
+  }
+  {   // the daily checklists (2026-12-01): one opening and one closing list a facility a day, worked on together, submitted and emailed
+    const sql = readFileSync(new URL('../supabase/cult-checklists.sql', import.meta.url), 'utf8');
+    const fn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
+    ok(/revoke insert, update, delete on table public\.cult_checklist_templates, public\.cult_checklists, public\.cult_checklist_ticks from anon, authenticated/.test(sql)
+      && /revoke all on table public\.cult_checklist_recipients, public\.cult_checklist_mail_log from anon, authenticated/.test(sql)
+      && ['cult_checklist_open', 'cult_checklist_tick', 'cult_checklist_submit'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_work\\(\\) then raise exception 'not allowed'`).test(sql))
+      && ['cult_checklist_reopen', 'cult_checklist_template_set'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_edit\\(\\) then raise exception 'not allowed'`).test(sql)),
+      'checklists are written only through their functions (checking and submitting: any grower; reopening and the templates: editors); who gets the email is the server\'s only');
+    ok(/perform public\.cult_notify\('checklist', l\.id\);/.test(sql) && /if l\.status <> 'open' then raise exception 'this checklist was already submitted'/.test(sql) && /add table public\.cult_checklist_ticks/.test(sql)
+      && (sql.match(/"key": "o\d+"/g) || []).length === 14 && (sql.match(/"key": "c\d+"/g) || []).length === 16,
+      'a submit locks the list and asks for the email; checks follow live; the SOPs make 14 opening and 16 closing items');
+    ok(/db\.rpc\("cult_notify_authorized", \{ candidate: secret \}\)/.test(fn) && /from\("cult_checklist_recipients"\)/.test(fn) && /from\("cult_checklist_mail_log"\)/.test(fn) && !/@wizardtrees\.com/i.test(fn),
+      'the email function needs the secret, mails the recipients the server keeps, once a submit, and names no address');
+    ok(/S\.check = !S\.room && !S\.veg && !S\.trims && !S\.alerts && \/\(\?:\^#\|&\)check\\b\/\.test\(location\.hash\)/.test(html) && /else if \(check\) renderChecklist\(\)/.test(html)
+      && /table: 'cult_checklist_ticks', filter: `list_id=eq\.\$\{C\.list\.id\}`/.test(html) && /sb\.rpc\('cult_checklist_tick', \{ p_list: id, p_item: key, p_set: set \}\)/.test(html) && /sb\.rpc\('cult_checklist_submit'/.test(html),
+      'the Checklists page (#check): each check saved as its own, the list followed live, Submit');
   }
   ok(/S\.trims = !S\.room && !S\.veg && \/\(\?:\^#\|&\)trims\\b\/\.test\(location\.hash\)/.test(html) && /else if \(trims\) renderTrims\(\)/.test(html) && /data-pg="trims">Trim Yields<\/button>/.test(html), 'Trim Yields has its own address (#trims), led to from the top bar');
   ok(/id="tp-room" list="tp-rooms"/.test(html) && /id="tp-add" list="tp-names"/.test(html) && /pickFrom\(names, add\.value\)/.test(html), "Plan a room's pickers are typable");

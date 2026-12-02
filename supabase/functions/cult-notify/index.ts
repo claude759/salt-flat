@@ -1,0 +1,128 @@
+// cult-notify: the cultivation page's emails (supabase/cult-checklists.sql, cultivation.html).
+//   job:'checklist' - from cult_checklist_submit(): a facility's opening or closing checklist was submitted (Gianni,
+//                     2026-12-01: "it sends a little email Like the BA app mileage submissions"). Emails the people in
+//                     cult_checklist_recipients (else ADMIN_EMAIL) every item, who checked it and when, and what wasn't
+//                     checked. Once per submit (cult_checklist_mail_log; a reopen clears it). dry: true answers with the
+//                     subject and page instead of sending.
+// Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Callers prove
+// themselves with the cult_notify_secret held in Vault, checked by cult_notify_authorized(), so this function never holds
+// the secret and nobody else can make it send. Self-contained (no _shared import), deployed from the repo root with
+// --no-verify-jwt: supabase functions deploy cult-notify --project-ref dhiqhgtmelxwelyoowle --no-verify-jwt
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
+
+const PAGE_URL = "https://claude759.github.io/salt-flat/cultivation.html";
+const GMAIL_USER = Deno.env.get("GMAIL_USER") ?? "";
+const GMAIL_PASS = Deno.env.get("GMAIL_APP_PASSWORD") ?? "";
+const FROM_NAME = Deno.env.get("GMAIL_FROM_NAME") ?? "Wizard Trees";
+const ADMIN_EMAIL = Deno.env.get("ADMIN_EMAIL") ?? "";
+const TZ = "America/Los_Angeles";
+const SITES: Record<string, string> = { S: "23rd St", F: "25th St", I: "15th St", O: "Olympic" };
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const esc = (s: unknown) =>
+  String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+// a person as the page shows them: the part of their address before the @, words capitalised
+const who = (e: unknown) => {
+  const n = String(e ?? "").split("@")[0].replace(/[._-]+/g, " ").trim();
+  return n ? n.replace(/\b\w/g, (c) => c.toUpperCase()) : "Someone";
+};
+const clock = (t: string) => new Date(t).toLocaleString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "numeric", day: "numeric" });
+
+let _smtp: SMTPClient | null = null;
+async function sendMail(to: string[], subject: string, html: string, text: string) {
+  if (!GMAIL_USER || !GMAIL_PASS) throw new Error("email_not_configured");
+  _smtp ??= new SMTPClient({
+    connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: GMAIL_USER, password: GMAIL_PASS } },
+  });
+  const flat = html.replace(/\n\s*/g, "");                       // see ba-notify: no '=20' lines
+  const ascii = subject.replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, ""); // see ba-notify: ASCII subjects
+  await _smtp.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, subject: ascii, content: text, html: flat } as never);
+}
+function dropMail() {
+  const c = _smtp;
+  _smtp = null;
+  try { Promise.resolve(c?.close()).catch(() => {}); } catch { /* already gone */ }
+}
+function shell(title: string, body: string) {
+  return `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">
+    <div style="background:#2f6b45;color:#fff;padding:16px 20px;border-radius:12px 12px 0 0;font-weight:700;font-size:17px">${esc(title)}</div>
+    <div style="border:1px solid #e6e6e6;border-top:0;border-radius:0 0 12px 12px;padding:20px;font-size:15px;line-height:1.5">${body}</div>
+  </div>`;
+}
+function button(href: string, label: string) {
+  return `<p style="margin:18px 0 4px"><a href="${esc(href)}" style="background:#2f6b45;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600">${esc(label)}</a></p>`;
+}
+
+async function recipients(): Promise<string[]> {
+  const { data, error } = await db.from("cult_checklist_recipients").select("email,active");
+  if (error) throw new Error(error.message);
+  const to = (data || []).filter((r: any) => r.active).map((r: any) => r.email);
+  return to.length ? to : ADMIN_EMAIL ? [ADMIN_EMAIL] : [];
+}
+
+async function checklist(id: number, dry: boolean) {
+  if (!Number.isFinite(id)) return { sent: 0, why: "no checklist id" };
+  const { data: l, error } = await db.from("cult_checklists").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!l || l.status !== "submitted") return { sent: 0, why: "not submitted" };
+  if (!dry) {
+    const { data: was, error: wErr } = await db.from("cult_checklist_mail_log").select("list_id").eq("list_id", id).maybeSingle();
+    if (wErr) throw new Error(wErr.message);
+    if (was) return { sent: 0, why: "already sent" };
+  }
+  const { data: ticks, error: tErr } = await db.from("cult_checklist_ticks").select("item_key,done,note,done_by,done_at").eq("list_id", id);
+  if (tErr) throw new Error(tErr.message);
+  const T = new Map((ticks || []).map((t: any) => [t.item_key, t]));
+  const items: any[] = Array.isArray(l.items) ? l.items : [];
+  const done = items.filter((i) => T.get(i.key)?.done).length, missed = items.length - done;
+  const site = SITES[l.site] || l.site, kind = l.kind === "open" ? "opening" : "closing", day = dayLabel(l.day);
+  const people = [...new Set(items.map((i) => T.get(i.key)).filter((t: any) => t?.done && t.done_by).map((t: any) => who(t.done_by)))];
+  let rows = "", text = "", step: string | null = null;
+  for (const i of items) {
+    if ((i.step || "") !== step) {
+      step = i.step || "";
+      rows += `<tr><td colspan="2" style="padding:14px 0 4px;font-weight:700;color:#2f6b45">${esc(step)}</td></tr>`;
+      text += `\n${step}\n`;
+    }
+    const t: any = T.get(i.key), ok = !!t?.done;
+    rows += `<tr><td style="padding:6px 8px 6px 0;vertical-align:top;width:20px;font-weight:700;color:${ok ? "#2f6b45" : "#b54708"}">${ok ? "&#10003;" : "&#10007;"}</td>`
+      + `<td style="padding:6px 0;border-bottom:1px solid #f0f0f0">${esc(i.text)}<div style="font-size:12px;color:${ok ? "#777" : "#b54708"}">`
+      + `${ok ? `${esc(who(t.done_by))} &middot; ${esc(clock(t.done_at))}` : "Not checked"}${t?.note ? ` &middot; <i>${esc(t.note)}</i>` : ""}</div></td></tr>`;
+    text += `${ok ? "[x]" : "[ ]"} ${i.text}${ok ? ` (${who(t.done_by)}, ${clock(t.done_at)})` : " (not checked)"}${t?.note ? `. Note: ${t.note}` : ""}\n`;
+  }
+  const lead = `${esc(who(l.submitted_by))} submitted the <b>${esc(site)} ${kind} checklist</b> for <b>${esc(day)}</b> at ${esc(clock(l.submitted_at))}: `
+    + `<b>${done} of ${items.length}</b> checked${people.length ? ` by ${esc(people.join(", "))}` : ""}.`
+    + (missed ? ` <span style="color:#b54708"><b>${missed} not checked.</b></span>` : "");
+  const note = l.note ? `<p style="margin:12px 0;padding:10px 12px;background:#f4f6f4;border-radius:8px"><b>Note:</b> ${esc(l.note)}</p>` : "";
+  const link = `${PAGE_URL}#check&site=${l.site}&kind=${l.kind}&day=${l.day}`;
+  const html = shell(`${site} ${kind} checklist`, `<p style="margin:0 0 10px">${lead}</p>${note}<table style="width:100%;border-collapse:collapse;font-size:14px">${rows}</table>${button(link, "Open the checklist")}`);
+  const subject = `${site} ${kind} checklist submitted (${day})${missed ? `, ${missed} not checked` : ""}`;
+  const plain = `${who(l.submitted_by)} submitted the ${site} ${kind} checklist for ${day} at ${clock(l.submitted_at)}: ${done} of ${items.length} checked.\n${l.note ? `Note: ${l.note}\n` : ""}${text}\nOpen the checklist: ${link}\n`;
+  const to = await recipients();
+  if (!to.length) return { sent: 0, why: "no recipients" };
+  if (dry) return { dry: true, recipients: to.length, subject, html };
+  await sendMail(to, subject, html, plain);
+  const { error: lErr } = await db.from("cult_checklist_mail_log").upsert({ list_id: id, sent_to: to, sent_at: new Date().toISOString() });
+  return { sent: to.length, ...(lErr ? { logged: false } : {}) };
+}
+
+Deno.serve(async (req) => {
+  try {
+    if (req.method !== "POST") return json({ error: "POST only" }, 405);
+    const secret = req.headers.get("x-notify-secret") ?? "";
+    const { data: ok, error } = await db.rpc("cult_notify_authorized", { candidate: secret });
+    if (error || ok !== true) return json({ error: "unauthorized" }, 401);
+    const body = await req.json().catch(() => ({}));
+    if (body.job === "checklist") return json(await checklist(Number(body.id), body.dry === true));
+    return json({ error: "unknown job" }, 400);
+  } catch (e) {
+    dropMail();
+    return json({ error: String((e as Error)?.message || e) }, 500);
+  }
+});

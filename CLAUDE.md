@@ -977,6 +977,23 @@ launch. The check fails if one of the three pieces is missing.
   each room's Needs attention (`roomWarns` and `roomAttn`, the same code as the room page; Growlink from the Overview's
   copy of the live rows, so off-plan readings that need the log show on the room page only) and its veg tasks not marked
   complete in the last 7 days, by site, each room's name opening it.
+- **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, the top bar's Checklists; Gianni, 2026-12-01, with the
+  Opening and Closing Checklist SOPs: "a thing the growers are supposed to complete each day for each location", several
+  growers working one list "simultaneously (like a google sheet)", tracking "who checked off which part and when", and
+  "submitted and it sends a little email Like the BA app mileage submissions"). One opening and one closing list per
+  facility per day (`supabase/cult-checklists.sql`, applied from Gianni's Mac). A day's list copies its template when its
+  first item is checked (`cult_checklist_open`, today or the 7 days before), so a template edit never changes a list
+  already started; each item's check is its own row with who and when (`cult_checklist_tick`; unchecking keeps the row
+  as "Unchecked by"), so people never overwrite each other; a note per item. The page follows the day's lists and the
+  shown list's checks live (Supabase Realtime, `ckSubscribe`) and reads them every 20 seconds besides. The facility is the
+  address's, else the last used on the device (`cult.ckSite`); the list is Opening before 2 PM, else Closing. Submit
+  (`cult_checklist_submit`; it asks first when items aren't checked) locks the list and calls the `cult-notify` edge
+  function (`supabase/functions/cult-notify/`, deployed from the repo root with `--no-verify-jwt`, its Vault secret
+  `cult_notify_secret` checked by `cult_notify_authorized`, Gmail through the BA app's account, like `crew-hours-notify`),
+  which emails `cult_checklist_recipients` (Gianni on 2026-12-01, kept on the server only; else `ADMIN_EMAIL`) every
+  item, who checked it and when, and what wasn't checked, once a submit (`cult_checklist_mail_log`). An editor can
+  Reopen a list (its email goes again on the next submit) and Edit checklist (`cult_checklist_template_set`: title,
+  items with their step, order). The SOPs' "Close/respect feed lines" is kept as written.
 - **Tasks from the Overview, any room** (Gianni, 2026-11-27: "From the overview page we should be able to add/remove tasks
   from any facility seemlessly"): Add a task takes any room (typable) and Once (a one-off) or Every cycle (onto the room's
   calendar at the day of flower its date falls on this cycle, 1 to 150); a task's ⋯ has Skip (this cycle), Delete (a
