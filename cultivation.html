@@ -5074,8 +5074,18 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
     const rows = [...zs.entries()].sort((a, b) => a[0] - b[0]).map(([zn, list]) => ({ zone: zn, has: hasOf(zn),
       strains: list.filter(z => z.name).map(z => ({ name: z.name, lights: z.lights, color: col[CM.key(z.name)] })),
       right: list.some(z => z.metrc) ? `${num(list.reduce((a, z) => a + (z.plants || 0), 0))} plants` : '' }));
-    if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows) + metrcCheckHTML(V);
-    h += `<div class="rn-btns"><button class="btn" type="button" data-runact="print">Print door sheet</button></div>`;
+    // the plan it was entered on, while the room's zones are that plan's: strains loaded later are added there (Raul loads a
+    // room a bit at a time; Gianni, 2026-12-02)
+    const cp = r.plan && V.zonesPlan && r.plan.run_key === V.zonesPlan ? r.plan : null;
+    if (cp && S.planEdit === cp.run_key) h += planFormHTML(V, RN, { ...r, key: cp.run_key }, today);
+    else {
+      if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows) + metrcCheckHTML(V);
+      if (cp) h += planSentHTML(cp);
+      h += '<div class="rn-btns">';
+      if (cp && canEdit) h += `<button class="btn" type="button" data-runact="plan" data-key="${esc(cp.run_key)}">Edit plan</button>`;
+      if (cp && planDone(cp).all.length) h += `<button class="btn" type="button" data-runact="copy" data-key="${esc(cp.run_key)}">${esc(copyLabel(cp))}</button>`;
+      h += '<button class="btn" type="button" data-runact="print">Print door sheet</button></div>';
+    }
   } else {
     const [cw, warn] = cutWords(r, today, tasksInUse(room.site));
     if (r.cut) h += `<div class="rn-mt${warn ? ' w' : r.cut.done ? '' : ' q'}">${esc(r.cut.done ? `Clones cut ${CM.wday(r.cut.d)}` : `Cut by ${CM.wday(r.cut.d)}${cw ? `: ${cw}` : ''}`)}</div>`;
@@ -5093,16 +5103,16 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
           const n = list.reduce((a, z) => a + (typed(z) ? +z.plants : Math.round((+z.lights || 0) * ppl.v)), 0); total += n;
           return { zone: zn, has: hasOf(zn), strains: list.map(z => ({ name: z.strain, lights: z.lights, color: z.strain ? pc[CM.key(z.strain)] : null })), right: n ? (list.every(typed) ? `${num(n)} plants` : `≈ ${num(n)} clones`) : '' };
         });
-        h += zonesHTML(rows) + `<p class="rn-fn">${esc(allTyped ? `${num(total)} plants going in.` : `≈ ${num(total)} clones at ${num(ppl.v)} a light (${ppl.src}).`)}${r.plan.note ? ` ${esc(r.plan.note)}` : ''}</p>`;
+        h += zonesHTML(rows) + `<p class="rn-fn">${esc(allTyped ? `${num(total)} plants going in.` : `≈ ${num(total)} clones at ${num(ppl.v)} a light (${ppl.src}).`)}${r.plan.note ? ` ${esc(r.plan.note)}` : ''}</p>` + planSentHTML(r.plan);
       } else h += !planRead ? `<p class="rn-fn">${planErr ? "The planned runs couldn't be read: press Refresh." : 'Reading the planned runs...'}</p>`
         : `<p class="rn-fn">${r.plan ? 'No strains planned yet.' : 'Not planned yet.'} Plan run picks the strains for each zone; Same as last run copies the run before it.</p>`;
-      const canCopy = pz.some(z => z.strain);   // Copy for text (Gianni, 2026-12-02): the run's strains and plants, for a text to Art
+      const canCopy = planDone(r.plan).all.length > 0;   // Copy for text (Gianni, 2026-12-02): the finished rows (a strain and its plants), for a text to Art
       if (planRead && (canEdit || canWork || canCopy)) {
         h += '<div class="rn-btns">';
         if (canEdit) h += `<button class="btn" type="button" data-runact="plan" data-key="${esc(r.key || '')}">${r.plan ? 'Edit plan' : 'Plan run'}</button>`
           + `<button class="btn" type="button" data-runact="same" data-key="${esc(r.key || '')}">Same as last run</button>`
           + `<button class="btn" type="button" data-runact="flip" data-key="${esc(r.key || '')}">Edit flip date</button>`;
-        if (canCopy) h += `<button class="btn" type="button" data-runact="copy" data-key="${esc(r.key || '')}">Copy for text</button>`;
+        if (canCopy) h += `<button class="btn" type="button" data-runact="copy" data-key="${esc(r.key || '')}">${esc(copyLabel(r.plan))}</button>`;
         if (canWork && r.cut && r.cut.task && !r.cut.done) h += `<button class="btn" type="button" data-runact="cut" data-task="${esc(r.cut.task)}">Mark clones cut</button>`;
         h += '</div>';
       }
@@ -5142,18 +5152,20 @@ function planFormHTML(V, RN, r, today) {
   const box = $('ped');
   const plan = r.plan || {};
   const draft = box && box.dataset.key === (r.key || '') ? {
-    rows: [...box.querySelectorAll('.row:not(.h)')].map(x => { const [zi, si, li, pi] = x.querySelectorAll('input'); return { zone: zi.value, strain: si.value, ok: si.dataset.ok || '', orig: si.dataset.orig || '', lights: li.value, plants: pi ? pi.value : '' }; }),
+    rows: [...box.querySelectorAll('.row:not(.h)')].map(x => { const [zi, si, li, pi] = x.querySelectorAll('input'); return { zone: zi.value, strain: si.value, ok: si.dataset.ok || '', orig: si.dataset.orig || '', lights: li.value, plants: pi ? pi.value : '', sent: x.dataset.sent || '', ss: x.dataset.ss || '', sp: x.dataset.sp || '' }; }),
     flip: $('ped-flip').value, cut: $('ped-cut').value, tr: $('ped-tr').value, ppl: $('ped-ppl').value, note: $('ped-note').value } : null;
   const seed = S.planSeed && S.planSeed.key === (r.key || NOKEY) ? S.planSeed.rows : null;
+  const own = !seed;   // the plan's own rows carry the day each was sent to Art, and the strain and plants sent then
   const rows = draft ? draft.rows : (seed || (Array.isArray(plan.zones) && plan.zones.length ? plan.zones : [{ zone: 1, strain: '', lights: null }]))
-    .map(z => ({ zone: z.zone, strain: z.strain || '', ok: z.ok != null ? z.ok : z.strain || '', orig: z.orig != null ? z.orig : z.strain || '', lights: z.lights == null ? '' : z.lights, plants: z.plants == null ? '' : z.plants }));
+    .map(z => ({ zone: z.zone, strain: z.strain || '', ok: z.ok != null ? z.ok : z.strain || '', orig: z.orig != null ? z.orig : z.strain || '', lights: z.lights == null ? '' : z.lights, plants: z.plants == null ? '' : z.plants,
+      sent: own && z.sent ? z.sent : '', ss: own && z.sent ? z.strain || '' : '', sp: own && z.sent && z.plants != null ? String(z.plants) : '' }));
   const list = strainChoices(V), ppl = roomPpl(V.room, today);
   const val = (d, k, v) => esc(draft ? draft[k] : v || '');
   let h = `<datalist id="plan-strains">${list.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><div class="ed ped" id="ped" data-key="${esc(r.key || '')}">
     <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span>Plants</span><span></span></div>`;
   for (const z of rows) h += planRow(z);
   h += `</div><div class="ped-f">
-    <label>Flip <input type="date" id="ped-flip" value="${val(draft, 'flip', plan.flip_on)}"><small>${!r.flip ? 'needed: the day it flips' : `blank: ${r.flip.src === 'lined' ? `lined up, ${esc(md(r.flip.d))}` : r.flip.src === 'key' ? `the plan's day, ${esc(md(r.flip.d))}` : 'lined up on the harvest'}`}</small></label>
+    <label>Flip <input type="date" id="ped-flip" value="${val(draft, 'flip', plan.flip_on)}"><small>${!r.flip ? 'needed: the day it flips' : r.kind === 'cur' ? `blank: Metrc's, ${esc(md(r.flip.d))}` : `blank: ${r.flip.src === 'lined' ? `lined up, ${esc(md(r.flip.d))}` : r.flip.src === 'key' ? `the plan's day, ${esc(md(r.flip.d))}` : 'lined up on the harvest'}`}</small></label>
     <label>Cut by <input type="date" id="ped-cut" value="${val(draft, 'cut', plan.cut_by)}"><small>blank: ${r.cut && r.cut.src !== 'plan' ? esc(md(r.cut.d)) : 'the calendar'}</small></label>
     <label>Transplant <input type="date" id="ped-tr" value="${val(draft, 'tr', plan.transplant_on)}"><small>blank: ${CM.ROOT_DAYS} days after the cut</small></label>
     <label>Plants per light <input type="number" id="ped-ppl" min="0.5" max="50" step="0.1" value="${val(draft, 'ppl', plan.plants_per_light)}" placeholder="${esc(num(ppl.v))}"><small>blank: ${esc(num(ppl.v))} (${esc(ppl.src)})</small></label>
@@ -5165,7 +5177,7 @@ function planFormHTML(V, RN, r, today) {
   return h;
 }
 function planRow(z) {
-  return `<div class="row"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
+  return `<div class="row"${z.sent && z.ss != null ? ` data-sent="${esc(z.sent)}" data-ss="${esc(z.ss)}" data-sp="${esc(z.sp ?? '')}"` : ''}><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
     <input type="text" list="plan-strains" placeholder="Strain" value="${esc(z.strain || '')}" data-ok="${esc(z.ok != null ? z.ok : z.strain || '')}" data-orig="${esc(z.orig != null ? z.orig : z.strain || '')}" aria-label="Strain" autocomplete="off">
     <input type="number" min="0" max="100" step="0.5" placeholder="Lights" value="${z.lights === '' || z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
     <input type="number" min="0" max="5000" step="1" placeholder="Plants" value="${z.plants === '' || z.plants == null ? '' : esc(z.plants)}" aria-label="Plants going in">
@@ -5269,7 +5281,9 @@ function wirePlanForm(V, RN) {
       if (!si.value.trim() && lights == null && plants == null) continue;
       slots[zone] = (slots[zone] || 0) + 1;
       if (slots[zone] > 9) { msg.textContent = `Zone ${zone} has more than 9 rows.`; return; }
-      zones.push({ zone, slot: slots[zone], strain: si.value.trim() || null, lights, ...(plants != null ? { plants } : {}) });
+      // a row keeps the day it was sent to Art only while its strain and plants are the ones sent
+      const sent = x.dataset.sent && CM.key(si.value.trim()) === CM.key(x.dataset.ss || '') && String(plants ?? '') === (x.dataset.sp || '') ? x.dataset.sent : null;
+      zones.push({ zone, slot: slots[zone], strain: si.value.trim() || null, lights, ...(plants != null ? { plants } : {}), ...(sent ? { sent } : {}) });
     }
     const d = id => { const v = $(id).value; return v ? v : null; };
     const flip = d('ped-flip'), cut = d('ped-cut'), tr = d('ped-tr');
@@ -5315,7 +5329,15 @@ function wireRuns(V, RN, canEdit, root) {
     e.stopPropagation();
     const a = b.dataset.runact, key = b.dataset.key || null;
     if (a === 'print') { printPop(V, b); return; }
-    if (a === 'copy') { const r = RN.next.find(x => (x.key || '') === (key || '')); if (r && r.plan) copyOut(planText(V.room, r), b); return; }
+    if (a === 'copy') {   // the finished rows not sent to Art yet (else all of them again), then marked sent
+      const r = RN.next.find(x => (x.key || '') === (key || '')) || (RN.cur && RN.cur.plan && RN.cur.plan.run_key === key ? RN.cur : null);
+      if (!r || !r.plan) return;
+      const D = planDone(r.plan), rows = D.fresh.length ? D.fresh : D.all;
+      if (!rows.length) return;
+      const ok = await copyOut(planText(V.room, r, rows, D.fresh.length > 0 && D.fresh.length < D.all.length), b);
+      if (ok && D.fresh.length && canEdit) await markSent(V, r.plan, D.fresh, key);
+      return;
+    }
     if (S.planEdit && ['plan', 'same', 'flip', 'new'].includes(a) && key !== S.planEdit) { alert('Save or cancel the plan that is open first.'); return; }
     if (a === 'plan') { S.planEdit = key || (RN.next[0] && RN.next[0].key) || NOKEY; S.planSeed = null; renderRoom(V.room); return; }   // a run with no flip yet: its form asks for one
     if (a === 'same') { S.planEdit = key || NOKEY; S.planSeed = { key: S.planEdit, rows: zonesBefore(V, RN, key).rows }; renderRoom(V.room); return; }
@@ -5408,7 +5430,8 @@ function renderRoom(room) {
   for (const z of placed.slots) if (z.metrcAs && z.metrc) { const k = z.metrc.name; if (!as.has(k)) as.set(k, []); as.get(k).push(z); }
   for (const [mname, zs] of as) zoneNotes.push(`Metrc records ${zs.map(z => z.name).join(' and ')} (zone ${[...new Set(zs.map(z => z.zone))].join(', ')}) as ${mname}${zs.length > 1 ? ', so its plants are split between them by lights' : ''}.`);
   const warns = roomWarns(V, RN), nx = RN.next[0];
-  if (S.planEdit && !RN.next.some((r, i) => (r.key || (i ? null : NOKEY)) === S.planEdit)) { S.planEdit = null; S.planSeed = null; }   // its run moved (a new flip day): the form closes
+  if (S.planEdit && !RN.next.some((r, i) => (r.key || (i ? null : NOKEY)) === S.planEdit)
+    && !(RN.cur && RN.cur.plan && RN.cur.plan.run_key === S.planEdit && V.zonesPlan === S.planEdit)) { S.planEdit = null; S.planSeed = null; }   // its run moved (a new flip day): the form closes
   V.nx = nx || null;
   S.attWhere = new Map(warns);
   const cap = CM.capacity(room.layout, placed);
@@ -5951,21 +5974,55 @@ function metrcCheckHTML(V) {
   return `<div class="mc mc-w"><b>${esc(`Metrc doesn't match: ${num(K.entered)} plants entered, ${num(K.metrc)} in Metrc.`)}</b><ul>${K.off.map(r => `<li>${esc(say(r))}</li>`).join('')}</ul></div>`;
 }
 // Copy for text (Gianni, 2026-12-02: "a copy for txt button that let's him copy the new run and paste them into a text to Art"):
-// a planned run's strains with their plants going in (else lights) and zones, and the total, from its card
-function planText(room, r) {
+// a plan's finished rows, a strain with its plants (Gianni, 2026-12-02: Copy for text "should only take the completed portions"),
+// and those not sent to Art yet: Raul loads a room a strain or two at a time and texts Art as he goes (Raul: "I'll load 1 strain
+// today and 2 more strain in 6 days .. just because some finish faster than other")
+const planHas = z => z.plants != null && z.plants !== '' && +z.plants > 0;
+function planDone(plan) {
+  const all = plan && Array.isArray(plan.zones) ? plan.zones.filter(z => z && z.strain && planHas(z)) : [];
+  return { all, fresh: all.filter(z => !z.sent) };
+}
+// the text for Art: the rows given (finished ones), each strain's plants and zones, and the total; the flip only when no row
+// of the run went before
+function planText(room, r, rows, later) {
   const by = new Map();
-  for (const z of (r.plan && Array.isArray(r.plan.zones) ? r.plan.zones : [])) {
-    if (!z || !z.strain) continue;
-    const k = CM.key(z.strain), x = by.get(k) || { name: z.strain, plants: 0, typed: false, lights: 0, zones: [] };
-    if (z.plants != null && z.plants !== '') { x.plants += +z.plants; x.typed = true; }
-    x.lights += +z.lights || 0;
+  for (const z of rows) {
+    const k = CM.key(z.strain), x = by.get(k) || { name: z.strain, plants: 0, zones: [] };
+    x.plants += +z.plants;
     if (!x.zones.includes(+z.zone)) x.zones.push(+z.zone);
     by.set(k, x);
   }
   const L = [...by.values()], tot = L.reduce((a, x) => a + x.plants, 0);
-  return `${room.name}: ${runName(r)}${r.flip ? `, flips ${CM.short(r.flip.d)}` : ''}\n`
-    + L.map(x => `${x.name}: ${x.typed ? `${x.plants} plant${x.plants === 1 ? '' : 's'}` : `${num(x.lights)} lights`} (zone ${x.zones.join(', ')})`).join('\n')
-    + `\nTotal: ${tot ? `${tot} plants, ` : ''}${L.length} strain${L.length === 1 ? '' : 's'}`;
+  return `${room.name}: ${runName(r)}${r.flip && !later ? `, flips ${CM.short(r.flip.d)}` : ''}\n`
+    + L.map(x => `${x.name}: ${x.plants} plant${x.plants === 1 ? '' : 's'} (zone ${x.zones.join(', ')})`).join('\n')
+    + `\nTotal: ${tot} plant${tot === 1 ? '' : 's'}, ${L.length} strain${L.length === 1 ? '' : 's'}`;
+}
+// under a plan's zones on its card: what went to Art and when, what hasn't yet, and strains with no plants entered
+function planSentHTML(plan) {
+  const D = planDone(plan), np = plan && Array.isArray(plan.zones) ? plan.zones.filter(z => z && z.strain && !planHas(z)) : [];
+  if (!D.all.length && !np.length) return '';
+  const uniq = L => [...new Set(L.map(z => z.strain))], byDay = new Map();
+  for (const z of D.all) if (z.sent) { if (!byDay.has(z.sent)) byDay.set(z.sent, []); byDay.get(z.sent).push(z); }
+  const w = [byDay.size ? `Sent to Art: ${[...byDay.keys()].sort().map(d => `${uniq(byDay.get(d)).join(', ')} ${md(d)}`).join('; ')}.` : '',
+    D.fresh.length ? `Not sent yet: ${uniq(D.fresh).join(', ')}.` : '', np.length ? `No plants entered yet: ${uniq(np).join(', ')}.` : ''].filter(Boolean);
+  return `<p class="rn-fn">${esc(w.join(' '))}</p>`;
+}
+// Copy for text: the finished rows not sent yet, else all of them again
+function copyLabel(plan) {
+  const D = planDone(plan), n = new Set(D.fresh.map(z => CM.key(z.strain))).size;
+  return !D.fresh.length ? 'Copy all for text' : D.fresh.length < D.all.length ? `Copy for text (${n} new)` : 'Copy for text';
+}
+// Copy for text marks the rows it took sent to Art today, on the plan
+async function markSent(V, plan, rows, key) {
+  const t = CM.todayLA(), took = new Set(rows);
+  const zones = plan.zones.map(z => ({ zone: +z.zone, slot: +z.slot || 1, strain: z.strain || null, lights: z.lights == null || z.lights === '' ? null : +z.lights,
+    ...(planHas(z) ? { plants: +z.plants } : {}), ...(took.has(z) ? { sent: t } : z.sent ? { sent: z.sent } : {}) }));
+  const { error } = await sb.rpc('cult_run_save', { p_room: V.room.id, p_run: { run_key: plan.run_key, zones } });
+  if (error) { alert("Copied, but it couldn't be marked sent to Art: " + error.message); return; }
+  const e = S.runsBy[V.room.id]; if (e) e.plans = (e.plans || []).map(p => (p.run_key === plan.run_key ? { ...p, zones } : p));   // kept if the re-read fails
+  await loadRuns(V.room, true); render();
+  const nb = document.querySelector(`[data-runact="copy"][data-key="${CSS.escape(key || '')}"]`);
+  if (nb) { const was = nb.textContent; nb.textContent = 'Copied'; setTimeout(() => { nb.textContent = was; }, 1800); }
 }
 async function copyOut(text, btn) {
   let ok = false;

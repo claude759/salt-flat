@@ -1238,6 +1238,13 @@ launch. The check fails if one of the three pieces is missing.
   Metrc's in the room, matched as the zones are; "not in Metrc yet", "Metrc matches", or what doesn't match, in amber. The
   harvest email's link (`#room=<id>&nextrun`) opens that form once the plans are read (`S.toPlan`). After a past harvest
   (below) Plan Run N is there but not the primary button, and the panel says nothing is in flower in Metrc yet.
+  **A bit at a time** (Gianni, 2026-12-02, after Raul: "I sent it to Art as I load the plants in the room. So like for example
+  I'll load 1 strain today and 2 more strain in 6 days"; then "when he copies for text it should only take the completed
+  portions"): Copy for text takes only finished rows (a strain with its plants), those not sent to Art yet (else all of them
+  again, "Copy all for text"), and marks them sent today (`sent` on the plan's row, kept while its strain and plants stay the
+  ones sent; a run copied from another never carries it). The card says what was sent when, what isn't yet and which strains
+  have no plants entered. The run in the room keeps Edit plan and Copy for text while its zones are its plan's, so strains
+  loaded after Metrc has the first ones are added on the same plan.
   **Harvests before 2026-12-02 take the new run from Metrc** (Gianni, 2026-12-02, of 23rd Room 1's 11/21 harvest: "In the
   future starting today, Raul will input the new strain for the new run and send to Art, but for past stuff you can just get
   this info from METRC"). `CM.zonesLast` (in the model, tested) marks a harvest before `CM.RAUL_FROM` (2026-12-02) `metrc`:

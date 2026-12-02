@@ -344,9 +344,22 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   ok(/const cc = preview \? \[\] : await harvestCc\(to\);/.test(fn) && /await sendMail\(to, subject, html, plain, cc\);/.test(fn) && /\.\.\.\(cc\.length \? \{ cc \} : \{\}\)/.test(fn)
     && /filter\(\(e: string\) => e\.includes\("@"\) && !on\.has\(e\)\)/.test(fn), 'every harvest email copies cult_invite_cc (Gianni), never someone already on To; previews copy no one');
   ok(/S\.toStrains = \/\(\?:\^#\|&\)strains\\b\/\.test\(location\.hash\);/.test(html) && /S\.toPlan = \/\(\?:\^#\|&\)nextrun\\b\/\.test\(location\.hash\) \? \{ at: Date\.now\(\), y: null, open: true \} : null;/.test(html)
-    && /data-runact="copy" data-key="\$\{esc\(r\.key \|\| ''\)\}">Copy for text<\/button>/.test(html) && /copyOut\(planText\(V\.room, r\), b\)/.test(html) && !/zones-copy|strainsText/.test(html)
+    && /data-runact="copy" data-key="\$\{esc\(r\.key \|\| ''\)\}">\$\{esc\(copyLabel\(r\.plan\)\)\}<\/button>/.test(html) && /await copyOut\(planText\(V\.room, r, rows, D\.fresh\.length > 0 && D\.fresh\.length < D\.all\.length\), b\)/.test(html) && !/zones-copy|strainsText/.test(html)
     && /function metrcCheck\(V\) \{/.test(html) && /h \+= zonesHTML\(rows\) \+ metrcCheckHTML\(V\);/.test(html) && !/return h \+ metrcCheckHTML\(V\);/.test(html) && /data-zp>/.test(html) && /plan_plants: pp \}\);/.test(html),
     "the harvest link opens the next run's plan (the first drafts' link, Strains); Copy for text on a planned run's card, the Metrc check on the run in the room's");
+  // a bit at a time (2026-12-02, Gianni after Raul: "I'll load 1 strain today and 2 more strain in 6 days"; "when he copies for text
+  // it should only take the completed portions")
+  ok(/const planHas = z => z\.plants != null && z\.plants !== '' && \+z\.plants > 0;/.test(html) && /const all = plan && Array\.isArray\(plan\.zones\) \? plan\.zones\.filter\(z => z && z\.strain && planHas\(z\)\) : \[\];/.test(html)
+    && /return \{ all, fresh: all\.filter\(z => !z\.sent\) \};/.test(html) && /const D = planDone\(r\.plan\), rows = D\.fresh\.length \? D\.fresh : D\.all;/.test(html)
+    && /if \(ok && D\.fresh\.length && canEdit\) await markSent\(V, r\.plan, D\.fresh, key\);/.test(html) && /\.\.\.\(took\.has\(z\) \? \{ sent: t \} : z\.sent \? \{ sent: z\.sent \} : \{\}\)/.test(html),
+    'Copy for text takes only finished rows (a strain and its plants), those not sent to Art yet (else all again), and marks them sent today');
+  ok(/const sent = x\.dataset\.sent && CM\.key\(si\.value\.trim\(\)\) === CM\.key\(x\.dataset\.ss \|\| ''\) && String\(plants \?\? ''\) === \(x\.dataset\.sp \|\| ''\) \? x\.dataset\.sent : null;/.test(html)
+    && /sent: own && z\.sent \? z\.sent : ''/.test(html) && /jsonb_build_object\('sent', to_char\(sn, 'YYYY-MM-DD'\)\)/.test(sql) && /if sn < la - 400 or sn > la \+ 1 then raise exception/.test(sql),
+    "a row keeps the day it went to Art only while its strain and plants are the ones sent; a copied run's rows never carry it");
+  ok(/const cp = r\.plan && V\.zonesPlan && r\.plan\.run_key === V\.zonesPlan \? r\.plan : null;/.test(html) && /if \(cp && S\.planEdit === cp\.run_key\) h \+= planFormHTML\(V, RN, \{ \.\.\.r, key: cp\.run_key \}, today\);/.test(html)
+    && /if \(cp && canEdit\) h \+= `<button class="btn" type="button" data-runact="plan" data-key="\$\{esc\(cp\.run_key\)\}">Edit plan<\/button>`;/.test(html)
+    && /&& !\(RN\.cur && RN\.cur\.plan && RN\.cur\.plan\.run_key === S\.planEdit && V\.zonesPlan === S\.planEdit\)\)/.test(html),
+    "the run in the room keeps Edit plan and Copy for text while its zones are its plan's, so strains loaded later are added there");
   ok(/\(z->>'plan_plants'\)::int, now\(\), public\.cult_jwt_email\(\)/.test(sql), 'Save zones keeps the plants going in');
 }
 // after a harvest (2026-12-02, Raul): the zones are the last run's until the new run's strains are entered; replaced maps are kept
@@ -360,8 +373,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /aria-label="Plants going in">\n    <button class="btn ghost" type="button" data-pdel/.test(html) && /\.\.\.\(plants != null \? \{ plants \} : \{\}\)/.test(html)
     && /S\.planEdit = key \|\| \(RN\.next\[0\] && RN\.next\[0\]\.key\) \|\| NOKEY;/.test(html),
     "after a harvest the next run is entered on its plan (Plan Run N opens its form, seeded with the last run's zones; a run with no flip yet too), plants per row");
-  ok(/if \(z - array\['zone', 'slot', 'strain', 'lights', 'plants'\]\) <> '\{\}'::jsonb then/.test(sql) && /raise exception 'plants are whole numbers from 0 to 5000'/.test(sql)
-    && /\|\| case when pl is null then '\{\}'::jsonb else jsonb_build_object\('plants', pl::int\) end\);/.test(sql), 'a run plan keeps the plants per row (whole numbers to 5,000)');
+  ok(/if \(z - array\['zone', 'slot', 'strain', 'lights', 'plants', 'sent'\]\) <> '\{\}'::jsonb then/.test(sql) && /raise exception 'plants are whole numbers from 0 to 5000'/.test(sql)
+    && /\|\| case when pl is null then '\{\}'::jsonb else jsonb_build_object\('plants', pl::int\) end/.test(sql), 'a run plan keeps the plants per row (whole numbers to 5,000)');
   ok(/insert into public\.cult_zone_history \(room_id, zones, replaced_by\)[\s\S]{0,200}having count\(\*\) > 0;\s+delete from public\.cult_zones where room_id = p_room;/.test(sql)
     && /revoke all on table public\.cult_zone_history from anon, authenticated;/.test(sql), 'Save zones keeps the zones it replaces');
 }
