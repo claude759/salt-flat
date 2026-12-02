@@ -1494,5 +1494,16 @@ begin
 end $$;
 revoke all on function public.cult_harvest_check() from public, anon, authenticated;
 select cron.schedule('cult-harvest-check', '23 * * * *', $cron$select public.cult_harvest_check()$cron$);
+-- the harvests the email went out for, as the page reads them (Gianni, 2026-12-02, of 15th Room A's 11/29 harvest, emailed to
+-- Raul by hand that day: "the Room A thing hasn't been completed yet"): someone was asked to enter that room's next run, so
+-- Alerts lists it until its strains are entered, whatever the harvest's day. Only the rooms the caller sees; never who it
+-- went to (sent_to stays on the server).
+create or replace function public.cult_harvest_emailed() returns table (room_id text, harvest_day date, sent_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select n.room_id, n.harvest_day, n.sent_at from public.cult_harvest_notices n
+   where n.sent_at is not null and public.cult_can_view() and n.room_id = any(public.cult_my_rooms());
+$$;
+revoke all on function public.cult_harvest_emailed() from public, anon;
+grant execute on function public.cult_harvest_emailed() to authenticated;
 
 notify pgrst, 'reload schema';

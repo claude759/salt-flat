@@ -1048,6 +1048,17 @@ launch. The check fails if one of the three pieces is missing.
   its count only once someone there has marked a task complete, skipped, moved or noted one in the last 30 days
   (`tasksInUse`, `USE_DAYS`); Growlink's problems and the crew questions always show. A room page keeps its setup items and
   hides only the task reminders until then.
+  **Answered questions are a page of their own** (Gianni, 2026-12-02: "answered questions are just clutter those should be in
+  a subpage"): Open | Answered questions at the top (`#alerts`, `#alerts&answered`, the newest answer first, each with
+  Change). Open has the questions still open (no panel when there are none) and every room's Needs attention; an answer
+  saved there says it is under Answered questions.
+  **A harvest waiting on its next run is always listed** (Gianni, same day, of 15th Room A's 11/29 harvest, emailed to Raul
+  by hand that day: "the Room A thing hasn't been completed yet"): a room whose harvest is Raul's (from `RAUL_FROM`, or
+  one the harvest email went out for) with the next run's strains not entered (no plan with strains, no zones saved since)
+  says "Harvested 11/29: Run 8's strains aren't entered yet (harvest email sent 12/2)" first in its row, whatever the task
+  use, and a press opens that plan (`#room=<id>&nextrun`); in flower with nothing entered, it opens Strains (`nextRunItem`).
+  The page learns which harvests were emailed from `cult_harvest_emailed()` (`supabase/cultivation.sql`, applied from
+  Gianni's Mac; the rooms the person sees, never who it went to), read at the start, with the 15-minute poll and on Refresh.
 - **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, the top bar's Checklists; Gianni, 2026-12-01, with the
   Opening and Closing Checklist SOPs: "a thing the growers are supposed to complete each day for each location", several
   growers working one list "simultaneously (like a google sheet)", tracking "who checked off which part and when", and
@@ -1218,6 +1229,8 @@ launch. The check fails if one of the three pieces is missing.
   plants and clone cut are Metrc's as for any run, Strains lists Metrc's strains, and From Metrc fills the zone editor with
   each strain and its plants for the zones to be typed (Metrc has no zones). On 2026-12-02 Metrc had nothing in 23rd Room 1
   or 15th Room A since their harvests: no plants into flower, no tagged veg plants, and the clone room's batches name no room.
+  A harvest the harvest email went out for is Raul's whatever its day (`zonesLast`'s `mailed`): 15th Room A's of 11/29,
+  sent to him by hand on 12/2, waits for his strains like any later harvest; 23rd Room 1's (not emailed) stays Metrc's.
   **A sheet copy counts only for a run in flower on its day**: the zones copied from the sheet on 11/24 count as a run's
   only when that run had flipped by then (23rd Room 1's copy was the run harvested 11/21, so it never becomes the next one's).
   **The next run's passed clone cut follows use** (same day): "cut-by passed N days ago, not marked complete" shows only once

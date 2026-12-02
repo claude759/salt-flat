@@ -74,9 +74,10 @@
   .q-f{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap} .q-f textarea{flex:1;min-width:240px}
   .q-f label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
   .q-a{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:4px 0 0} .q-a small{color:var(--muted)}
-  .q.done .q-t b{color:var(--muted);font-weight:600}
-  .q-h{margin:16px 0 2px;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+  .q-saved{margin:0 0 12px;color:var(--muted)}
   .al-t td.al-i{text-align:left;white-space:normal} .al-t td.al-i ul{margin:0;padding-left:18px}
+  .al-go{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+  .al-go:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
   .ck-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 12px}
   .ck-day{display:inline-flex;align-items:center;gap:2px} .ck-day b{min-width:84px;text-align:center}
   .panel.ck>h3 small{font-weight:600;color:var(--muted)}
@@ -2240,9 +2241,10 @@ const CM = (() => {
      copied: 23rd Room 1's copy of 11/24 held the run harvested 11/21, not the one after it. Same as last run brings them
      back. `metrc`: the harvest came before Raul began entering the new runs (RAUL_FROM; Gianni, 2026-12-02: "In the future
      starting today, Raul will input the new strain for the new run and send to Art, but for past stuff you can just get
-     this info from METRC"), so the new run's strains are Metrc's and no one is asked for them. */
+     this info from METRC"), so the new run's strains are Metrc's and no one is asked for them, unless the harvest email
+     went out for it (mailed: the room's emailed harvest days; 15th Room A's of 11/29 was sent to Raul by hand on 12/2). */
   const RAUL_FROM = '2026-12-02';
-  function zonesLast(all, P, C) {
+  function zonesLast(all, P, C, mailed) {
     if (!all || !all.length || all.some(z => !z.updated_at)) return null;
     const hv = P.total ? (C.flip ? (P.harvested.find(h => h.day < C.flip) || {}).day : null) : C.lastHarvest && C.lastHarvest.day;
     if (!isDay(hv)) return null;
@@ -2250,7 +2252,7 @@ const CM = (() => {
       const d = todayLA(new Date(z.updated_at));
       return d >= hv && (!/^seed/i.test(z.updated_by || '') || !!(P.total > 0 && C.flip && C.flip <= d));
     };
-    return all.some(since) ? null : { rows: all, hv, metrc: hv < RAUL_FROM };
+    return all.some(since) ? null : { rows: all, hv, metrc: hv < RAUL_FROM && !(mailed || []).some(d => d >= hv) };
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
@@ -2616,7 +2618,7 @@ function planZonesOf(room, C) {
 function roomView(room, today) {
   const P = CM.roomPlants(room, S.plants, S.codes);
   const C = CM.cycle(room, P, today);
-  const all = S.zones.filter(z => z.room_id === room.id), ZL = CM.zonesLast(all, P, C);   // after a harvest: CM.zonesLast
+  const all = S.zones.filter(z => z.room_id === room.id), ZL = CM.zonesLast(all, P, C, hvMailDays(room.id));   // after a harvest: CM.zonesLast
   // in flower with no zones saved since the harvest before it: the run's plan holds its strains (Gianni, 2026-12-02: the new run
   // is entered on its plan), so they are the room's zones until Edit zones saves the room's own
   const PZ = ZL && P.total ? planZonesOf(room, C) : null;
@@ -2837,7 +2839,7 @@ function route() {
   if (S.check) ckRoute();
   if (S.notes) ntRoute();
   S.ck.edit = false;
-  S.qEdit = null;
+  S.qEdit = null; S.qSaved = null;
   if (!S.room && !S.veg && !S.trims && /(?:^#|&)allveg\b/.test(location.hash)) { setOvf('veg'); history.replaceState(null, '', '#overview'); }   // All Veg is the Overview's Veg Only
   S.vegEdit = null;
   if (S.trims) S.trimOpen = null;
@@ -4325,7 +4327,34 @@ function renderPeople() {
     ppAct('cult_people_restore', { p_user: r.id }, () => `${r.name} can use the cultivation app again.`);
   });
 }
-S.qs = { rows: null, err: null, at: 0, busy: false }; S.qEdit = null; S.qDraft = {};
+S.qs = { rows: null, err: null, at: 0, busy: false }; S.qEdit = null; S.qDraft = {}; S.qSaved = null;
+/* the harvests the harvest email went out for (cult_harvest_emailed(): the rooms the person sees, never who it went to).
+   Someone was asked to enter that room's next run, whatever the harvest's day (Gianni, 2026-12-02, of 15th Room A's 11/29
+   harvest, emailed to Raul by hand that day: "the Room A thing hasn't been completed yet"). Read at the start, with the
+   15-minute poll and on Refresh; without the function (or signed out) none are known and the page works as before. */
+S.hvMail = { by: {}, sig: '', at: 0, err: null, busy: false };
+const hvMailDays = id => ((S.hvMail && S.hvMail.by[id]) || []).map(x => x.day);
+const hvMailSent = (id, hv) => { const x = ((S.hvMail && S.hvMail.by[id]) || []).find(m => m.day >= hv); return x && x.sent ? CM.todayLA(new Date(x.sent)) : null; };
+async function hvMailLoad(force) {
+  const M = S.hvMail;
+  if (!sb || M.busy || (!force && M.at && Date.now() - M.at < 10 * 60e3)) return;
+  M.busy = true;
+  let r;
+  try { r = await sb.rpc('cult_harvest_emailed'); } catch (e) { r = { error: { message: String(e && e.message || e) } }; }
+  M.busy = false; M.at = Date.now();
+  if (r.error) { M.err = /does not exist|schema cache|could not find/i.test(r.error.message || '') ? 'none' : 'read'; return; }   // the last good copy stays
+  M.err = null;
+  const by = {};
+  for (const x of Array.isArray(r.data) ? r.data : []) if (x && x.room_id && CM.isDay(x.harvest_day)) (by[x.room_id] || (by[x.room_id] = [])).push({ day: x.harvest_day, sent: x.sent_at || null });
+  const sig = JSON.stringify(Object.keys(by).sort().map(k => [k, by[k].map(m => m.day).sort()]));
+  if (sig === M.sig) return;
+  const was = M.by;
+  M.by = by; M.sig = sig; S.alertK = null;
+  topNav();
+  if (formOpen()) return;
+  if (S.alerts && !S.room) alertsSoon();
+  else if (S.room && (by[S.room] || was[S.room])) { const rr = S.rooms.find(x => x.id === S.room); if (rr) renderRoom(rr); }
+}
 let alertsTimer = 0;
 const alertsSoon = () => { clearTimeout(alertsTimer); alertsTimer = setTimeout(() => { if (S.alerts && !S.room && !formOpen()) renderAlerts(); }, 150); };
 async function qLoad(force) {
@@ -4351,8 +4380,23 @@ function tasksInUse(site) {
   const cut = Date.now() - USE_DAYS * 864e5, rooms = new Set((S.allRooms || S.rooms).filter(r => r.site === site).map(r => r.id));
   return S.done.some(d => rooms.has(d.room_id) && d.done_at && Date.parse(d.done_at) > cut);
 }
+/* a harvest someone was asked to enter the next run for (from RAUL_FROM, or one the harvest email went out for) whose
+   strains aren't entered yet: listed first, whatever the facility's task use, once the room's plans are read. A press opens
+   the next run's plan (in flower with nothing entered: the Strains panel). Gianni, 2026-12-02, of 15th Room A: "the Room A
+   thing hasn't been completed yet". */
+function nextRunItem(x) {
+  const ZL = x.V.zonesLast, e = S.runsBy[x.room.id];
+  if (!ZL || ZL.metrc || !e || !e.at) return null;
+  if (x.V.P.total) return { text: `${num(x.V.P.total)} plants in flower here, and this run's strains aren't entered yet`, go: `room=${x.room.id}&strains` };
+  const nx = x.RN.next[0];
+  if (nxPlanned(nx)) return null;
+  const sent = hvMailSent(x.room.id, ZL.hv), h = S.hist[x.room.id];   // a run's number is known once the room's history is read
+  return { text: `Harvested ${CM.short(ZL.hv)}: ${nx && nx.n && h && h.data ? `Run ${nx.n}'s` : "the next run's"} strains aren't entered yet${sent ? ` (harvest email sent ${CM.short(sent)})` : ''}`, go: `room=${x.room.id}&nextrun` };
+}
 function alertItems(x, today, now) {
-  const use = tasksInUse(x.room.site), out = use ? roomAttn(x.V, x.RN, today).map(a => a.text) : [];
+  const nr = nextRunItem(x), use = tasksInUse(x.room.site);
+  const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty')).map(a => a.text) : [];   // the next run's line says the room is empty
+  if (nr) out.unshift(nr);
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
   if (row) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null }));
   const late = use ? vegOf(x, today).rows.filter(t => t.late && CM.diff(t.date, today) <= 7) : [];
@@ -4361,11 +4405,16 @@ function alertItems(x, today, now) {
 }
 // the top bar's count: open questions and every room's alerts (worked out again at most once a minute, or after a read)
 function alertCount() {
-  const today = CM.todayLA(), k = `${S.loadedAt}|${S.qs.at}|${S.ovGl.at}|${S.done.length}|${Math.floor(Date.now() / 6e4)}`;
+  const runsAt = Object.values(S.runsBy).reduce((a, e) => a + (e.at || 0), 0);
+  const today = CM.todayLA(), k = `${S.loadedAt}|${S.qs.at}|${S.ovGl.at}|${S.done.length}|${S.hvMail.sig}|${runsAt}|${Math.floor(Date.now() / 6e4)}`;
   if (S.alertK !== k) {
     const now = Date.now();
     let n = (S.qs.rows || []).filter(q => !q.answer).length;
-    for (const x of ovRooms(today).flatMap(g => g.rooms)) n += alertItems(x, today, now).length;
+    for (const x of ovRooms(today).flatMap(g => g.rooms)) {
+      // a harvest waiting on its next run counts once that room's plans are read (they are read here for those rooms only)
+      if (x.V.zonesLast && !x.V.zonesLast.metrc && S.rooms.some(r => r.id === x.room.id) && !(S.runsBy[x.room.id] && S.runsBy[x.room.id].at)) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
+      n += alertItems(x, today, now).length;
+    }
     S.alertK = k; S.alertN = n;
   }
   return S.alertN;
@@ -4373,7 +4422,7 @@ function alertCount() {
 function qHTML(q, canWork) {
   const room = q.room_id ? (S.ovAll || S.rooms).find(r => r.id === q.room_id) : null, site = q.site ? SITES.find(s => s.id === q.site) : null;
   const where = room ? room.name : site ? site.name : 'Every facility', d = S.qDraft[q.id] || {};
-  let h = `<div class="q${q.answer ? ' done' : ''}" data-q="${q.id}"><div class="q-t"><b>${esc(q.question)}</b><small>${esc(where)}</small></div>`;
+  let h = `<div class="q" data-q="${q.id}"><div class="q-t"><b>${esc(q.question)}</b><small>${esc(where)}</small></div>`;
   if (q.why) h += `<p class="q-w">${esc(q.why)}</p>`;
   if (q.answer && S.qEdit !== q.id) {
     h += `<p class="q-a"><span>${esc(q.answer)}</span><small>${esc([q.answered_by ? whoName(q.answered_by) : '', q.answered_at ? whenSaid(q.answered_at) : ''].filter(Boolean).join(' · '))}</small>`
@@ -4392,34 +4441,53 @@ function qHTML(q, canWork) {
   }
   return h + '</div>';
 }
+/* two pages at the top (Gianni, 2026-12-02: "answered questions are just clutter those should be in a subpage"): Open
+   (#alerts: the questions still open and every room's Needs attention) and Answered questions (#alerts&answered, the
+   newest answer first, each with Change) */
 function renderAlerts() {
   const el = $('view-room'), today = CM.todayLA(), now = Date.now(), Q = S.qs, canWork = !!(S.me && (S.me.work || S.me.edit));
-  qLoad(); ovGlLoad();
+  const ans = /(?:^#|&)answered\b/.test(location.hash);
+  qLoad(); ovGlLoad(); hvMailLoad();
   for (const r of S.rooms) { if (!S.runsBy[r.id] || !S.runsBy[r.id].at) loadRuns(r).then(ok => { if (ok) alertsSoon(); }); loadHistory(r.id); }
-  const open = (Q.rows || []).filter(q => !q.answer), done = (Q.rows || []).filter(q => q.answer);
-  const groups = ovRooms(today).map(g => ({ g, rooms: g.rooms.map(x => ({ x, items: alertItems(x, today, now) })).filter(r => r.items.length) })).filter(r => r.rooms.length);
-  const nR = groups.reduce((a, r) => a + r.rooms.length, 0);
-  let h = `<div class="rhead"><div><h1>Alerts</h1><div class="sub">${esc(`${Q.rows ? `${open.length} open question${open.length === 1 ? '' : 's'} · ` : ''}${nR} room${nR === 1 ? '' : 's'} need${nR === 1 ? 's' : ''} attention · ${CM.wday(today)}`)}</div></div></div>`;
-  h += '<div class="panel ov"><h3>Questions for the crew</h3><div class="pbody">';
-  if (!Q.rows) h += `<p class="muted" style="margin:0">${Q.err === 'none' ? "The questions aren't on the server yet." : Q.err ? "Couldn't read the questions. They are read again in a minute." : 'Reading the questions…'}</p>`;
-  else if (!Q.rows.length) h += '<p class="muted" style="margin:0">No questions.</p>';
-  else {
-    if (!open.length) h += '<p class="muted" style="margin:0 0 6px">Every question has an answer.</p>';
-    h += open.map(q => qHTML(q, canWork)).join('');
-    if (done.length) h += `<h4 class="q-h">Answered</h4>${done.map(q => qHTML(q, canWork)).join('')}`;
+  const open = (Q.rows || []).filter(q => !q.answer);
+  const done = (Q.rows || []).filter(q => q.answer).sort((a, b) => String(b.answered_at || '').localeCompare(String(a.answered_at || '')) || b.id - a.id);
+  const seg = `<span class="seg" role="group" aria-label="Alerts pages"><button type="button" data-alpg="open" aria-pressed="${!ans}">Open</button>`
+    + `<button type="button" data-alpg="answered" aria-pressed="${ans}">Answered questions${done.length ? ` (${done.length})` : ''}</button></span>`;
+  const qMsg = Q.err === 'none' ? "The questions aren't on the server yet." : Q.err ? "Couldn't read the questions. They are read again in a minute." : 'Reading the questions…';
+  let h;
+  if (ans) {
+    h = `<div class="rhead"><div><h1>Alerts</h1><div class="sub">${esc(Q.rows ? `${done.length} answered question${done.length === 1 ? '' : 's'}` : 'Answered questions')}</div></div>${seg}</div>`;
+    h += '<div class="panel ov"><h3>Answered questions</h3><div class="pbody">';
+    h += !Q.rows ? `<p class="muted" style="margin:0">${qMsg}</p>` : done.length ? done.map(q => qHTML(q, canWork)).join('') : '<p class="muted" style="margin:0">No question has an answer yet.</p>';
+    h += '</div></div>';
+  } else {
+    const groups = ovRooms(today).map(g => ({ g, rooms: g.rooms.map(x => ({ x, items: alertItems(x, today, now) })).filter(r => r.items.length) })).filter(r => r.rooms.length);
+    const nR = groups.reduce((a, r) => a + r.rooms.length, 0);
+    const qs = Q.rows ? (open.length ? `${open.length} open question${open.length === 1 ? '' : 's'}` : 'No open questions') + ' · ' : '';
+    h = `<div class="rhead"><div><h1>Alerts</h1><div class="sub">${esc(`${qs}${nR ? `${nR} room${nR === 1 ? '' : 's'} need${nR === 1 ? 's' : ''} attention` : 'No room needs attention'} · ${CM.wday(today)}`)}</div></div>${seg}</div>`;
+    const sq = S.qSaved && (Q.rows || []).find(q => q.id === S.qSaved && q.answer);
+    if (sq) h += `<p class="q-saved">${esc(`Answer saved: “${sq.question}” is under Answered questions.`)}</p>`;
+    if (!Q.rows || open.length) {   // no open question: no panel (the line above says so, and Answered questions has the rest)
+      h += '<div class="panel ov"><h3>Questions for the crew</h3><div class="pbody">';
+      h += !Q.rows ? `<p class="muted" style="margin:0">${qMsg}</p>` : open.map(q => qHTML(q, canWork)).join('');
+      h += '</div></div>';
+    }
+    h += '<div class="panel ov"><h3>Needs attention, every room</h3>';
+    if (!groups.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing needs attention.</p></div>';
+    else {
+      h += '<div class="wrapx"><table class="ovt al-t"><thead><tr><th>Location</th><th>Room</th><th>What needs attention</th></tr></thead><tbody>';
+      const li = t => typeof t === 'string' ? `<li>${esc(t)}</li>` : `<li><a class="al-go" href="#${esc(t.go)}">${esc(t.text)}</a></li>`;
+      for (const { g, rooms } of groups) rooms.forEach(({ x, items }, i) => {
+        h += `<tr>${i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length}">${esc(g.site.short || g.site.name)}</th>`}${ovRoomTd(x.room)}<td class="al-i"><ul>${items.map(li).join('')}</ul></td></tr>`;
+      });
+      h += '</tbody></table></div>';
+    }
+    h += '</div>';
   }
-  h += '</div></div>';
-  h += '<div class="panel ov"><h3>Needs attention, every room</h3>';
-  if (!groups.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing needs attention.</p></div>';
-  else {
-    h += '<div class="wrapx"><table class="ovt al-t"><thead><tr><th>Location</th><th>Room</th><th>What needs attention</th></tr></thead><tbody>';
-    for (const { g, rooms } of groups) rooms.forEach(({ x, items }, i) => {
-      h += `<tr>${i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length}">${esc(g.site.short || g.site.name)}</th>`}${ovRoomTd(x.room)}<td class="al-i"><ul>${items.map(t => `<li>${esc(t)}</li>`).join('')}</ul></td></tr>`;
-    });
-    h += '</tbody></table></div>';
-  }
-  el.innerHTML = h + '</div>';
+  el.innerHTML = h;
   ovWire(el);
+  for (const b of el.querySelectorAll('[data-alpg]')) b.addEventListener('click', () => { const a = b.dataset.alpg === 'answered'; if (a !== ans) location.hash = a ? 'alerts&answered' : 'alerts'; });
+  topNav();   // the count follows what the reads just added
   for (const b of el.querySelectorAll('[data-qchange]')) b.addEventListener('click', () => { S.qEdit = +b.dataset.qchange; renderAlerts(); });
   for (const b of el.querySelectorAll('[data-qcancel]')) b.addEventListener('click', () => { const id = +b.closest('[data-q]').dataset.q; delete S.qDraft[id]; S.qEdit = null; renderAlerts(); });
   for (const b of el.querySelectorAll('[data-qsave]')) b.addEventListener('click', () => qSave(b));
@@ -4451,7 +4519,7 @@ async function qSave(b) {
   const r2 = await sb.rpc('cult_question_answer', { p_id: q.id, p_answer: answer });
   if (r2.error) { b.disabled = false; msg.textContent = "Couldn't save the answer: " + r2.error.message; return; }
   Object.assign(q, { answer, answered_by: S.me && S.me.email || '', answered_at: new Date().toISOString() });   // kept if the re-read fails
-  delete S.qDraft[q.id]; S.qEdit = null; S.alertK = null;
+  delete S.qDraft[q.id]; S.qEdit = null; S.alertK = null; S.qSaved = q.id;
   renderAlerts(); topNav();
   qLoad(true);
 }
@@ -6612,8 +6680,9 @@ async function startApp() {
   try { await loadAll(false); }
   catch (e) { $('gate').hidden = false; $('gate-loading').hidden = true; $('gate-signin').hidden = true; gateErr(e.message); return; }
   route();
+  hvMailLoad();
   clearInterval(pollTimer);
-  pollTimer = setInterval(async () => { if (document.visibilityState === 'visible' && !formOpen()) { if (await loadAll(true) && !formOpen()) render(); } }, 15 * 60e3);
+  pollTimer = setInterval(async () => { if (document.visibilityState === 'visible' && !formOpen()) { hvMailLoad(); if (await loadAll(true) && !formOpen()) render(); } }, 15 * 60e3);
   clearInterval(sessTimer);
   sessTimer = setInterval(sessCheck, 60e3);
   clearInterval(glTimer);
@@ -6628,6 +6697,7 @@ async function startApp() {
 $('refresh').addEventListener('click', async () => {
   $('refresh').disabled = true;
   try {
+    if (S.loadedAt) hvMailLoad(true);
     if (!S.loadedAt) await startApp(); else if (await loadAll(true, null, true)) {
       render();
       if (S.room) { loadHistory(S.room, true); const rr = S.rooms.find(x => x.id === S.room); if (rr && await loadRuns(rr, true) && S.room === rr.id) { if (formOpen()) paintRuns(rr); else renderRoom(rr); } }
@@ -6832,6 +6902,7 @@ function demoClient(D) {
       return { ok: true }; },
     cult_people_admin: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
       if (p) Object.assign(p, { admin_cult: a.p_on, admin: a.p_on || !!p.admin_ba, last: { action: a.p_on ? 'admin_on' : 'admin_off', at: now, by: 'Preview' } }); return { ok: true, changed: true }; },
+    cult_harvest_emailed: () => D.harvest_emailed || [],
     cult_question_answer: a => { const q = T.cult_questions.find(x => x.id === a.p_id); Object.assign(q, { answer: a.p_answer || null, answered_by: a.p_answer ? PV : null, answered_at: a.p_answer ? new Date().toISOString() : null }); return { ok: true }; },
     cult_run_save: a => { let r = T.cult_runs.find(x => x.room_id === a.p_room && x.run_key === a.p_run.run_key && !x.deleted_at);
       if (!r) T.cult_runs.push(r = { room_id: a.p_room, run_key: a.p_run.run_key, flip_on: null, cut_by: null, transplant_on: null, plants_per_light: null, zones: [], note: null });

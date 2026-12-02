@@ -348,7 +348,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 }
 // after a harvest (2026-12-02, Raul): the zones are the last run's until the new run's strains are entered; replaced maps are kept
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
-  ok(/ZL = CM\.zonesLast\(all, P, C\);/.test(html) && !/^function zonesLast\(/m.test(html)
+  ok(/ZL = CM\.zonesLast\(all, P, C, hvMailDays\(room\.id\)\);/.test(html) && !/^function zonesLast\(/m.test(html)
     && /const PZ = ZL && P\.total \? planZonesOf\(room, C\) : null;/.test(html) && /updated_at: null, updated_by: 'plan' \}\)\) : ZL \? \[\] : all;/.test(html) && /zonesLast: PZ \? null : ZL, zonesPlan:/.test(html)
     && /data-zseed="blank">Enter strains<\/button><button class="btn" type="button" data-zseed="last">Same as last run<\/button>/.test(html) && !/data-zseed="plan"/.test(html)
     && /canEdit && !S\.editZones && !V\.zonesLast \? '<button class="btn" type="button" id="zones-edit">Edit zones<\/button>'/.test(html),
@@ -381,6 +381,24 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   z = CM.zonesLast(seed, { total: 0, harvested: [{ day: '2026-12-05', plants: 400 }] }, { flip: '2026-10-10', state: 'harvested', lastHarvest: { day: '2026-12-05' } });
   assert.ok(z && z.metrc === false && CM.RAUL_FROM === '2026-12-02', 'a harvest from 12/2 on waits for Raul\'s strains'); n++;
   assert.equal(CM.zonesLast([], empty, Cempty), null, 'no zones: nothing to empty'); n++;
+  // a harvest the email went out for is Raul's whatever its day (15th Room A's of 11/29, emailed to him by hand on 12/2)
+  z = CM.zonesLast(seed, empty, Cempty, ['2026-11-21']);
+  assert.ok(z && z.metrc === false && z.hv === '2026-11-21', 'a harvest emailed waits for Raul\'s strains, whatever its day'); n++;
+  assert.equal(CM.zonesLast(seed, empty, Cempty, ['2026-10-02']).metrc, true, 'an email for an earlier harvest is not this one\'s'); n++;
+}
+// Alerts (2026-12-02): answered questions on their own page, and a harvest waiting on its next run's strains
+{ const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
+  ok(/function public\.cult_harvest_emailed\(\) returns table \(room_id text, harvest_day date, sent_at timestamptz\)[\s\S]{0,200}where n\.sent_at is not null and public\.cult_can_view\(\) and n\.room_id = any\(public\.cult_my_rooms\(\)\);/.test(sql)
+    && /revoke all on function public\.cult_harvest_emailed\(\) from public, anon;\ngrant execute on function public\.cult_harvest_emailed\(\) to authenticated;/.test(sql)
+    && !/cult_harvest_emailed\(\) returns table \([^)]*sent_to/.test(sql), "the page reads which harvests were emailed (the rooms it sees), never who they went to");
+  ok(/const ans = \/\(\?:\^#\|&\)answered\\b\/\.test\(location\.hash\);/.test(html) && /data-alpg="answered" aria-pressed="\$\{ans\}">Answered questions/.test(html)
+    && /if \(a !== ans\) location\.hash = a \? 'alerts&answered' : 'alerts';/.test(html) && !/<h4 class="q-h">Answered<\/h4>/.test(html)
+    && /if \(!Q\.rows \|\| open\.length\) \{/.test(html) && /S\.qSaved = q\.id;/.test(html),
+    'Alerts has two pages, Open and Answered questions (#alerts&answered); an answer saved says where it went');
+  ok(/function nextRunItem\(x\) \{\n  const ZL = x\.V\.zonesLast, e = S\.runsBy\[x\.room\.id\];\n  if \(!ZL \|\| ZL\.metrc \|\| !e \|\| !e\.at\) return null;/.test(html)
+    && /if \(nxPlanned\(nx\)\) return null;/.test(html) && /go: `room=\$\{x\.room\.id\}&nextrun`/.test(html) && /if \(nr\) out\.unshift\(nr\);/.test(html)
+    && /<a class="al-go" href="#\$\{esc\(t\.go\)\}">/.test(html) &&/hvMailLoad\(\);\n  clearInterval\(pollTimer\);/.test(html) && /cult_harvest_emailed: \(\) => D\.harvest_emailed \|\| \[\]/.test(html),
+    "a harvest waiting on its next run's strains is listed on Alerts whatever the task use, and opens that run's plan");
 }
 { ok(/fromM && P\.total \? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc<\/button>' : ''/.test(html)
     && /Nothing in flower here in Metrc yet\./.test(html) && /if \(k === 'metrc'\) rows = V\.P\.strains\.filter\(x => x\.plants > 0\)/.test(html)
@@ -1175,7 +1193,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const warns = roomWarns\(V, RN\), nx = RN\.next\[0\];/.test(html) && /const cap = CM\.capacity\(room\.layout, placed\);\n  const use = tasksInUse\(room\.site\), att = roomAttn\(V, RN, today, warns\)/.test(html) && /out = use \? roomAttn\(x\.V, x\.RN, today\)\.map\(a => a\.text\) : \[\];/.test(html),
+    ok(/const warns = roomWarns\(V, RN\), nx = RN\.next\[0\];/.test(html) && /const cap = CM\.capacity\(room\.layout, placed\);\n  const use = tasksInUse\(room\.site\), att = roomAttn\(V, RN, today, warns\)/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\)\)\.map\(a => a\.text\) : \[\];/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
@@ -1200,7 +1218,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
     // alerts follow use (2026-12-02): a facility's task reminders and setup items once it marks tasks; Growlink and questions always
     ok(/function tasksInUse\(site\) \{[\s\S]{0,260}S\.done\.some\(d => rooms\.has\(d\.room_id\) && d\.done_at && Date\.parse\(d\.done_at\) > cut\)/.test(html)
-      && /const use = tasksInUse\(x\.room\.site\), out = use \? roomAttn\(x\.V, x\.RN, today\)\.map\(a => a\.text\) : \[\];/.test(html)
+      && /const nr = nextRunItem\(x\), use = tasksInUse\(x\.room\.site\);\n  const out = use \? roomAttn\(x\.V, x\.RN, today\)/.test(html)
       && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => use \|\| a\.k !== 'missed'\)/.test(html),
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
