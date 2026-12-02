@@ -1182,14 +1182,17 @@ launch. The check fails if one of the three pieces is missing.
   the SQL twin of `zonesLast`), and cult-notify (job 'harvest') emails `cult_harvest_recipients` (Raul; server-side only) a
   link that opens the next run's plan (`#room=<id>&nextrun`, below; `&strains`, the first drafts' link, still opens Strains). An unsent
   notice is retried hourly, 5 tries in 2 days. The two harvests there at go-live (15th Room A 11/29, 23rd Room 1 11/21) were
-  held (`note` set), not emailed, and none ever will be: no harvest before 2026-12-02 is emailed (Gianni: "Considering we are
+  held (`note` set), not emailed (15th Room A's was sent by hand, below), and the hourly check emails no harvest before
+  2026-12-02 (Gianni: "Considering we are
   just starting to use the app now, we shouldn't be sending stuff for older things"). Every cult-notify subject (harvest and
   checklist emails) starts with a leaf (same day: "a little weedleaf symbol in the Subject line for alerts from this app"),
   sent as the RFC 2047 word `=?UTF-8?B?8J+Mvw==?=` after a space, so the subject stays ASCII and never starts with "=?"
   (denomailer re-encodes a subject that is non-ASCII or starts with "=?", and garbles long ones, as the BA app found). `preview: true` sends a harvest email as "Draft:" to `cult_invite_cc` (Gianni).
-  **Harvest emails are switched off** (Gianni, 2026-12-02, through the Daily Tasks session: "Since this feature is just being
-  added today, no one should receive any notification yet"): `cult_harvest_settings.emails_from` null means the hourly check
-  does nothing; turning it on is setting that day (only harvests from then on are emailed), from Gianni's Mac, on his word. The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
+  **Harvest emails are on from 2026-12-02** (Gianni, 2026-12-02: "yes" to switching them on from today; they were off at
+  first, through the Daily Tasks session: "no one should receive any notification yet"): `cult_harvest_settings.emails_from`
+  is the first harvest day emailed, and null switches the hourly check off; it is set from Gianni's Mac, on his word. 15th
+  Room A's 11/29 notice was released and emailed to Raul by hand the same day (Gianni: "yes" to sending it anyway, though that
+  run comes from Metrc); 23rd Room 1's 11/21 notice stays held. The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
   5,000; Same as last run carries them).
   **The new run is entered on its plan** (Gianni, 2026-12-02: "this new run should naturally be entered in the run section",
   then "Yes, build it"). After a harvest the Strains panel says only "Harvested 11/29" and Plan Run N (`data-toplan`,
