@@ -983,7 +983,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
   ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks, next 30 days\$\{canWork \?/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
   ok(/function ovTaskRow\(t, room, canWork, today, band\)[\s\S]*?>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
-  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
+  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
     'the top bar has buttons for Overview, Trim Yields, Checklists and Alerts (they replaced the page selector)');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /data-atrep="every"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
@@ -1166,6 +1166,24 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
     ok(/<em class="tl-hv\$\{got \? '' : ' plan'\}" style="left:\$\{x\(hd\)\}px"/.test(html) && /\.tl-hv\{position:absolute;top:8px;height:22px;line-height:18px;transform:translateX\(-100%\)/.test(html) && !/tl-b\.hvl|' hvl'/.test(html)
       && /const hv = got \? ` · harvested \$\{esc\(CM\.wday\(got\)\)\} \(Metrc\)`/.test(html), 'the timeline names each harvest; the line above says when Metrc had it');
+    // Notes (2026-12-02): the morning meeting's tasks per facility per day; what isn't done carries over; no notifications
+    { const nt = readFileSync(new URL('../supabase/cult-notes.sql', import.meta.url), 'utf8');
+      ok(['cult_notes_meetings', 'cult_notes_people', 'cult_notes_tasks', 'cult_notes_daily'].every(x => nt.includes(`alter table public.${x} enable row level security;`))
+        && /create policy cult_notes_tasks_select on public\.cult_notes_tasks for select to authenticated using \(public\.cult_can_view\(\) and deleted_at is null and site = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\)\);/.test(nt)
+        && /create policy cult_notes_daily_select on public\.cult_notes_daily for select to authenticated using \(public\.cult_can_view\(\) and site = any/.test(nt)
+        && /revoke insert, update, delete on table public\.cult_notes_meetings, public\.cult_notes_people, public\.cult_notes_tasks, public\.cult_notes_daily from anon, authenticated;/.test(nt)
+        && /foreach t in array array\['cult_notes_tasks', 'cult_notes_daily'\]/.test(nt), 'Notes: read in your own facilities, written only through the functions, saves kept to your facilities');
+      for (const f of ['cult_note_add(text, date, text, text, text, text[], boolean, text)', 'cult_note_set(bigint, jsonb)', 'cult_note_daily(bigint, date, text)', 'cult_notes_meeting_set(date, text, text)', 'cult_notes_person_add(text)'])
+        ok(nt.includes(`revoke all on function public.${f} from public, anon;`) && nt.includes(`grant execute on function public.${f} to authenticated;`), `${f}: signed-in callers only`);
+      ok((nt.match(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/g) || []).length === 5 && !/net\.http_post|cult_notify|notify_/i.test(nt.replace(/notify pgrst/g, '')),
+        'every Notes save needs the check-off permission; Notes sends no notifications');
+      ok(/data-pg="notes">Notes<\/button>/.test(html) && /S\.notes = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && \/\(\?:\^#\|&\)notes\\b\/\.test\(location\.hash\);/.test(html)
+        && /else if \(notes\) renderNotes\(\)/.test(html) && /\.lte\('day', day\)\.or\(`done_day\.is\.null,done_day\.gte\.\$\{day\}`\)/.test(html)
+        && /const NT_NEXT = \{ todo: 'progress', progress: 'done', done: 'todo' \};/.test(html) && /h \+= ntRoomHTML\(room\) \+ tasksPanel\(V, canWork, today\);/.test(html),
+        'Notes: its own page and address, carry-over, To do / In progress / Done, and the room page shows its room\'s notes');
+      const blk = html.slice(html.indexOf('/* ----- Notes (#notes'), html.indexOf('/* ----- People (#people'));
+      ok(blk.length > 1000 && !/functions\.invoke|cult-notify/.test(blk), 'the Notes page calls no email or notification');
+    }
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
     ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)
       && /data-calday="\$\{d\}"\$\{d > today \? ' disabled' : ''\}/.test(html) && /if \(!e\.target\.closest\('\[data-ckcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Checklists: the date opens a calendar of the month');

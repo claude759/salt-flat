@@ -1071,6 +1071,25 @@ launch. The check fails if one of the three pieces is missing.
   be optomized for phones"; `body.pg-check`): the top bar scrolls away, the facilities fill a row, bigger boxes and buttons,
   an item's words check it too, inputs at 16px (no zoom), Edit checklist at the bottom, and a bar fixed at the bottom with
   the count and Submit (`.ck-pbar`).
+- **Notes** (`#notes&site=F&day=YYYY-MM-DD`, the top bar's Notes after Overview; Gianni, 2026-12-02, with the growers'
+  meeting notes doc: "this is their daily tasks sheet, They meet every morning creating this list of tast that need to be
+  done at each facility", then "Let's just call the page Notes. Build it", taking the defaults offered: anyone who may check
+  off tasks writes the list, the people named are names only (no logins), and the room calendars give suggestions only).
+  One list per facility per day, laid out like their notes: the meeting (who came, the updates; one for every facility,
+  `cult_notes_meetings`), then Flower, Veg and To fix / build. A task (`cult_notes_tasks`) names its room (read from its
+  words: "Room B", "R3", the room's own letter or number; one room or none, changed in its editor) and who it is for
+  (`@Rick` when adding, typed in part, from the crew list `cult_notes_people`; a name not on it is offered to add first),
+  and is To do, In progress or Done (the button goes round; who and when). **What isn't done carries over by itself**: a
+  task shows from the day it was added until the day it was done ("from yesterday", "from Mon 11/30"); an every-day task
+  shows each day with that day's own status (`cult_notes_daily`). Today and up to 2 weeks ahead can be changed, past days
+  only read; the meeting can be edited for the week before too. The room calendars' tasks due today are offered to add
+  (their own words; marking one done here marks the calendar's too, `ref` cal|room|cycle|key). A room page shows its room's
+  tasks of the day in a Notes panel just before Tasks (`ntRoomHTML`, status buttons only). Live like Checklists (Realtime,
+  every 30 seconds besides). Reads and saves stay in the person's facilities (the read policies and `cult_scope_guard`);
+  every save needs the check-off permission (`cult_note_add`, `cult_note_set`, `cult_note_daily`, `cult_notes_meeting_set`,
+  `cult_notes_person_add`; `supabase/cult-notes.sql`, applied from Gianni's Mac). **No notifications** (Gianni, same day:
+  "Since this feature is just being added today, no one should receive any notification yet"). The 12/2 meeting's list
+  was loaded as the start (`~/claude-sql/pending/cult-notes-seed.sql`, names kept out of this repo).
 - **Tasks from the Overview, any room** (Gianni, 2026-11-27: "From the overview page we should be able to add/remove tasks
   from any facility seemlessly"): Add a task takes any room (typable) and Once (a one-off) or Every cycle (onto the room's
   calendar at the day of flower its date falls on this cycle, 1 to 150); a task's ⋯ has Skip (this cycle), Delete (a
