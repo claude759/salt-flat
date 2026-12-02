@@ -326,6 +326,9 @@
 
   .ed{display:grid;gap:6px}
   .ed .row{display:grid;grid-template-columns:56px minmax(0,1fr) 66px minmax(0,84px) minmax(0,110px) 30px;gap:6px;align-items:center}
+  #zed .row{grid-template-columns:56px minmax(0,1fr) 62px 70px minmax(0,84px) minmax(0,110px) 30px}
+  .mc{margin:10px 0 0;padding:8px 12px;border-radius:8px;font-size:13px} .mc-0{background:var(--panel2);color:var(--muted)} .mc-ok{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .mc-w{background:var(--amber-soft);color:var(--amber)} .mc-w ul{margin:4px 0 0;padding-left:18px}
   .ed .row.h{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .ed .row input{width:100%}
   .ed.act{display:flex;gap:8px;justify-content:flex-end;margin-top:6px;flex-wrap:wrap}
@@ -473,6 +476,7 @@
     .brand span{display:none}
     .tasks li{grid-template-columns:22px 64px 1fr auto}
     .ed .row{grid-template-columns:52px minmax(0,1fr) 60px 30px}
+    #zed .row{grid-template-columns:46px minmax(0,1fr) 52px 60px 30px}
     .ed .row .pk{display:none}
   }
   /* ----- runs: the Now box and Growlink's tiles beside the map, the room timeline, the run cards, the plan form ----- */
@@ -935,7 +939,7 @@ const CM = (() => {
     };
     const slots = (Array.isArray(zones) ? zones : []).filter(z => z && +z.zone > 0).slice().sort((a, b) => a.zone - b.zone || (a.slot || 1) - (b.slot || 1))
       .map(z => ({ zone: +z.zone, slot: +(z.slot || 1), strain: z.strain || null, lights: z.lights == null || z.lights === '' ? null : +z.lights,
-        pack: z.pack || null, metrcAs: z.metrc_strain || null, m: null, plants: 0 }));
+        pack: z.pack || null, metrcAs: z.metrc_strain || null, m: null, plants: 0, ...(z.plan_plants != null && z.plan_plants !== '' ? { planned: +z.plan_plants } : {}) }));
     for (const z of slots) { const look = z.metrcAs || z.strain; z.m = look ? matchOf(look) : null; if (z.m) z.m.slots.push(z); }
     for (const x of ms_) {
       if (!x.slots.length) continue;
@@ -2253,7 +2257,7 @@ function setLook(v) {
 // only when the job changed them since the last read (cult_metrc_meta.changed_at), or on Refresh (force).
 const READS = {
   rooms: () => sb.from('cult_rooms').select('id,site,name,license,metrc_location,harvest_day,turnover_days,flip_date,env,tasks,veg_tasks,lights,layout,layout_source,notes,active').order('sort'),
-  zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,updated_at,updated_by'),
+  zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updated_at,updated_by'),
   codes: () => sb.from('cult_strain_codes').select('license,code,name,source'),
   meta: () => sb.from('cult_metrc_meta').select('license,synced_at,changed_at,note'),
   done: () => sb.from('cult_task_done').select('room_id,cycle,task_key,status,note,moved_to,done_at,done_by').gte('cycle', CM.addDays(CM.todayLA(), -200)),
@@ -2782,7 +2786,8 @@ function route() {
   if (!S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && S.rooms.length === 1 && !/(^#|&)overview\b/.test(location.hash)) S.room = S.rooms[0].id;   // one room on: open it, unless the Overview was asked for
   S.editZones = false; S.zedSeed = null; S.arrange = false; S.zoneOpened = false; S.runoffForm = false; S.editNotes = false; S.hvOpen = null; S.hvAll = false;
   S.editEnv = false; S.editCal = false; S.envOff = null; S.planEdit = null; S.planSeed = null; S.mapRun = 'now';
-  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
+  S.toStrains = /(?:^#|&)strains\b/.test(location.hash); S.toStrainsAt = Date.now(); S.toStrainsY = null;   // the harvest email's link: the room's Strains panel, open
+  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
   closePop();
   render();
 }
@@ -4868,7 +4873,8 @@ function renderRoom(room) {
     PV ? mapBody(PV.V, { plan: { r: PV.r, ppl: PV.r.plan && +PV.r.plan.plants_per_light > 0 ? +PV.r.plan.plants_per_light : roomPpl(room, today).v } }) : mapBody(V));
   const pr = V.P.total ? RN.cur : RN.next[0];
   V.planZones = pr && pr.plan && Array.isArray(pr.plan.zones) && pr.plan.zones.some(z => z.strain) ? pr.plan.zones : null;
-  h += fpanel('zones', 'Strains', strainsSum(V, cap), '', canEdit && !S.editZones && !V.zonesLast ? '<button class="btn" type="button" id="zones-edit">Edit zones</button>' : '', strainsBody(V, cap, '', canEdit));
+  const copyB = !S.editZones && !V.zonesLast && V.zones.some(z => z.strain) ? '<button class="btn" type="button" id="zones-copy">Copy for text</button>' : '';
+  h += fpanel('zones', 'Strains', strainsSum(V, cap), '', copyB + (canEdit && !S.editZones && !V.zonesLast ? '<button class="btn" type="button" id="zones-edit">Edit zones</button>' : ''), strainsBody(V, cap, '', canEdit));
   h += '</div>';
   h += fpanel('env', 'Environment targets', envSum(E, GH.W), C.week ? `week ${C.week} now · plan from the sheet, Growlink's actual under it` : '',
     canEdit && !S.editEnv ? '<button class="btn" type="button" id="env-edit">Edit targets</button>' : '', S.editEnv ? envEditor(room) : envBody(E, GH.W, GH.D));
@@ -4882,6 +4888,13 @@ function renderRoom(room) {
   wireRoom(V, canEdit);
   wireRuns(V, RN, canEdit, $('view-room'));
   tlScroll(null);
+  // the harvest link: the Strains panel at the top, again after the redraws that move it while the room loads, until the reader
+  // scrolls (or 10 seconds pass)
+  if (S.toStrains) {
+    const sp = document.querySelector('[data-p="zones"]');
+    if (sp && Date.now() - S.toStrainsAt < 10e3 && (S.toStrainsY == null || Math.abs(window.scrollY - S.toStrainsY) < 4)) setTimeout(() => { sp.scrollIntoView({ block: 'start' }); S.toStrainsY = window.scrollY; }, 60);
+    else S.toStrains = false;
+  }
   if (S.planEdit && $('ped')) { const c = $('ped').closest('.rn-card'), st = c && c.parentElement; if (st && (c.offsetLeft < st.scrollLeft || c.offsetLeft + c.offsetWidth > st.scrollLeft + st.clientWidth)) st.scrollLeft = c.offsetLeft - st.offsetLeft; }
   wireHv(room);
   loadHistory(room.id);
@@ -5325,7 +5338,64 @@ function strainsBody(V, cap, notes, canEdit) {
   h += rows.length ? `<div class="wrapx"><table class="t"><thead><tr><th>Zone</th><th>Strain</th><th class="n slt">Lights</th><th class="n">Plants</th><th>Into flower</th>${withFor ? '<th class="sfor">For</th>' : ''}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : `<p class="muted" style="margin:0">No zones set for this room, and nothing in flower here in Metrc.</p>`;
   if (!placed.slots.length && placed.unplaced.length) h += '<p class="note">No zones are set for this room yet: Edit zones says which strain is on which zone.</p>';
-  return h;
+  return h + metrcCheckHTML(V);
+}
+/* the Metrc check (Gianni, 2026-12-02: "some sort of checker that confirms what's in metrc = what Raul entered"): each strain's
+   plants going in (the zones' Plants) against Metrc's plants in this room, matched as the zones are (In Metrc as, strain
+   numbers); Metrc's strains on no zone count as not entered. Shown once any zone has its plants entered. */
+function metrcCheck(V) {
+  const { placed } = V;
+  if (!placed.slots.some(z => z.planned != null)) return null;
+  const rows = new Map();
+  for (const z of placed.slots) {
+    if (!(z.strain || z.metrcAs)) continue;
+    const k = z.metrc ? 'm:' + z.metrc.name : 'z:' + CM.key(z.name || z.strain);
+    const r = rows.get(k) || { name: z.metrc ? z.metrc.name : z.name || z.strain, entered: 0, typed: false, metrc: z.metrc ? z.metrc.plants : 0, inMetrc: !!z.metrc };
+    if (z.planned != null) { r.entered += z.planned; r.typed = true; }
+    rows.set(k, r);
+  }
+  for (const x of placed.unplaced) rows.set('m:' + x.name, { name: x.name, entered: 0, typed: false, metrc: x.plants, inMetrc: true, notEntered: true });
+  const list = [...rows.values()], metrc = list.reduce((a, r) => a + (r.inMetrc ? r.metrc : 0), 0), entered = list.reduce((a, r) => a + r.entered, 0);
+  return { list, metrc, entered, off: list.filter(r => r.notEntered || !r.typed || !r.inMetrc || r.entered !== r.metrc) };
+}
+function metrcCheckHTML(V) {
+  const K = metrcCheck(V);
+  if (!K) return '';
+  const nS = K.list.filter(r => !r.notEntered).length;
+  if (!K.metrc) return `<p class="mc mc-0">${esc(`Metrc check: not in Metrc yet (${num(K.entered)} plants, ${nS} strain${nS === 1 ? '' : 's'} entered).`)}</p>`;
+  if (!K.off.length) return `<p class="mc mc-ok">${esc(`Metrc matches: ${nS} strain${nS === 1 ? '' : 's'}, ${num(K.metrc)} plants.`)}</p>`;
+  const say = r => r.notEntered ? `${r.name}: ${num(r.metrc)} in Metrc, not entered here` : !r.typed ? `${r.name}: no plants entered (Metrc ${num(r.metrc)})`
+    : !r.inMetrc ? `${r.name}: ${num(r.entered)} entered, not in Metrc` : `${r.name}: ${num(r.entered)} entered, Metrc ${num(r.metrc)}`;
+  return `<div class="mc mc-w"><b>${esc(`Metrc doesn't match: ${num(K.entered)} plants entered, ${num(K.metrc)} in Metrc.`)}</b><ul>${K.off.map(r => `<li>${esc(say(r))}</li>`).join('')}</ul></div>`;
+}
+// Copy for text (Gianni, 2026-12-02: "a copy for txt button that let's him copy the new run and paste them into a text to Art"):
+// the room's strains with their plants going in (else lights) and zones, and the total
+function strainsText(V) {
+  const by = new Map();
+  for (const z of V.placed.slots) {
+    if (!z.strain && !z.metrcAs) continue;
+    const name = z.name || z.strain, k = CM.key(name), r = by.get(k) || { name, plants: 0, typed: false, lights: 0, zones: [] };
+    if (z.planned != null) { r.plants += z.planned; r.typed = true; }
+    r.lights += +z.lights || 0;
+    if (!r.zones.includes(z.zone)) r.zones.push(z.zone);
+    by.set(k, r);
+  }
+  const L = [...by.values()], tot = L.reduce((a, r) => a + r.plants, 0);
+  return `${V.room.name}: ${V.zonesLast || !V.P.total ? 'next run' : 'this run'}\n`
+    + L.map(r => `${r.name}: ${r.typed ? `${r.plants} plant${r.plants === 1 ? '' : 's'}` : `${num(r.lights)} lights`} (zone ${r.zones.join(', ')})`).join('\n')
+    + `\nTotal: ${tot ? `${tot} plants, ` : ''}${L.length} strain${L.length === 1 ? '' : 's'}`;
+}
+async function copyOut(text, btn) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch (e) {   // no clipboard permission: a hidden box and the old copy command
+    const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    t.remove();
+  }
+  if (btn) { const was = btn.textContent; btn.textContent = ok ? 'Copied' : "Couldn't copy"; setTimeout(() => { btn.textContent = was; }, 1800); }
+  return ok;
 }
 function mapSum(V) {
   const { room, placed } = V;
@@ -5759,9 +5829,10 @@ function pickFrom(list, typed) {
 }
 function zonesEditor(V) {
   const box = $('zed');   // already open: a redraw (a tick, Refresh, another save) keeps what was typed and not saved yet
-  const draft = box && [...box.querySelectorAll('.row:not(.h)')].map(r => { const [zi, si, li, pi] = r.querySelectorAll('input');
+  const draft = box && [...box.querySelectorAll('.row:not(.h)')].map(r => { const [zi, si, li, pi] = r.querySelectorAll('input:not([data-zp])');
     const mi = r.querySelector('input[list="metrc-list"]');
-    return { zone: zi.value, name: si.value, ok: si.dataset.ok || '', shown: si.dataset.shown || '', strain: si.dataset.orig || null, lights: li.value === '' ? null : li.value, pack: pi.value,
+    const pz = r.querySelector('[data-zp]');
+    return { zone: zi.value, name: si.value, ok: si.dataset.ok || '', shown: si.dataset.shown || '', strain: si.dataset.orig || null, lights: li.value === '' ? null : li.value, pp: pz && pz.value !== '' ? pz.value : null, pack: pi.value,
       metrcAs: mi ? mi.value : null, metrcOk: mi ? mi.dataset.ok || '' : '' }; });
   const seed = S.zedSeed && S.zedSeed.room === V.room.id ? S.zedSeed.rows : null;
   const rows = draft || seed || (V.placed.slots.length ? V.placed.slots : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }]);
@@ -5769,7 +5840,7 @@ function zonesEditor(V) {
   const mlist = [...new Set(V.P.strains.map(x => x.name))].sort((a, b) => a.localeCompare(b));
   let h = `<datalist id="strain-list">${list.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
     <datalist id="metrc-list">${mlist.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><div class="ed" id="zed">
-    <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span class="pk">For</span><span class="pk">In Metrc as</span><span></span></div>`;
+    <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span>Plants</span><span class="pk">For</span><span class="pk">In Metrc as</span><span></span></div>`;
   for (const z of rows) h += zoneRow(z);
   h += `</div><div class="pickmsg" id="zed-msg"></div><div class="ed act"><button class="btn" type="button" id="zed-add">Add a row</button><span class="grow"></span>
     <button class="btn ghost" type="button" id="zed-cancel">Cancel</button><button class="btn primary" type="button" id="zed-save">Save zones</button></div>
@@ -5780,6 +5851,7 @@ function zoneRow(z) {
   return `<div class="row"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
     <input type="text" list="strain-list" value="${esc(z.name || '')}" data-ok="${esc(z.ok != null ? z.ok : z.name || '')}" data-shown="${esc(z.shown != null ? z.shown : z.name || '')}" data-orig="${esc(z.strain || '')}" aria-label="Strain" autocomplete="off">
     <input type="number" min="0" max="100" step="0.5" value="${z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
+    <input type="number" min="0" max="5000" step="1" value="${z.pp != null ? esc(z.pp) : z.planned != null ? esc(z.planned) : ''}" aria-label="Plants going in" data-zp>
     <input class="pk" type="text" value="${esc(z.pack || '')}" maxlength="40" aria-label="Grown for" placeholder="jar, mylars">
     <input class="pk" type="text" list="metrc-list" value="${esc(z.metrcAs || '')}" data-ok="${esc(z.metrcOk != null ? z.metrcOk : z.metrcAs || '')}" aria-label="In Metrc as" autocomplete="off" placeholder="same">
     <button class="btn ghost" type="button" data-del aria-label="Remove row">×</button></div>`;
@@ -5803,12 +5875,13 @@ function wireRoom(V, canEdit) {
   for (const cb of document.querySelectorAll('#view-room .tick')) cb.addEventListener('click', e => { e.stopPropagation(); markTask(V, cb); });
   const fe = $('flip-edit'); if (fe) fe.addEventListener('click', e => { e.stopPropagation(); flipPop(V, fe); });
   const ze = $('zones-edit'); if (ze) ze.addEventListener('click', () => { S.editZones = true; S.peek.zones = 1; renderRoom(room); });
+  const zc = $('zones-copy'); if (zc) zc.addEventListener('click', e => { e.stopPropagation(); copyOut(strainsText(V), zc); });
   // after a harvest: the new run's strains, blank on the last run's zones (each zone's lights), as last run, or the plan's
   for (const b of document.querySelectorAll('[data-zseed]')) b.addEventListener('click', () => {
     const k = b.dataset.zseed, L = V.zonesLast ? V.zonesLast.rows.slice().sort((a, c) => a.zone - c.zone || a.slot - c.slot) : [];
     let rows;
     if (k === 'plan' && V.planZones) rows = V.planZones.filter(z => z.strain || z.lights != null).map(z => ({ zone: z.zone, slot: 1, name: z.strain || '', strain: null, lights: z.lights ?? null, pack: '' }));
-    else if (k === 'last') rows = L.map(z => ({ zone: z.zone, slot: z.slot, name: z.strain || '', strain: z.strain || null, lights: z.lights, pack: z.pack || '' }));   // not In Metrc as: that was the last crop's
+    else if (k === 'last') rows = L.map(z => ({ zone: z.zone, slot: z.slot, name: z.strain || '', strain: z.strain || null, lights: z.lights, pp: z.plan_plants ?? null, pack: z.pack || '' }));   // not In Metrc as: that was the last crop's
     else { const by = new Map(); for (const z of L) by.set(z.zone, (by.get(z.zone) || 0) + (+z.lights || 0)); rows = [...by].map(([zone, l]) => ({ zone, slot: 1, name: '', strain: null, lights: l || null, pack: '' })); }
     S.zedSeed = { room: room.id, rows: rows.length ? rows : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }] };
     S.editZones = true; S.peek.zones = 1; renderRoom(room);
@@ -5913,18 +5986,20 @@ function wireZoneEditor(V) {
     if (stop) return;   // Save pressed straight from a strain box that refused its text: the reason stays on screen, nothing is saved
     const out = [], slots = {};
     for (const r of box.querySelectorAll('.row:not(.h)')) {
-      const [zi, si, li, pi, mi] = r.querySelectorAll('input');
+      const [zi, si, li, pi, mi] = r.querySelectorAll('input:not([data-zp])'), pz = r.querySelector('[data-zp]');
       if (!check(si) || (mi && !checkM(mi))) return;
       const zone = Math.round(+zi.value);
       if (!(zone >= 1 && zone <= 20)) { msg.textContent = 'Each row needs a zone number from 1 to 20.'; zi.focus(); return; }
       if (tn.size && !tn.has(zone) && !V.zones.some(z => +z.zone === zone)) { msg.textContent = `Zone ${zone} isn't on a table on the map (zones there: ${[...tn].sort((a, b) => a - b).join(', ')}). Use Arrange zones on the map first.`; zi.focus(); return; }
       const lights = li.value === '' ? null : +li.value;
       if (lights != null && !(lights >= 0 && lights <= 100)) { msg.textContent = 'Lights must be a number from 0 to 100.'; li.focus(); return; }
-      if (!si.value.trim() && lights == null && !pi.value.trim()) continue;
+      const pp = !pz || pz.value === '' ? null : +pz.value;
+      if (pp != null && !(Number.isInteger(pp) && pp >= 0 && pp <= 5000)) { msg.textContent = 'Plants must be a whole number from 0 to 5,000.'; pz.focus(); return; }
+      if (!si.value.trim() && lights == null && !pi.value.trim() && pp == null) continue;
       slots[zone] = (slots[zone] || 0) + 1;
       if (slots[zone] > 9) { msg.textContent = `Zone ${zone} has more than 9 rows.`; return; }
       out.push({ zone, slot: slots[zone], strain: same(si) ? si.dataset.orig : (si.value.trim() || null), lights, pack: pi.value.trim() || null,
-        metrc: mi && mi.value.trim() ? mi.value.trim() : null });
+        metrc: mi && mi.value.trim() ? mi.value.trim() : null, plan_plants: pp });
     }
     $('zed-save').disabled = true;
     const { error } = await sb.rpc('cult_zones_set', { p_room: V.room.id, p_zones: out });

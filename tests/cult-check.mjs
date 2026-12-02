@@ -324,7 +324,20 @@ assert.deepEqual(plC.unplaced, [], 'nothing left over'); assert.deepEqual(plC.mi
 const colC = CM.colors(plC);
 assert.notEqual(colC[CM.key('Pool Party')], colC[CM.key('King Tide 23')], 'each keeps its own colour'); n++;
 assert.equal(CM.place([{ zone: 1, strain: 'Pool Party', metrc_strain: 'Cream' }], { strains: [] }).missing.length, 1, 'a Metrc name Metrc does not have here is reported'); n++;
-ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,updated_at,updated_by'\)/.test(html) && /list="metrc-list"/.test(html), 'the zones read and the editor carry "in Metrc as"');
+ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updated_at,updated_by'\)/.test(html) && /list="metrc-list"/.test(html), 'the zones read and the editor carry "in Metrc as"');
+// the harvest email, Copy for text and the Metrc check (2026-12-02, Gianni after the meeting with Raul)
+{ const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
+  ok(/function public\.cult_harvest_due\(\)[\s\S]*?m\.fl = 0 and m\.hv >= \(now\(\) at time zone 'America\/Los_Angeles'\)::date - 14[\s\S]*?!~\* '\^seed'/.test(sql)
+    && /select cron\.schedule\('cult-harvest-check', '23 \* \* \* \*', \$cron\$select public\.cult_harvest_check\(\)\$cron\$\);/.test(sql)
+    && /revoke all on table public\.cult_harvest_recipients from anon, authenticated;/.test(sql) && /unique \(room_id, harvest_day\)/.test(sql),
+    'the hourly harvest check makes one notice a harvest (recent, nothing in flower, no strains entered since)');
+  ok(/if \(body\.job === "harvest"\) return json\(await harvest\(Number\(body\.id\), body\.dry === true\)\);/.test(fn) && /const day = dayLabel\(n\.harvest_day\), link = `\$\{PAGE_URL\}#room=\$\{room\.id\}&strains`/.test(fn)
+    && /if \(n\.note && !dry\) return \{ sent: 0, why: "not to be emailed" \};/.test(fn) && !/@wizardtrees\.com"/.test(fn), "the harvest email links to the room's Strains panel, once a notice");
+  ok(/S\.toStrains = \/\(\?:\^#\|&\)strains\\b\/\.test\(location\.hash\);/.test(html) && /id="zones-copy">Copy for text<\/button>/.test(html) && /copyOut\(strainsText\(V\), zc\)/.test(html)
+    && /function metrcCheck\(V\) \{/.test(html) && /return h \+ metrcCheckHTML\(V\);/.test(html) && /data-zp>/.test(html) && /plan_plants: pp \}\);/.test(html),
+    'Strains: the link opens it, Plants going in per zone, Copy for text, the Metrc check');
+  ok(/\(z->>'plan_plants'\)::int, now\(\), public\.cult_jwt_email\(\)/.test(sql), 'Save zones keeps the plants going in');
+}
 // after a harvest (2026-12-02, Raul): the zones are the last run's until the new run's strains are entered; replaced maps are kept
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
   ok(/function zonesLast\(all, P, C\) \{[\s\S]{0,420}P\.harvested\.find\(h => h\.day < C\.flip\)[\s\S]{0,260}!\/\^seed\/i\.test\(z\.updated_by \|\| ''\)/.test(html)
@@ -583,7 +596,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(!/<details/.test(html), 'no <details> (the page redraws whole)');
   ok(!/\$\('view-room'\)\.addEventListener/.test(rr) && /\$\('view-room'\)\.addEventListener\('click'/.test(html), "the room page's one listener is bound once, not in renderRoom");
   ok(!/renderRoom/.test((html.match(/function foldToggle[\s\S]*?\n\}/) || [''])[0]), 'a fold never redraws the page (nothing typed is lost)');
-  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : \{\}/.test(html), 'a zone link opens the map for the visit');
+  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : \{\}/.test(html), 'a zone link opens the map for the visit (the harvest link, Strains)');
   ok(/<button type="button" class="ago" data-ai="\$\{i\}">/.test(html) && /function attGo\(i\)/.test(html), 'a Needs attention item opens what it is about');
   ok(/const formIn = k => \(k === 'map' && !!S\.arrange\) \|\| \(k === 'zones' && !!S\.editZones\) \|\| \(k === 'env' && !!S\.editEnv\) \|\| \(k === 'tasks' && !!S\.editCal\) \|\| \(k === 'runoff' && !!S\.runoffForm\) \|\| \(k === 'notes' && !!S\.editNotes\) \|\| \(k === 'runs' && !!S\.planEdit\);/.test(html), 'a panel with a form open stays open');
   // from the review of the folded page

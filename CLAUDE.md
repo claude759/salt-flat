@@ -1145,6 +1145,20 @@ launch. The check fails if one of the three pieces is missing.
   strains (one blank row per last run's zone with its lights), Same as last run (strains, lights and For, never In Metrc as)
   and From the plan (the run's plan in Runs and plans). Saving is Save zones as ever; the zones it replaces are kept in
   `cult_zone_history`. On 2026-12-02 that was 15th Room A (harvested 11/29) and 23rd Room 1 (11/21).
+  **The harvest email, Copy for text and the Metrc check** (Gianni, same day: "the sheet notices when a harvest has happened
+  any empties the room -> an email is sent to Raul with a link that takes him to that rooms strain section to set up a new
+  room, after he's entered it, their should be a copy for txt button that let's him copy the new run and paste them into a
+  text to Art, there should also be some sort of checker that confirms what's in metrc = what Raul entered"; he turned down
+  emailing Art). Hourly (`cron` cult-harvest-check, :23) `cult_harvest_check()` makes one `cult_harvest_notices` row per room
+  Metrc shows harvested in the last 14 days with nothing in flower and no zones saved by a person since (`cult_harvest_due`,
+  the SQL twin of `zonesLast`), and cult-notify (job 'harvest') emails `cult_harvest_recipients` (Raul; server-side only) a
+  link to the room's Strains panel (`#room=<id>&strains`, which opens it and keeps it in view while the room loads). An unsent
+  notice is retried hourly, 5 tries in 2 days. The two harvests there at go-live (15th Room A 11/29, 23rd Room 1 11/21) were
+  held (`note` set), not emailed. The zone editor has Plants (the plants going in, `cult_zones.plan_plants`, whole numbers to
+  5,000; Same as last run carries them). Strains has Copy for text (the room, each strain's plants going in, else its lights,
+  and zones, and the total, for Raul to paste into a text to Art) and, once any zone has its plants, the Metrc check
+  (`metrcCheck`): each strain's plants entered against Metrc's in the room, matched as the zones are; "not in Metrc yet",
+  "Metrc matches", or what doesn't match, in amber.
 - **The room map's lights are hollow yellow rings** and no strain colour is yellow (Gianni, 2026-11-24: "are yellow dots
   lights?": a mustard strain's plant dots looked like the lights). Plants are small filled dots in their strain's colour.
 - **Harvests, crop by crop** (step 3, 2026-11-24; Gianni, of every Wizard Trees login seeing each room's harvest and trim

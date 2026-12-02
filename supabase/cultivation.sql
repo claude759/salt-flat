@@ -218,6 +218,7 @@ create table if not exists public.cult_zones (
 );
 -- a table made before metrc_strain (Gianni 2026-11-24: Metrc's "Cream" in 25th Room 1 is zone 1's Pool Party and King Tide 23)
 alter table public.cult_zones add column if not exists metrc_strain text check (length(metrc_strain) <= 80);
+alter table public.cult_zones add column if not exists plan_plants int check (plan_plants between 0 and 5000);   -- the plants going in (2026-12-02: Raul's strain section, checked against Metrc)
 alter table public.cult_zones enable row level security;
 drop policy if exists cult_zones_select on public.cult_zones;
 create policy cult_zones_select on public.cult_zones for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
@@ -840,17 +841,19 @@ begin
   if exists (select 1 from jsonb_array_elements(p_zones) z
              where coalesce(z->>'zone', '') !~ '^[1-9][0-9]?$' or coalesce(z->>'slot', '1') !~ '^[1-9]$'
                 or length(coalesce(z->>'strain', '')) > 80 or length(coalesce(z->>'pack', '')) > 40 or length(coalesce(z->>'metrc', '')) > 80
-                or (z ? 'lights' and jsonb_typeof(z->'lights') not in ('number', 'null'))) then
+                or (z ? 'lights' and jsonb_typeof(z->'lights') not in ('number', 'null'))
+                or (z ? 'plan_plants' and jsonb_typeof(z->'plan_plants') not in ('number', 'null'))
+                or (jsonb_typeof(z->'plan_plants') = 'number' and ((z->>'plan_plants')::numeric not between 0 and 5000 or (z->>'plan_plants')::numeric <> floor((z->>'plan_plants')::numeric)))) then
     raise exception 'each zone needs a zone number, a slot, and a short strain name';
   end if;
   -- the zones replaced are kept (2026-12-02: a run's strain map once the next run's strains are entered)
   insert into public.cult_zone_history (room_id, zones, replaced_by)
   select p_room, jsonb_agg(to_jsonb(z) - 'room_id' order by z.zone, z.slot), public.cult_jwt_email() from public.cult_zones z where z.room_id = p_room having count(*) > 0;
   delete from public.cult_zones where room_id = p_room;
-  insert into public.cult_zones (room_id, zone, slot, strain, lights, pack, metrc_strain, updated_at, updated_by)
+  insert into public.cult_zones (room_id, zone, slot, strain, lights, pack, metrc_strain, plan_plants, updated_at, updated_by)
   select p_room, (z->>'zone')::int, coalesce((z->>'slot')::int, 1), nullif(btrim(coalesce(z->>'strain', '')), ''),
          (z->>'lights')::numeric, nullif(btrim(coalesce(z->>'pack', '')), ''), nullif(btrim(coalesce(z->>'metrc', '')), ''),
-         now(), public.cult_jwt_email()
+         (z->>'plan_plants')::int, now(), public.cult_jwt_email()
     from jsonb_array_elements(p_zones) z;
   return jsonb_build_object('ok', true, 'zones', (select count(*) from public.cult_zones where room_id = p_room));
 end $$;
@@ -1409,5 +1412,66 @@ do $$ declare t text; begin
     execute format('create or replace trigger cult_scope_guard before insert or update or delete on public.%I for each row execute function public.cult_scope_guard()', t);
   end loop;
 end $$;
+
+-- ---------------------------------------------------------------- after a harvest (2026-12-02)
+-- Gianni, after a meeting with Raul (head grower): "the sheet notices when a harvest has happened any empties the room -> an
+-- email is sent to Raul with a link that takes him to that rooms strain section to set up a new room". Every hour
+-- cult_harvest_check() finds each switched-on room Metrc shows harvested in the last 14 days, with nothing in flower and no
+-- zones saved by a person since (the page shows its zones empty then, zonesLast), and makes one notice for that harvest; the
+-- cult-notify edge function emails it (job 'harvest') to cult_harvest_recipients with a link to the room's Strains panel
+-- (#room=<id>&strains) and marks it sent. A notice not sent is tried again each hour, 5 tries at most, for 2 days.
+create table if not exists public.cult_harvest_recipients (
+  email    text primary key check (email ~ '^[a-z0-9._%+-]+@wizardtrees\.com$'),
+  active   boolean not null default true,
+  added_at timestamptz not null default now()
+);
+alter table public.cult_harvest_recipients enable row level security;
+revoke all on table public.cult_harvest_recipients from anon, authenticated;
+create table if not exists public.cult_harvest_notices (
+  id          bigserial primary key,
+  room_id     text not null references public.cult_rooms(id) on delete cascade,
+  harvest_day date not null,
+  plants      int,
+  made_at     timestamptz not null default now(),
+  tries       int not null default 0,
+  sent_at     timestamptz,
+  sent_to     text[],
+  note        text,   -- set: not emailed (a harvest from before this started)
+  unique (room_id, harvest_day)
+);
+alter table public.cult_harvest_notices enable row level security;
+revoke all on table public.cult_harvest_notices from anon, authenticated;
+create or replace function public.cult_harvest_due() returns table (room_id text, harvest_day date, plants int)
+language sql stable security definer set search_path = public as $$
+  with m as (
+    select r.id, max(p.day) filter (where p.state = 'harvested') as hv, coalesce(sum(p.plants) filter (where p.state = 'flowering'), 0) as fl
+      from public.cult_rooms r left join public.cult_metrc_plants p on p.license = r.license and p.location = r.metrc_location
+     where r.active group by r.id)
+  select m.id, m.hv, (select sum(p.plants)::int from public.cult_metrc_plants p join public.cult_rooms r on r.license = p.license and r.metrc_location = p.location
+                       where r.id = m.id and p.state = 'harvested' and p.day = m.hv)
+    from m
+   where m.hv is not null and m.fl = 0 and m.hv >= (now() at time zone 'America/Los_Angeles')::date - 14
+     and not exists (select 1 from public.cult_zones z where z.room_id = m.id
+                      and (z.updated_at at time zone 'America/Los_Angeles')::date >= m.hv and coalesce(z.updated_by, '') !~* '^seed');
+$$;
+revoke all on function public.cult_harvest_due() from public, anon, authenticated;
+create or replace function public.cult_harvest_check() returns int
+language plpgsql security definer set search_path = public as $$
+declare d record; nid bigint; n int := 0;
+begin
+  for d in select * from public.cult_harvest_due() loop
+    nid := null;
+    insert into public.cult_harvest_notices (room_id, harvest_day, plants) values (d.room_id, d.harvest_day, d.plants)
+    on conflict (room_id, harvest_day) do nothing returning id into nid;
+    if nid is not null then perform public.cult_notify('harvest', nid); n := n + 1; end if;
+  end loop;
+  for nid in select x.id from public.cult_harvest_notices x where x.sent_at is null and x.note is null and x.made_at > now() - interval '2 days'
+               and (x.tries between 1 and 4 or (x.tries = 0 and x.made_at < now() - interval '1 hour')) loop
+    perform public.cult_notify('harvest', nid); n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.cult_harvest_check() from public, anon, authenticated;
+select cron.schedule('cult-harvest-check', '23 * * * *', $cron$select public.cult_harvest_check()$cron$);
 
 notify pgrst, 'reload schema';

@@ -4,6 +4,11 @@
 //                     cult_checklist_recipients (else ADMIN_EMAIL) every item, who checked it and when, and what wasn't
 //                     checked. Once per submit (cult_checklist_mail_log; a reopen clears it). dry: true answers with the
 //                     subject and page instead of sending.
+//   job:'harvest'   - from cult_harvest_check() (hourly; supabase/cultivation.sql): Metrc shows a room harvested and its zones
+//                     are empty for the next run (Gianni, 2026-12-02: "an email is sent to Raul with a link that takes him to
+//                     that rooms strain section to set up a new room"). Emails cult_harvest_recipients a link to the room's
+//                     Strains panel (#room=<id>&strains); marks the notice sent; counts each try. dry: true answers with the
+//                     subject and page instead.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Callers prove
 // themselves with the cult_notify_secret held in Vault, checked by cult_notify_authorized(), so this function never holds
 // the secret and nobody else can make it send. Self-contained (no _shared import), deployed from the repo root with
@@ -112,6 +117,33 @@ async function checklist(id: number, dry: boolean) {
   return { sent: to.length, ...(lErr ? { logged: false } : {}) };
 }
 
+async function harvest(id: number, dry: boolean) {
+  if (!Number.isFinite(id)) return { sent: 0, why: "no notice id" };
+  const { data: n, error } = await db.from("cult_harvest_notices").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!n) return { sent: 0, why: "no such notice" };
+  if (n.sent_at && !dry) return { sent: 0, why: "already sent" };
+  if (n.note && !dry) return { sent: 0, why: "not to be emailed" };
+  const { data: room, error: rErr } = await db.from("cult_rooms").select("id,name,site").eq("id", n.room_id).maybeSingle();
+  if (rErr) throw new Error(rErr.message);
+  if (!room) return { sent: 0, why: "no such room" };
+  const { data: rs, error: pErr } = await db.from("cult_harvest_recipients").select("email,active");
+  if (pErr) throw new Error(pErr.message);
+  const to = (rs || []).filter((r: any) => r.active).map((r: any) => r.email);
+  if (!to.length) return { sent: 0, why: "no recipients" };
+  const day = dayLabel(n.harvest_day), link = `${PAGE_URL}#room=${room.id}&strains`, plants = n.plants ? ` (${n.plants} plants)` : "";
+  const subject = `${room.name} was harvested: set up the next run`;
+  const html = shell(`${room.name} was harvested`, `<p style="margin:0 0 12px">Metrc shows <b>${esc(room.name)}</b> harvested on <b>${esc(day)}</b>${esc(plants)}. Its zones are empty for the next run.</p>`
+    + `<p style="margin:0 0 4px">Enter the next run's strains and plants, then use <b>Copy for text</b> to send them to Art for Metrc.</p>${button(link, `Set up ${room.name}`)}`
+    + `<p style="margin:12px 0 0;font-size:13px;color:#777">Open it in Safari or Chrome, not the preview inside your email app.</p>`);
+  const plain = `Metrc shows ${room.name} harvested on ${day}${plants}. Its zones are empty for the next run.\n\nEnter the next run's strains and plants, then use Copy for text to send them to Art for Metrc:\n${link}`;
+  if (dry) return { dry: true, recipients: to.length, subject, html };
+  await db.from("cult_harvest_notices").update({ tries: (n.tries || 0) + 1 }).eq("id", id);
+  await sendMail(to, subject, html, plain);
+  const { error: uErr } = await db.from("cult_harvest_notices").update({ sent_at: new Date().toISOString(), sent_to: to }).eq("id", id);
+  return { sent: to.length, ...(uErr ? { logged: false } : {}) };
+}
+
 Deno.serve(async (req) => {
   try {
     if (req.method !== "POST") return json({ error: "POST only" }, 405);
@@ -120,6 +152,7 @@ Deno.serve(async (req) => {
     if (error || ok !== true) return json({ error: "unauthorized" }, 401);
     const body = await req.json().catch(() => ({}));
     if (body.job === "checklist") return json(await checklist(Number(body.id), body.dry === true));
+    if (body.job === "harvest") return json(await harvest(Number(body.id), body.dry === true));
     return json({ error: "unknown job" }, 400);
   } catch (e) {
     dropMail();
