@@ -2229,9 +2229,29 @@ const CM = (() => {
     return os + ' · ' + br;
   }
 
+  /* after a harvest the zones are the last run's until the new run's are entered (Gianni, 2026-12-02, after a meeting with
+     Raul, the head grower: "check for when a harvest has been done, update the page so the zones are empty and a new run
+     for that room can be entered"): no zone was saved on or after the harvest before this run (with nothing in flower now,
+     the room's last harvest). Zones copied from the sheet count only for a run already in flower on the day they were
+     copied: 23rd Room 1's copy of 11/24 held the run harvested 11/21, not the one after it. Same as last run brings them
+     back. `metrc`: the harvest came before Raul began entering the new runs (RAUL_FROM; Gianni, 2026-12-02: "In the future
+     starting today, Raul will input the new strain for the new run and send to Art, but for past stuff you can just get
+     this info from METRC"), so the new run's strains are Metrc's and no one is asked for them. */
+  const RAUL_FROM = '2026-12-02';
+  function zonesLast(all, P, C) {
+    if (!all || !all.length || all.some(z => !z.updated_at)) return null;
+    const hv = P.total ? (C.flip ? (P.harvested.find(h => h.day < C.flip) || {}).day : null) : C.lastHarvest && C.lastHarvest.day;
+    if (!isDay(hv)) return null;
+    const since = z => {
+      const d = todayLA(new Date(z.updated_at));
+      return d >= hv && (!/^seed/i.test(z.updated_by || '') || !!(P.total > 0 && C.flip && C.flip <= d));
+    };
+    return all.some(since) ? null : { rows: all, hv, metrc: hv < RAUL_FROM };
+  }
+
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait,
-    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
+    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
 
@@ -2575,21 +2595,10 @@ function glRefresh(focus) {
   if (focus) { const b = el.querySelector(`[data-gl="${focus}"]`); if (b) b.focus(); }
   else if (eqf) { const b = el.querySelector('[data-gleq]'); if (b) b.focus(); }
 }
-/* after a harvest the zones are the last run's until the new run's are entered (Gianni, 2026-12-02, after a meeting with
-   Raul, the head grower: "check for when a harvest has been done, update the page so the zones are empty and a new run for
-   that room can be entered"): no zone was saved on or after the harvest before this run (with nothing in flower now, the
-   room's last harvest, and the zones copied from the sheet don't count). Same as last run brings them back. */
-function zonesLast(all, P, C) {
-  if (!all.length || all.some(z => !z.updated_at)) return null;
-  const hv = P.total ? (C.flip ? (P.harvested.find(h => h.day < C.flip) || {}).day : null) : C.lastHarvest && C.lastHarvest.day;
-  if (!CM.isDay(hv)) return null;
-  const since = z => CM.todayLA(new Date(z.updated_at)) >= hv && (P.total > 0 || !/^seed/i.test(z.updated_by || ''));
-  return all.some(since) ? null : { rows: all, hv };
-}
 function roomView(room, today) {
   const P = CM.roomPlants(room, S.plants, S.codes);
   const C = CM.cycle(room, P, today);
-  const all = S.zones.filter(z => z.room_id === room.id), ZL = zonesLast(all, P, C);
+  const all = S.zones.filter(z => z.room_id === room.id), ZL = CM.zonesLast(all, P, C);   // after a harvest: CM.zonesLast
   const zones = ZL ? [] : all;
   const placed = CM.place(zones, P);
   const col = CM.colors(placed);
@@ -4718,11 +4727,11 @@ const weeksOf = H => (H === 56 ? '8-week' : H === 63 ? '9-week' : `${H}-day`);
 const RUN_STATE = { flowering: 'Flowering', veg: 'Veg', drying: 'Drying', trimming: 'Trimming', trimmed: 'Trimmed', finished: 'Finished', planned: 'Planned', rooting: 'Rooting',
   partly: 'Part trimmed', check: 'Check the trim sheets', harvested: 'Harvested', waiting: 'Waiting for the trim' };
 // the next run's clone cut, in words: [text, warn?]
-function cutWords(r, today) {
+function cutWords(r, today, use = true) {
   if (!r || !r.cut) return ['no clone cut day', false];
   const c = r.cut, n = CM.diff(today, c.d);
   if (c.done) return [`clones cut ${CM.wday(c.d)}`, false];
-  if (n < 0) return [`cut-by passed ${-n} day${n === -1 ? '' : 's'} ago${c.task ? ', not marked complete' : ''}`, true];
+  if (n < 0) return use ? [`cut-by passed ${-n} day${n === -1 ? '' : 's'} ago${c.task ? ', not marked complete' : ''}`, true] : ['', false];   // a task reminder: follows use
   if (n === 0) return ['cut today', false];
   return [`${n} day${n === 1 ? '' : 's'} left to cut`, false];
 }
@@ -4749,8 +4758,8 @@ function nowNextHTML(V, RN, today) {
   const nx = RN.next[0];
   let h = '';
   if (nx) {
-    const [cw, warn] = cutWords(nx, today);
-    h += `<div class="rn-next${warn ? ' w' : ''}"><b>Next: ${esc(runName(nx))}</b>${nx.cut ? ` · cut by ${esc(CM.wday(nx.cut.d))} · <span class="cw">${esc(cw)}</span>` : ''}${nx.flip ? ` · flips ${esc(CM.wday(nx.flip.d))}` : ' · no flip day yet'}</div>`;
+    const [cw, warn] = cutWords(nx, today, tasksInUse(V.room.site));
+    h += `<div class="rn-next${warn ? ' w' : ''}"><b>Next: ${esc(runName(nx))}</b>${nx.cut ? ` · cut by ${esc(CM.wday(nx.cut.d))}${cw ? ` · <span class="cw">${esc(cw)}</span>` : ''}` : ''}${nx.flip ? ` · flips ${esc(CM.wday(nx.flip.d))}` : V.P.total ? ' · no flip day yet' : ' · not in Metrc yet'}</div>`;
   }
   const a = RN.align, turn = RN.usual.turn;
   const e = S.runsBy[V.room.id] || {};
@@ -4871,8 +4880,8 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
     if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows);
     h += `<div class="rn-btns"><button class="btn" type="button" data-runact="print">Print door sheet</button></div>`;
   } else {
-    const [cw, warn] = cutWords(r, today);
-    if (r.cut) h += `<div class="rn-mt${warn ? ' w' : r.cut.done ? '' : ' q'}">${esc(r.cut.done ? `Clones cut ${CM.wday(r.cut.d)}` : `Cut by ${CM.wday(r.cut.d)}: ${cw}`)}</div>`;
+    const [cw, warn] = cutWords(r, today, tasksInUse(room.site));
+    if (r.cut) h += `<div class="rn-mt${warn ? ' w' : r.cut.done ? '' : ' q'}">${esc(r.cut.done ? `Clones cut ${CM.wday(r.cut.d)}` : `Cut by ${CM.wday(r.cut.d)}${cw ? `: ${cw}` : ''}`)}</div>`;
     if (S.planEdit && S.planEdit === r.key) h += planFormHTML(V, RN, r, today);
     else {
       const ppl = r.plan && +r.plan.plants_per_light > 0 ? { v: +r.plan.plants_per_light, src: 'set on the plan' } : roomPpl(room, today);
@@ -5598,11 +5607,11 @@ function hvSum(HV, today) {
 // Strains in a line: first what is wrong (a table over its lights, Metrc strains on no zone, strain numbers without a name),
 // then Metrc's plants and strains, the zones they are on, and the days they went into flower
 function strainsSum(V, cap) {
-  const { room, P, placed, C } = V, w = [];
-  if (V.zonesLast) w.push(P.total ? "This run's strains not entered" : "Next run's strains not entered");
+  const { room, P, placed, C } = V, w = [], fromM = !!(V.zonesLast && V.zonesLast.metrc);   // a past harvest: the new run is Metrc's
+  if (V.zonesLast && !fromM) w.push(P.total ? "This run's strains not entered" : "Next run's strains not entered");
   const m = S.meta.find(x => x.license === room.license), read = !!(m && m.synced_at);
   for (const c of cap) if (c.over) w.push(`Table ${c.letter} over its lights`);
-  if (placed.unplaced.length) w.push(`${placed.unplaced.length} Metrc strain${placed.unplaced.length === 1 ? '' : 's'} on no zone`);
+  if (placed.unplaced.length && !fromM) w.push(`${placed.unplaced.length} Metrc strain${placed.unplaced.length === 1 ? '' : 's'} on no zone`);
   const unnamed = P.strains.filter(x => x.code && !x.named).length;
   if (unnamed) w.push(`${unnamed} strain number${unnamed === 1 ? '' : 's'} without a name`);
   const parts = w.map(x => `<span class="w">${esc(x)}</span>`);
@@ -5619,19 +5628,21 @@ function strainsSum(V, cap) {
   if (tn) parts.push(esc(`the typed flip ${CM.short(C.typed)} is ${tn.k === 'old-typed' ? 'from an earlier cycle' : 'for the next cycle'}`));
   const miss = read ? [...new Set(placed.missing.map(z => z.name))].length : 0;
   if (miss) parts.push(esc(`${miss} zone strain${miss === 1 ? '' : 's'} not in Metrc`));
-  if (!placed.slots.length) parts.push('no zones set');
+  if (!placed.slots.length && !V.zonesLast) parts.push('no zones set');
   return parts.join(' · ');
 }
 // one table, zone by zone: the strain set here (with Metrc's name when Metrc records it as another, and its strain
 // numbers, each named here), lights, Metrc's plants on it, the days they went into flower, and what it is grown for; then
 // Metrc's strains on no zone; then what Metrc shows lately and when it was read. Edit zones swaps the table for the editor.
 function strainsBody(V, cap, notes, canEdit) {
-  const { room, P, placed, col } = V;
+  const { room, P, placed, col } = V, fromM = !!(V.zonesLast && V.zonesLast.metrc);
   let h = notes || '';
   if (S.editZones) return h + zonesEditor(V);
-  if (V.zonesLast) {   // harvested: the new run's strains go in here
-    h += `<div class="zl"><p class="zl-t">${esc(P.total ? `${num(P.total)} plants in flower here; this run's strains aren't entered yet.` : `Harvested ${CM.short(V.zonesLast.hv)}. Enter the strains going in next.`)}</p>`
-      + (canEdit ? `<div class="zl-b"><button class="btn primary" type="button" data-zseed="blank">Enter strains</button><button class="btn" type="button" data-zseed="last">Same as last run</button>${V.planZones ? '<button class="btn" type="button" data-zseed="plan">From the plan</button>' : ''}</div>` : '') + '</div>';
+  if (V.zonesLast) {   // harvested: the new run's strains go in here (after a past harvest, they are Metrc's: From Metrc puts them on zones)
+    const t = fromM ? (P.total ? `${num(P.total)} plants in flower here in Metrc.` : `Harvested ${CM.short(V.zonesLast.hv)}. Nothing in flower here in Metrc yet.`)
+      : P.total ? `${num(P.total)} plants in flower here; this run's strains aren't entered yet.` : `Harvested ${CM.short(V.zonesLast.hv)}. Enter the strains going in next.`;
+    h += `<div class="zl"><p class="zl-t">${esc(t)}</p>`
+      + (canEdit ? `<div class="zl-b">${fromM && P.total ? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc</button>' : ''}<button class="btn${fromM ? '' : ' primary'}" type="button" data-zseed="blank">Enter strains</button><button class="btn" type="button" data-zseed="last">Same as last run</button>${V.planZones ? '<button class="btn" type="button" data-zseed="plan">From the plan</button>' : ''}</div>` : '') + '</div>';
     if (!P.total) return h;
   }
   const m = S.meta.find(x => x.license === room.license), read = !!(m && m.synced_at);
@@ -5661,10 +5672,10 @@ function strainsBody(V, cap, notes, canEdit) {
       + `<td class="n slt">${num(z.lights)}</td><td class="n">${z.metrc ? num(z.plants) : ''}</td><td class="muted">${esc(days(z.metrc, (rowsOf.get(CM.key(z.metrc ? z.metrc.name : '')) || 0) < 2, z.plants))}</td></tr>`);
   }
   for (const x of placed.unplaced)
-    rows.push(`<tr><td class="faint">-</td><td><span class="snm">${sw(x.name)}${esc(x.name)}</span>${codes(x)} <span style="color:var(--amber)">on no zone</span></td><td class="slt"></td><td class="n">${num(x.plants)}</td><td class="muted">${esc(days(x, true))}</td></tr>`);
+    rows.push(`<tr><td class="faint">-</td><td><span class="snm">${sw(x.name)}${esc(x.name)}</span>${codes(x)}${fromM ? '' : ' <span style="color:var(--amber)">on no zone</span>'}</td><td class="slt"></td><td class="n">${num(x.plants)}</td><td class="muted">${esc(days(x, true))}</td></tr>`);
   h += rows.length ? `<div class="wrapx"><table class="t"><thead><tr><th>Zone</th><th>Strain</th><th class="n slt">Lights</th><th class="n">Plants</th><th>Into flower</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : `<p class="muted" style="margin:0">No zones set for this room, and nothing in flower here in Metrc.</p>`;
-  if (!placed.slots.length && placed.unplaced.length) h += '<p class="note">No zones are set for this room yet: Edit zones says which strain is on which zone.</p>';
+  if (!placed.slots.length && placed.unplaced.length && !V.zonesLast) h += '<p class="note">No zones are set for this room yet: Edit zones says which strain is on which zone.</p>';
   return h + metrcCheckHTML(V);
 }
 /* the Metrc check (Gianni, 2026-12-02: "some sort of checker that confirms what's in metrc = what Raul entered"): each strain's
@@ -5731,7 +5742,7 @@ function mapSum(V) {
   const onMap = placed.slots.filter(z => tn.has(z.zone)).reduce((a, z) => a + (z.plants || 0), 0);
   const parts = [esc(`${tables} table${tables === 1 ? '' : 's'} · ${num(Math.round(onMap))} plants on their zones`)];
   const loose = placed.unplaced.reduce((a, s) => a + (s.plants || 0), 0);
-  if (loose) parts.push(`<span class="w">${esc(`${num(loose)} plants on no zone`)}</span>`);
+  if (loose) parts.push(V.zonesLast && V.zonesLast.metrc ? esc(`${num(loose)} plants on no zone`) : `<span class="w">${esc(`${num(loose)} plants on no zone`)}</span>`);
   const off = tn.size ? [...new Set(placed.slots.filter(z => z.name && !tn.has(z.zone)).map(z => z.zone))] : [];
   if (off.length) parts.push(`<span class="w">${esc(`zone ${off.join(', ')} ${off.length === 1 ? 'has' : 'have'} no table on the map`)}</span>`);
   return parts.join(' · ');
@@ -6209,7 +6220,10 @@ function wireRoom(V, canEdit) {
   for (const b of document.querySelectorAll('[data-zseed]')) b.addEventListener('click', () => {
     const k = b.dataset.zseed, L = V.zonesLast ? V.zonesLast.rows.slice().sort((a, c) => a.zone - c.zone || a.slot - c.slot) : [];
     let rows;
-    if (k === 'plan' && V.planZones) rows = V.planZones.filter(z => z.strain || z.lights != null).map(z => ({ zone: z.zone, slot: 1, name: z.strain || '', strain: null, lights: z.lights ?? null, pack: '' }));
+    // From Metrc (a past harvest): each strain Metrc has in the room with its plants; the zones are typed (Metrc has none).
+    // A strain number with no name yet goes in In Metrc as, for the strain to be typed
+    if (k === 'metrc') rows = V.P.strains.filter(x => x.plants > 0).map(x => ({ zone: null, slot: 1, name: x.named ? x.name : '', strain: null, lights: null, pp: x.plants, pack: '', metrcAs: x.named ? '' : x.name }));
+    else if (k === 'plan' && V.planZones) rows = V.planZones.filter(z => z.strain || z.lights != null).map(z => ({ zone: z.zone, slot: 1, name: z.strain || '', strain: null, lights: z.lights ?? null, pack: '' }));
     else if (k === 'last') rows = L.map(z => ({ zone: z.zone, slot: z.slot, name: z.strain || '', strain: z.strain || null, lights: z.lights, pp: z.plan_plants ?? null, pack: z.pack || '' }));   // not In Metrc as: that was the last crop's
     else { const by = new Map(); for (const z of L) by.set(z.zone, (by.get(z.zone) || 0) + (+z.lights || 0)); rows = [...by].map(([zone, l]) => ({ zone, slot: 1, name: '', strain: null, lights: l || null, pack: '' })); }
     S.zedSeed = { room: room.id, rows: rows.length ? rows : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }] };
@@ -6364,7 +6378,7 @@ function roomWarns(V, RN) {
   const { room, C, placed } = V, tn = CM.tableNs(room.layout);
   const offMap = tn.size ? placed.slots.filter(z => z.name && !tn.has(z.zone)) : [];
   const warns = C.notes.filter(n => n.warn).map(n => [n.text, 'zones']);
-  if (placed.unplaced.length) warns.push([`In Metrc but on no zone: ${placed.unplaced.map(s => `${s.name} (${s.plants})`).join(', ')}.`, 'zones']);
+  if (placed.unplaced.length && !(V.zonesLast && V.zonesLast.metrc)) warns.push([`In Metrc but on no zone: ${placed.unplaced.map(s => `${s.name} (${s.plants})`).join(', ')}.`, 'zones']);
   if (offMap.length) warns.push([`On a zone with no table on the map, so not drawn: ${offMap.map(z => `zone ${z.zone} ${z.name}${z.metrc ? ` (${num(z.plants)})` : ''}`).join(', ')}.`, 'map']);
   // the next run doesn't follow this harvest: the room sits empty, or it flips before the room is ready
   const al = RN.align;
@@ -6379,7 +6393,10 @@ function roomAttn(V, RN, today, warns) {
   // a next run planned with its own flip day: the room's next flip is set, whatever the typed flip says
   const planned = nx && nx.flip && nx.flip.src !== 'lined' && nx.flip.d >= today;
   return CM.attention(V.C, V.T, today, CM.capacity(V.room.layout, V.placed), (warns || roomWarns(V, RN)).map(w => w[0]))
-    .filter(x => !(planned && x.k === 'empty')).concat(HV.R ? CM.trimWait(HV.R.crops, today) : []);
+    .filter(x => !(planned && x.k === 'empty'))
+    // after a past harvest the next run comes from Metrc: say that Metrc has none, not that no one set a flip
+    .map(x => (x.k === 'empty' && V.zonesLast && V.zonesLast.metrc && !V.P.total ? { ...x, text: x.text.replace(/ and no next flip set$/, ' and nothing in flower here in Metrc since') } : x))
+    .concat(HV.R ? CM.trimWait(HV.R.crops, today) : []);
 }
 // the room page's folds, the lines inside a panel, and Needs attention's items: one listener, bound once (renderRoom
 // rebuilds the page; a listener there would add one more each time)

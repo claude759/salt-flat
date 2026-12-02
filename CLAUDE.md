@@ -1194,6 +1194,19 @@ launch. The check fails if one of the three pieces is missing.
   and zones, and the total, for Raul to paste into a text to Art) and, once any zone has its plants, the Metrc check
   (`metrcCheck`): each strain's plants entered against Metrc's in the room, matched as the zones are; "not in Metrc yet",
   "Metrc matches", or what doesn't match, in amber.
+  **Harvests before 2026-12-02 take the new run from Metrc** (Gianni, 2026-12-02, of 23rd Room 1's 11/21 harvest: "In the
+  future starting today, Raul will input the new strain for the new run and send to Art, but for past stuff you can just get
+  this info from METRC"). `CM.zonesLast` (in the model, tested) marks a harvest before `CM.RAUL_FROM` (2026-12-02) `metrc`:
+  no one is asked for strains (no "not entered" or "on no zone" warnings, Enter strains not the primary button); with
+  nothing in flower yet, Strains says "Nothing in flower here in Metrc yet", Needs attention says "... and nothing in flower
+  here in Metrc since" and the next run's line "not in Metrc yet"; once Metrc has plants in flower there, the run, its flip,
+  plants and clone cut are Metrc's as for any run, Strains lists Metrc's strains, and From Metrc fills the zone editor with
+  each strain and its plants for the zones to be typed (Metrc has no zones). On 2026-12-02 Metrc had nothing in 23rd Room 1
+  or 15th Room A since their harvests: no plants into flower, no tagged veg plants, and the clone room's batches name no room.
+  **A sheet copy counts only for a run in flower on its day**: the zones copied from the sheet on 11/24 count as a run's
+  only when that run had flipped by then (23rd Room 1's copy was the run harvested 11/21, so it never becomes the next one's).
+  **The next run's passed clone cut follows use** (same day): "cut-by passed N days ago, not marked complete" shows only once
+  the facility uses tasks (`tasksInUse`, like the other task reminders).
 - **The room map's lights are hollow yellow rings** and no strain colour is yellow (Gianni, 2026-11-24: "are yellow dots
   lights?": a mustard strain's plant dots looked like the lights). Plants are small filled dots in their strain's colour.
 - **Harvests, crop by crop** (step 3, 2026-11-24; Gianni, of every Wizard Trees login seeing each room's harvest and trim

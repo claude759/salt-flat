@@ -345,12 +345,42 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 }
 // after a harvest (2026-12-02, Raul): the zones are the last run's until the new run's strains are entered; replaced maps are kept
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
-  ok(/function zonesLast\(all, P, C\) \{[\s\S]{0,420}P\.harvested\.find\(h => h\.day < C\.flip\)[\s\S]{0,260}!\/\^seed\/i\.test\(z\.updated_by \|\| ''\)/.test(html)
+  ok(/ZL = CM\.zonesLast\(all, P, C\);/.test(html) && !/^function zonesLast\(/m.test(html)
     && /const zones = ZL \? \[\] : all;/.test(html) && /data-zseed="blank">Enter strains<\/button><button class="btn" type="button" data-zseed="last">Same as last run<\/button>/.test(html)
     && /canEdit && !S\.editZones && !V\.zonesLast \? '<button class="btn" type="button" id="zones-edit">Edit zones<\/button>'/.test(html),
     'a harvested room shows no zones and offers Enter strains (blank), Same as last run or the plan');
   ok(/insert into public\.cult_zone_history \(room_id, zones, replaced_by\)[\s\S]{0,200}having count\(\*\) > 0;\s+delete from public\.cult_zones where room_id = p_room;/.test(sql)
     && /revoke all on table public\.cult_zone_history from anon, authenticated;/.test(sql), 'Save zones keeps the zones it replaces');
+}
+
+// the zones after a harvest (CM.zonesLast), on 23rd Room 1 as it was on 2026-12-02: harvested 11/21 (444 plants), nothing in
+// flower since, its zones copied from the sheet on 11/24 (they were the run harvested 11/21)
+{ const seed = [1, 2, 3, 4].map(z => ({ zone: z, slot: 1, strain: 'S' + z, updated_at: '2026-11-24T18:00:50Z', updated_by: 'seed: cultivation sheet' }));
+  const hv = [{ day: '2026-11-21', plants: 444 }];
+  const empty = { total: 0, harvested: hv }, Cempty = { flip: '2026-09-25', state: 'harvested', lastHarvest: { day: '2026-11-21', plants: 444 } };
+  let z = CM.zonesLast(seed, empty, Cempty);
+  assert.ok(z && z.hv === '2026-11-21' && z.metrc === true && z.rows === seed, 'a harvest before 12/2: the zones are the last run\'s and the new run is Metrc\'s'); n++;
+  // Art puts the new run into flower on 12/3: the sheet's copy of 11/24 is still the run before, never this one's
+  z = CM.zonesLast(seed, { total: 300, harvested: hv }, { flip: '2026-12-03', state: 'flower', lastHarvest: { day: '2026-11-21' } });
+  assert.ok(z && z.hv === '2026-11-21' && z.metrc === true, 'a sheet copy made before the run went into flower is not that run\'s'); n++;
+  // a room already in flower on the copy day (25th Room 3: harvested 11/17, flipped 11/20, copied 11/24): the copy is its
+  assert.equal(CM.zonesLast(seed, { total: 215, harvested: [{ day: '2026-11-17', plants: 200 }] }, { flip: '2026-11-20', state: 'flower', lastHarvest: { day: '2026-11-17' } }), null, 'a sheet copy of a run in flower counts'); n++;
+  // zones a person saved after the harvest are the new run's
+  assert.equal(CM.zonesLast(seed.concat([{ zone: 1, slot: 2, strain: 'X', updated_at: '2026-11-25T20:00:00Z', updated_by: 'someone' }]), empty, Cempty), null, 'zones saved after the harvest are the new run\'s'); n++;
+  // a harvest from 12/2 on: Raul enters the new run (not Metrc's)
+  z = CM.zonesLast(seed, { total: 0, harvested: [{ day: '2026-12-05', plants: 400 }] }, { flip: '2026-10-10', state: 'harvested', lastHarvest: { day: '2026-12-05' } });
+  assert.ok(z && z.metrc === false && CM.RAUL_FROM === '2026-12-02', 'a harvest from 12/2 on waits for Raul\'s strains'); n++;
+  assert.equal(CM.zonesLast([], empty, Cempty), null, 'no zones: nothing to empty'); n++;
+}
+{ ok(/fromM && P\.total \? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc<\/button>' : ''/.test(html)
+    && /Nothing in flower here in Metrc yet\./.test(html) && /if \(k === 'metrc'\) rows = V\.P\.strains\.filter\(x => x\.plants > 0\)/.test(html)
+    && /if \(V\.zonesLast && !fromM\) w\.push/.test(html) && /placed\.unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
+    && /' and nothing in flower here in Metrc since'/.test(html),
+    'after a past harvest the Strains panel takes the new run from Metrc (From Metrc fills the zone editor) and asks no one for it');
+  ok(/function cutWords\(r, today, use = true\)/.test(html) && /: \['', false\];   \/\/ a task reminder: follows use/.test(html)
+    && /cutWords\(nx, today, tasksInUse\(V\.room\.site\)\)/.test(html) && /cutWords\(r, today, tasksInUse\(room\.site\)\)/.test(html)
+    && /V\.P\.total \? ' · no flip day yet' : ' · not in Metrc yet'/.test(html),
+    'the next run\'s passed clone cut follows use, and an empty room\'s next run says it is not in Metrc yet');
 }
 
 // Arrange zones: each table holds a zone (default zone n = table n; 0 = none); a zone repeated on a second table is not
