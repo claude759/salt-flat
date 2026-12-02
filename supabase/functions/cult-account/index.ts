@@ -15,7 +15,8 @@
 //     Every invite email copies the addresses in cult_invite_cc (Gianni, 2026-12-02: "when an invite to a user is sent I
 //     should be cc'd"), set from his Mac; dry says how many it would copy.
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
-//     emailed and returned once.
+//     emailed and returned once. The email copies cult_invite_cc like an invite, and so does Restore login's (Gianni,
+//     2026-12-02, of a reset: "i should be cced on it").
 //   action:'delete' {user_id} - Delete login (Gianni, 2026-12-02: "a delete user option as well, that signs them out and
 //     deletes there login credentials so they can't get back in"): any admin of this app ("Let them delete too"), never
 //     yourself or an admin.
@@ -187,8 +188,9 @@ async function reset(b: any) {
   if (error) return json({ ok: false, error: "password_failed", message: error.message }, 400);
   await db.from("profiles").update({ must_change_password: true }).eq("id", was.id);
   let emailed = false;
-  try { const m = resetMail(c.name || was.name || "", email, pw); await sendMail(email, m.subject, m.html, m.text); emailed = true; } catch (_) { /* the admin has the password */ }
-  return json({ ok: true, temp_password: pw, emailed });
+  const cc = await inviteCc(email);
+  try { const m = resetMail(c.name || was.name || "", email, pw); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
+  return json({ ok: true, temp_password: pw, emailed, cc: cc.length });
 }
 
 // Delete login / Restore login: any admin of this app; never yourself; never an admin
@@ -227,8 +229,9 @@ async function undel(by: By, b: any) {
   await db.from("cult_deleted").delete().eq("user_id", t.id);
   await note(by, t.id!, t.email!, "undelete");
   let emailed = false;
-  try { const m = resetMail(t.name!, t.email!, pw); await sendMail(t.email!, m.subject, m.html, m.text); emailed = true; } catch (_) { /* the admin has the password */ }
-  return json({ ok: true, temp_password: pw, emailed });
+  const cc = await inviteCc(t.email!);
+  try { const m = resetMail(t.name!, t.email!, pw); await sendMail(t.email!, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
+  return json({ ok: true, temp_password: pw, emailed, cc: cc.length });
 }
 
 Deno.serve(async (req) => {

@@ -107,6 +107,9 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
     "Delete login: any admin, never yourself or an admin; banned, password gone, signed out; Restore login emails a new one");
   ok(/revoke all on table public\.cult_invite_cc from anon, authenticated;/.test(sql) && /const cc = await inviteCc\(email\);[\s\S]{0,200}await sendMail\(email, m\.subject, m\.html, m\.text, cc\)/.test(fn)
     && /\.\.\.\(cc\.length \? \{ cc \} : \{\}\)/.test(fn), 'every invite email copies cult_invite_cc (set on the server, never in this repo)');
+  ok(/async function reset\(b: any\) \{[\s\S]*?const cc = await inviteCc\(email\);\s*try \{ const m = resetMail\([^)]*\); await sendMail\(email, m\.subject, m\.html, m\.text, cc\);/.test(fn)
+    && /async function undel\(by: By, b: any\) \{[\s\S]*?const cc = await inviteCc\(t\.email!\);\s*try \{ const m = resetMail\([^)]*\); await sendMail\(t\.email!, m\.subject, m\.html, m\.text, cc\);/.test(fn)
+    && !/await sendMail\([^)]*m\.text\);/.test(fn), 'reset and Restore login emails copy cult_invite_cc too (Gianni, 2026-12-02: "i should be cced on it")');
   ok(/if \(id && !r\.self && !r\.admin\) acts\.push\(`<button class="btn ghost" type="button" data-ppdel=/.test(html) && !/S\.me\.ba_admin/.test(html) && /ppCall\(\{ action: 'invite', email, name, access: acc \}\)/.test(html)
     && /ppCall\(\{ action: 'delete', user_id: r\.id \}\)/.test(html) && /ppCall\(\{ action: 'undelete', user_id: r\.id \}\)/.test(html), 'People: Admin or facilities when adding someone, Delete login and Restore login');
   ok(/sb\.rpc\('cult_people_sessions', \{ p_user: id \}\)/.test(html) && /ppAct\('cult_people_signout', \{ p_user: r\.id \}/.test(html) && /ppAct\('cult_people_remove', \{ p_user: r\.id \}/.test(html)
