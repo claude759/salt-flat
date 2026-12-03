@@ -1347,6 +1347,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /if \(S\.ovCk\.today\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /const row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
     && /\.lt\('day', today\)\.gte\('day', CM\.addDays\(today, -200\)\)/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     "the Overview's tasks: each facility's opening checklist first in its day and its closing checklist last, today's always, earlier days' when started");
+  ok(/<td class="ov-k">\$\{c\.kind === 'open' \? 'OPENING' : 'CLOSING'\}<\/td>/.test(html) && !/ovck-k/.test(html), "a checklist row's task reads OPENING or CLOSING, with no fill of its own");
   ok(/table\.ovk \.ov-d\.dn\{background:var\(--ov-lon\);color:var\(--ov-lon-ink\);text-decoration:none;font-weight:700\}/.test(html) && /table\.ovk \.ov-d\.dn::before\{content:'\\2713'/.test(html)
     && /\$\{!canWork \|\| shut \? 'View' : c\.status === 'none' \? 'Start' : 'Continue'\}/.test(html) && /\$\{shut \? 'View' : 'Enter numbers'\}/.test(html) && !/\? 'Open' : /.test(html),
     "a completed row in the task lists has a green date with a check (not struck through), and a finished checklist's or runoff's button reads View");

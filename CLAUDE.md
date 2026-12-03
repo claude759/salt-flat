@@ -1053,7 +1053,9 @@ launch. The check fails if one of the three pieces is missing.
   opens on the Today line, keeps its place through a redraw, and its Today button scrolls back.
   **The daily checklists are on the Overview's task list** (Gianni, 2026-12-03: "I feel like the opening a closing checklist
   should show up as the first and last task for each room on the overview page"): a facility's opening list is the first row of
-  its day and its closing list the last (checklists are a facility's, so "25th · Whole facility"); today's always once read (Not
+  its day and its closing list the last (checklists are a facility's, so "25th · Whole facility"; its Task cell reads OPENING or CLOSING,
+  plain like the other kinds: Gianni, 2026-12-03, of a green CHECKLIST cell: "I don't like the checklist being green maybe just
+  call it opening?", green being what a completed row's date is); today's always once read (Not
   started with its items, N of M checked, or Submitted by who and when), earlier days' when they were started; Start, Continue or
   Open goes to that list (`ovCkLoad`, `ovCkRow`).
   **A completed row has a green date with a check** (Gianni, 2026-12-03, of the struck-through dates: "why are some crossed
