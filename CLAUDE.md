@@ -905,8 +905,9 @@ launch. The check fails if one of the three pieces is missing.
   the Overview with Mark complete, and on Alerts and Needs attention from that day until it is marked complete or started
   (`flush` on the alert; it never waits on a facility's task use). Removing the reading takes its untouched task with it. Each
   thing wrong is a `cult_runoff_flags` row; every 5 minutes cron (`cult_runoff_flag_check`) has cult-notify's 'runoff' job email a
-  room's new ones for a day in one email (the facility's growers when `to_growers`, and `cult_runoff_recipients`), once. Emails
-  start from `cult_runoff_range.emails_from` (null: off).
+  room's new ones for a day in one email, once: to the room's facility's growers (`to_growers`), copying `cult_runoff_recipients`
+  (Raul; Gianni, same day: "raul needs to be cc'd on these and the growers at the specific facility"; set from his Mac). Emails
+  are on from 2026-12-03 (`cult_runoff_range.emails_from`; null: off).
 - **Grower view** (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see what
   the cultivators see when they log in"). The logins in `cult_preview_ok` (his; set from his Mac, never in this repo) get
   Grower view: F, Sl, I, O at the top. A press asks `cult_preview_set` to show him that facility as a grower with Check off
