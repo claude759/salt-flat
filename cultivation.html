@@ -356,7 +356,9 @@
   span.tact{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
   .al-acts{display:flex;flex-wrap:wrap;gap:6px;margin:5px 0 2px}
   .al-acts .btn{padding:2px 9px;font-size:12px;white-space:nowrap}
-  .alist li.inprog::before{background:var(--blue)} .al-t li.inprog::marker{color:var(--blue)}
+  .alist li.inprog::before{background:var(--blue)} .al-t td.al-i.inprog{box-shadow:inset 3px 0 0 var(--blue)}
+  .al-t td.al-d{white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+  .alist .al-since{color:var(--muted);font-weight:400;font-size:inherit}
   .al-aside{margin-top:10px;font-size:13px}
   .al-ash{display:inline-flex;align-items:center;gap:8px;background:none;border:0;padding:2px 0;font:inherit;font-weight:600;color:var(--muted);cursor:pointer}
   .al-ash[aria-expanded="false"]>.chev{transform:rotate(-45deg);margin-bottom:0}
@@ -1293,16 +1295,18 @@ const CM = (() => {
   }
   // what needs attention: tasks not ticked in the last 7 days, how long the room has stood empty, tables given more lights
   // than they have, and the room's warnings (passed in). rk: the alert's key for its answers (In progress, Not an issue), what
-  // it is and its episode (the harvest, the table and its numbers, the warning's words), so a new episode is a new alert
+  // it is and its episode (the harvest, the table and its numbers, the warning's words), so a new episode is a new alert.
+  // since: the day it began, where it has one (the task's day, the harvest); sk: what makes it the same alert for the first
+  // day the app saw it, where it has none (a table over its lights; the page keys the warnings)
   function attention(C, T, today, cap, warnings) {
     const out = [];
     for (const t of (T || []).filter(x => !closed(x.status) && x.status !== 'progress' && x.date < today && diff(x.date, today) <= 7))
-      out.push({ k: 'missed', date: t.date, key: t.key, task: t.text, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
+      out.push({ k: 'missed', date: t.date, since: t.date, key: t.key, task: t.text, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
     if (C && (C.state === 'empty' || C.state === 'harvested') && C.lastHarvest && !(C.typed && C.typed > C.lastHarvest.day)) {
       const n = diff(C.lastHarvest.day, today);
-      if (n >= 1) out.push({ k: 'empty', rk: 'empty:' + C.lastHarvest.day, text: `${C.state === 'empty' ? 'Empty' : 'Harvested'} ${n} day${n === 1 ? '' : 's'} ago (${short(C.lastHarvest.day)}) and no next flip set` });
+      if (n >= 1) out.push({ k: 'empty', rk: 'empty:' + C.lastHarvest.day, since: C.lastHarvest.day, text: `${C.state === 'empty' ? 'Empty' : 'Harvested'} ${n} day${n === 1 ? '' : 's'} ago (${short(C.lastHarvest.day)}) and no next flip set` });
     }
-    for (const c of cap || []) if (c.over) out.push({ k: 'over', rk: `over:${c.letter}:${c.used}:${c.has}`, text: `Table ${c.letter} (zone ${c.zone}) is given ${c.used} lights but has ${c.has}` });
+    for (const c of cap || []) if (c.over) out.push({ k: 'over', rk: `over:${c.letter}:${c.used}:${c.has}`, sk: 'over:' + c.letter, text: `Table ${c.letter} (zone ${c.zone}) is given ${c.used} lights but has ${c.has}` });
     for (const w of warnings || []) out.push({ k: 'warn', rk: 'warn:' + hkey(w), text: w });
     return out;
   }
@@ -1524,17 +1528,17 @@ const CM = (() => {
     const out = [];
     if (!V) return out;
     const s = src || {}, old = t => t != null && t > 0 && now - t > GL.ATTN * 6e4, day = t => todayLA(new Date(t));
-    if (s.readErr && old(s.readAt)) out.push({ k: 'glsys', text: `This page hasn't been able to read the room's Growlink readings since ${glClock(s.readAt, now)}` });
-    else if (old(s.jobAt)) out.push({ k: 'glsys', text: `The Growlink job on Gianni's Mac last ran ${glClock(s.jobAt, now)}` });
-    else if (V.at == null) { if (V.tiles.length) out.push({ k: 'glnone', rk: 'gl:none:' + (s.cycle || ''), text: 'Growlink has no recent readings for this room' }); }
-    else if (old(V.at)) out.push({ k: 'glnone', rk: 'gl:stop:' + V.at, text: `Growlink hasn't sent a reading for this room since ${glClock(V.at, now)}` });
+    if (s.readErr && old(s.readAt)) out.push({ k: 'glsys', since: s.readAt, text: `This page hasn't been able to read the room's Growlink readings since ${glClock(s.readAt, now)}` });
+    else if (old(s.jobAt)) out.push({ k: 'glsys', since: s.jobAt, text: `The Growlink job on Gianni's Mac last ran ${glClock(s.jobAt, now)}` });
+    else if (V.at == null) { if (V.tiles.length) out.push({ k: 'glnone', rk: 'gl:none:' + (s.cycle || ''), text: 'Growlink has no recent readings for this room' }); }   // since: the page looks up the last reading
+    else if (old(V.at)) out.push({ k: 'glnone', rk: 'gl:stop:' + V.at, since: V.at, text: `Growlink hasn't sent a reading for this room since ${glClock(V.at, now)}` });
     for (const t of V.tiles) {
       if (t.since == null || now - t.since < GL.ATTN * 6e4 || t.stale) continue;
       const from = `${t.open ? 'since at least' : 'since'} ${glClock(t.since, now)}`;
       if (t.state === 'high' || t.state === 'low')
-        out.push({ k: 'gloff', rk: `gl:${t.m}:${t.state}:${day(t.since)}`, text: `${t.label} ${glVal(t.m, t.v, t.unit)} is ${t.state === 'high' ? 'above' : 'below'} this week's ${t.when} plan of ${glVal(t.m, t.plan, t.unit)} ${from}` });
+        out.push({ k: 'gloff', rk: `gl:${t.m}:${t.state}:${day(t.since)}`, since: t.since, text: `${t.label} ${glVal(t.m, t.v, t.unit)} is ${t.state === 'high' ? 'above' : 'below'} this week's ${t.when} plan of ${glVal(t.m, t.plan, t.unit)} ${from}` });
       else if (t.odd)
-        out.push({ k: 'gloff', rk: `gl:light:${t.odd}:${day(t.since)}`, text: `Light reads ${glVal(t.m, t.v, t.unit)} but ${V.schedule && V.schedule.typed ? "the room's light hours have" : "Growlink's schedule has"} the lights ${t.odd === 'dark' ? 'on' : 'off'} ${from}` });
+        out.push({ k: 'gloff', rk: `gl:light:${t.odd}:${day(t.since)}`, since: t.since, text: `Light reads ${glVal(t.m, t.v, t.unit)} but ${V.schedule && V.schedule.typed ? "the room's light hours have" : "Growlink's schedule has"} the lights ${t.odd === 'dark' ? 'on' : 'off'} ${from}` });
     }
     return s.keyed ? out : out.map(x => x.text);
   }
@@ -2022,7 +2026,7 @@ const CM = (() => {
   }
   // a crop harvested 15 to 45 days ago whose trim (or the trim of its last harvest) isn't on the trim sheets yet
   function trimWait(crops, today) {
-    return (crops || []).filter(c => c.state === 'waiting').map(c => ({ k: 'trim', rk: 'trim:' + c.last, date: c.last,
+    return (crops || []).filter(c => c.state === 'waiting').map(c => ({ k: 'trim', rk: 'trim:' + c.last, date: c.last, since: addDays(c.last, DRYING + 1),   // late once the drying days are over
       text: `Harvested ${wday(c.last)} (${c.waitDays} days ago) and ${c.partly ? 'only partly on' : 'not on'} the trim sheets yet` }));
   }
 
@@ -2473,8 +2477,11 @@ const CM = (() => {
      Raul by hand on 12/2). A room still empty after such a harvest waits for its next run like any other (Gianni, 2026-12-02,
      of 23rd Room 1, harvested 11/21 and empty since: "shouldn't there be an alert/task for the new run in this room??"). */
   const RAUL_FROM = '2026-12-02';
-  // a harvest Raul was asked to enter the next run for: from RAUL_FROM, or one the harvest email went out for
-  const raulHv = (hv, mailed) => isDay(hv) && (hv >= RAUL_FROM || (mailed || []).some(d => d >= hv));
+  // a harvest Raul was asked to enter the next run for: from RAUL_FROM, or one the harvest email went out for. An email counts
+  // for a harvest day up to MAIL_SAME days after its own: one harvest, Metrc's day moved (15th Room A's email went out for 11/29;
+  // on 12/3 Metrc had the harvest on 12/1); the next harvest of a room is weeks later
+  const MAIL_SAME = 21;
+  const raulHv = (hv, mailed) => isDay(hv) && (hv >= RAUL_FROM || (mailed || []).some(d => isDay(d) && d >= addDays(hv, -MAIL_SAME)));
   // the harvest before the run in flower here (Metrc's flip, else the room's): the newest harvest on or before the flip within 3
   // weeks of it (a harvest over two days, the run going in between them, keeps the first), else the newest on or before the flip +
   // 3 weeks (no run is cut within 3 weeks of its flip): a flip typed on the harvest day (25th Room 1's of 10/29) or a few plants
@@ -2550,7 +2557,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, NOTES_CARRY, notePaste, mergeLines, hkey, planState,
-    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
+    runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
 
@@ -2819,7 +2826,8 @@ function attHTML(list) {
   const id = S.room, canWork = !!(S.me && (S.me.work || S.me.edit)), shown = list.filter(a => !arAside(id, a)), aside = list.filter(a => arAside(id, a));
   S.attShown = shown;   // a press on an item opens what it is about (attGo)
   const room = S.rooms.find(r => r.id === id) || { id, name: '' };
-  return (shown.length ? `<ul class="alist">${shown.map((a, i) => { const r = arOf(id, a.rk); return `<li class="${a.k}${r && r.status === 'progress' ? ' inprog' : ''}"><button type="button" class="ago" data-ai="${i}">${esc(a.text)}</button>${arHTML(id, a, canWork)}</li>`; }).join('')}</ul>` : '<p class="muted" style="margin:0">Nothing needs attention.</p>')
+  const since = a => { const d = alSince(id, a); return d && !a.text.includes(CM.short(d)) && !/\bsince\b/.test(a.text) ? `<small class="al-since"> · since ${esc(CM.wday(d))}</small>` : ''; };
+  return (shown.length ? `<ul class="alist">${shown.map((a, i) => { const r = arOf(id, a.rk); return `<li class="${a.k}${r && r.status === 'progress' ? ' inprog' : ''}"><button type="button" class="ago" data-ai="${i}">${esc(a.text)}${since(a)}</button>${arHTML(id, a, canWork)}</li>`; }).join('')}</ul>` : '<p class="muted" style="margin:0">Nothing needs attention.</p>')
     + arAsideHTML(aside.map(a => ({ room, a })), canWork, false);
 }
 function glHTML(room, V) {
@@ -3212,7 +3220,7 @@ function topNav() {
   nav.hidden = !S.rooms.length;
   for (const b of nav.querySelectorAll('[data-pg]')) b.setAttribute('aria-pressed', String(b.dataset.pg === on));
   if (!S.rooms.length) return;
-  qLoad(); arLoad();
+  qLoad(); arLoad(); seenLoad();
   const n = alertCount(), a = $('anum');
   a.hidden = !n; a.textContent = n > 99 ? '99+' : String(n);
 }
@@ -3331,7 +3339,7 @@ function ovRooms(today) {
 const ovSiteTd = (g, i) => i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${g.rooms.length}">${esc(g.site.short || g.site.name)}</th>`;
 // a room switched on opens its page; one switched off is listed by name only
 const ovRoomBtn = (room, name) => S.rooms.some(r => r.id === room.id) ? `<button class="lnk" type="button" data-room="${esc(room.id)}">${esc(name)}</button>` : esc(name);
-const ovRoomTd = room => `<td class="ov-room">${ovRoomBtn(room, room.name.replace(/^\S+\s+(?=Room\b)/, ''))}</td>`;
+const ovRoomTd = (room, span) => `<td class="ov-room"${span > 1 ? ` rowspan="${span}"` : ''}>${ovRoomBtn(room, room.name.replace(/^\S+\s+(?=Room\b)/, ''))}</td>`;
 function renderRooms() {
   const today = CM.todayLA(), el = $('view-rooms');
   if (!S.rooms.length) { el.innerHTML = '<div class="empty">No rooms are switched on yet.</div>'; return; }
@@ -5223,7 +5231,7 @@ S.qs = { rows: null, err: null, at: 0, busy: false }; S.qEdit = null; S.qDraft =
    15-minute poll and on Refresh; without the function (or signed out) none are known and the page works as before. */
 S.hvMail = { by: {}, sig: '', at: 0, err: null, busy: false };
 const hvMailDays = id => ((S.hvMail && S.hvMail.by[id]) || []).map(x => x.day);
-const hvMailSent = (id, hv) => { const x = ((S.hvMail && S.hvMail.by[id]) || []).find(m => m.day >= hv); return x && x.sent ? CM.todayLA(new Date(x.sent)) : null; };
+const hvMailSent = (id, hv) => { const x = ((S.hvMail && S.hvMail.by[id]) || []).find(m => m.day >= CM.addDays(hv, -CM.MAIL_SAME)); return x && x.sent ? CM.todayLA(new Date(x.sent)) : null; };
 async function hvMailLoad(force) {
   const M = S.hvMail;
   if (!sb || M.busy || (!force && M.at && Date.now() - M.at < 10 * 60e3)) return;
@@ -5290,20 +5298,20 @@ function nextRunItem(x) {
   const ZL = x.V.zonesLast, e = S.runsBy[x.room.id];
   if (!ZL || ZL.metrc || !e || !e.at) return null;
   const rk = 'next:' + ZL.hv;
-  if (x.V.P.total) return { k: 'next', rk, text: `${num(x.V.P.total)} plants in flower here, and this run's strains aren't entered yet`, go: `room=${x.room.id}&strains` };
+  if (x.V.P.total) return { k: 'next', rk, since: CM.isDay(x.V.P.first) ? x.V.P.first : ZL.hv, text: `${num(x.V.P.total)} plants in flower here, and this run's strains aren't entered yet`, go: `room=${x.room.id}&strains` };
   const nx = x.RN.next[0], ps = CM.planState(nx && nx.plan && nx.plan.zones);
   if (ps.done) return null;
   const h = S.hist[x.room.id], nm = nx && nx.n && h && h.data ? `Run ${nx.n}` : '';   // a run's number is known once the room's history is read
   if (!ps.started) {
     const sent = hvMailSent(x.room.id, ZL.hv);
-    return { k: 'next', rk, text: `Harvested ${CM.short(ZL.hv)}: ${nm ? `${nm}'s` : "the next run's"} strains aren't entered yet${sent ? ` (harvest email sent ${CM.short(sent)})` : ''}`, go: `room=${x.room.id}&nextrun` };
+    return { k: 'next', rk, since: ZL.hv, text: `Harvested ${CM.short(ZL.hv)}: ${nm ? `${nm}'s` : "the next run's"} strains aren't entered yet${sent ? ` (harvest email sent ${CM.short(sent)})` : ''}`, go: `room=${x.room.id}&nextrun` };
   }
   // started (Gianni, 2026-12-02: "Once Raul start putting number into this room it should show 'In Progress'"): In progress,
   // with who changed the plan last and when, until every zone has its strain and plants and all of them are sent to Art
   const left = ps.rows - ps.entered;
   const what = [`${ps.strains} entered${ps.plants ? ` (${num(ps.plants)} plants)` : ''}`, left ? `${left} zone${left === 1 ? '' : 's'} still blank` : '',
     !ps.unsent ? '' : ps.unsent === ps.strains ? 'not sent to Art yet' : `${ps.unsent} not sent to Art yet`].filter(Boolean).join(', ');
-  return { k: 'next', rk, auto: { by: nx.plan.updated_by || null, at: nx.plan.updated_at || null }, text: `Harvested ${CM.short(ZL.hv)}: ${nm ? `${nm}'s` : "the next run's"} strains: ${what}`, go: `room=${x.room.id}&nextrun` };
+  return { k: 'next', rk, since: ZL.hv, auto: { by: nx.plan.updated_by || null, at: nx.plan.updated_at || null }, text: `Harvested ${CM.short(ZL.hv)}: ${nm ? `${nm}'s` : "the next run's"} strains: ${what}`, go: `room=${x.room.id}&nextrun` };
 }
 /* a run Raul entered that Metrc doesn't match (CM.metrcCheck's due; Gianni, 2026-12-02: "Yes, add it" to flagging it on
    Alerts): for those who set up rooms, whatever the facility's task use, on Alerts and the room's Needs attention. A Metrc
@@ -5313,9 +5321,9 @@ function metrcItems(x, today) {
   const K = mcOf(x.V);
   if (!K || !K.raul || !K.due) return [];
   const out = [], names = K.off.filter(r => r.kind === 'name'), codes = names.flatMap(r => r.codes), rest = K.off.filter(r => r.kind !== 'name');
-  if (names.length) out.push({ k: 'mcname', rk: 'mcname:' + codes.join(','), text: `Metrc strain${codes.length === 1 ? '' : 's'} ${codes.join(', ')} ${codes.length === 1 ? 'has' : 'have'} no name here yet (${num(names.reduce((a, r) => a + r.now, 0))} plants in flower)`, go: `room=${x.room.id}&strains` });
+  if (names.length) out.push({ k: 'mcname', rk: 'mcname:' + codes.join(','), sk: 'mcname:' + (x.V.C.flip || ''), text: `Metrc strain${codes.length === 1 ? '' : 's'} ${codes.join(', ')} ${codes.length === 1 ? 'has' : 'have'} no name here yet (${num(names.reduce((a, r) => a + r.now, 0))} plants in flower)`, go: `room=${x.room.id}&strains` });
   const h = S.hist[x.room.id], cur = x.RN && x.RN.cur, plan = cur && cur.n && h && h.data ? `Run ${cur.n}'s plan` : "this run's plan";
-  if (rest.length) out.push({ k: 'metrc', rk: `metrc:${x.V.C.flip || ''}:${CM.hkey(rest.map(mcRow).join('|'))}`, text: `Metrc doesn't match ${plan}${rest.length === 1 ? ` (${mcRow(rest[0])})` : `: ${rest.length} strains differ`}`, go: `room=${x.room.id}&metrc` });
+  if (rest.length) out.push({ k: 'metrc', rk: `metrc:${x.V.C.flip || ''}:${CM.hkey(rest.map(mcRow).join('|'))}`, sk: `metrc:${x.V.C.flip || ''}:${rest.map(r => CM.key(r.name)).sort().join(',')}`, text: `Metrc doesn't match ${plan}${rest.length === 1 ? ` (${mcRow(rest[0])})` : `: ${rest.length} strains differ`}`, go: `room=${x.room.id}&metrc` });
   return out;
 }
 function alertItems(x, today, now) {
@@ -5326,7 +5334,7 @@ function alertItems(x, today, now) {
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
   if (row && !vegAlerts()) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null, keyed: true, cycle: x.V.C.flip || null }));
   const late = use ? vegOf(x, today).rows.filter(t => t.late && CM.diff(t.date, today) <= 7) : [];
-  if (late.length) out.push({ k: 'veg', text: `Veg: ${late.length} task${late.length === 1 ? '' : 's'} not marked complete (${[...new Set(late.map(t => CM.short(t.date)))].join(', ')})` });
+  if (late.length) out.push({ k: 'veg', since: late.map(t => t.date).sort()[0], text: `Veg: ${late.length} task${late.length === 1 ? '' : 's'} not marked complete (${[...new Set(late.map(t => CM.short(t.date)))].join(', ')})` });
   return out;
 }
 /* answers to alerts (Gianni, 2026-12-02: "we need to add some obvious response options to the alerts", e.g. an empty room's
@@ -5353,6 +5361,77 @@ async function arLoad(force) {
   const sig = [...by].map(([k, x]) => `${k}|${x.status}|${x.resp_at}`).sort().join(';');
   A.by = by;
   if (sig !== A.sig) { A.sig = sig; S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); else if (S.room) glRefresh(); }
+}
+/* when each alert began (Gianni, 2026-12-03: "there should probably be dates here right, like when did these alerts show up?"):
+   its own start where it has one (since: the task's day, the harvest, the oldest runoff day missed, the day a trim became late,
+   Growlink's last reading, looked up in its hourly history for a room with none now), else the first day the app saw it (sk,
+   cult_alert_seen: the page notes an alert the first time it draws or counts it). A day, or null while that is still being
+   read (nothing is noted then). */
+S.seen = { by: new Map(), at: 0, busy: false, err: null, want: new Map(), timer: 0 }; S.glLast = {};
+async function seenLoad(force) {
+  const A = S.seen;
+  if (!sb || A.busy || (!force && A.at && Date.now() - A.at < (A.err ? 60e3 : 5 * 60e3))) return;
+  A.busy = true;
+  let r;
+  try { r = await sb.from('cult_alert_seen').select('room_id,akey,first_seen'); }
+  catch (e) { r = { error: { message: String(e && e.message || e) } }; }
+  A.busy = false; A.at = Date.now();
+  if (r.error) { A.err = /does not exist|schema cache|relation/i.test(r.error.message || '') ? 'none' : 'read'; return; }   // no first days: those alerts show none
+  A.err = null;
+  const by = new Map();
+  for (const x of r.data || []) by.set(`${x.room_id}|${x.akey}`, Date.parse(x.first_seen));
+  const was = A.sig, sig = [...by.keys()].sort().join(';');
+  A.by = by; A.sig = sig;
+  if (sig !== was) { S.alertK = null; if (S.alerts && !S.room) alertsSoon(); else if (S.room) glRefresh(); }
+}
+function seenWant(room, sk) {
+  const A = S.seen;
+  if (!A.want.has(room)) A.want.set(room, new Set());
+  A.want.get(room).add(sk);
+  clearTimeout(A.timer); A.timer = setTimeout(seenFlush, 1500);
+}
+async function seenFlush() {
+  const A = S.seen, W = [...A.want];
+  A.want = new Map();
+  let n = 0;
+  for (const [room, keys] of W) {
+    const p_keys = [...keys].filter(k => !A.by.has(`${room}|${k}`)).slice(0, 100);
+    if (!p_keys.length) continue;
+    const r = await sb.rpc('cult_alert_seen_add', { p_room: room, p_keys });
+    if (r.error) continue;   // noted again on the next draw
+    for (const k of p_keys) if (!A.by.has(`${room}|${k}`)) A.by.set(`${room}|${k}`, Date.now());   // kept if the re-read fails
+    n++;
+  }
+  if (n) seenLoad(true);
+}
+// a room with no Growlink readings now: the hour of its last one in Growlink's hourly history (undefined while it is read,
+// null when it has none), read once a visit and again after 30 minutes
+function glLastOf(room) {
+  const g = S.glLast[room];
+  if (g && (g.busy || Date.now() - g.t < 30 * 60e3)) return g.busy ? undefined : g.at;
+  S.glLast[room] = { busy: true, t: Date.now(), at: g ? g.at : undefined };
+  (async () => {
+    let r;
+    try { r = await sb.from('cult_growlink_hourly').select('hour').eq('room_id', room).gt('temp', -100).order('hour', { ascending: false }).limit(1); }
+    catch (e) { r = { error: e }; }
+    S.glLast[room] = { busy: false, t: Date.now(), at: r.error ? (g ? g.at : undefined) : (r.data && r.data[0] ? Date.parse(r.data[0].hour) : null) };
+    if (!r.error) { S.alertK = null; if (S.alerts && !S.room) alertsSoon(); else if (S.room === room) glRefresh(); }
+  })();
+  return g ? g.at : undefined;
+}
+function alSince(room, a) {
+  if (a.since != null) return typeof a.since === 'number' ? CM.todayLA(new Date(a.since)) : a.since;
+  if (a.k === 'glnone') {
+    const g = glLastOf(room);
+    if (g === undefined) return null;   // still being read: nothing noted
+    if (g) return CM.todayLA(new Date(g));
+  }
+  const sk = a.sk || (a.k === 'glnone' ? a.rk : null);
+  if (!sk || !S.seen.at || S.seen.err) return null;
+  const t = S.seen.by.get(`${room}|${sk}`);
+  if (t) return CM.todayLA(new Date(t));
+  seenWant(room, sk);
+  return CM.todayLA();
 }
 const arOf = (room, rk) => { const r = rk ? S.ar.by.get(`${room}|${rk}`) : null; return r && r.status !== 'open' ? r : null; };
 const arAside = (room, a) => { const r = arOf(room, a.rk); return !!(r && r.status === 'dismissed'); };
@@ -5414,7 +5493,9 @@ function alertCount() {
       // a run in flower whose zones are (or may be) its plan's is read again when 15 minutes old, so a plan saved meanwhile counts
       const read = !!(S.runsBy[x.room.id] && S.runsBy[x.room.id].at), planted = x.V.P.total > 0 && x.V.zones.some(z => z.plan_plants != null && z.plan_plants !== '');
       if (setupMine() && S.rooms.some(r => r.id === x.room.id) && (plansMatter(x.V) || (!read && planted))) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
-      n += alertItems(x, today, now).filter(a => !arHeld(x.room.id, a)).length;
+      const L = alertItems(x, today, now);
+      for (const a of L) alSince(x.room.id, a);   // notes the first day of an alert that has no start of its own
+      n += L.filter(a => !arHeld(x.room.id, a)).length;
     }
     S.alertK = k; S.alertN = n;
   }
@@ -5448,7 +5529,7 @@ function qHTML(q, canWork) {
 function renderAlerts() {
   const el = $('view-room'), today = CM.todayLA(), now = Date.now(), Q = S.qs, canWork = !!(S.me && (S.me.work || S.me.edit));
   const ans = /(?:^#|&)answered\b/.test(location.hash);
-  qLoad(); ovGlLoad(); hvMailLoad(); arLoad();
+  qLoad(); ovGlLoad(); hvMailLoad(); arLoad(); seenLoad();
   for (const r of S.rooms) { if (!S.runsBy[r.id] || !S.runsBy[r.id].at || (setupMine() && plansMatter(roomView(r, today)))) loadRuns(r).then(ok => { if (ok) alertsSoon(); }); loadHistory(r.id); }
   const QR = qMine(Q.rows) || [];
   const open = QR.filter(q => !q.answer);
@@ -5481,14 +5562,18 @@ function renderAlerts() {
     h += '<div class="panel ov"><h3>Needs attention, every room</h3>';
     if (!groups.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing needs attention.</p></div>';
     else {
-      h += '<div class="wrapx"><table class="ovt al-t"><thead><tr><th>Location</th><th>Room</th><th>What needs attention</th></tr></thead><tbody>';
-      const li = (x, t) => {
-        const r = arOf(x.room.id, t.rk), prog = !!(t.auto || (r && r.status === 'progress'));
-        return `<li${prog ? ' class="inprog"' : ''}>${t.go ? `<a class="al-go" href="#${esc(t.go)}">${esc(t.text)}</a>` : esc(t.text)}${alActs(x, t, canWork)}</li>`;
+      // a row per alert, the day it began beside it (Gianni, 2026-12-03: "like when did these alerts show up?")
+      h += '<div class="wrapx"><table class="ovt al-t"><thead><tr><th>Location</th><th>Room</th><th>Since</th><th>What needs attention</th></tr></thead><tbody>';
+      const cells = (x, t) => {
+        const r = arOf(x.room.id, t.rk), prog = !!(t.auto || (r && r.status === 'progress')), d = alSince(x.room.id, t);
+        return `<td class="al-d">${d ? esc(CM.wday(d)) : ''}</td><td class="al-i${prog ? ' inprog' : ''}">${t.go ? `<a class="al-go" href="#${esc(t.go)}">${esc(t.text)}</a>` : esc(t.text)}${alActs(x, t, canWork)}</td>`;
       };
-      for (const { g, rooms } of groups) rooms.forEach(({ x, items }, i) => {
-        h += `<tr>${i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length}">${esc(g.site.short || g.site.name)}</th>`}${ovRoomTd(x.room)}<td class="al-i"><ul>${items.map(t => li(x, t)).join('')}</ul></td></tr>`;
-      });
+      for (const { g, rooms } of groups) {
+        const n = rooms.reduce((a, y) => a + y.items.length, 0);
+        rooms.forEach(({ x, items }, i) => items.forEach((t, j) => {
+          h += `<tr>${i || j ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${n}">${esc(g.site.short || g.site.name)}</th>`}${j ? '' : ovRoomTd(x.room, items.length)}${cells(x, t)}</tr>`;
+        }));
+      }
       h += '</tbody></table></div>';
     }
     if (aside.length) h += `<div class="pbody">${arAsideHTML(aside, canWork, true)}</div>`;
@@ -7847,15 +7932,15 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); 
 function roomWarns(V, RN) {
   const { room, C, placed } = V, tn = CM.tableNs(room.layout);
   const offMap = tn.size ? placed.slots.filter(z => z.name && !tn.has(z.zone)) : [];
-  const warns = C.notes.filter(n => n.warn).map(n => [n.text, 'zones']);
+  const warns = C.notes.filter(n => n.warn).map(n => [n.text, 'zones', 'note:' + (n.k || CM.hkey(n.text))]);   // [words, the panel it opens, what it is]
   const K = mcOf(V), listed = new Set(K && K.raul && K.due ? K.off.filter(r => r.notOn).map(r => CM.key(r.name)) : []);   // the Metrc check lists these
   const unplaced = placed.unplaced.filter(s => !listed.has(CM.key(s.name)));
-  if (unplaced.length && !(V.zonesLast && V.zonesLast.metrc)) warns.push([`In Metrc but on no zone: ${unplaced.map(s => `${s.name} (${s.plants})`).join(', ')}.`, 'zones']);
-  if (offMap.length) warns.push([`On a zone with no table on the map, so not drawn: ${offMap.map(z => `zone ${z.zone} ${z.name}${z.metrc ? ` (${num(z.plants)})` : ''}`).join(', ')}.`, 'map']);
+  if (unplaced.length && !(V.zonesLast && V.zonesLast.metrc)) warns.push([`In Metrc but on no zone: ${unplaced.map(s => `${s.name} (${s.plants})`).join(', ')}.`, 'zones', 'unplaced']);
+  if (offMap.length) warns.push([`On a zone with no table on the map, so not drawn: ${offMap.map(z => `zone ${z.zone} ${z.name}${z.metrc ? ` (${num(z.plants)})` : ''}`).join(', ')}.`, 'map', 'offmap']);
   // the next run doesn't follow this harvest: the room sits empty, or it flips before the room is ready
   const al = RN.align;
-  if (al && al.k === 'empty') warns.push([`The room sits empty ${al.gap} day${al.gap === 1 ? '' : 's'} between this harvest and the next run's flip.`, 'runs']);
-  if (al && al.k === 'overlap') warns.push([`The next run flips ${-al.gap} day${al.gap === -1 ? '' : 's'} before the room is ready (this harvest + ${RN.usual.turn} turnover days).`, 'runs']);
+  if (al && al.k === 'empty') warns.push([`The room sits empty ${al.gap} day${al.gap === 1 ? '' : 's'} between this harvest and the next run's flip.`, 'runs', 'align:empty']);
+  if (al && al.k === 'overlap') warns.push([`The next run flips ${-al.gap} day${al.gap === -1 ? '' : 's'} before the room is ready (this harvest + ${RN.usual.turn} turnover days).`, 'runs', 'align:overlap']);
   return warns;
 }
 // the room page's Needs attention, Growlink apart: built again wherever a read it rests on lands (renderRoom, and paintRuns
@@ -7863,7 +7948,7 @@ function roomWarns(V, RN) {
 // check among them) go to those who set up rooms; S.attWhere says which panel each warning opens.
 function roomAttList(V, RN, today) {
   const warns = roomWarns(V, RN), canEdit = !!(S.me && S.me.edit), use = tasksInUse(V.room.site);
-  S.attWhere = new Map(warns);
+  S.attWhere = new Map(warns.map(w => [w[0], w[1]]));
   const att = roomAttn(V, RN, today, warns).filter(a => (use || a.k !== 'missed') && appliesTo(a, canEdit));
   if (setupMine()) att.unshift(...metrcItems({ room: V.room, V, RN }, today));
   return att;
@@ -7874,15 +7959,17 @@ function roomAttn(V, RN, today, warns) {
   const nx = RN.next[0], HV = histOf(V.room, today);
   // a next run planned with its own flip day: the room's next flip is set, whatever the typed flip says
   const planned = nx && nx.flip && nx.flip.src !== 'lined' && nx.flip.d >= today;
-  return CM.attention(V.C, V.T, today, CM.capacity(V.room.layout, V.placed), (warns || roomWarns(V, RN)).map(w => w[0]))
+  const W = warns || roomWarns(V, RN), wsk = new Map(W.map(w => [w[0], w[2]]));
+  return CM.attention(V.C, V.T, today, CM.capacity(V.room.layout, V.placed), W.map(w => w[0]))
     .filter(x => !(planned && x.k === 'empty'))
+    .map(x => (x.k === 'warn' ? { ...x, sk: 'warn:' + (wsk.get(x.text) || CM.hkey(x.text)) } : x))
     .concat(HV.R ? CM.trimWait(HV.R.crops, today) : [], roMissed(V, today));
 }
 // the daily runoff not done on a day before today (late, the last 3 days): one Needs attention line, a task reminder
 function roMissed(V, today) {
   const late = roDays(V, today).filter(r => r.status === 'late').reverse();   // newest first
   if (!late.length) return [];
-  return [{ k: 'runoff', key: 'runoff|' + late[0].date, date: late[0].date, task: 'Runoff', go: `room=${V.room.id}&runoff=${late[0].date}`,   // Alerts: a link to that day's form
+  return [{ k: 'runoff', key: 'runoff|' + late[0].date, date: late[0].date, since: late[late.length - 1].date, task: 'Runoff', go: `room=${V.room.id}&runoff=${late[0].date}`,   // Alerts: a link to that day's form
     text: `Runoff not logged: ${late.map(r => `${CM.wday(r.date)} ${r.got.length ? `zone${r.left.length === 1 ? '' : 's'} ${r.left.join(', ')}` : 'all zones'}`).join('; ')}` }];
 }
 // the room page's folds, the lines inside a panel, and Needs attention's items: one listener, bound once (renderRoom
@@ -7991,7 +8078,7 @@ async function startApp() {
 $('refresh').addEventListener('click', async () => {
   $('refresh').disabled = true;
   try {
-    if (S.loadedAt) { hvMailLoad(true); arLoad(true); }
+    if (S.loadedAt) { hvMailLoad(true); arLoad(true); seenLoad(true); S.glLast = {}; }
     if (!S.loadedAt) await startApp(); else if (await loadAll(true, null, true)) {
       render();
       if (S.room) { loadHistory(S.room, true); const rr = S.rooms.find(x => x.id === S.room); if (rr && await loadRuns(rr, true) && S.room === rr.id) { if (formOpen()) paintRuns(rr); else renderRoom(rr); } }
@@ -8142,7 +8229,7 @@ function demoClient(D) {
     cult_metrc_meta: D.meta || [], cult_task_done: D.done || [], cult_room_tasks: D.oneoffs || [], cult_runoff: D.runoff || [],
     cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [],
     cult_notes_tasks: D.nt_tasks || [], cult_notes_daily: D.nt_daily || [], cult_notes_meetings: D.nt_meetings || [], cult_notes_people: D.nt_people || [], cult_notes_sends: D.nt_sends || [],
-    cult_alert_responses: D.alert_responses || [] };
+    cult_alert_responses: D.alert_responses || [], cult_alert_seen: D.alert_seen || [] };
   let seq = 1000;
   const DOM = '@' + 'wizardtrees.com', PV = 'preview' + DOM;   // made-up accounts for the local preview only
   const q = rows => {
@@ -8212,6 +8299,7 @@ function demoClient(D) {
     cult_people_admin: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
       if (p) Object.assign(p, { admin_cult: a.p_on, admin: a.p_on || !!p.admin_ba, last: { action: a.p_on ? 'admin_on' : 'admin_off', at: now, by: 'Preview' } }); return { ok: true, changed: true }; },
     cult_harvest_emailed: () => D.harvest_emailed || [],
+    cult_alert_seen_add: a => { let n = 0; for (const k of a.p_keys) if (!T.cult_alert_seen.some(x => x.room_id === a.p_room && x.akey === k)) { T.cult_alert_seen.push({ room_id: a.p_room, akey: k, first_seen: new Date().toISOString() }); n++; } return n; },
     cult_alert_respond: a => { T.cult_alert_responses = T.cult_alert_responses.filter(x => !(x.room_id === a.p_room && x.akey === a.p_key))
       .concat({ room_id: a.p_room, akey: a.p_key, status: a.p_status, reason: a.p_status === 'dismissed' ? a.p_reason : null, text: a.p_text, resp_by: PV, resp_at: new Date().toISOString() }); return { ok: true }; },
     cult_question_answer: a => { const q = T.cult_questions.find(x => x.id === a.p_id); Object.assign(q, { answer: a.p_answer || null, answered_by: a.p_answer ? PV : null, answered_at: a.p_answer ? new Date().toISOString() : null }); return { ok: true }; },

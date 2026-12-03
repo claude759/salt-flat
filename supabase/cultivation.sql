@@ -1623,4 +1623,39 @@ end $$;
 revoke all on function public.cult_alert_respond(text, text, text, text, text) from public, anon;
 grant execute on function public.cult_alert_respond(text, text, text, text, text) to authenticated;
 
+-- ---------------------------------------------------------------- the day each alert was first seen (2026-12-03)
+-- Gianni, of Alerts: "there should probably be dates here right, like when did these alerts show up?". An alert with its own
+-- start (a harvest, a task's day, a runoff day, Growlink's last reading) shows that; any other shows the first time the app
+-- saw it, kept here once and never changed (akey: the alert and what makes it the same alert, made by the page). Noted only
+-- through cult_alert_seen_add, by anyone who can open the room (the page notes an alert the first time it counts or draws it),
+-- in their own facilities (cult_scope_guard); read by anyone who can open those rooms.
+create table if not exists public.cult_alert_seen (
+  room_id    text not null references public.cult_rooms(id) on delete cascade,
+  akey       text not null check (length(akey) between 1 and 200),
+  first_seen timestamptz not null default now(),
+  primary key (room_id, akey)
+);
+alter table public.cult_alert_seen enable row level security;
+drop policy if exists cult_alert_seen_select on public.cult_alert_seen;
+create policy cult_alert_seen_select on public.cult_alert_seen for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+revoke insert, update, delete on table public.cult_alert_seen from anon, authenticated;
+grant select on table public.cult_alert_seen to authenticated;
+create or replace trigger cult_scope_guard before insert or update or delete on public.cult_alert_seen for each row execute function public.cult_scope_guard();
+
+create or replace function public.cult_alert_seen_add(p_room text, p_keys text[])
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.cult_can_view() then raise exception 'not allowed'; end if;
+  if not exists (select 1 from public.cult_rooms where id = p_room) then raise exception 'no such room'; end if;
+  if coalesce(array_length(p_keys, 1), 0) not between 1 and 100 then raise exception '1 to 100 keys'; end if;
+  if exists (select 1 from unnest(p_keys) k where coalesce(length(k), 0) not between 1 and 200) then raise exception 'a key is 1 to 200 characters'; end if;
+  insert into public.cult_alert_seen (room_id, akey) select distinct p_room, k from unnest(p_keys) k
+  on conflict (room_id, akey) do nothing;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke all on function public.cult_alert_seen_add(text, text[]) from public, anon;
+grant execute on function public.cult_alert_seen_add(text, text[]) to authenticated;
+
 notify pgrst, 'reload schema';

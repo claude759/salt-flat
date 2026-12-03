@@ -1130,6 +1130,13 @@ launch. The check fails if one of the three pieces is missing.
   answer lasts until the episode ends and a new one is a new alert. Stored in `cult_alert_responses` (`supabase/cultivation.sql`,
   applied from Gianni's Mac; Undo sets a row open, nothing deleted), read with the alerts at most every 2 minutes and on
   Refresh, saved only through `cult_alert_respond` (`cult_can_work`, the caller's own facilities by `cult_scope_guard`).
+  **When each alert began** (Gianni, 2026-12-03: "there should probably be dates here right, like when did these alerts show
+  up?"): Alerts is a row per alert with a Since column; a room page's item adds "since Mon 11/23" when its words don't already
+  give that day. The day is the alert's own start where it has one (`since`: a task's day, the harvest, the oldest runoff day
+  missed, the day a trim became late, Growlink's last reading, from its hourly history for a room with none now), else the
+  first day the app saw it (`sk`: kept once in `cult_alert_seen` through `cult_alert_seen_add`, noted by anyone's page when it
+  counts or draws the alert; `supabase/cultivation.sql`, applied from Gianni's Mac). A harvest email counts for its harvest
+  when Metrc moves the day up to 3 weeks later (`CM.MAIL_SAME`; 15th Room A was emailed for 11/29, and Metrc had 12/1 on 12/3).
 - **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, the top bar's Checklists; Gianni, 2026-12-01, with the
   Opening and Closing Checklist SOPs: "a thing the growers are supposed to complete each day for each location", several
   growers working one list "simultaneously (like a google sheet)", tracking "who checked off which part and when", and
