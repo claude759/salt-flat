@@ -31,8 +31,9 @@ language sql stable security definer set search_path = public as $$
   select coalesce(
     (select jsonb_build_object('can_enter', a.can_enter, 'can_approve', a.can_approve, 'email', a.email)
        from crew_hours_access a
-      -- a Google sign-in only, like the Timesheet app (ts_my_email): a password someone reset never opens these pages
-      where a.email = public.ts_my_email() and a.active and is_staff()),
+      -- a Google sign-in only (ts_google_email, from supabase/ts-app-signin.sql, as the live function has it since 2026-12-03):
+      -- a password someone set never opens these pages, not even one ts_my_email takes inside the Cultivation app
+      where a.email = public.ts_google_email() and a.active and is_staff()),
     jsonb_build_object('can_enter', false, 'can_approve', false));
 $$;
 revoke all on function public.crew_me() from public, anon;

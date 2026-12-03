@@ -177,6 +177,11 @@ check('reminders: Friday from 6:30 pm, Saturday and Sunday from 11 am, Los Angel
   eq(sched.periodLabel('2026-11-21'), 'Nov 21 - Dec 4', 'ASCII label for subjects');
   eq(sched.periodStart('2026-12-04'), '2026-11-21', 'the same periods as the page');
 });
+check('Crew hours is a Google sign-in only (crew_me reads ts_google_email, never ts_my_email, which takes app_signin passwords)', () => {
+  const body = (sql.match(/create or replace function public\.crew_me\(\)[\s\S]*?\$\$;/) || [''])[0].replace(/--[^\n]*/g, '');
+  ok(/where a\.email = public\.ts_google_email\(\) and a\.active and is_staff\(\)/.test(body), 'crew_me must read ts_google_email');
+  ok(!/ts_my_email/.test(body), 'crew_me must not read ts_my_email (a password sign-in marked app_signin would approve crew pay)');
+});
 check('the email function imports its schedule and never sends on a dry run', () => {
   const fn = fs.readFileSync(path.join(ROOT, 'supabase/functions/crew-hours-notify/index.ts'), 'utf8');
   ok(/from "\.\/schedule\.js"/.test(fn), 'index.ts must import ./schedule.js');

@@ -18,11 +18,12 @@ alter table public.crew_board_views enable row level security;
 -- views: the listed views this sign-in has (an active Timesheet admin has all of them; anyone else the ones given to
 -- them, ts_view_grants). rows: crew lines (crew_row_is_crew, never WTNY), hours only (people: a harvest line's crew size).
 -- periods: the submitted or approved pay periods of the range and of the lines' own periods (no row = still open). me: may
--- this sign-in open the Crew hours page. A Google sign-in only (ts_my_email), like the Timesheet app.
+-- this sign-in open the Crew hours page (crew_me: a Google sign-in only). The views are the Timesheet sign-in's (ts_my_email:
+-- a Google sign-in, or since supabase/ts-app-signin.sql one marked app_signin inside the Cultivation app).
 create or replace function public.crew_board(p_from date, p_to date) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
-  em  text := public.ts_my_email();   -- a Google sign-in only, like the Timesheet app (null otherwise: nothing shows)
+  em  text := public.ts_my_email();   -- the Timesheet sign-in (null otherwise: nothing shows)
   adm boolean;
   vs  text[];
   me  jsonb := public.crew_me();

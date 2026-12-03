@@ -41,7 +41,7 @@ begin
   if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 400 then
     raise exception 'bad_range: from % to %', p_from, p_to;
   end if;
-  -- a Timesheet sign-in (an active ts_access row, a Google sign-in: ts_my_email), else nothing
+  -- a Timesheet sign-in (an active ts_access row for ts_my_email: a Google sign-in, or one marked app_signin), else nothing
   if not exists (select 1 from ts_access a where a.email = public.ts_my_email() and a.active) then
     return '[]'::jsonb;
   end if;

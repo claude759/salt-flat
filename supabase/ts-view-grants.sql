@@ -11,7 +11,9 @@
 --        the row's company + employee_uuid                                   (new: one person)
 --     4. a view granted to them has a member {company, department} equal to the row's
 --        company + department                                                (new: one department)
---   Inactive users, sessions that are not a Google sign-in, and anon still see nothing.
+--   Inactive users, sessions that are not a Google sign-in, and anon still see nothing (since
+--   supabase/ts-app-signin.sql, 2026-12-03, a sign-in marked ts_access.app_signin also counts inside the
+--   Cultivation app: ts_my_email; Admin and Crew hours stay Google-only, ts_google_email).
 --   A view stays per company: a person member reaches that employee_uuid at that company only,
 --   and a department member that department at that company only.
 --
@@ -220,7 +222,8 @@ returns boolean language sql stable security definer set search_path = public as
 $$;
 revoke all on function public.ts_can_view(text, text) from public, anon, authenticated;
 
--- What the page needs after sign-in: ts-ca-timesheets.sql's answer plus the caller's views.
+-- What the page needs after sign-in: ts-ca-timesheets.sql's answer plus the caller's views. is_admin is
+-- ts_is_admin() (a Google sign-in only since supabase/ts-app-signin.sql), as the live function has it.
 create or replace function public.ts_me()
 returns jsonb language sql stable security definer set search_path = public as $$
   with me as (select public.ts_my_email() as email),
@@ -228,7 +231,7 @@ returns jsonb language sql stable security definer set search_path = public as $
   select jsonb_build_object(
     'email',    (select email from me),
     'active',   coalesce((select active from acc), false),
-    'is_admin', coalesce((select active and is_admin from acc), false),
+    'is_admin', public.ts_is_admin(),
     'grants',   case when coalesce((select active from acc), false) then
                   coalesce((select jsonb_agg(jsonb_build_object('company', g.company, 'department', g.department)
                                              order by g.company, g.department)

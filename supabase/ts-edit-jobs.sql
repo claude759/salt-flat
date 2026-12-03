@@ -395,7 +395,7 @@ declare
   -- a run of whitespace as JavaScript's \s finds it (the page's cleanNoteText, the browser task's noteFor)
   v_ws       constant text := '[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+';
 begin
-  -- who: an active allowlisted Google sign-in (automation@ has no ts_access row)
+  -- who: an active allowlisted Timesheet sign-in (ts_my_email: Google, or app_signin since ts-app-signin.sql; automation@ has no ts_access row)
   if v_me is null or not exists (select 1 from public.ts_access a where a.email = v_me and a.active) then
     raise exception 'Only timesheet sign-ins can edit timesheets' using errcode = '42501';
   end if;

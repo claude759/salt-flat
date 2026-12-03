@@ -31,6 +31,8 @@
 -- Who can edit
 --   ts_edit_submit(p_day_id, p_shift_id, p_action, p_after, p_note, p_expect default null) -> the saved
 --   edit row (jsonb)
+--     (One exception to the rule below since supabase/ts-app-signin.sql, 2026-12-03: ts_my_email also takes
+--     a password sign-in marked app_signin inside the Cultivation app, so it can fix the hours it sees.)
 --     The caller must be an ACTIVE allowlisted Google sign-in (ts_access + ts_my_email: a password,
 --     magic-link or OTP session never counts, and automation@ has no ts_access row) who can SEE that
 --     ts_days row under the same rule as its RLS policy (ts_can_view(company, department,
@@ -410,7 +412,7 @@ declare
   -- a run of whitespace as JavaScript's \s finds it (the page's cleanNoteText, the browser task's noteFor)
   v_ws       constant text := '[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+';
 begin
-  -- who: an active allowlisted Google sign-in (automation@ has no ts_access row)
+  -- who: an active allowlisted Timesheet sign-in (ts_my_email: Google, or app_signin since ts-app-signin.sql; automation@ has no ts_access row)
   if v_me is null or not exists (select 1 from public.ts_access a where a.email = v_me and a.active) then
     raise exception 'Only timesheet sign-ins can edit timesheets' using errcode = '42501';
   end if;

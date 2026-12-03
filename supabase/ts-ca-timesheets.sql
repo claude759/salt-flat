@@ -10,6 +10,9 @@
 --   Only a GOOGLE sign-in counts (see ts_my_email): the BA app on the same site signs people in
 --   with passwords, and BA-app admins can reset any account's password, so a password, magic
 --   link or OTP session never unlocks anything here, even for an allowlisted email.
+--   One exception since supabase/ts-app-signin.sql (2026-12-03, Gianni's choice): a sign-in marked
+--   ts_access.app_signin opens its own views inside the Cultivation app on that app's sign-in
+--   (ts_my_email). Admin and Crew hours stay Google-only there (ts_google_email, this file's old rule).
 --   A '*' company grant means every company whose ts_companies.region is 'CA', so adding a
 --   company from another region later never widens an existing grant.
 --
@@ -171,6 +174,9 @@ revoke all on public.ts_sync_keys from public, anon, authenticated;
 --   * automation@wizardtrees.com, the sync account, which signs in with a password. It is let
 --     through for ts_sync only: ts_access refuses that email, so it never holds a view.
 -- Null for anon, unknown or unconfirmed users.
+-- Replaced by later files: ts-view-grants.sql (ts_me) and ts-app-signin.sql (this rule is ts_google_email there,
+-- and ts_my_email also takes a sign-in marked app_signin). Running this file again reverts ts_my_email, ts_is_admin
+-- and ts_me: run ts-view-grants.sql and ts-app-signin.sql again after it.
 create or replace function public.ts_my_email()
 returns text language sql stable security definer set search_path = public as $$
   select lower(u.email)::text from auth.users u
@@ -238,7 +244,9 @@ grant execute on function public.ts_my_grant_keys() to authenticated;   -- neede
 -- What the page needs after sign-in. An email with no ts_access row (or an inactive one) gets
 -- active:false and no grants, and the page shows "ask Gianni to add you". A session that is not
 -- a Google sign-in (for example a BA-app password session on the same site) gets email null:
--- the page should sign that session out locally and offer Google sign-in instead.
+-- the page should sign that session out locally and offer Google sign-in instead. (Since
+-- ts-app-signin.sql, a sign-in marked app_signin gets its email; the page outside the Cultivation app
+-- still refuses a session that isn't Google.)
 create or replace function public.ts_me()
 returns jsonb language sql stable security definer set search_path = public as $$
   with me as (select public.ts_my_email() as email),
