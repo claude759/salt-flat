@@ -1094,6 +1094,11 @@ create table if not exists public.cult_runoff (
   deleted_at  timestamptz,
   deleted_by  text
 );
+-- OR: the meter read over range (above 9) for the runoff EC, so there is no number (Raul, 2026-12-03: "when the EC is too high
+-- above 9 our meter shows OR")
+alter table public.cult_runoff add column if not exists runoff_ec_over boolean not null default false;
+alter table public.cult_runoff drop constraint if exists cult_runoff_ec_over_check;
+alter table public.cult_runoff add constraint cult_runoff_ec_over_check check (not (runoff_ec_over and runoff_ec is not null));
 create index if not exists cult_runoff_room on public.cult_runoff (room_id, day);
 alter table public.cult_runoff enable row level security;
 drop policy if exists cult_runoff_select on public.cult_runoff;
@@ -1102,14 +1107,17 @@ revoke insert, update, delete on table public.cult_runoff from anon, authenticat
 
 create or replace function public.cult_runoff_add(p_room text, p_row jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare nid bigint; la date := (now() at time zone 'America/Los_Angeles')::date; k text;
+declare nid bigint; la date := (now() at time zone 'America/Los_Angeles')::date; k text; ov boolean := false;
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
   if not exists (select 1 from public.cult_rooms where id = p_room) then raise exception 'no such room'; end if;
   if jsonb_typeof(p_row) is distinct from 'object' then raise exception 'p_row must be an object'; end if;
-  if exists (select 1 from jsonb_object_keys(p_row) x where x not in ('day', 'zone', 'cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'note')) then
+  if exists (select 1 from jsonb_object_keys(p_row) x where x not in ('day', 'zone', 'cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note')) then
     raise exception 'unknown field';
   end if;
+  if p_row ? 'runoff_ec_over' and jsonb_typeof(p_row->'runoff_ec_over') not in ('boolean', 'null') then raise exception 'runoff_ec_over must be true or false'; end if;
+  ov := coalesce((p_row->>'runoff_ec_over')::boolean, false);
+  if ov and (p_row->>'runoff_ec') is not null then raise exception 'OR means the meter read over range: leave the runoff EC number out'; end if;
   if coalesce(p_row->>'day', '') !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'day must be a date'; end if;
   if (p_row->>'day')::date > la then raise exception 'no future days'; end if;
   if (p_row->>'day')::date < la - 400 then raise exception 'too far back'; end if;
@@ -1117,13 +1125,13 @@ begin
     if p_row ? k and jsonb_typeof(p_row->k) not in ('number', 'null') then raise exception '% must be a number', k; end if;
   end loop;
   if (p_row->>'zone') is not null and (p_row->>'zone') !~ '^[0-9]{1,2}$' then raise exception 'zone must be a whole number'; end if;
-  if coalesce(p_row->>'cup_ml', p_row->>'feed_ph', p_row->>'feed_ec', p_row->>'tray_ml', p_row->>'runoff_ph', p_row->>'runoff_ec') is null then
+  if coalesce(p_row->>'cup_ml', p_row->>'feed_ph', p_row->>'feed_ec', p_row->>'tray_ml', p_row->>'runoff_ph', p_row->>'runoff_ec') is null and not ov then
     raise exception 'log at least one reading';
   end if;
   if p_row ? 'note' and (jsonb_typeof(p_row->'note') not in ('string', 'null') or length(coalesce(p_row->>'note', '')) > 500) then raise exception 'a note is up to 500 characters'; end if;
-  insert into public.cult_runoff (room_id, day, zone, cup_ml, feed_ph, feed_ec, tray_ml, runoff_ph, runoff_ec, note, created_by)
+  insert into public.cult_runoff (room_id, day, zone, cup_ml, feed_ph, feed_ec, tray_ml, runoff_ph, runoff_ec, runoff_ec_over, note, created_by)
   values (p_room, (p_row->>'day')::date, (p_row->>'zone')::int, (p_row->>'cup_ml')::numeric, (p_row->>'feed_ph')::numeric,
-          (p_row->>'feed_ec')::numeric, (p_row->>'tray_ml')::numeric, (p_row->>'runoff_ph')::numeric, (p_row->>'runoff_ec')::numeric,
+          (p_row->>'feed_ec')::numeric, (p_row->>'tray_ml')::numeric, (p_row->>'runoff_ph')::numeric, (p_row->>'runoff_ec')::numeric, ov,
           nullif(btrim(coalesce(p_row->>'note', '')), ''), public.cult_jwt_email())
   returning id into nid;
   return jsonb_build_object('ok', true, 'id', nid);

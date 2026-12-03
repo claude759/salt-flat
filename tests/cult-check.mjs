@@ -640,8 +640,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 { ok(/const setupMine = \(\) => !!\(S\.me && S\.me\.edit\) && !vegAlerts\(\);/.test(html)
     && /const appliesTo = \(a, setup\) => \(vegAlerts\(\) \? a\.k === 'missed' && CM\.vegTask\(a\.task\) : setup \|\| a\.k === 'missed' \|\| a\.k === 'runoff'\);/.test(html)
     && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);/.test(html)
-    && /\.filter\(a => \(use \|\| a\.k === 'runoff'\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
-    && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html)
+    && /\.filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
+    && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed' \|\| a\.flush\) && appliesTo\(a, canEdit\)\)/.test(html)
     && /const b = pz \? `Open \$\{nm\}'s plan` : canEdit \? `Plan \$\{nm\}` : '';/.test(html) && /if \(V\.zonesLast && canEdit\) \{   \/\/ in flower with no plan/.test(html),
     'growers see task, Growlink and question alerts; the next run and other room setup items go to those who set up rooms');
 }
@@ -1370,6 +1370,35 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(H.map(t => [t.date, t.text, t.status]), [['2026-09-24', 'Cal 58', 'done'], ['2026-09-28', 'OLD TASK', 'skipped'], ['2026-10-01', 'Fix fan', 'done']],
       "earlier cycles' marks on their days (named from the calendar, else the key), and closed one-offs from before the cycle"); n++;
   }
+  // runoff out of range (2026-12-03, Raul: "EC we want to keep between 3 - 7 and PH 5.8 to 6.0"; above 9 the meter reads OR)
+  {
+    const w = r => CM.runoffIssues(r).map(x => x.what);
+    assert.deepEqual([w({ runoff_ec: 8.2, runoff_ph: 6.4 }), w({ runoff_ec_over: true, runoff_ph: 5.9 }), w({ runoff_ec: 5, runoff_ph: 6.0 }), w({ runoff_ec: 2.5, runoff_ph: 5.5 }), w({ runoff_ec: 7, runoff_ph: 5.8 }), w({})],
+      [['ec_high', 'ph_high'], ['ec_over'], [], ['ec_low', 'ph_low'], [], []], 'runoff EC over 7 or OR, or under 3, and runoff pH outside 5.8 to 6.0, are out of range; the ends are in'); n++;
+    assert.equal(CM.runoffIssues({ runoff_ec: 8.2 })[0].text, 'Runoff EC 8.2 is too high: needs flushing (keep 3 to 7)'); n++;
+    assert.equal(CM.runoffIssues({ runoff_ec_over: true })[0].text, 'Runoff EC is over range (OR): needs flushing (keep 3 to 7)'); n++;
+    assert.equal(CM.runoffIssues({ runoff_ph: 6.4 })[0].text, 'Runoff pH 6.4 is high (keep 5.8 to 6.0)'); n++;
+    assert.deepEqual(CM.runoffIssues({ runoff_ec: 7.5 }, { ec_max: 8 }), [], 'the range is the one given'); n++;
+    const T = [{ key: 'one:1', createdBy: CM.RO_BY, status: 'today', date: '2026-12-05', text: 'Flush zone 1: runoff EC 8.2 is too high (keep 3 to 7)' },
+      { key: 'one:2', createdBy: CM.RO_BY, status: 'done', date: '2026-12-05', text: 'x' }, { key: 'one:3', createdBy: CM.RO_BY, status: 'progress', date: '2026-12-04', text: 'y' }];
+    assert.deepEqual(CM.attention({ flip: '2026-12-01' }, T, '2026-12-05', [], []).map(a => [a.k, !!a.flush, a.key]), [['missed', true, 'one:1']],
+      "the runoff check's task is an alert from the day it was logged until it is marked complete or started"); n++;
+    const fl = [{ id: 9, room_id: 'R1', due: '2026-12-04', text: 'Flush zone 1', status: 'open', created_by: CM.RO_BY }];
+    assert.deepEqual(CM.tasks({ id: 'R1', tasks: [] }, { flip: '2026-12-01' }, [], '2026-12-05', fl, '2026-12-06').map(t => [t.status, 'pre' in t]), [['late', false]],
+      "the runoff check's task is never from before the facility's first day of use"); n++;
+    const q1 = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), q2 = readFileSync(new URL('../supabase/cult-runoff-range.sql', import.meta.url), 'utf8');
+    const nf = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
+    ok(/add column if not exists runoff_ec_over boolean not null default false;/.test(q1) && /'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note'\)\) then/.test(q1)
+      && /create trigger cult_runoff_flag after insert or update of deleted_at on public\.cult_runoff/.test(q2) && /'runoff check'\)\s+returning id into tid;/.test(q2)
+      && /revoke all on table public\.cult_runoff_flags from anon, authenticated;/.test(q2) && /if d0 is null then return 0; end if;/.test(q2)
+      && /if not public\.cult_is_admin\(\) then raise exception 'Only an admin can change the runoff range'/.test(q2)
+      && /if \(body\.job === "runoff"\) return json\(await runoff\(Number\(body\.id\), body\.dry === true, body\.preview === true\)\);/.test(nf),
+      'a reading out of range makes a task and flags in the database (OR for the EC), emailed once by cult-notify when emails are on; only an admin changes the range');
+    ok(/data-ror aria-pressed="\$\{roOR\(d\[k\]\)\}"/.test(html) && /if \(i\.dataset\.rf === 'runoff_ec' && roOR\(i\.value\)\) \{ row\.runoff_ec_over = true; continue; \}/.test(html)
+      && /filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\)/.test(html) && /await loadAll\(true, \['runoff', 'oneoffs'\]\);/.test(html)
+      && /<div class="rg-w" data-rw aria-live="polite">/.test(html) && /runoff_ec,runoff_ec_over,runoff_pct/.test(html),
+      'the runoff form has an OR button and says what is out of range as it is typed; the alert shows whatever the task use');
+  }
   // reminders start with use (2026-12-03, Gianni: "They've just started using the app today so lets not give them alerts for older stuff")
   {
     const room = { id: 'R1', tasks: [{ day: 2, kind: 'SPRAY', text: 'A' }, { day: 4, kind: 'SPRAY', text: 'B' }] }, C = { flip: '2026-12-01' };
@@ -1541,7 +1570,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff'\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\);/.test(html),
+    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed' \|\| a\.flush\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\);/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
@@ -1576,8 +1605,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
     // alerts follow use (2026-12-02): a facility's task reminders and setup items once it marks tasks; Growlink and questions always
     ok(/function tasksInUse\(site\) \{[\s\S]{0,260}S\.done\.some\(d => rooms\.has\(d\.room_id\) && d\.done_at && Date\.parse\(d\.done_at\) > cut\)/.test(html)
-      && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);\n  const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff'\)/.test(html)
-      && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html),
+      && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);\n  const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\)/.test(html)
+      && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed' \|\| a\.flush\) && appliesTo\(a, canEdit\)\)/.test(html),
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
     ok(/<em class="tl-hv\$\{got \? '' : ' plan'\}" style="left:\$\{x\(hd\)\}px"/.test(html) && /\.tl-hv\{position:absolute;top:8px;height:22px;line-height:18px;transform:translateX\(-100%\)/.test(html) && !/tl-b\.hvl|' hvl'/.test(html)

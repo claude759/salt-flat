@@ -22,6 +22,13 @@
 //                     checklist, they receive a reminder email"). Checks the list again first (submitted since: not sent), says
 //                     whether it was started and how far it got, links to it, copies cult_ck_remind_cc (Raul). dry: true answers
 //                     with the email instead of sending.
+//   job:'runoff'    - from cult_runoff_flag_check() (every 5 minutes; supabase/cult-runoff-range.sql): a room's runoff readings of
+//                     a day logged out of range (Raul, 2026-12-03: "your run off EC is too high needs flushing and when PH is
+//                     low or high it says the same"; Gianni: "Should be both an email and an alert/task"). id: one of the flags;
+//                     every flag of its room and day not emailed yet goes in one email: each zone and what is wrong, and a link to
+//                     the room, where each is a task to mark complete. To the room's facility's growers (when to_growers) and
+//                     cult_runoff_recipients, copying its rows marked cc. dry: true answers with the email; preview: true sends
+//                     it as "Draft:" to cult_invite_cc (Gianni) and marks nothing.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
 // a leaf (Gianni, 2026-12-02: "a little weedleaf symbol in the Subject line for alerts from this app"), written as an RFC 2047
 // encoded word (LEAF) so the subject stays plain ASCII: denomailer's own encoding of a non-ASCII subject breaks long ones. Callers prove
@@ -223,6 +230,71 @@ async function remind(id: number, dry: boolean) {
   return { sent: 1, cc: cc.length, ...(uErr ? { logged: false } : {}) };
 }
 
+// ---- runoff out of range ----
+async function runoff(id: number, dry: boolean, preview = false) {
+  if (!Number.isFinite(id)) return { sent: 0, why: "no flag id" };
+  const { data: f0, error } = await db.from("cult_runoff_flags").select("room_id,day").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!f0) return { sent: 0, why: "no such flag" };
+  let q = db.from("cult_runoff_flags").select("id,zone,what,words,by_email,made_at,tries,note").eq("room_id", f0.room_id).eq("day", f0.day).is("emailed_at", null).order("zone").order("id");
+  if (!preview && !dry) q = q.is("note", null);
+  const { data: flags, error: fErr } = await q;
+  if (fErr) throw new Error(fErr.message);
+  if (!flags || !flags.length) return { sent: 0, why: "nothing to send" };
+  const { data: room, error: rErr } = await db.from("cult_rooms").select("id,name,site").eq("id", f0.room_id).maybeSingle();
+  if (rErr) throw new Error(rErr.message);
+  if (!room) return { sent: 0, why: "no such room" };
+  const { data: st } = await db.from("cult_runoff_range").select("to_growers").maybeSingle();
+  let to: string[] = [], cc: string[] = [];
+  if (preview) {
+    const { data: me } = await db.from("cult_invite_cc").select("email");
+    to = (me || []).map((r: any) => String(r.email || "").toLowerCase()).filter((e: string) => e.includes("@"));
+  } else {
+    const { data: rs, error: pErr } = await db.from("cult_runoff_recipients").select("email,cc");
+    if (pErr) throw new Error(pErr.message);
+    const low = (r: any) => String(r.email || "").toLowerCase();
+    if (!st || st.to_growers !== false) {
+      const { data: gs } = await db.rpc("cult_notes_growers", { p_sites: [room.site] });
+      to.push(...(gs || []).map(low));
+    }
+    to.push(...(rs || []).filter((r: any) => !r.cc).map(low));
+    to = [...new Set(to)].filter((e) => e.includes("@"));
+    cc = [...new Set((rs || []).filter((r: any) => r.cc).map(low))].filter((e) => e.includes("@") && !to.includes(e));
+    if (!to.length) { to = cc; cc = []; }
+  }
+  if (!to.length) return { sent: 0, why: "no recipients" };
+  const zoneOf = (z: any) => (z == null ? "The room" : `Zone ${z}`);
+  const flush = flags.some((f: any) => f.what === "ec_over" || f.what === "ec_high");
+  const zs = [...new Set(flags.map((f: any) => (f.zone == null ? 0 : +f.zone)))].sort((a, b) => a - b), zn = zs.filter((z) => z > 0);
+  const zoneList = [zn.length ? `zone${zn.length === 1 ? "" : "s"} ${zn.join(", ")}` : "", zs.includes(0) ? "the room" : ""].filter(Boolean).join(" and ");
+  const day = dayLabel(f0.day), by = flags.find((f: any) => f.by_email)?.by_email, at = flags[flags.length - 1].made_at;
+  const one = flags.length === 1 ? flags[0] : null;
+  const short: Record<string, string> = { ec_over: "runoff EC over range (OR)", ec_high: "runoff EC too high", ec_low: "runoff EC low", ph_high: "runoff pH high", ph_low: "runoff pH low" };
+  const subject = `${preview ? "Draft: " : ""}${room.name}: ` + (one ? `${short[one.what]} in ${zoneOf(one.zone).toLowerCase()}` : `runoff out of range in ${zoneList}`)
+    + (flush ? ", needs flushing" : "");
+  let rows = "", text = "";
+  for (const f of flags as any[]) {
+    const fl = f.what === "ec_over" || f.what === "ec_high";
+    const w = String(f.words || "").replace(/^runoff/, "Runoff");
+    rows += `<tr><td style="padding:6px 10px 6px 0;vertical-align:top;font-weight:700;white-space:nowrap">${esc(zoneOf(f.zone))}</td>`
+      + `<td style="padding:6px 0;border-bottom:1px solid #f0f0f0">${esc(w)}${fl ? ` <b style="color:#b54708">Needs flushing.</b>` : ""}</td></tr>`;
+    text += `${zoneOf(f.zone)}: ${w}${fl ? ". Needs flushing." : ""}\n`;
+  }
+  const link = `${PAGE_URL}#room=${room.id}`;
+  const lead = `The runoff logged in <b>${esc(room.name)}</b> for <b>${esc(day)}</b>${by ? ` by ${esc(who(by))}` : ""} at ${esc(clock(at))} is out of range:`;
+  const html = shell(`${room.name}: runoff out of range`, `<p style="margin:0 0 10px">${lead}</p><table style="width:100%;border-collapse:collapse;font-size:14px">${rows}</table>`
+    + `<p style="margin:14px 0 4px">Each one is a task on the room's page. Mark it complete once it's handled.</p>${button(link, `Open ${room.name}`)}`
+    + `<p style="margin:12px 0 0;font-size:13px;color:#777">Open it in Safari or Chrome, not the preview inside your email app.</p>`);
+  const plain = `The runoff logged in ${room.name} for ${day}${by ? ` by ${who(by)}` : ""} at ${clock(at)} is out of range:\n\n${text}\nEach one is a task on the room's page. Mark it complete once it's handled:\n${link}\n`;
+  if (dry) return { dry: true, to: to.length, cc: cc.length, subject, html };
+  if (preview) { await sendMail(to, subject, html, plain); return { sent: to.length, preview: true }; }
+  const ids = flags.map((f: any) => f.id);
+  for (const f of flags as any[]) await db.from("cult_runoff_flags").update({ tries: (f.tries || 0) + 1 }).eq("id", f.id);
+  await sendMail(to, subject, html, plain, cc);
+  const { error: uErr } = await db.from("cult_runoff_flags").update({ emailed_at: new Date().toISOString() }).in("id", ids);
+  return { sent: to.length, cc: cc.length, flags: ids.length, ...(uErr ? { logged: false } : {}) };
+}
+
 // ---- Notes: Send to team ----
 const SECT: [string, string][] = [["flower", "Flower"], ["veg", "Veg"], ["fix", "To fix / build"]];
 const PLACE: Record<string, string> = { veg: "Veg", dry: "Dry room" };
@@ -351,6 +423,7 @@ Deno.serve(async (req) => {
     if (body.job === "harvest") return json(await harvest(Number(body.id), body.dry === true, body.preview === true));
     if (body.job === "notes") return json(await notes(body));
     if (body.job === "remind") return json(await remind(Number(body.id), body.dry === true));
+    if (body.job === "runoff") return json(await runoff(Number(body.id), body.dry === true, body.preview === true));
     return json({ error: "unknown job" }, 400);
   } catch (e) {
     dropMail();

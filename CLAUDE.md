@@ -892,6 +892,21 @@ launch. The check fails if one of the three pieces is missing.
   complete (`CM.vegTask`: words starting CUT, or naming clones, transplant, moms or veg; both follow use), and the crew
   questions marked veg (`cult_questions.veg`: mark a question veg when adding one about clones, moms or the veg rooms);
   never Growlink, the next run's strains or other room setup items (`setupMine` is false for them).
+- **Runoff out of range** (Raul, by text to Gianni, 2026-12-03: "when the EC is too high above 9 our meter shows OR ... can there
+  be something like your run off EC is too high needs flushing and when PH is low or high it says the same. EC we want to keep
+  between 3 - 7 and PH 5.8 to 6.0"; Gianni: "Can we implement this. Should be both an email and an alert/task that needs to be
+  marked completed"). The range is one row for every room (`cult_runoff_range`: runoff EC 3 to 7, runoff pH 5.8 to 6.0; an admin
+  changes it with Change on the runoff form, `cult_runoff_range_set`). The form's Runoff EC box has an **OR** button (the meter
+  over range; the number pad has no letters), saved as `runoff_ec_over` with no number and shown as OR. As a line is typed, and
+  on logged lines, it says what is wrong (`CM.runoffIssues`: EC over the range or OR "needs flushing", EC under it "is low", pH
+  "is high" or "is low"), and the log marks those numbers amber. When such a reading is saved, a database trigger
+  (`cult_runoff_flag_tg`, `supabase/cult-runoff-range.sql`, applied from Gianni's Mac) makes one task for the room on that day
+  ("Flush zone 3: runoff EC 8.2 is too high (keep 3 to 7)", created by 'runoff check', `CM.RO_BY`): it is on the room's Tasks and
+  the Overview with Mark complete, and on Alerts and Needs attention from that day until it is marked complete or started
+  (`flush` on the alert; it never waits on a facility's task use). Removing the reading takes its untouched task with it. Each
+  thing wrong is a `cult_runoff_flags` row; every 5 minutes cron (`cult_runoff_flag_check`) has cult-notify's 'runoff' job email a
+  room's new ones for a day in one email (the facility's growers when `to_growers`, and `cult_runoff_recipients`), once. Emails
+  start from `cult_runoff_range.emails_from` (null: off).
 - **Grower view** (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see what
   the cultivators see when they log in"). The logins in `cult_preview_ok` (his; set from his Mac, never in this repo) get
   Grower view: F, Sl, I, O at the top. A press asks `cult_preview_set` to show him that facility as a grower with Check off
