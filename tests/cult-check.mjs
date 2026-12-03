@@ -582,6 +582,28 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   const zl = CM.zonesLast(old, PF, CF, []);
   assert.ok(zl && zl.hv === '2026-10-29' && zl.metrc === true, "zones saved before that harvest are the last run's, never this one's"); n++;
 }
+// Timesheets (2026-12-03, "add a timesheets page at the top ... so raul doesn't have to log into a separate app", "Use app
+// sign-in"): the Timesheet app in a frame on this app's sign-in, the button only for the sign-ins the Timesheet allowlist lets in
+{ ok(/<button type="button" data-pg="timesheets" hidden>Timesheets<\/button>/.test(html) && /nav\.querySelector\('\[data-pg="timesheets"\]'\)\.hidden = !S\.tsOk;/.test(html)
+    && /const ok = !r\.error && !!\(r\.data && r\.data\.active\);/.test(html) && /if \(!sb \|\| \(S\.me && S\.me\.preview\)\) return;/.test(html),
+    'the Timesheets button shows only when ts_me lets this sign-in in, never in Grower view');
+  ok(/const src = S\.demo \? 'timesheets\.html\?demo' : 'timesheets\.html\?app=cult';/.test(html) && /<iframe title="Timesheets" src="\$\{src\}"><\/iframe>/.test(html)
+    && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.ts;/.test(html)
+    && /@media \(max-width:640px\)\{ \.seg\.topnav\{max-width:100%;overflow-x:auto;/.test(html) && /S\.ts = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && \/\(\?:\^#\|&\)timesheets\\b\/\.test\(location\.hash\) && !!S\.tsOk;/.test(html)
+    && /tsShow\(ts\);/.test(html) && /else if \(!ts\) renderRooms\(\);/.test(html),
+    'the page is the Timesheet app (?app=cult: this sign-in) in a frame kept for the visit, at #timesheets');
+  const sql = readFileSync(new URL('../supabase/ts-app-signin.sql', import.meta.url), 'utf8');
+  ok(/add column if not exists app_signin boolean not null default false/.test(sql)
+    && /create or replace function public\.ts_google_email\(\)[\s\S]{0,700}coalesce\(auth\.jwt\(\)->'amr', '\[\]'::jsonb\) @> '\[\{"method": "oauth"\}\]'::jsonb/.test(sql)
+    && /select coalesce\(public\.ts_google_email\(\),[\s\S]{0,400}and exists \(select 1 from public\.ts_access a where a\.email = lower\(u\.email\) and a\.active and a\.app_signin\)\s+and public\.cult_can_view\(\)/.test(sql)
+    && /where a\.email = public\.ts_google_email\(\) and a\.active and a\.is_admin\)/.test(sql) && /'is_admin', public\.ts_is_admin\(\),/.test(sql)
+    && /where a\.email = public\.ts_google_email\(\) and a\.active and is_staff\(\)\),/.test(sql) && !/@wizardtrees\.com'(?!\s*$)/m.test(sql.replace(/'automation@wizardtrees\.com'/g, '')),
+    "the server takes this app's sign-in only for an allowlist row marked app_signin while this app counts the session; admin (who sees what) and Crew hours stay Google-only; no one's address in the file");
+  const fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
+  ok(/async function timesheetLogin\(email: string\)/.test(fn) && /\.eq\("app_signin", true\)/.test(fn) && /if \(\(!was \|\| !was\.password\) && await timesheetLogin\(email\)\) return json\(TIMESHEETS, 400\);/.test(fn)
+    && /if \(await timesheetLogin\(email\)\) return json\(TIMESHEETS, 400\);\n  const pw = tempPw\(\);/.test(fn) && /if \(await timesheetLogin\(t\.email!\)\) return json\(TIMESHEETS, 400\);   \/\/ Restore login sets a password/.test(fn),
+    "no admin of this app sets a password on a login that opens timesheets (Add, Reset password, Restore login)");
+}
 // the Metrc check on the page: on a run Raul entered only, words say "planned", Alerts and Needs attention for those who set up
 // rooms whatever the task use, a naming problem opens Strains, the plans that hold runs' zones read again, every plant row read
 { const card = (html.match(/function metrcCheckHTML\(V, canEdit\) \{[\s\S]*?\n\}/) || [''])[0], item = (html.match(/function metrcItems\(x, today\) \{[\s\S]*?\n\}/) || [''])[0];
@@ -621,7 +643,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     'Alerts has two pages, Open and Answered questions (#alerts&answered); an answer saved says where it went');
   ok(/function nextRunItem\(x\) \{\n  const ZL = x\.V\.zonesLast, e = S\.runsBy\[x\.room\.id\];\n  if \(!ZL \|\| ZL\.metrc \|\| !e \|\| !e\.at\) return null;/.test(html)
     && /if \(ps\.done\) return null;/.test(html) && /go: `room=\$\{x\.room\.id\}&nextrun`/.test(html) && /if \(nr\) out\.unshift\(nr\);/.test(html)
-    && /<a class="al-go" href="#\$\{esc\(t\.go\)\}">/.test(html) &&/hvMailLoad\(\);\n  clearInterval\(pollTimer\);/.test(html) && /cult_harvest_emailed: \(\) => D\.harvest_emailed \|\| \[\]/.test(html),
+    && /<a class="al-go" href="#\$\{esc\(t\.go\)\}">/.test(html) &&/hvMailLoad\(\);\n  tsLoad\(\);\n  clearInterval\(pollTimer\);/.test(html) && /cult_harvest_emailed: \(\) => D\.harvest_emailed \|\| \[\]/.test(html),
     "a harvest waiting on its next run's strains is listed on Alerts whatever the task use, and opens that run's plan");
 }
 { ok(/fromM && P\.total \? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc<\/button>' : ''/.test(html)

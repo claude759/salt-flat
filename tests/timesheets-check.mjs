@@ -87,7 +87,7 @@ check('sign-in matches the labor tracker (same project, key, Google client, loca
   ok(/sha256hex\(gisRawNonce\)/.test(src), 'hashed nonce to Google');
   ok(/signOut\(\{ scope: 'local' \}\)/.test(src), "signOut({ scope: 'local' })");
   ok(src.includes('<script src="https://accounts.google.com/gsi/client" async defer></script>'), 'GSI script');
-  ok(src.includes('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>'), 'supabase-js@2 UMD');
+  ok(src.includes('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js" integrity="sha384-BWcjm9OdFth9TbhCxZPdm+gAOUMAzQy9nmTs12ioXdCcbVnJaPMn+fMUoQCLt60R" crossorigin="anonymous"></script>'), 'supabase-js 2.117.3 UMD, pinned with its hash (the Cultivation app shares its stored sign-in with this page)');
 });
 check('the app is called "Manager Gusto Timesheets" (title, sign-in gate, header, print) and the no-view message is the agreed text', () => {
   ok(/<title>Manager Gusto Timesheets<\/title>/.test(src), 'title');
@@ -1344,12 +1344,27 @@ check('page head: manifest, apple-touch-icon, theme-color, Apple home-screen tag
 });
 check('"Add to Home Screen" note: phones only, never in the home-screen app, once per browser, dismissible, in the page flow', () => {
   const f = appFn('showA2hs');
-  ok(/if \(standalone\(\)\) return;/.test(f), 'never in the home-screen app');
+  ok(/if \(standalone\(\) \|\| INAPP\) return;/.test(f), 'never in the home-screen app, nor inside the Cultivation app');
   ok(/!phoneLike\(\) \|\| store\.get\('a2hs', ''\) === 'shown'/.test(f) && /store\.set\('a2hs', 'shown'\)/.test(f), 'once per browser, phones only, through the try/catch store');
   ok(/<div class="a2hs" id="a2hs" role="note" hidden>/.test(markup) && /data-act="a2hs-close"/.test(markup), 'dismissible');
   ok(markup.indexOf('id="a2hs"') > markup.indexOf('<main>') && markup.indexOf('id="a2hs"') < markup.indexOf('class="controls"'), 'sits in <main> above the controls, not over the data');
   ok(!/\.a2hs\{[^}]*position:(fixed|absolute)/.test(src), 'must not float over the page');
   ok(/beforeinstallprompt/.test(block('ts-app')) && /e\.prompt\(\)/.test(appFn('installApp')), "Android's install prompt behind the note's Add button");
+});
+check('inside the Cultivation app (?app=cult, 2026-12-03 "Use app sign-in"): its stored sign-in, never Google; no Sign out, Crew hours or Add to Home Screen there', () => {
+  ok(/const INAPP = !DEMO && QS\.get\('app'\) === 'cult';/.test(src), 'only ?app=cult, never in the demo');
+  const gate = appFn('initGate');
+  ok(/storageKey: 'wt-cultivation-auth'/.test(gate) && /autoRefreshToken: false/.test(gate) && /if \(INAPP\) \{[\s\S]{0,300}Sign in to the Cultivation app to see timesheets here\.[\s\S]{0,90}return;\s*\}\s*showGISButton\(\);/.test(gate),
+    "the Cultivation app's stored session; no Google button there; that page keeps the session fresh");
+  ok(/if \(INAPP\) return;   \/\/ the Cultivation app's sign-in: signing out happens there/.test(appFn('signOut')), 'never signs out the Cultivation app');
+  ok(/const sameSiteTop = \(\) => \{ try \{ return window\.top === window \|\| window\.top\.location\.origin === location\.origin; \} catch \(e\) \{ return false; \} \};/.test(src)
+     && /if \(INAPP && !sameSiteTop\(\)\) \{/.test(gate) && gate.indexOf('if (INAPP && !sameSiteTop())') < gate.indexOf('sb = window.supabase.createClient('), "never on that sign-in inside another site's page");
+  ok(/\$\('signOutBtn'\)\.hidden = DEMO \|\| INAPP;/.test(src) && /\$\('menuSignOut'\)\.hidden = DEMO \|\| INAPP;/.test(src) && /if \(!INAPP\) showHoursLink\(\);/.test(src),
+    'no Sign out or Crew hours (Google only) inside it');
+  ok(/if \(INAPP\) \{   \/\/ inside the Cultivation app: its sign-in, which this page can't change/.test(appFn('showNoView')), 'a sign-in without timesheets is told to ask Gianni, with no Sign out');
+  ok(/if \(!INAPP\) \{ const \{ data: \{ session \} \} = await sb\.auth\.getSession\(\); if \(session && !googleSession\(session\)\) \{ showNoView\(null\); return; \} \}/.test(appFn('openApp'))
+     && /return \(p\.amr \|\| \[\]\)\.some\(a => a && a\.method === 'oauth'\);/.test(src), 'outside it, only a Google sign-in opens the page, as before');
+  ok(/if \(INAPP \|\| !l\.period \|\|/.test(appFn('crewFix')) && /const open = !INAPP && \(NG\.me\.can_enter \|\| NG\.me\.can_approve\)/.test(src), 'no Crew hours Fix or Open Crew hours inside it (Crew hours stays Google-only)');
 });
 check('sign-in in a home-screen app: an "open in Safari" hint when Google sign-in fails or stalls; the GSI button fits a 320px phone', () => {
   ok(/<div class="login-standalone" id="login-standalone" hidden>[^<]*<a id="login-safari"[^>]*target="_blank"[^>]*>open timesheets in Safari<\/a>/.test(markup), 'hint markup');

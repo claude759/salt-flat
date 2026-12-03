@@ -129,6 +129,15 @@ async function deletedLogin(id: string) {
   return !!data;
 }
 const DELETED = { ok: false, error: "deleted", message: "Their login was deleted. Press Restore login first." };
+// a login whose password also opens timesheets (ts_access.app_signin: the Timesheets page in this app, on its sign-in, 2026-12-03,
+// supabase/ts-app-signin.sql): nobody here sets its password, so no admin of this app can sign in as them and reach payroll
+// hours. Checked by email, so a login not made yet for such an email is refused too. Gianni resets it from the BA app.
+async function timesheetLogin(email: string) {
+  const { data, error } = await db.from("ts_access").select("email").eq("email", email).eq("active", true).eq("app_signin", true).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!data;
+}
+const TIMESHEETS = { ok: false, error: "timesheets", message: "This login also opens timesheets, so its password can't be set here. Gianni resets it from the BA app." };
 // the addresses copied on every invite (cult_invite_cc), never the person invited
 async function inviteCc(to: string) {
   const { data, error } = await db.from("cult_invite_cc").select("email");
@@ -144,6 +153,7 @@ async function invite(by: By, b: any) {
   if (was && await removedLogin(was.id)) return json(REMOVED, 400);
   if (was && await deletedLogin(was.id)) return json(DELETED, 400);
   const what = !was ? "new login" : was.password ? "has a password" : "no password yet";
+  if ((!was || !was.password) && await timesheetLogin(email)) return json(TIMESHEETS, 400);   // it would set a password
   if (dry) return json({ ok: true, dry: true, what, cc: (await inviteCc(email)).length });
   let pw: string | null = null, created = false;
   if (!was) {
@@ -183,6 +193,7 @@ async function reset(b: any) {
   if (!was) return json({ ok: false, error: "no_login", message: "They have no login yet. Add them again." }, 400);
   if (await removedLogin(was.id)) return json(REMOVED, 400);
   if (await deletedLogin(was.id)) return json(DELETED, 400);
+  if (await timesheetLogin(email)) return json(TIMESHEETS, 400);
   const pw = tempPw();
   const { error } = await db.auth.admin.updateUserById(was.id, { password: pw });
   if (error) return json({ ok: false, error: "password_failed", message: error.message }, 400);
@@ -222,6 +233,7 @@ async function del(by: By, b: any) {
 async function undel(by: By, b: any) {
   const t = await target(by, b);
   if (t.err) return t.err;
+  if (await timesheetLogin(t.email!)) return json(TIMESHEETS, 400);   // Restore login sets a password
   const pw = tempPw();
   const { error } = await db.auth.admin.updateUserById(t.id!, { ban_duration: "none", password: pw });
   if (error) return json({ ok: false, error: "restore_failed", message: error.message }, 400);

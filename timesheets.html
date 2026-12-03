@@ -981,7 +981,7 @@
   </div>
 </div>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js" integrity="sha384-BWcjm9OdFth9TbhCxZPdm+gAOUMAzQy9nmTs12ioXdCcbVnJaPMn+fMUoQCLt60R" crossorigin="anonymous"></script>
 
 <header id="top">
   <span class="sr" id="updateSay" role="status"></span>
@@ -5702,6 +5702,14 @@
   const C = window.TSCore, h = C.h;
   const QS = new URLSearchParams(location.search);
   const DEMO = QS.has('demo');
+  // Inside the Cultivation app (Gianni, 2026-12-03: a Timesheets page there "so raul doesn't have to log into a separate app
+  // just to check/fix the timesheets", then "Use app sign-in"): ?app=cult uses that app's own sign-in, its stored session on
+  // this site, never Google. The server lets it through only for the sign-ins the allowlist marks app_signin, while the
+  // Cultivation app counts the session (ts_my_email, supabase/ts-app-signin.sql). Signing in and out happen in that app, so
+  // this page has no Sign out there, and no Crew hours link (that page still opens with Google).
+  const INAPP = !DEMO && QS.get('app') === 'cult';
+  // and only on this site: inside another site's page (a frame of a frame included) it never runs on that sign-in
+  const sameSiteTop = () => { try { return window.top === window || window.top.location.origin === location.origin; } catch (e) { return false; } };
   const $ = id => document.getElementById(id);
 
   // The one place this page writes markup. Only h`` output gets in, and h`` escapes every data value.
@@ -6432,15 +6440,15 @@
     $('whoEmail').textContent = me ? me.email : '';
     $('whoEmail').title = me ? 'Signed in as ' + me.email : '';
     $('adminBtn').hidden = !(me && me.is_admin);
-    $('signOutBtn').hidden = DEMO;
+    $('signOutBtn').hidden = DEMO || INAPP;
     $('demoBar').hidden = !DEMO;
     $('demoMgrBtn').hidden = !DEMO || !!S.viewer;
     // the phone menu: who is signed in, Admin, Add to Home Screen, Sign out
     setHTML($('menuWho'), me ? h`<span>Signed in as</span><b>${me.email}</b>` : h``);
     $('menuAdmin').hidden = !(me && me.is_admin);
     $('menuDemoMgr').hidden = !DEMO || !!S.viewer;
-    $('menuA2hs').hidden = standalone();
-    $('menuSignOut').hidden = DEMO;
+    $('menuA2hs').hidden = standalone() || INAPP;
+    $('menuSignOut').hidden = DEMO || INAPP;
     // one tab per region this sign-in can see; a lone region is just a label (hidden on phones)
     const regs = regionKeys();
     $('regionTabs').classList.toggle('single', regs.length < 2);
@@ -6759,7 +6767,7 @@
   const crewPer = l => C.crewPeriodLine(l.period, l.period ? NG.periods.get(l.period) : null, today(), regionDef().tz);
   // a submitted or approved period changes only through the approver (crew-hours.sql, crew_lock_guard)
   function crewFix(l) {
-    if (!l.period || l.period < C.CREW_FIRST_PERIOD || !(NG.me.can_approve || (NG.me.can_enter && !NG.periods.get(l.period)))) return '';
+    if (INAPP || !l.period || l.period < C.CREW_FIRST_PERIOD || !(NG.me.can_approve || (NG.me.can_enter && !NG.periods.get(l.period)))) return '';
     return h`<a class="linkbtn ng-fix no-print" href="${'crew-hours.html?period=' + l.period}" title="Change this line on the Crew hours page">Fix</a>`;
   }
   const crewTeam = ls => (ls || []).map(l => l.team).find(Boolean) || 'Crew';
@@ -6814,7 +6822,7 @@
     const all = C.crewFilter([...NG.rows.values()], { from: S.from, to: S.to }), shown = crewShown();
     const t = C.crewTotals(shown), ta = C.crewTotals(all), t0 = today(), tz = regionDef().tz;
     const pers = [...new Set(all.map(l => l.period).filter(Boolean))].sort().map(p => C.crewPeriodLine(p, NG.periods.get(p), t0, tz)).filter(p => p.text);
-    const open = NG.me.can_enter || NG.me.can_approve ? h`<a class="btn sm no-print" href="crew-hours.html">Open Crew hours</a>` : '';
+    const open = !INAPP && (NG.me.can_enter || NG.me.can_approve) ? h`<a class="btn sm no-print" href="crew-hours.html">Open Crew hours</a>` : '';
     if (!crewCovered(S.from, S.to)) {   // these days' crew lines aren't read yet, or their read failed: never "none entered"
       setHTML(el, h`<div class="ng-l"><span class="ng-pill">Not on Gusto</span><span>${S.loading ? 'Loading the crew hours...' : "Couldn't read the crew hours not on Gusto for these days."}</span>${S.loading ? '' : h`<button type="button" class="btn sm no-print" data-act="reload">Try again</button>`}</div>`);
       el.hidden = false; return;
@@ -9514,7 +9522,7 @@
   // The "Add to Home Screen" note: on its own, once per browser and only on a phone browser tab (never in
   // the home-screen app itself); from the menu, whenever asked. It sits in the page, above the controls.
   function showA2hs(asked) {
-    if (standalone()) return;
+    if (standalone() || INAPP) return;
     if (!asked) {
       if (!phoneLike() || store.get('a2hs', '') === 'shown') return;
       store.set('a2hs', 'shown');
@@ -9628,6 +9636,13 @@
   function showNoView(email) {
     const g = $('login-gate'); if (g) g.classList.remove('hidden');
     $('gate-signin').hidden = true; $('gate-noview').hidden = false;
+    if (INAPP) {   // inside the Cultivation app: its sign-in, which this page can't change
+      $('noview-msg').textContent = email ? "Your account doesn't have a timesheet view yet. Ask Gianni to add you."
+        : "Timesheets aren't open to your sign-in in the Cultivation app yet. Ask Gianni.";
+      $('noview-email').textContent = email ? 'Signed in as ' + email : '';
+      $('noviewSignOut').hidden = true;
+      return;
+    }
     // ts_me gives no email when this browser's session was not a Google sign-in (for example a
     // password sign-in from another app on this site): timesheets open only for Google sign-ins
     $('noview-msg').textContent = email ? "Your account doesn't have a timesheet view yet. Ask Gianni to add you."
@@ -9635,7 +9650,14 @@
     $('noview-email').textContent = email ? 'Signed in as ' + email : '';
     $('noviewSignOut').textContent = email ? 'Sign out' : 'Switch to Google sign-in';
   }
+  // outside the Cultivation app only a Google sign-in opens this page, as before: the server also takes a marked person's
+  // password sign-in (for that app's page), so this page refuses one itself (the JWT's amr says oauth for a Google sign-in)
+  function googleSession(session) {
+    try { const p = JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); return (p.amr || []).some(a => a && a.method === 'oauth'); }
+    catch (e) { return false; }
+  }
   async function openApp() {
+    if (!INAPP) { const { data: { session } } = await sb.auth.getSession(); if (session && !googleSession(session)) { showNoView(null); return; } }
     const { data: me, error } = await sb.rpc('ts_me');
     if (error) {
       gateRetry(isSetupError(error) ? "Timesheets aren't set up on the server yet. Ask Gianni." : "Couldn't reach the database. Check your connection.");
@@ -9648,7 +9670,7 @@
     const ok = await loadAll();
     if (!ok) { gateRetry('Signed in, but the timesheets did not load. ' + (S.loadErr || '')); S.loadErr = ''; return; }
     const g = $('login-gate'); if (g) g.classList.add('hidden');
-    showHoursLink();
+    if (!INAPP) showHoursLink();
     startApp();
   }
   // Crew hours (crew-hours.html, 2026-11-28): the deleaf crew's hours that aren't on Gusto, entered there and approved once
@@ -9686,6 +9708,7 @@
     stallT = setTimeout(() => { if (!gotCredential && !$('login-gate').classList.contains('hidden')) safariHint(true); }, ms);
   }
   function signOut() {
+    if (INAPP) return;   // the Cultivation app's sign-in: signing out happens there
     // scope 'local': this device only. The default 'global' would end every session on the shared project.
     sb.auth.signOut({ scope: 'local' }).finally(() => {
       if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
@@ -9716,12 +9739,33 @@
     })();
   }
   async function initGate() {
+    if (INAPP) {   // inside the Cultivation app: no Google sign-in words, ever
+      for (const el of document.querySelectorAll('#login-gate .login-note, #login-standalone')) el.hidden = true;
+      const sp = $('login-spin'); if (sp) sp.textContent = 'Loading timesheets...';
+    }
     if (!window.supabase || !window.supabase.createClient) { loginErr('Could not load the page. Check your connection and refresh.'); return; }
-    sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+    if (INAPP && !sameSiteTop()) {   // framed by another site: never on the Cultivation app's sign-in
+      const g = $('login-gate'); if (g) g.classList.remove('hidden');
+      $('gate-signin').hidden = true; $('gate-noview').hidden = false; $('noviewSignOut').hidden = true;
+      $('noview-msg').textContent = 'Open timesheets from the Cultivation app.'; $('noview-email').textContent = '';
+      return;
+    }
+    // inside the Cultivation app: its stored sign-in (storageKey 'wt-cultivation-auth', as cultivation.html keeps it). That page
+    // keeps the session fresh; this client doesn't refresh on a timer, and when a read finds it expired, supabase-js reads the
+    // stored session again around its refresh and keeps whichever was written first (same pinned version as that page)
+    sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: INAPP
+      ? { persistSession: true, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'wt-cultivation-auth' }
+      : { persistSession: true, autoRefreshToken: true } });
     // if the session dies mid-use (revoked, refresh failure), fall back to the gate
     sb.auth.onAuthStateChange(event => { if (event === 'SIGNED_OUT' && myId) location.reload(); });
     const { data: { session } } = await sb.auth.getSession();
     if (session) { openApp(); return; }
+    if (INAPP) {   // not signed in to the Cultivation app on this browser
+      const g = $('login-gate'); if (g) g.classList.remove('hidden');
+      $('gate-signin').hidden = true; $('gate-noview').hidden = false; $('noviewSignOut').hidden = true;
+      $('noview-msg').textContent = 'Sign in to the Cultivation app to see timesheets here.'; $('noview-email').textContent = '';
+      return;
+    }
     showGISButton();
   }
   $('noviewSignOut').addEventListener('click', signOut);

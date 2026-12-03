@@ -53,6 +53,8 @@
   input[type=text],input[type=number],input[type=date]{background:var(--panel);border:1px solid var(--line2);border-radius:7px;padding:5px 8px;min-width:0}
   input:focus,.btn:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
+  #ts-wrap{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg)} #ts-wrap[hidden]{display:none}
+  #ts-wrap iframe{display:block;width:100%;height:100%;border:0} body.pg-ts{overflow:hidden}
   #top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
   .bar{max-width:1500px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
   .brand{display:flex;align-items:center;gap:10px;min-width:0;cursor:pointer}
@@ -182,6 +184,7 @@
   @media (max-width:640px){.rhead .ovf{max-width:100%;overflow-x:auto}}
   .bar .grow{flex:1}
   .seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+  @media (max-width:640px){ .seg.topnav{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none} .seg.topnav::-webkit-scrollbar{display:none} .seg.topnav>button{flex:0 0 auto} }
   .seg button{background:none;border:0;padding:5px 10px;cursor:pointer;color:var(--muted)}
   .seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--text)}
   #fresh{font-size:12px;color:var(--muted)}
@@ -813,7 +816,7 @@
       <div class="logo"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 6c-3 5-3 10 0 14 3-4 3-9 0-14zM8 13c2 4 5 6 8 7-1-4-4-6-8-7zm16 0c-4 1-7 3-8 7 3-1 6-3 8-7zM16 20v6"/></svg></div>
       <div><b>Cultivation</b><span>Wizard Trees grows</span></div>
     </div>
-    <span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview</button><button type="button" data-pg="notes">Notes</button><button type="button" data-pg="trims">Trim Yields</button><button type="button" data-pg="alerts">Alerts<b class="anum" id="anum" hidden></b></button><button type="button" data-pg="people" hidden>People</button></span>
+    <span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview</button><button type="button" data-pg="notes">Notes</button><button type="button" data-pg="trims">Trim Yields</button><button type="button" data-pg="alerts">Alerts<b class="anum" id="anum" hidden></b></button><button type="button" data-pg="timesheets" hidden>Timesheets</button><button type="button" data-pg="people" hidden>People</button></span>
     <div class="grow"></div>
     <span class="seg gview" id="gview" role="group" aria-label="Grower view" hidden></span>
     <span id="fresh" aria-live="polite"></span>
@@ -3182,6 +3185,7 @@ function route() {
   S.check = !S.room && !S.veg && !S.trims && !S.alerts && /(?:^#|&)check\b/.test(location.hash);   // Checklists
   S.people = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && /(?:^#|&)people\b/.test(location.hash) && !!(S.me && S.me.admin);   // People
   S.notes = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && /(?:^#|&)notes\b/.test(location.hash);   // Notes
+  S.ts = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && /(?:^#|&)timesheets\b/.test(location.hash) && !!S.tsOk;   // Timesheets
   if (S.check) ckRoute();
   if (S.notes) ntRoute();
   S.ck.edit = false;
@@ -3189,7 +3193,7 @@ function route() {
   if (!S.room && !S.veg && !S.trims && /(?:^#|&)allveg\b/.test(location.hash)) { setOvf('veg'); history.replaceState(null, '', '#overview'); }   // All Veg is the Overview's Veg Only
   S.vegEdit = null;
   if (S.trims) S.trimOpen = null;
-  if (!S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && S.rooms.length === 1 && !/(^#|&)overview\b/.test(location.hash)) S.room = S.rooms[0].id;   // one room on: open it, unless the Overview was asked for
+  if (!S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && !S.ts && S.rooms.length === 1 && !/(^#|&)overview\b/.test(location.hash) && !/(?:^#|&)timesheets\b/.test(location.hash)) S.room = S.rooms[0].id;   // one room on: open it, unless the Overview was asked for
   S.editZones = false; S.zedSeed = null; S.arrange = false; S.zoneOpened = false; S.runoffForm = false; S.editNotes = false; S.hvOpen = null; S.hvAll = false;
   S.editEnv = false; S.editCal = false; S.envOff = null; S.planEdit = null; S.planSeed = null; S.mapRun = 'now';
   S.toStrains = /(?:^#|&)strains\b/.test(location.hash); S.toStrainsAt = Date.now(); S.toStrainsY = null;   // the first harvest drafts' link: the room's Strains panel, open
@@ -3245,33 +3249,72 @@ function gvGuard() {
 }
 function topNav() {
   gvRender();
-  const nav = $('topnav'), on = S.room || S.veg ? '' : S.trims ? 'trims' : S.alerts ? 'alerts' : S.check ? 'check' : S.people ? 'people' : S.notes ? 'notes' : 'overview';
+  const nav = $('topnav'), on = S.room || S.veg ? '' : S.trims ? 'trims' : S.alerts ? 'alerts' : S.check ? 'check' : S.people ? 'people' : S.notes ? 'notes' : S.ts ? 'timesheets' : 'overview';
   document.body.classList.toggle('pg-check', on === 'check');
   nav.querySelector('[data-pg="people"]').hidden = !(S.me && S.me.admin);
   nav.querySelector('[data-pg="trims"]').hidden = !(S.me && S.me.yields !== false);
+  nav.querySelector('[data-pg="timesheets"]').hidden = !S.tsOk;
   nav.hidden = !S.rooms.length;
   for (const b of nav.querySelectorAll('[data-pg]')) b.setAttribute('aria-pressed', String(b.dataset.pg === on));
+  if (nav.scrollWidth > nav.clientWidth) { const pb = nav.querySelector('[aria-pressed="true"]'); if (pb) nav.scrollLeft = Math.max(0, pb.offsetLeft - (nav.clientWidth - pb.offsetWidth) / 2); }   // phones: the page shown in view
   if (!S.rooms.length) return;
   qLoad(); arLoad(); seenLoad();
   const n = alertCount(), a = $('anum');
   a.hidden = !n; a.textContent = n > 99 ? '99+' : String(n);
 }
-for (const b of $('topnav').querySelectorAll('[data-pg]')) b.addEventListener('click', () => (b.dataset.pg === 'trims' ? goTrims() : b.dataset.pg === 'alerts' ? goAlerts() : b.dataset.pg === 'check' ? ckGo({}) : b.dataset.pg === 'people' ? (location.hash = 'people') : b.dataset.pg === 'notes' ? ntGo({ day: CM.todayLA() }) : go(null)));
+for (const b of $('topnav').querySelectorAll('[data-pg]')) b.addEventListener('click', () => (b.dataset.pg === 'trims' ? goTrims() : b.dataset.pg === 'alerts' ? goAlerts() : b.dataset.pg === 'check' ? ckGo({}) : b.dataset.pg === 'people' ? (location.hash = 'people') : b.dataset.pg === 'timesheets' ? (location.hash = 'timesheets') : b.dataset.pg === 'notes' ? ntGo({ day: CM.todayLA() }) : go(null)));
 $('home').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(null); } });
 window.addEventListener('hashchange', route);
 
+/* ----- Timesheets (Gianni, 2026-12-03: "add a timesheets page at the top, just view me, raul, scott, victoria, antonio, liz,
+   nick so raul doesn't have to log into a separate app just to check/fix the timesheets", then "Use app sign-in"): the
+   Timesheet app (timesheets.html?app=cult) in a frame under the top bar, on this app's sign-in, so nothing new to sign in to.
+   The button shows when the Timesheet allowlist lets this sign-in in (ts_me active: its app_signin, supabase/ts-app-signin.sql,
+   set from Gianni's Mac); what each person sees there are their timesheet views, as in that app. The frame is made once and
+   kept, so a page left and come back to is where it was. Not in Grower view (its reads are this app's only). ----- */
+S.tsOk = false;
+async function tsLoad() {
+  if (!sb || (S.me && S.me.preview)) return;
+  let r;
+  try { r = await sb.rpc('ts_me'); } catch (e) { r = { error: e }; }
+  const ok = !r.error && !!(r.data && r.data.active);
+  if (ok === S.tsOk) return;
+  S.tsOk = ok;
+  if (/(?:^#|&)timesheets\b/.test(location.hash)) route(); else topNav();
+}
+function tsShow(on) {
+  let w = $('ts-wrap');
+  document.body.classList.toggle('pg-ts', !!on);
+  if (!on) { if (w) w.hidden = true; return; }
+  const src = S.demo ? 'timesheets.html?demo' : 'timesheets.html?app=cult';
+  if (!w) {
+    w = document.createElement('div'); w.id = 'ts-wrap';
+    w.innerHTML = `<iframe title="Timesheets" src="${src}"></iframe>`;
+    document.body.appendChild(w);
+    if (window.ResizeObserver && $('top')) new ResizeObserver(tsFit).observe($('top'));
+  } else {   // a link inside it went somewhere else (it shouldn't): back to the Timesheet app on this sign-in
+    const f = w.querySelector('iframe');
+    try { const l = f.contentWindow.location; if (l.href !== 'about:blank' && !(l.pathname.endsWith('/timesheets.html') && l.search === '?' + src.split('?')[1])) f.src = src; } catch (e) { f.src = src; }
+  }
+  w.hidden = false; tsFit();
+}
+// the frame starts where the top bar ends (it wraps on phones and grows with its lines), and fills the rest of the window
+function tsFit() { const w = $('ts-wrap'), t = $('top'); if (w && !w.hidden) w.style.top = Math.max(0, Math.round(t ? t.getBoundingClientRect().bottom : 0)) + 'px'; }
+window.addEventListener('resize', tsFit);
 function render() {
   const one = S.room && S.rooms.find(r => r.id === S.room);
   const vsite = !one && S.veg ? SITES.find(x => x.id === S.veg) : null, trims = !one && !vsite && !!S.trims, alerts = !one && !vsite && !trims && !!S.alerts;
   const check = !one && !vsite && !trims && !alerts && !!S.check, people = !one && !vsite && !trims && !alerts && !check && !!S.people;
-  const notes = !one && !vsite && !trims && !alerts && !check && !people && !!S.notes;
-  $('view-rooms').hidden = !!(one || vsite || trims || alerts || check || people || notes); $('view-room').hidden = !(one || vsite || trims || alerts || check || people || notes);
+  const notes = !one && !vsite && !trims && !alerts && !check && !people && !!S.notes, ts = !one && !vsite && !trims && !alerts && !check && !people && !notes && !!S.ts;
+  $('view-rooms').hidden = !!(one || vsite || trims || alerts || check || people || notes || ts); $('view-room').hidden = !(one || vsite || trims || alerts || check || people || notes);
+  tsShow(ts);
+  if (ts) requestAnimationFrame(tsFit);   // after the top bar is drawn again below
   ckSubscribe();
   ntSubscribe();
   topNav();
   $('home').title = 'Overview';
-  document.title = one ? `${one.name} · Cultivation` : vsite ? `${vsite.name} Veg · Cultivation` : trims ? 'Trim Yields · Cultivation' : alerts ? 'Alerts · Cultivation' : check ? 'Checklists · Cultivation' : people ? 'People · Cultivation' : notes ? 'Notes · Cultivation' : 'Overview · Cultivation';
-  if (one) renderRoom(one); else if (vsite) renderVeg(vsite); else if (trims) renderTrims(); else if (alerts) renderAlerts(); else if (check) renderChecklist(); else if (people) renderPeople(); else if (notes) renderNotes(); else renderRooms();
+  document.title = one ? `${one.name} · Cultivation` : vsite ? `${vsite.name} Veg · Cultivation` : trims ? 'Trim Yields · Cultivation' : alerts ? 'Alerts · Cultivation' : check ? 'Checklists · Cultivation' : people ? 'People · Cultivation' : notes ? 'Notes · Cultivation' : ts ? 'Timesheets · Cultivation' : 'Overview · Cultivation';
+  if (one) renderRoom(one); else if (vsite) renderVeg(vsite); else if (trims) renderTrims(); else if (alerts) renderAlerts(); else if (check) renderChecklist(); else if (people) renderPeople(); else if (notes) renderNotes(); else if (!ts) renderRooms();
   if (one) {   // a room opened, or reopened with its copy over 5 minutes old (the timer doesn't run on All rooms)
     const moved = S.gl.room !== one.id;
     if (moved || (Date.now() - S.gl.at > 5 * 60e3 && Date.now() - glTried > 60e3)) {
@@ -5001,7 +5044,7 @@ function ntRoomRefresh() { const box = $('nt-room'), room = box && (S.allRooms |
 S.ovNt = { rows: null, daily: [], ahead: [], at: 0, busy: false, sig: '' };
 S.ovNtOn = true;
 try { S.ovNtOn = localStorage.getItem('cult.ovNotes') !== '0'; } catch (e) { /* shown */ }
-const ovOn = () => !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes;
+const ovOn = () => !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && !S.ts;
 async function ovNtLoad(force) {
   const O = S.ovNt, today = CM.todayLA();
   if (!sb || O.busy || (!force && O.rows && Date.now() - O.at < 60e3)) return;
@@ -8222,8 +8265,9 @@ async function startApp() {
   route();
   roRangeLoad();
   hvMailLoad();
+  tsLoad();
   clearInterval(pollTimer);
-  pollTimer = setInterval(async () => { if (document.visibilityState === 'visible' && !formOpen()) { hvMailLoad(); if (await loadAll(true) && !formOpen()) render(); } }, 15 * 60e3);
+  pollTimer = setInterval(async () => { if (document.visibilityState === 'visible' && !formOpen()) { hvMailLoad(); if (!S.tsOk) tsLoad(); if (await loadAll(true) && !formOpen()) render(); } }, 15 * 60e3);
   clearInterval(sessTimer);
   sessTimer = setInterval(sessCheck, 60e3);
   clearInterval(glTimer);
@@ -8237,6 +8281,7 @@ async function startApp() {
 }
 $('refresh').addEventListener('click', async () => {
   $('refresh').disabled = true;
+  if (!S.tsOk) tsLoad();   // the Timesheets check failed at the start: ask again
   try {
     if (S.loadedAt) { hvMailLoad(true); arLoad(true); seenLoad(true); roRangeLoad(); S.glLast = {}; }
     if (!S.loadedAt) await startApp(); else if (await loadAll(true, null, true)) {
@@ -8401,6 +8446,7 @@ function demoClient(D) {
   };
   const RPC = {
     cult_whoami: () => ({ view: true, work: true, edit: true, lists: true, yields: true, listed: true, email: PV, live: true, ...(D.whoami || {}) }),
+    ts_me: () => ({ email: PV, active: true, views: [], grants: [], is_admin: false, ...(D.ts_me || {}) }),
     cult_session_state: () => D.session || { live: true, view: true, removed: false },
     cult_people_sessions: a => { const L = (D.sessions || {})[a.p_user] || []; return { total: L.length, rows: L }; },
     cult_people_signout: a => { D.sessions = D.sessions || {}; const L = D.sessions[a.p_user] || [], keep = L.filter(x => (a.p_session ? x.id !== a.p_session : x.current)), now = new Date().toISOString();

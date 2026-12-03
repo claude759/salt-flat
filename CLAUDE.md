@@ -941,6 +941,23 @@ launch. The check fails if one of the three pieces is missing.
   production pipeline app, signed him out of this one): the apps on claude759.github.io share one stored Supabase sign-in by
   default, and every sign-in clears it first, which each open app takes as a sign-out (so they knocked each other out). This
   app keeps its own; the others still share theirs. Signing out here no longer signs the others out on this browser.
+- **Timesheets page** (Gianni, 2026-12-03: "add a timesheets page at the top, just view me, raul, scott, victoria, antonio, liz,
+  nick so raul doesn't have to log into a separate app just to check/fix the timesheets"; asked whether to keep the Timesheet
+  app's Google-only sign-in there: "Use app sign-in"; the rules below had an independent security review). A Timesheets
+  button in the top bar (`#timesheets`) opens the Timesheet app (`timesheets.html?app=cult`) in a frame under the top bar,
+  kept for the visit and following the bar's height, on this app's sign-in: that mode uses this app's stored session
+  (`storageKey 'wt-cultivation-auth'`, refreshed by this page; both pages load supabase-js 2.117.3 pinned), never shows Google
+  sign-in, Sign out, Crew hours or Add to Home Screen, and refuses to run inside another site's page. Outside `?app=cult` the
+  Timesheet app still opens only on a Google sign-in. The server side is `supabase/ts-app-signin.sql` (applied from Gianni's
+  Mac, never by the deploy): `ts_my_email()` also takes a password sign-in when the person's `ts_access` row is marked
+  `app_signin` and this app counts the session (`cult_can_view`: still open, not removed, may open the app), so Sign out
+  everywhere, Remove access and Delete login on People end it too. Admin (who sees what) and Crew hours (enter, approve) stay
+  Google-only (`ts_google_email`), so a password someone set can at most see and fix that person's hours; Gianni's own
+  Cultivation sign-in sees every CA hour through a `*`/`*` grant, like Victoria's. This app's People page never sets a password
+  on such a login (Add, Reset password, Restore login: `cult-account`'s `timesheetLogin`); a BA-app admin still can (the
+  trade-off he chose). The button shows when `ts_me` answers active (not in Grower view; asked again on Refresh and the poll
+  if that failed). Marked: Gianni, Raul, Victoria (paused on 12/3 until `cult-account` is deployed: the deploy was blocked by a
+  safety check and waits on Gianni's yes); Scott, Antonio, Liz and Nick have no Timesheet access yet.
 - **Signing people out and Remove access** (Gianni, 2026-12-02: "I need to be able to log other users out. I don't want
   them to have to sign in over and over again on the same device, but I also need to be able to log them out", then "Yes,
   plus Remove access"). A sign-in lasts until it is signed out (the project sets no session time limit). People lists the
