@@ -67,6 +67,9 @@
   .vgt td.ov-none{color:var(--muted);text-align:left}
   .vgt td.vg-edc{text-align:left;white-space:normal}
   .topnav button{font-weight:600}
+  .gview .gv-l{align-self:center;padding:0 8px 0 4px;font-size:12px;color:var(--muted);white-space:nowrap}
+  .gvbar{padding:6px 16px;background:var(--blue-soft);color:var(--blue);font-size:13px;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .gvbar .btn{padding:2px 10px}
   .topnav .anum{display:inline-block;min-width:18px;margin-left:6px;padding:0 5px;border-radius:9px;background:var(--amber);color:#1a1300;font-size:11px;line-height:16px;text-align:center;font-weight:700}
   .q{padding:10px 0;border-top:1px solid var(--line)} .q:first-of-type{border-top:0;padding-top:2px}
   .q-t{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap} .q-t small{color:var(--muted)}
@@ -732,11 +735,13 @@
     </div>
     <span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview</button><button type="button" data-pg="notes">Notes</button><button type="button" data-pg="trims">Trim Yields</button><button type="button" data-pg="check">Checklists</button><button type="button" data-pg="alerts">Alerts<b class="anum" id="anum" hidden></b></button><button type="button" data-pg="people" hidden>People</button></span>
     <div class="grow"></div>
+    <span class="seg gview" id="gview" role="group" aria-label="Grower view" hidden></span>
     <span id="fresh" aria-live="polite"></span>
     <button class="btn ghost" id="refresh" type="button" hidden>Refresh</button>
     <div class="seg" role="group" aria-label="Look"><button type="button" data-look="light">Light</button><button type="button" data-look="dark">Dark</button></div>
     <button class="btn ghost" id="signout" type="button" hidden>Sign out</button>
   </div>
+  <div class="gvbar" id="gvbar" hidden></div>
 </div>
 
 <main>
@@ -2961,7 +2966,38 @@ $('home').addEventListener('click', () => go(null));
 /* ----- the pages at the top (Gianni, 2026-11-27: "Up at the very top I just want buttons for Overview and Trim Yields"; they
    replaced the typable page selector of the same day): the page shown is pressed; rooms and Veg rooms open from the
    Overview ----- */
+/* ----- Grower view (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see
+   what the cultivators see when they log in"): only for the logins the server lists (whoami's preview_ok). A press asks the
+   server to show him that facility as its growers see it (cult_preview_set; it keeps him to that facility and refuses every
+   save, and so does gvGuard), then the page opens again. Exit, or 8 hours, ends it. ----- */
+const GV = [['F', 'F'], ['S', 'Sl'], ['I', 'I'], ['O', 'O']];
+const siteName = id => (SITES.find(s => s.id === id) || { name: id }).name;
+function gvRender() {
+  const me = S.me || {}, g = $('gview'), bar = $('gvbar');
+  g.hidden = !me.preview_ok;
+  g.innerHTML = me.preview_ok ? '<span class="gv-l">Grower view</span>' + GV.map(([id, l]) => `<button type="button" data-gv="${id}" aria-pressed="${me.preview === id}" title="${esc(`${siteName(id)}: what its growers see`)}">${l}</button>`).join('') : '';
+  bar.hidden = !me.preview;
+  bar.innerHTML = me.preview ? `<span>${esc(`Grower view: ${siteName(me.preview)}, as its growers see it. Nothing is saved.`)}</span><button class="btn ghost" type="button" data-gv="">Exit</button>` : '';
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-gv]');
+  if (!b || !S.me || !S.me.preview_ok || b.disabled) return;
+  const site = b.dataset.gv || null;
+  if (site === (S.me.preview || null)) return;
+  b.disabled = true;
+  const { error } = await sb.rpc('cult_preview_set', { p_site: site });
+  if (error) { b.disabled = false; alert("Couldn't switch the view: " + error.message); return; }
+  location.reload();
+});
+// in Grower view the page's saves stop here with the reason (the server refuses them too); reads go through
+const GV_READ = new Set(['cult_whoami', 'cult_session_state', 'cult_room_history', 'cult_people_sessions', 'cult_people_list', 'cult_harvest_emailed', 'cult_notes_done_days', 'cult_preview_set']);
+function gvGuard() {
+  const rpc0 = sb.rpc.bind(sb);
+  sb.rpc = (fn, ...a) => (S.me && S.me.preview && !GV_READ.has(fn)
+    ? Promise.resolve({ data: null, error: { message: 'Grower view: nothing is saved. Press Exit at the top to make changes.' } }) : rpc0(fn, ...a));
+}
 function topNav() {
+  gvRender();
   const nav = $('topnav'), on = S.room || S.veg ? '' : S.trims ? 'trims' : S.alerts ? 'alerts' : S.check ? 'check' : S.people ? 'people' : S.notes ? 'notes' : 'overview';
   document.body.classList.toggle('pg-check', on === 'check');
   nav.querySelector('[data-pg="people"]').hidden = !(S.me && S.me.admin);
@@ -7181,7 +7217,7 @@ async function initGate() {
     let D;
     try { D = await (await fetch(demo, { cache: 'no-store' })).json(); }
     catch (e) { $('gate-loading').hidden = true; gateErr('Could not read ' + demo + ': ' + e.message); return; }
-    sb = demoClient(D); S.demo = true;
+    sb = demoClient(D); S.demo = true; gvGuard();
     if (wasOut) { gateShow('gate-signin'); gateErr(OUT_SAID); return; }
     if (D.whoami) { openApp(); return; }   // the preview of the gate, and of an admin's pages
     S.me = { view: true, work: true, edit: true, lists: true, yields: true }; startApp(); return;
@@ -7191,6 +7227,7 @@ async function initGate() {
   // the pipeline app signed him out of this one, and back): they share one stored sign-in, and every sign-in clears it first,
   // which each app open on the address takes as a sign-out
   sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'wt-cultivation-auth' } });
+  gvGuard();
   sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && S.loadedAt) { if (!S.leaving) outNote(); location.reload(); } });
   const { data: { session } } = await sb.auth.getSession();
   if (session) { openApp(); return; }

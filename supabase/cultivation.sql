@@ -83,12 +83,41 @@ create table if not exists public.cult_access (
 alter table public.cult_access enable row level security;
 alter table public.cult_access add column if not exists veg_alerts boolean not null default false;
 revoke all on table public.cult_access from anon, authenticated;
+-- Grower view (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see what
+-- the cultivators see when they log in"): a login in cult_preview_ok (his, set from his Mac, never in this repo) looks at the
+-- app as a grower of one facility. While it is on, the read policies keep him to that facility and every save is refused
+-- (cult_may gives only 'view'); cult_whoami still says he may check off, so the page shows what a grower sees. It ends when he
+-- exits, or after 8 hours.
+create table if not exists public.cult_preview_ok (
+  email text primary key check (email ~ '^[a-z0-9._%+-]+@wizardtrees\.com$')
+);
+alter table public.cult_preview_ok enable row level security;
+revoke all on table public.cult_preview_ok from anon, authenticated;
+create table if not exists public.cult_preview (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  site    text not null,
+  set_at  timestamptz not null default now(),
+  until   timestamptz not null
+);
+alter table public.cult_preview enable row level security;
+revoke all on table public.cult_preview from anon, authenticated;
+-- the facility the caller is looking at as its grower, else null
+create or replace function public.cult_preview_site() returns text
+language plpgsql stable security definer set search_path = public, auth as $$
+begin
+  if auth.uid() is null then return null; end if;
+  return (select p.site from public.cult_preview p join auth.users u on u.id = p.user_id
+           join public.cult_preview_ok o on o.email = lower(u.email) where p.user_id = auth.uid() and p.until > now());
+end $$;
+revoke all on function public.cult_preview_site() from public, anon;
+grant execute on function public.cult_preview_site() to authenticated;
 -- may the caller: 'view', 'work' (setup includes it), 'setup', 'lists', 'yields'; an admin may do everything
 create or replace function public.cult_may(p_what text) returns boolean
 language plpgsql stable security definer set search_path = public, auth as $$
 declare a public.cult_access;
 begin
   if auth.uid() is null then return false; end if;
+  if public.cult_preview_site() is not null then return p_what = 'view'; end if;   -- Grower view: looks, saves nothing
   if public.cult_admin_of(auth.uid()) then return true; end if;
   select x.* into a from public.cult_access x join auth.users u on lower(u.email) = x.email where u.id = auth.uid();
   if not found then return false; end if;
@@ -101,6 +130,7 @@ create or replace function public.cult_my_sites() returns text[]
 language plpgsql stable security definer set search_path = public, auth as $$
 begin
   if auth.uid() is null then return '{}'; end if;
+  if public.cult_preview_site() is not null then return array[public.cult_preview_site()]; end if;   -- Grower view: its facility
   if public.cult_admin_of(auth.uid()) then return (select coalesce(array_agg(distinct r.site), '{}') from public.cult_rooms r); end if;
   return coalesce((select x.sites from public.cult_access x join auth.users u on lower(u.email) = x.email where u.id = auth.uid()), '{}');
 end $$;
@@ -413,7 +443,7 @@ $$;
 revoke all on function public.cult_admin_of(uuid) from public, anon, authenticated;
 create or replace function public.cult_is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.cult_can_view() and public.cult_admin_of(auth.uid());
+  select public.cult_can_view() and public.cult_admin_of(auth.uid()) and public.cult_preview_site() is null;
 $$;
 revoke all on function public.cult_is_admin() from public, anon;
 grant execute on function public.cult_is_admin() to authenticated;
@@ -457,7 +487,7 @@ grant execute on function public.cult_veg_alerts() to authenticated;
 create or replace function public.cult_acc_sig() returns text
 language sql stable security definer set search_path = public as $$
   select concat_ws('|', public.cult_is_admin(), array_to_string(public.cult_my_sites(), ','), public.cult_can_work(), public.cult_can_edit(),
-    public.cult_can_lists(), public.cult_can_yields(), case when public.cult_veg_alerts() then 'veg' end);
+    public.cult_can_lists(), public.cult_can_yields(), case when public.cult_veg_alerts() then 'veg' end, 'view:' || public.cult_preview_site());
 $$;
 revoke all on function public.cult_acc_sig() from public, anon;
 grant execute on function public.cult_acc_sig() to authenticated;
@@ -480,8 +510,11 @@ create or replace function public.cult_whoami()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   perform public.cult_seen_touch();
-  return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work(), 'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
-    'admin', public.cult_is_admin(), 'ba_admin', public.cult_can_view() and public.cult_ba_admin_of(auth.uid()),
+  return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work() or (public.cult_can_view() and public.cult_preview_site() is not null),
+    'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
+    'admin', public.cult_is_admin(), 'ba_admin', public.cult_can_view() and public.cult_ba_admin_of(auth.uid()) and public.cult_preview_site() is null,
+    'preview', public.cult_preview_site(),
+    'preview_ok', exists (select 1 from public.cult_preview_ok o join auth.users u on lower(u.email) = o.email where u.id = auth.uid()),
     'lists', public.cult_can_lists(), 'yields', public.cult_can_yields(), 'listed', public.cult_may('view'), 'veg_alerts', public.cult_veg_alerts(),
     'sites', to_jsonb(case when public.cult_can_view() then public.cult_my_sites() else '{}'::text[] end), 'acc', public.cult_acc_sig(),
     'name', (select p.full_name from public.profiles p where p.id = auth.uid()),
@@ -491,6 +524,24 @@ begin
 end $$;
 revoke all on function public.cult_whoami() from public, anon;
 grant execute on function public.cult_whoami() to authenticated;
+-- Grower view on (a facility) or off (null): only the logins in cult_preview_ok; 8 hours at most
+create or replace function public.cult_preview_set(p_site text) returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+begin
+  if auth.uid() is null or not exists (select 1 from public.cult_preview_ok o join auth.users u on lower(u.email) = o.email where u.id = auth.uid()) then
+    raise exception 'not allowed';
+  end if;
+  if p_site is null then
+    delete from public.cult_preview where user_id = auth.uid();
+    return jsonb_build_object('site', null);
+  end if;
+  if not exists (select 1 from public.cult_rooms r where r.site = p_site) then raise exception 'no such facility'; end if;
+  insert into public.cult_preview (user_id, site, set_at, until) values (auth.uid(), p_site, now(), now() + interval '8 hours')
+  on conflict (user_id) do update set site = excluded.site, set_at = excluded.set_at, until = excluded.until;
+  return jsonb_build_object('site', p_site);
+end $$;
+revoke all on function public.cult_preview_set(text) from public, anon;
+grant execute on function public.cult_preview_set(text) to authenticated;
 
 -- the caller chose their own password (the page has just set it): no longer on a temporary one
 create or replace function public.cult_password_changed() returns jsonb

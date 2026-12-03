@@ -876,6 +876,14 @@ launch. The check fails if one of the three pieces is missing.
   complete (`CM.vegTask`: words starting CUT, or naming clones, transplant, moms or veg; both follow use), and the crew
   questions marked veg (`cult_questions.veg`: mark a question veg when adding one about clones, moms or the veg rooms);
   never Growlink, the next run's strains or other room setup items (`setupMine` is false for them).
+- **Grower view** (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see what
+  the cultivators see when they log in"). The logins in `cult_preview_ok` (his; set from his Mac, never in this repo) get
+  Grower view: F, Sl, I, O at the top. A press asks `cult_preview_set` to show him that facility as a grower with Check off
+  tasks and checklists sees it: while `cult_preview` holds his row (8 hours at most), `cult_preview_site()` makes `cult_may`
+  give only 'view', `cult_my_sites` that facility and `cult_is_admin` false, so the read policies keep him there and every
+  save is refused; `cult_whoami` still says he may check off (`work`), so the page shows a grower's buttons, and `gvGuard`
+  stops the page's saves with the reason. A blue line under the top bar names the facility, with Exit; each switch opens the
+  page again.
 - **Sign-in: a Wizard Trees email and password, the BA app's logins** (Gianni, 2026-12-01: "It's probably time to set up
   a sign in system (same as BA app with a username[wizardtrees.com email] and password)"; it replaced the Google button).
   `signInWithPassword` on the same project as the BA app (auth.users, public.profiles), so anyone with a BA app password

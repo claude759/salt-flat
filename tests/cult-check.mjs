@@ -95,8 +95,17 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
     ok(/data && data\.listed === false \? "Your account isn't set up for the cultivation app yet/.test(html) && /d\.acc !== S\.me\.acc\) \{ S\.leaving = true; location\.reload\(\); \}/.test(html)
       && /nav\.querySelector\('\[data-pg="trims"\]'\)\.hidden = !\(S\.me && S\.me\.yields !== false\);/.test(html), 'a login with no access is told so; a change of access reloads their page; Trim Yields needs its permission');
   }
+  // Grower view (2026-12-02, Gianni: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect")
+  ok(/if public\.cult_preview_site\(\) is not null then return p_what = 'view'; end if;/.test(sql) && /if public\.cult_preview_site\(\) is not null then return array\[public\.cult_preview_site\(\)\]; end if;/.test(sql)
+    && /revoke all on table public\.cult_preview_ok from anon, authenticated;/.test(sql) && /revoke all on table public\.cult_preview from anon, authenticated;/.test(sql)
+    && /function public\.cult_preview_set\(p_site text\)[\s\S]{0,300}not exists \(select 1 from public\.cult_preview_ok o join auth\.users u on lower\(u\.email\) = o\.email where u\.id = auth\.uid\(\)\) then\s+raise exception 'not allowed';/.test(sql)
+    && /now\(\) \+ interval '8 hours'/.test(sql) && /'preview', public\.cult_preview_site\(\),/.test(sql) && !/cult_preview_ok \(email\) values/.test(sql),
+    "Grower view: only the logins the server lists; it keeps them to one facility, refuses every save and ends after 8 hours; no address in the repo");
+  ok(/function topNav\(\) \{\n  gvRender\(\);/.test(html) && /sb = demoClient\(D\); S\.demo = true; gvGuard\(\);/.test(html) && /storageKey: 'wt-cultivation-auth' \} \}\);\n  gvGuard\(\);/.test(html)
+    && /S\.me && S\.me\.preview && !GV_READ\.has\(fn\)/.test(html) && /g\.hidden = !me\.preview_ok;/.test(html) && /const \{ error \} = await sb\.rpc\('cult_preview_set', \{ p_site: site \}\);/.test(html),
+    'Grower view at the top for those listed (F, Sl, I, O), a line with Exit while it is on, and the page\'s saves stopped there');
   // this app's own admins and Delete login (2026-12-02)
-  ok(/function public\.cult_is_admin\(\) returns boolean\s+language sql stable security definer set search_path = public as \$\$\s+select public\.cult_can_view\(\) and public\.cult_admin_of\(auth\.uid\(\)\);/.test(sql)
+  ok(/function public\.cult_is_admin\(\) returns boolean\s+language sql stable security definer set search_path = public as \$\$\s+select public\.cult_can_view\(\) and public\.cult_admin_of\(auth\.uid\(\)\) and public\.cult_preview_site\(\) is null;/.test(sql)
     && /revoke all on table public\.cult_admins from anon, authenticated;/.test(sql) && /revoke all on function public\.cult_admin_of\(uuid\) from public, anon, authenticated;/.test(sql)
     && /revoke all on table public\.cult_deleted from anon, authenticated;/.test(sql), "admins are the BA app's admins of every region or this app's own (cult_admins), set on the People page");
   ok(/function public\.cult_people_admin[\s\S]*?if not public\.cult_is_admin\(\)[\s\S]*?restore it first[\s\S]*?if uid = auth\.uid\(\) then raise exception/.test(sql)
@@ -584,7 +593,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
   ok(/alter table public\.cult_access add column if not exists veg_alerts boolean not null default false;/.test(sql)
     && /function public\.cult_veg_alerts\(\) returns boolean[\s\S]{0,120}select auth\.uid\(\) is not null and not public\.cult_admin_of\(auth\.uid\(\)\)/.test(sql)
-    && /public\.cult_can_yields\(\), case when public\.cult_veg_alerts\(\) then 'veg' end\);/.test(sql) && /'veg_alerts', public\.cult_veg_alerts\(\)/.test(sql)
+    && /public\.cult_can_yields\(\), case when public\.cult_veg_alerts\(\) then 'veg' end, 'view:' \|\| public\.cult_preview_site\(\)\);/.test(sql) && /'veg_alerts', public\.cult_veg_alerts\(\)/.test(sql)
     && /'yields', a\.can_yields, 'veg_alerts', a\.veg_alerts\)/.test(sql)
     && /drop function if exists public\.cult_people_access\(text, boolean, text\[\], boolean, boolean, boolean, boolean\);/.test(sql)
     && /p_yields boolean default false, p_veg_alerts boolean default null\) returns jsonb/.test(sql) && /veg_alerts = coalesce\(p_veg_alerts, ca\.veg_alerts\)/.test(sql)
