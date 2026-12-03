@@ -1035,6 +1035,11 @@ launch. The check fails if one of the three pieces is missing.
   one-offs, runoff logged or skipped, Notes tasks done on their day) and the last 3 days' still to do; below it every task
   still to come on the calendars (no 30-day cut; Notes tasks typed ahead, 30 days). Today's rows are tinted blue. The box
   opens on the Today line, keeps its place through a redraw, and its Today button scrolls back.
+  **The daily checklists are on the Overview's task list** (Gianni, 2026-12-03: "I feel like the opening a closing checklist
+  should show up as the first and last task for each room on the overview page"): a facility's opening list is the first row of
+  its day and its closing list the last (checklists are a facility's, so "25th · Whole facility"); today's always once read (Not
+  started with its items, N of M checked, or Submitted by who and when), earlier days' when they were started; Start, Continue or
+  Open goes to that list (`ovCkLoad`, `ovCkRow`).
   **Tasks are edited from the Overview too** (Gianni, same day: "it would probably be nice to be able to edit these from
   here as well"): each row's ⋯ opens the room page's own task editor (`taskMenu`: note, move to another day, skip, delete
   a one-off), the row shows the move and the note, and Add a task (`addTaskPop` with the rooms) picks the room in a

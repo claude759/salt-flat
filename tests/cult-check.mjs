@@ -1343,6 +1343,10 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
   ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
+  ok(/const ckOrd = y => \(y\.t\.ck \? \(y\.t\.ck\.kind === 'open' \? -1 : 1\) : 0\);/.test(html) && /a\.t\.date > b\.t\.date \? 1 : ckOrd\(a\) - ckOrd\(b\)/.test(html)
+    && /if \(S\.ovCk\.today\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /const row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
+    && /\.lt\('day', today\)\.gte\('day', CM\.addDays\(today, -200\)\)/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
+    "the Overview's tasks: each facility's opening checklist first in its day and its closing checklist last, today's always, earlier days' when started");
   // the Overview's tasks scroll (2026-12-03, Gianni: "scroll down for future stuff and up for all past tasks[saved in the database]
   // with today kind of highlighted")
   ok(/for \(const t of x\.V\.T\) if \(t\.status !== 'past'\) list\.push\(\{ t, x \}\);/.test(html) && /for \(const t of CM\.taskHistory\(x\.room, x\.V\.C, S\.done, S\.oneoffs, today\)\) list\.push\(\{ t, x \}\);/.test(html)
@@ -1608,7 +1612,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       assert.equal(CM.mergeLines('a', 'a', 'a\nt'), 'a\nt', 'I typed nothing: theirs'); n++;
       // the Overview (2026-12-02: "I want these Notes tasks to be visible hear on the overview ... (maybe the daily tasks are indentented)")
       ok(/for \(const n of ovNtList\(today\)\) if \(on\.has\(n\.site\)\) list\.push\(\{ t: \{ date: n\.ovDay, nt: n \}, x: null \}\);/.test(html)
-        && /const row = t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
+        && /: t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
         && /localStorage\.setItem\('cult\.ovNotes', ns\.checked \? '1' : '0'\)/.test(html) && /data-ntst="\$\{t\.id\}" data-ntday="\$\{esc\(day\)\}" data-ntdo="\$\{to\}"/.test(html),
         "the Overview: each day's Notes tasks indented under its room tasks, tagged DAILY, with their own status; the Daily tasks box hides them");
       // carry-over follows use (2026-12-03): a task still to do moves on only from a day its facility marked something done
