@@ -1040,6 +1040,11 @@ launch. The check fails if one of the three pieces is missing.
   its day and its closing list the last (checklists are a facility's, so "25th · Whole facility"); today's always once read (Not
   started with its items, N of M checked, or Submitted by who and when), earlier days' when they were started; Start, Continue or
   Open goes to that list (`ovCkLoad`, `ovCkRow`).
+  **A completed row has a green date with a check** (Gianni, 2026-12-03, of the struck-through dates: "why are some crossed
+  off ... I think we can do a better job of visualizing that they're complete", then "Go with option B (green date)" of three
+  mockups): in the task lists (`table.ovk`: the Overview's tasks, the veg schedule) a done row's date cell is green with a
+  check, not struck through, and its words stay full strength; the Rooms table's finished dates keep the sheet's strikethrough.
+  A finished checklist's or runoff's button reads View (it opens it to look at; it never re-opens anything), not Open.
   **Tasks are edited from the Overview too** (Gianni, same day: "it would probably be nice to be able to edit these from
   here as well"): each row's ⋯ opens the room page's own task editor (`taskMenu`: note, move to another day, skip, delete
   a one-off), the row shows the move and the note, and Add a task (`addTaskPop` with the rooms) picks the room in a
