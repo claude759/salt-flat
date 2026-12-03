@@ -1130,7 +1130,10 @@ launch. The check fails if one of the three pieces is missing.
   was used** (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for the closing checklist today"): a task still to do moves to the next day
   only when something on its facility's list was marked done that day, and on from there while each day holds ("from
   yesterday", "from Mon 11/30"; `CM.noteShows`, the days from `cult_notes_done_days()`); one in progress stays until it is
-  done; an every-day task shows each day with that day's own status (`cult_notes_daily`). Today and up to 2 weeks ahead can be changed, past days
+  done; an every-day task shows each day with that day's own status (`cult_notes_daily`). **Nothing carries over until its
+  day has ended** (Gianni, 2026-12-02, of 23rd's open tasks showing on tomorrow's list after a grower marked two done: "They
+  shouldn't be carried over until the day has ended and no one marked off the tasks"): a day still to come shows only its own
+  tasks and the every-day ones, never today's still to do or in progress (`noteShows`'s `today`). Today and up to 2 weeks ahead can be changed, past days
   only read; the meeting can be edited for the week before too. The room calendars' tasks due today are offered to add
   (their own words; marking one done here marks the calendar's too, `ref` cal|room|cycle|key). A room page shows its room's
   tasks of the day in a Notes panel just before Tasks (`ntRoomHTML`, status buttons only). Live like Checklists (Realtime,

@@ -1192,9 +1192,13 @@ const CM = (() => {
   // the closing checklist today"). An every-day task, and a task on its own day, always; a task done, on the day it was done;
   // one in progress, from the day it was started until it is done; a task still to do carries to the next day only when
   // something on its facility's list was marked done that day (used: a Set of 'site|day'), and on from there while that holds.
-  function noteShows(t, day, used) {
+  // Nothing carries into a day until the day before it has ended (Gianni, 2026-12-02: "They shouldn't be carried over until
+  // the day has ended and no one marked off the tasks"): a day still to come shows only its own tasks and the every-day ones,
+  // never today's still to do or in progress (today: the Los Angeles day, now when not given).
+  function noteShows(t, day, used, today) {
     if (!t || !isDay(t.day) || !isDay(day) || t.day > day) return false;
     if (t.daily || t.day === day) return true;
+    if (day > (isDay(today) ? today : todayLA())) return false;
     if (t.status === 'done' && isDay(t.done_day)) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
     if (t.status === 'progress' && t.status_at && todayLA(new Date(t.status_at)) <= day) return true;
     for (let d = t.day; d < day; d = addDays(d, 1)) if (!(used && used.has(`${t.site}|${d}`))) return false;
@@ -3927,15 +3931,16 @@ async function ntRead(site, day) {
   if (site !== 'all') { tq = tq.eq('site', site); dq = dq.eq('site', site); }   // All: every facility the person sees
   const [t, d] = await Promise.all([tq.order('sort').order('id'), dq]);
   if (t.error || d.error) throw (t.error || d.error);
-  // a task still to do carries over only from the days its facility's list had something marked done (CM.noteShows)
-  const rows = t.data || [], lo = rows.reduce((a, x) => (!x.daily && x.day < day && (!a || x.day < a) ? x.day : a), null);
+  // a task still to do carries over only from the days its facility's list had something marked done, and nothing carries
+  // into a day still to come (CM.noteShows)
+  const rows = t.data || [], today = CM.todayLA(), lo = rows.reduce((a, x) => (!x.daily && x.day < day && (!a || x.day < a) ? x.day : a), null);
   let used = new Set();
-  if (lo) {
+  if (lo && day <= today) {
     const u = await sb.rpc('cult_notes_done_days', { p_from: lo, p_to: day });
     if (u.error) throw u.error;
     used = new Set((u.data || []).map(x => `${x.site}|${x.day}`));
   }
-  return { rows: rows.filter(x => CM.noteShows(x, day, used)), daily: d.data || [] };
+  return { rows: rows.filter(x => CM.noteShows(x, day, used, today)), daily: d.data || [] };
 }
 const ntTyping = () => { const a = document.activeElement; return !!(S.nt.edit != null || S.nt.mEdit || (a && ['INPUT', 'TEXTAREA'].includes(a.tagName) && a.closest && a.closest('#view-room'))); };
 async function ntLoad() {
