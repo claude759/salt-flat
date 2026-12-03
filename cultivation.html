@@ -113,6 +113,9 @@
   /* Notes: the morning meeting's tasks */
   .nt-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:9px 2px;border-top:1px solid var(--line)}
   .nt-st{border:0;border-radius:7px;padding:5px 10px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;min-width:86px;text-align:center}
+  .nt-go{background:var(--blue-soft);color:var(--blue)} .nt-fin{background:var(--accent-soft);color:var(--accent)} .nt-back{background:var(--panel2);color:var(--muted)}
+  .nt-acts{display:inline-flex;gap:6px;align-items:center} .nt-stl{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+  button.nt-undo{all:unset;cursor:pointer;color:var(--blue);text-decoration:underline;text-underline-offset:2px}
   span.nt-st{cursor:default} .nt-todo{background:var(--panel2);color:var(--muted)} .nt-progress{background:var(--blue-soft);color:var(--blue)} .nt-done{background:var(--accent-soft);color:var(--accent)}
   .nt-t{min-width:0} .nt-row.done .nt-t>span:first-child{color:var(--muted);text-decoration:line-through} .nt-t small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
   .nt-chip,.nt-who{display:inline-block;margin-left:6px;padding:0 7px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:18px;vertical-align:1px}
@@ -4150,8 +4153,19 @@ function ckEdWire(tpl) {
    days ahead can be changed, past days only read. Send to team emails each facility's growers their list (cult_notes_*,
    supabase/cult-notes.sql). ----- */
 const NT_SECT = [['flower', 'Flower tasks'], ['veg', 'Veg tasks'], ['fix', 'To fix / build']];
-const NT_WORD = { todo: 'To do', progress: 'In progress', done: 'Done' };
+const NT_WORD = { todo: 'Not started', progress: 'In progress', done: 'Done' };
 const NT_NEXT = { todo: 'progress', progress: 'done', done: 'todo' };
+// what a press does (Gianni, 2026-12-03, after a stray press marked a task: "what does "to do" mean? i think it should be begin,
+// and there should be someway to go back incase someone accidentally clicks somthing"): Begin starts a task, Mark done finishes
+// it, and Undo steps back one (done to in progress, in progress to not started). A button always names its action.
+const NT_ACT = { begin: ['progress', 'Begin', 'nt-go'], finish: ['done', 'Mark done', 'nt-fin'] };
+const NT_BACK = { progress: 'todo', done: 'progress' };
+// a task's buttons in state s: its next step, then Undo once it has started
+function ntActs(t, s, day) {
+  const b = (to, word, cls) => `<button type="button" class="nt-st ${cls}" data-ntst="${t.id}" data-ntday="${esc(day)}" data-ntdo="${to}" aria-label="${esc(`${word}: ${ntLineText(t)}`)}">${esc(word)}</button>`;
+  const next = s === 'todo' ? NT_ACT.begin : s === 'progress' ? NT_ACT.finish : null;
+  return (next ? b(...next) : '') + (NT_BACK[s] ? b(NT_BACK[s], 'Undo', 'nt-back') : '');
+}
 S.nt = { site: null, day: null, rows: null, daily: [], meet: null, people: [], sends: [], err: null, at: 0, busy: false, again: false, cal: null,
   msg: {}, pend: {}, seq: 0, dirty: {}, saving: {}, recent: {}, gone: {}, roomSet: {}, mdirty: null, mbase: null, msaving: false, magain: false, send: null };
 S.ntRoom = {};   // a room page's copy of its facility's notes today: { [site]: { at, rows, daily, busy } }
@@ -4306,10 +4320,10 @@ const ntWhen = (at, day) => (at ? (CM.todayLA(new Date(at)) === day ? new Date(a
 function ntRowHTML(t, st, day, can) {
   const by = st.s !== 'todo' && st.by ? ` · ${whoName(st.by)} ${ntWhen(st.at, day)}` : '';
   const word = `${esc(NT_WORD[st.s])}${by ? `<span class="nt-by">${esc(by)}</span>` : ''}`;   // on phones the who and when go under the words
-  const btn = can ? `<button type="button" class="nt-st nt-${st.s}" data-ntst="${t.id}" data-ntday="${esc(day)}" aria-label="${esc(`${NT_WORD[st.s]}: ${t.text}. Press for ${NT_WORD[NT_NEXT[st.s]]}`)}">${word}</button>`
-    : `<span class="nt-st nt-${st.s}">${word}</span>`;
+  const btn = can ? `<span class="nt-acts">${ntActs(t, st.s, day)}</span>` : `<span class="nt-st nt-${st.s}">${word}</span>`;
   const chips = t.daily ? '<span class="nt-chip">every day</span>' : '';
-  return `<div class="nt-row${st.s === 'done' ? ' done' : ''}">${btn}<div class="nt-t"><span>${esc(ntLineText(t))}</span>${chips}${by ? `<small class="nt-bym">${esc(NT_WORD[st.s] + by)}</small>` : ''}${t.note ? `<small>${esc(t.note)}</small>` : ''}</div><span></span><span></span></div>`;
+  const line = st.s !== 'todo' ? (can ? `<small class="nt-stl">${esc(NT_WORD[st.s] + by)}</small>` : by ? `<small class="nt-bym">${esc(NT_WORD[st.s] + by)}</small>` : '') : '';
+  return `<div class="nt-row${st.s === 'done' ? ' done' : ''}">${btn}<div class="nt-t"><span>${esc(ntLineText(t))}</span>${chips}${line}${t.note ? `<small>${esc(t.note)}</small>` : ''}</div><span></span><span>${can ? ntNoteBtn(t) : ''}</span></div>`;
 }
 // the room calendars' tasks due today, not done and not already on the list, to add with one press
 function ntSuggestHTML(site, day) {
@@ -4497,18 +4511,21 @@ function ntLineFill(el, it, n, can) {
   el.classList.toggle('done', st.s === 'done'); el.classList.toggle('pend', !t);
   const ti = el.querySelector('.ntl-t');
   const by = st.s !== 'todo' && st.by ? `${NT_WORD[st.s]} · ${whoName(st.by)} ${ntWhen(st.at, N.day)}` : '';
-  const sub = (t && t.daily ? '<span class="nt-chip">every day</span>' : '') + (by ? `<span>${esc(by)}</span>` : '') + (t && t.note ? `<i>${esc(t.note)}</i>` : '')
+  const undo = can && t && st.s === 'progress' ? `<button type="button" class="nt-undo" data-ntst="${t.id}" data-ntday="${esc(N.day)}" data-ntdo="todo" aria-label="${esc(`Undo: ${text}`)}">Undo</button>` : '';
+  const sub = (t && t.daily ? '<span class="nt-chip">every day</span>' : '') + (by ? `<span>${esc(by)}</span>` : '') + undo + (t && t.note ? `<i>${esc(t.note)}</i>` : '')
     + (can && ti !== act ? ntNames(text).unknown.map(w => `<button class="btn ntl-add" type="button" data-ntperson="${esc(w)}">Add ${esc(w)} to the crew list</button>`).join('') : '');
   if (can) {
     const ri = el.querySelector('.ntl-r'), sb2 = el.querySelector('.nt-st'), mb = el.querySelector('.ntl-m');
     if (ti !== act && ti.value !== text) { ti.value = text; ntGrowT(ti); }
     else if (!ti._g) ntGrowT(ti);
     if (ri !== act && ri.value !== where) ri.value = where;
-    const cls = `nt-st nt-${st.s}`;
+    // its next step (Begin, Mark done), or Undo once done; a task in progress has its Undo in the line under it
+    const [to, word, c2] = st.s === 'todo' ? NT_ACT.begin : st.s === 'progress' ? NT_ACT.finish : [NT_BACK.done, 'Undo', 'nt-back'];
+    const cls = `nt-st ${c2}`;
     if (sb2.className !== cls) sb2.className = cls;
-    if (sb2.textContent !== NT_WORD[st.s]) sb2.textContent = NT_WORD[st.s];
-    if (t) { sb2.dataset.ntst = t.id; sb2.dataset.ntday = N.day; sb2.disabled = false; } else { delete sb2.dataset.ntst; sb2.disabled = true; }
-    sb2.setAttribute('aria-label', `${NT_WORD[st.s]}: ${text}. Press for ${NT_WORD[NT_NEXT[st.s]]}`);
+    if (sb2.textContent !== word) sb2.textContent = word;
+    if (t) { sb2.dataset.ntst = t.id; sb2.dataset.ntday = N.day; sb2.dataset.ntdo = to; sb2.disabled = false; } else { delete sb2.dataset.ntst; delete sb2.dataset.ntdo; sb2.disabled = true; }
+    sb2.setAttribute('aria-label', `${word}: ${text}`);
     if (t) mb.dataset.ntm = t.id; else delete mb.dataset.ntm;
     mb.disabled = !t;
   } else {
@@ -4780,22 +4797,52 @@ $('pop').addEventListener('change', e => {
   else if (e.target.matches('[data-ntmnote]')) ntMenuSave(+m.dataset.ntmenu, { note: e.target.value.trim() });
 });
 $('pop').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-ntmnote]')) { e.preventDefault(); e.target.blur(); } });
-// a status button (the Notes page, the Overview or a room page): To do, In progress, Done, and round again; a task from a room
-// calendar marked done marks the calendar's task too
+// every task's ⋯ (Gianni, 2026-12-03: "I think every task should have the little dots on the right so the employee can add notes
+// if needed"): on the Overview and a room page a Notes task's ⋯ opens its note, saved on Enter or leaving the box (the Notes
+// page's lines have their own ⋯ menu)
+const ntNoteBtn = t => `<button class="btn ghost tmenu" type="button" data-ntnote="${t.id}" aria-label="${esc(`Note on ${ntLineText(t)}`)}">&#8943;</button>`;
+const ntFind = id => { for (const c of [S.ovNt, ...Object.values(S.ntRoom || {}), S.nt]) { const t = c && [...(c.rows || []), ...(c.ahead || []), ...(c.past || [])].find(x => x.id === +id); if (t) return t; } return null; };
+function ntNoteMenu(b) {
+  const t = ntFind(b.dataset.ntnote);
+  if (!t) return;
+  showPop(`<div class="ntmenu" data-ntnotemenu="${t.id}"><div class="ntmenu-t">${esc(ntLineText(t))}</div>`
+    + `<label class="ntmenu-n">Note<input type="text" data-ntnoteval maxlength="500" value="${esc(t.note || '')}" placeholder="A note under the task" autocomplete="off"></label>`
+    + '<div class="ntmenu-r"><span class="grow"></span><button class="btn" type="button" data-close>Close</button></div></div>', b);
+  const i = $('pop').querySelector('[data-ntnoteval]'); if (i) i.focus();
+}
+$('pop').addEventListener('click', e => { if (e.target.closest('[data-ntnotemenu]') && !e.target.closest('[data-close]')) e.stopPropagation(); });
+$('pop').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-ntnoteval]')) { e.preventDefault(); e.target.blur(); } });
+$('pop').addEventListener('change', async e => {
+  const m = e.target.closest('[data-ntnotemenu]');
+  if (!m || !e.target.matches('[data-ntnoteval]')) return;
+  const t = ntFind(m.dataset.ntnotemenu), note = e.target.value.trim();
+  if (!t || note === (t.note || '')) return;
+  const err = await ntCall('cult_note_set', { p_id: t.id, p_set: { note } });
+  if (err) { alert("Couldn't save the note: " + err); return; }
+  t.note = note || null;
+  const c = S.ntRoom[t.site]; if (c) c.at = 0;
+  S.ovNt.at = 0;
+  if (S.room) ntRoomLoad(t.site); else if (!S.notes) ovNtLoad(true);
+});
+// a status button (the Notes page, the Overview or a room page): the step it names (Begin, Mark done, Undo); a task from a room
+// calendar marked done marks the calendar's task too, and Undo of done unmarks it
 async function ntCycle(b) {
   const id = +b.dataset.ntst, day = b.dataset.ntday, N = S.nt, O = S.ovNt;
   const has = c => c && [...(c.rows || []), ...(c.ahead || [])].some(x => x.id === id);
   const src = has(N) ? N : has(O) ? O : Object.values(S.ntRoom).find(has);
   const t = src && [...(src.rows || []), ...(src.ahead || [])].find(x => x.id === id);
   if (!t || !CM.isDay(day)) return;
-  const next = NT_NEXT[ntState(t, day, src.daily).s];
+  const was = ntState(t, day, src.daily).s, want = b.dataset.ntdo;
+  const next = ['todo', 'progress', 'done'].includes(want) ? want : NT_NEXT[was];
+  if (next === was) return;   // already there (two presses, or someone else's change came in)
   b.disabled = true;
   const err = t.daily ? await ntCall('cult_note_daily', { p_id: id, p_day: day, p_status: next }) : await ntCall('cult_note_set', { p_id: id, p_set: { status: next } });
   let note = err ? "Couldn't save that: " + err : '';
-  if (!err && next === 'done' && t.ref) {
+  if (!err && t.ref && (next === 'done' || was === 'done')) {
     const [, room, cyc, key] = t.ref.split('|');
-    const e2 = await ntCall('cult_task_mark', { p_room: room, p_cycle: cyc, p_task: key, p_done: true });
-    if (e2) note = `Done here, but the room calendar's task couldn't be marked: ${e2}`; else loadAll(true, ['done']).then(() => { if (S.room) render(); });
+    const e2 = await ntCall('cult_task_mark', { p_room: room, p_cycle: cyc, p_task: key, p_done: next === 'done' });
+    if (e2) note = `${next === 'done' ? 'Done' : 'Undone'} here, but the room calendar's task couldn't be ${next === 'done' ? 'marked' : 'unmarked'}: ${e2}`;
+    else loadAll(true, ['done']).then(() => { if (S.room) render(); });
   }
   const c = S.ntRoom[t.site]; if (c) c.at = 0;
   O.at = 0;
@@ -4866,6 +4913,8 @@ function ntDocWire(doc) {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-ntst]');
   if (b && !b.disabled) { ntCycle(b); return; }
+  const nm = e.target.closest('[data-ntnote]');   // stopped here: the page's outside-click closer would shut its box at once
+  if (nm) { e.stopImmediatePropagation(); const p = $('pop'); if (!p.hidden && p.querySelector(`[data-ntnotemenu="${nm.dataset.ntnote}"]`)) closePop(); else ntNoteMenu(nm); return; }
   const o = e.target.closest('[data-ntopen]');
   if (o) ntGo({ site: o.dataset.ntopen, day: o.dataset.ntopenday || CM.todayLA() });
 });
@@ -4924,12 +4973,11 @@ function ovNtList(today) {
 function ovNtRow(t, canWork, today, band, first) {
   const day = t.ovDay, st = ntState(t, day, day === today ? S.ovNt.daily : []), where = ntWhere(t);
   const by = st.s !== 'todo' && st.by ? `<small>${esc(`${NT_WORD[st.s]} · ${whoName(st.by)} ${ntWhen(st.at, day)}`)}</small>` : '';
-  const btn = canWork ? `<button type="button" class="nt-st nt-${st.s}" data-ntst="${t.id}" data-ntday="${day}" aria-label="${esc(`${NT_WORD[st.s]}: ${t.text}. Press for ${NT_WORD[NT_NEXT[st.s]]}`)}">${esc(NT_WORD[st.s])}</button>`
-    : `<span class="nt-st nt-${st.s}">${esc(NT_WORD[st.s])}</span>`;
+  const btn = canWork ? ntActs(t, st.s, day) : `<span class="nt-st nt-${st.s}">${esc(NT_WORD[st.s])}</span>`;
   return `<tr class="b${band} ovnt${st.s === 'done' ? ' closed' : ''}">${first ? ovDateTd(day, st.s === 'done' ? 'done' : '', today) : '<td class="ov-d ovnt-d"></td>'}`
     + `<td class="ov-room ovnt-loc"><button class="lnk" type="button" data-ntopen="${esc(t.site)}"${day !== today ? ` data-ntopenday="${day}"` : ''}>${esc(`${facShort(t.site)} · ${where}`)}</button></td>`
     + `<td class="ov-day"></td><td class="ov-k ovnt-k">DAILY</td><td class="ov-n ovnt-n">${esc(ntLineText(t))}${t.daily ? '<small>every day</small>' : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}</td>`
-    + `<td class="tact"><span class="ov-ta">${btn}</span></td></tr>`;
+    + `<td class="tact"><span class="ov-ta">${btn}${canWork ? ntNoteBtn(t) : ''}</span></td></tr>`;
 }
 /* ----- People (#people; admins only: the BA app's admins of every region): the people added here, everyone who has opened
    the app and everyone removed. Add a person (a @wizardtrees.com email and their name) makes their login with a temporary

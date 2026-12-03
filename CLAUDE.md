@@ -1164,7 +1164,12 @@ launch. The check fails if one of the three pieces is missing.
   `cult_notes_meetings`), then Flower, Veg and To fix / build. A task (`cult_notes_tasks`) names its room (read from its
   words: "Room B", "R3", the room's own letter or number; one room or none, changed in its editor) and who it is for
   (`@Rick` when adding, typed in part, from the crew list `cult_notes_people`; a name not on it is offered to add first),
-  and is To do, In progress or Done (the button goes round; who and when). **What isn't done carries over only from a day the list
+  and is Not started, In progress or Done (who and when). Its buttons name their action (Gianni, 2026-12-03, after a stray press:
+  "what does "to do" mean? i think it should be begin, and there should be someway to go back incase someone accidentally clicks
+  somthing"): Begin, then Mark done, and Undo steps back one (done to in progress, in progress to not started); on the Notes page a
+  task in progress has its Undo in the line under it. Undo of a done task from a room calendar unmarks the calendar's task too.
+  Every task has a ⋯ for a note (Gianni, same day: "every task should have the little dots on the right so the employee can add
+  notes if needed"): on the Overview and a room page a Notes task's ⋯ opens its note (`ntNoteMenu`), like the room tasks' ⋯. **What isn't done carries over only from a day the list
   was used** (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for the closing checklist today"): a task still to do moves to the next day
   only when something on its facility's list was marked done that day, and on from there while each day holds ("from
   yesterday", "from Mon 11/30"; `CM.noteShows`, the days from `cult_notes_done_days()`); one in progress stays until it is

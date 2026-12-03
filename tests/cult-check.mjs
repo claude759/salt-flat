@@ -1546,7 +1546,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         "every Notes save needs the check-off permission; only Send to team emails, from who sets up rooms, to the facility's growers (never an admin), and the page reads names, never addresses");
       ok(/data-pg="notes">Notes<\/button>/.test(html) && /S\.notes = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && \/\(\?:\^#\|&\)notes\\b\/\.test\(location\.hash\);/.test(html)
         && /else if \(notes\) renderNotes\(\)/.test(html) && /\.lte\('day', day\)\.or\(`done_day\.is\.null,done_day\.gte\.\$\{day\}`\)/.test(html)
-        && /const NT_NEXT = \{ todo: 'progress', progress: 'done', done: 'todo' \};/.test(html) && /h \+= ntRoomHTML\(room\) \+ tasksPanel\(V, canWork, today\);/.test(html),
+        && /const NT_NEXT = \{ todo: 'progress', progress: 'done', done: 'todo' \};/.test(html)
+        && /const NT_ACT = \{ begin: \['progress', 'Begin', 'nt-go'\], finish: \['done', 'Mark done', 'nt-fin'\] \};/.test(html) && /const NT_BACK = \{ progress: 'todo', done: 'progress' \};/.test(html)
+        && /const next = \['todo', 'progress', 'done'\]\.includes\(want\) \? want : NT_NEXT\[was\];/.test(html) && /p_done: next === 'done' \}\);/.test(html)
+        && /const btn = canWork \? ntActs\(t, st\.s, day\) : /.test(html) && /const NT_WORD = \{ todo: 'Not started',/.test(html)
+        && /<span class="ov-ta">\$\{btn\}\$\{canWork \? ntNoteBtn\(t\) : ''\}<\/span>/.test(html) && /<span>\$\{can \? ntNoteBtn\(t\) : ''\}<\/span><\/div>`;/.test(html)
+        && /const err = await ntCall\('cult_note_set', \{ p_id: t\.id, p_set: \{ note \} \}\);/.test(html) && /h \+= ntRoomHTML\(room\) \+ tasksPanel\(V, canWork, today\);/.test(html),
         'Notes: its own page and address, carry-over, To do / In progress / Done, and the room page shows its room\'s notes');
       ok(/sites\.length > 1 \? `<button type="button" data-ntsite="all" aria-pressed="\$\{all\}">All<\/button>` : ''/.test(html)
         && /if \(site !== 'all'\) \{ tq = tq\.eq\('site', site\); dq = dq\.eq\('site', site\); \}/.test(html) && /for \(const id of shown\) h \+= ntSiteHTML\(id, can, today\);/.test(html),
@@ -1582,7 +1587,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       // the Overview (2026-12-02: "I want these Notes tasks to be visible hear on the overview ... (maybe the daily tasks are indentented)")
       ok(/for \(const n of ovNtList\(today\)\) if \(on\.has\(n\.site\)\) list\.push\(\{ t: \{ date: n\.ovDay, nt: n \}, x: null \}\);/.test(html)
         && /const row = t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
-        && /localStorage\.setItem\('cult\.ovNotes', ns\.checked \? '1' : '0'\)/.test(html) && /data-ntst="\$\{t\.id\}" data-ntday="\$\{day\}"/.test(html),
+        && /localStorage\.setItem\('cult\.ovNotes', ns\.checked \? '1' : '0'\)/.test(html) && /data-ntst="\$\{t\.id\}" data-ntday="\$\{esc\(day\)\}" data-ntdo="\$\{to\}"/.test(html),
         "the Overview: each day's Notes tasks indented under its room tasks, tagged DAILY, with their own status; the Daily tasks box hides them");
       // carry-over follows use (2026-12-03): a task still to do moves on only from a day its facility marked something done
       const U = new Set(['S|2026-12-02', 'S|2026-12-03']), tk = o => ({ id: 1, site: 'S', day: '2026-12-02', status: 'todo', daily: false, ...o }), T9 = '2026-12-09';
