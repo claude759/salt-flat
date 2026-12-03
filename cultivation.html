@@ -695,6 +695,10 @@
   .ovk tr.ovnt td.ovnt-loc::before{content:'\21B3';position:absolute;left:12px;top:50%;transform:translateY(-55%);color:var(--muted)}
   .ovk tr.ovnt td.ovnt-n{text-align:left}
   .ovk td.ovnt-k{background:var(--blue-soft)!important;color:var(--blue);font-weight:700;font-size:11.5px;letter-spacing:.03em}
+  .ovt-scroll{max-height:min(70vh,640px);overflow:auto}
+  .ovt-scroll thead th{position:sticky;top:0;z-index:2}
+  .ovk tr.ovt-now td{background:var(--blue-soft)!important;color:var(--blue);font-weight:700;font-size:12px;text-align:left;padding:5px 12px;letter-spacing:.03em}
+  .ovk tr.now td{background:var(--blue-soft)} .ovk tr.now td:first-child{box-shadow:inset 4px 0 0 var(--blue)}
   .ovk tr.ovnt .nt-st{min-width:96px}
   .panel.ov>h3 .ov-ntsw{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;margin-right:10px}
   .panel.ov>h3 #ov-task-add{margin-left:auto;font-size:12px}
@@ -1005,6 +1009,35 @@ const CM = (() => {
       out.push({ src: 'one', id: o.id, day: C && C.flip ? diff(C.flip, o.due) + 1 : null, kind: String(o.kind || 'ACTION').toUpperCase(), text: String(o.text || ''),
         key: `one:${o.id}`, date: o.due, planned: o.due, moved: false, status: stateOf(o.status || 'open', o.due, today), note: o.note || null,
         doneBy: closed(o.status) || o.status === 'progress' ? o.done_by : null, doneAt: closed(o.status) || o.status === 'progress' ? o.done_at : null, createdBy: o.created_by || null, cycles: [] });
+    }
+    return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.day || 0) - (b.day || 0) || a.text.localeCompare(b.text)));
+  }
+  // the rest of a room's task history in the database (the Overview's scroller, Gianni 2026-12-03: "up for all past tasks"):
+  // rows marked in earlier cycles (more than 3 weeks from this cycle's flip, which tasks() covers), each on its calendar day
+  // of that cycle (or the day it was moved to), named from the room's calendar by its key, else from the key itself
+  // ("36|FINAL LEAF PULL"); and the one-offs tasks() leaves out (closed, due before this cycle). Veg and runoff marks are not
+  // room tasks.
+  function taskHistory(room, C, done, oneOffs, today) {
+    const out = [], cal = Array.isArray(room.tasks) ? room.tasks : [], seen = new Set();
+    for (const d of done || []) {
+      if (!d || d.room_id !== room.id || !isDay(d.cycle) || !d.task_key || /^(VEG|RUNOFF)\|/.test(d.task_key)) continue;
+      if (C && C.flip && Math.abs(diff(C.flip, d.cycle)) <= 21) continue;
+      const k = `${d.cycle}|${d.task_key}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const t = cal.find(x => x && taskKey(x) === d.task_key), m = /^(\d+)\|(.*)$/.exec(d.task_key);
+      const day = t ? +t.day : m ? +m[1] : null;
+      if (!(day > 0)) continue;
+      const st = d.status || 'done', planned = addDays(d.cycle, day - 1), date = isDay(d.moved_to) ? d.moved_to : planned;
+      out.push({ src: 'cal', day, kind: String(t ? t.kind || '' : '').toUpperCase(), text: String(t ? t.text || '' : m[2]), key: d.task_key, date, planned,
+        moved: date !== planned, status: stateOf(st, date, today), note: d.note || null, doneBy: d.done_by || null, doneAt: d.done_at || null, cycles: [d.cycle], old: true });
+    }
+    const from = C && C.flip ? addDays(C.flip, -14) : addDays(today, -30);
+    for (const o of oneOffs || []) {
+      if (!o || o.room_id !== room.id || o.deleted_at || !isDay(o.due) || !(o.due < from && closed(o.status))) continue;
+      out.push({ src: 'one', id: o.id, day: null, kind: String(o.kind || 'ACTION').toUpperCase(), text: String(o.text || ''), key: `one:${o.id}`, date: o.due,
+        planned: o.due, moved: false, status: stateOf(o.status, o.due, today), note: o.note || null, doneBy: o.done_by || null, doneAt: o.done_at || null,
+        createdBy: o.created_by || null, cycles: [], old: true });
     }
     return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.day || 0) - (b.day || 0) || a.text.localeCompare(b.text)));
   }
@@ -2512,7 +2545,7 @@ const CM = (() => {
       raul: raulHv(hv, mailed) || !!opt.plan || Z.some(z => z.updated_by === 'plan'), due: opt.fresh !== false && metrc > 0 && off.length > 0 };
   }
 
-  return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, NOTES_CARRY, notePaste, mergeLines, hkey, planState,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
@@ -3310,35 +3343,42 @@ function renderRooms() {
   // next dates and Growlink's live readings, a row per room (Gianni, 2026-11-25: "I want the next dates and growlink data
   // on a single line"); drawn again on its own when Growlink is read again (every 5 minutes)
   h += `<div class="panel ov"><h3>Rooms</h3><div id="ov-gl">${ovRoomsHTML(groups, today)}</div></div>`;
-  // every room's tasks, the next 30 days (and the last week's not done)
-  const end = CM.addDays(today, 30), list = [];
-  for (const x of views) for (const t of x.V.T) {
-    if (t.date > end || t.date < CM.addDays(today, -7)) continue;
-    if (t.date < today && (t.status === 'past' || t.status === 'done' || t.status === 'skipped')) continue;
-    list.push({ t, x });
+  // every room's tasks as one list to scroll (Gianni, 2026-12-03: "a scroller (were we can scroll down for future stuff and up
+  // for all past tasks[saved in the database]) with today kind of highlighted"): above today what the database holds (marked
+  // complete, skipped or in progress, in this cycle and earlier ones, one-offs, runoff logged or skipped) and the last 3
+  // days' still to do; then today; then everything still to come on the calendars. It opens on today.
+  const list = [];
+  for (const x of views) {
+    for (const t of x.V.T) if (t.status !== 'past') list.push({ t, x });   // 'past': not marked and more than 3 days ago
+    for (const t of CM.taskHistory(x.room, x.V.C, S.done, S.oneoffs, today)) list.push({ t, x });
+    for (const r of roDays(x.V, today)) list.push({ t: { date: r.date, ro: r }, x });   // today's runoff and the last 3 days'
+    for (const r of roHist(x.V, today)) list.push({ t: { date: r.date, ro: r }, x });   // earlier days logged or skipped
   }
-  for (const x of views) for (const r of roDays(x.V, today)) if (r.status !== 'done' && r.status !== 'skipped') list.push({ t: { date: r.date, ro: r }, x });   // runoff still to log
   // the Notes lists' tasks (ovNtRow): each on its day, after that day's room tasks, indented; the Daily tasks box hides them
   if (S.ovNtOn) {
     ovNtLoad();
     const on = new Set(groups.map(g => g.site.id));
-    for (const n of ovNtList(today)) if (on.has(n.site) && n.ovDay <= end) list.push({ t: { date: n.ovDay, nt: n }, x: null });
+    for (const n of ovNtList(today)) if (on.has(n.site)) list.push({ t: { date: n.ovDay, nt: n }, x: null });
   }
   const ntSec = k => NT_SECT.findIndex(([s]) => s === k), ntSiteN = id => SITES.findIndex(s => s.id === id);
   list.sort((a, b) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : (a.t.nt ? 1 : 0) - (b.t.nt ? 1 : 0)
     || (a.t.nt ? ntSiteN(a.t.nt.site) - ntSiteN(b.t.nt.site) || ntSec(a.t.nt.section) - ntSec(b.t.nt.section) || a.t.nt.sort - b.t.nt.sort || a.t.nt.id - b.t.nt.id
       : views.indexOf(a.x) - views.indexOf(b.x) || (a.t.ro ? -1 : 0) - (b.t.ro ? -1 : 0))));
-  h += `<div class="panel ov"><h3>Tasks, next 30 days<span class="grow"></span><label class="ov-ntsw"><input type="checkbox" id="ov-ntsw"${S.ovNtOn ? ' checked' : ''}>Daily tasks</label>`
+  h += `<div class="panel ov"><h3>Tasks<span class="grow"></span>${list.length ? '<button class="btn ghost" type="button" id="ov-today">Today</button>' : ''}<label class="ov-ntsw"><input type="checkbox" id="ov-ntsw"${S.ovNtOn ? ' checked' : ''}>Daily tasks</label>`
     + `${canWork ? '<button class="btn" type="button" id="ov-task-add">Add a task</button>' : ''}</h3>`;
-  if (!list.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing on the calendars in the next 30 days.</p></div>';
+  if (!list.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing on the calendars yet.</p></div>';
   else {
-    let band = 0, last = null;
-    h += `<div class="wrapx"><table class="ovt ovk"><thead><tr><th>Date</th><th>Location</th><th>Day</th><th>Task</th><th>Notes</th><th></th></tr></thead><tbody>`;
+    let band = 0, last = null, now = false;
+    const nowRow = has => `<tr class="ovt-now" id="ov-now"><td colspan="6">${esc(`Today · ${CM.wday(today)}${has ? '' : ' · nothing on the calendars'}`)}</td></tr>`;
+    h += `<div class="wrapx ovt-scroll" id="ov-tasks"><table class="ovt ovk"><thead><tr><th>Date</th><th>Location</th><th>Day</th><th>Task</th><th>Notes</th><th></th></tr></thead><tbody>`;
     for (const { t, x } of list) {
+      if (!now && t.date >= today) { now = true; h += nowRow(t.date === today); }
       const first = t.date !== last;
       if (first) { band = (band + 1) % 2; last = t.date; }
-      h += t.nt ? ovNtRow(t.nt, canWork, today, band, first) : t.ro ? ovRunoffRow(t.ro, x.room, canWork, today, band) : ovTaskRow(t, x.room, canWork, today, band);
+      const row = t.nt ? ovNtRow(t.nt, canWork, today, band, first) : t.ro ? ovRunoffRow(t.ro, x.room, canWork, today, band) : ovTaskRow(t, x.room, canWork, today, band);
+      h += t.date === today ? row.replace('<tr class="', '<tr class="now ') : row;   // today's rows stand out
     }
+    if (!now) h += nowRow(false);
     h += '</tbody></table></div>';
   }
   h += '</div>';
@@ -3357,10 +3397,24 @@ function renderRooms() {
       + '</div>';
   }
   h += '</div></div></div>';
+  // a redraw keeps the place, measured from the Today line (rows read later land above it without moving the view)
+  const box0 = $('ov-tasks'), now0 = box0 && box0.querySelector('#ov-now'), sig = `${S.ovf}|${S.ovNtOn}`;
+  const keep = now0 && S.ovTk === sig ? box0.scrollTop - now0.offsetTop : null;
   el.innerHTML = h;
+  S.ovTk = sig;
+  const box = $('ov-tasks');
+  if (box) { const nw = box.querySelector('#ov-now'); if (keep != null && nw) box.scrollTop = nw.offsetTop + keep; else ovToToday(box); }
+  const tb = $('ov-today');
+  if (tb) tb.addEventListener('click', () => { const b = $('ov-tasks'); if (b) ovToToday(b, true); });
   ovWire(el); ovfWire(el);
   ovGlLoad();
   ovVegLoad();
+}
+// the Overview's task list scrolled so today's line sits at the top, the past above it
+function ovToToday(box, smooth) {
+  if (!box.clientHeight) { requestAnimationFrame(() => { if (box.isConnected && box.clientHeight) ovToToday(box, smooth); }); return; }   // not shown yet: once it is
+  const r = box.querySelector('#ov-now'), th = box.querySelector('thead'), top = r ? Math.max(0, r.offsetTop - (th ? th.offsetHeight : 0)) : 0;
+  if (smooth && box.scrollTo) box.scrollTo({ top, behavior: 'smooth' }); else box.scrollTop = top;
 }
 /* ----- a site's Veg room: Metrc's veg locations (clone batches and tagged plants) and the moms, a row per strain with its
    cut days and the oldest batch's age, and the flower rooms whose planned runs name that strain ----- */
@@ -4849,20 +4903,23 @@ async function ovNtLoad(force) {
   if (!sb || O.busy || (!force && O.rows && Date.now() - O.at < 60e3)) return;
   O.busy = true;
   try {
-    const [r, a] = await Promise.all([ntRead('all', today), sb.from('cult_notes_tasks').select('id,site,section,text,room_id,place,who,daily,day,status,status_by,status_at,done_day,note,ref,sort')
-      .gt('day', today).lte('day', CM.addDays(today, 30)).eq('daily', false)]);
+    const cols = 'id,site,section,text,room_id,place,who,daily,day,status,status_by,status_at,done_day,note,ref,sort';
+    const [r, a, p] = await Promise.all([ntRead('all', today), sb.from('cult_notes_tasks').select(cols)
+      .gt('day', today).lte('day', CM.addDays(today, 30)).eq('daily', false),
+      sb.from('cult_notes_tasks').select(cols).eq('daily', false).eq('status', 'done').lt('done_day', today).gte('done_day', CM.addDays(today, -200)).order('done_day').limit(1000)]);
     if (a.error) throw a.error;
     O.rows = r.rows; O.daily = r.daily; O.ahead = (a.data || []).filter(t => t.status !== 'done');
+    O.past = p.error ? O.past || [] : p.data || [];   // done before today: the Overview's past
   } catch (e) { O.rows = O.rows || []; }
   O.busy = false; O.at = Date.now();
-  const sig = JSON.stringify([O.rows, O.daily, O.ahead]);
+  const sig = JSON.stringify([O.rows, O.daily, O.ahead, O.past]);
   if (sig !== O.sig) { O.sig = sig; if (ovOn() && S.ovNtOn && S.ovf !== 'veg') render(); }
 }
 setInterval(() => { if (ovOn() && S.ovNtOn && !document.hidden) ovNtLoad(); }, 60e3);
 // the Overview's Notes tasks, each with the day it is on (ovDay): today's lists, and tasks typed for the days ahead
 function ovNtList(today) {
   const O = S.ovNt;
-  return [...(O.rows || []).map(t => ({ ...t, ovDay: today })), ...(O.ahead || []).map(t => ({ ...t, ovDay: t.day }))];
+  return [...(O.past || []).map(t => ({ ...t, ovDay: t.done_day })), ...(O.rows || []).map(t => ({ ...t, ovDay: today })), ...(O.ahead || []).map(t => ({ ...t, ovDay: t.day }))];
 }
 function ovNtRow(t, canWork, today, band, first) {
   const day = t.ovDay, st = ntState(t, day, day === today ? S.ovNt.daily : []), where = ntWhere(t);
@@ -5657,9 +5714,10 @@ async function progTask(V, b) {
 }
 // the day's runoff on the Overview: where it stands, and a press opens the room's form for the day
 function ovRunoffRow(r, room, canWork, today, band) {
-  const st = r.status === 'done' ? `<small class="tdone">Logged${roWho(r) ? ` by ${esc(roWho(r))}` : ''}</small>` : r.got.length ? `<small>${esc(`Zone${r.got.length === 1 ? '' : 's'} ${r.got.join(', ')} logged · not yet ${r.left.join(', ')}`)}</small>` : '';
-  const act = canWork && S.rooms.some(x => x.id === room.id) ? `<button class="btn${r.status === 'done' ? ' ghost' : ''}" type="button" data-rogo="${esc(room.id)}" data-roday="${r.date}">${r.status === 'done' ? 'Open' : 'Enter numbers'}</button>` : '';
-  return `<tr class="b${band}${r.status === 'done' ? ' closed' : ''}">${ovDateTd(r.date, r.status === 'done' ? 'done' : r.status === 'late' ? 'late' : '', today)}<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
+  const st = r.status === 'done' ? `<small class="tdone">Logged${roWho(r) ? ` by ${esc(roWho(r))}` : ''}</small>` : r.status === 'skipped' ? `<small>Skipped${roWho(r) ? ` by ${esc(roWho(r))}` : ''}</small>` : r.got.length ? `<small>${esc(`Zone${r.got.length === 1 ? '' : 's'} ${r.got.join(', ')} logged · not yet ${r.left.join(', ')}`)}</small>` : '';
+  const shut = r.status === 'done' || r.status === 'skipped';
+  const act = canWork && S.rooms.some(x => x.id === room.id) ? `<button class="btn${shut ? ' ghost' : ''}" type="button" data-rogo="${esc(room.id)}" data-roday="${r.date}">${shut ? 'Open' : 'Enter numbers'}</button>` : '';
+  return `<tr class="b${band}${shut ? ' closed' : ''}">${ovDateTd(r.date, r.status === 'done' ? 'done' : r.status === 'late' ? 'late' : '', today)}<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
     + `<td class="ov-day">Day ${r.day}</td><td class="ov-k">RUNOFF</td><td class="ov-n">Feed and runoff, each zone${st}</td><td class="tact"><span class="ov-ta">${act}</span></td></tr>`;
 }
 // one task row, as the sheet lays it out: date, location, day, task kind, notes; then Mark complete and In progress (who and
@@ -5667,14 +5725,14 @@ function ovRunoffRow(r, room, canWork, today, band) {
 function ovTaskRow(t, room, canWork, today, band) {
   const closedRow = t.status === 'done' || t.status === 'skipped';
   const by = closedRow ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
-  const act = canWork ? taskBtns(t, room) : '';
+  const act = canWork && !t.old ? taskBtns(t, room) : '';   // an earlier cycle's row is history: its buttons would act on this cycle
   const kind = String(t.kind || 'TASK').toUpperCase();
   const st = t.status === 'done' ? 'done' : !closedRow && t.status !== 'progress' && t.date < today ? 'late' : '';
   return `<tr class="b${band}${closedRow ? ' closed' : ''}">${ovDateTd(t.date, st, today)}`
     + `<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
     + `<td class="ov-day">${t.day != null ? `Day ${t.day}` : ''}</td><td class="ov-k ${kind === 'ACTION' ? 'act' : ''}">${esc(kind)}</td>`
     + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${taskProgLine(t, room, canWork)}</td>`
-    + `<td class="tact"><span class="ov-ta">${act}${canWork ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" data-room-id="${esc(room.id)}" aria-label="Edit ${esc(t.text)}">&#8943;</button>` : ''}</span></td></tr>`;
+    + `<td class="tact"><span class="ov-ta">${act}${canWork && !t.old ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" data-room-id="${esc(room.id)}" aria-label="Edit ${esc(t.text)}">&#8943;</button>` : ''}</span></td></tr>`;
 }
 /* Growlink on the Overview: every switched-on room's cult_growlink_now row (no log, no equipment), read when the Overview
    opens, every 5 minutes while it is shown, and on Refresh; judged like the room page's tiles (CM.glView). */
@@ -7226,6 +7284,8 @@ function roSkips(V) {
   return out;
 }
 const roDays = (V, today) => { const use = runoffInUse(V.room.site); return CM.runoffDays(V.C, V.P, V.runoff, roNeed(V), today, 3, roSkips(V)).filter(r => r.date === today || use); };
+// the runoff days before those, logged or skipped (the Overview's past)
+const roHist = (V, today) => CM.runoffDays(V.C, V.P, V.runoff, roNeed(V), today, 40, roSkips(V)).filter(r => r.date < CM.addDays(today, -3) && (r.status === 'done' || r.status === 'skipped'));
 // a line of the sheet, in its order (the growers' RUN OFF & FEED LOG): feed amount, EC and pH, then the runoff's; also the print's
 const RO_F = [['cup_ml', 'Feed amount (ml)', 0.0001, 100000], ['feed_ec', 'Feed EC', 0, 30], ['feed_ph', 'Feed pH', 0, 14],
   ['tray_ml', 'Runoff amount (ml)', 0, 100000], ['runoff_ec', 'Runoff EC', 0, 30], ['runoff_ph', 'Runoff pH', 0, 14]];

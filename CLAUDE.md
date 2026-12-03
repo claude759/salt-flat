@@ -1029,6 +1029,12 @@ launch. The check fails if one of the three pieces is missing.
   instead of a plan in the dark, since CO2 is held to the plan only with the lights on.
   **Next trims list Metrc's strains** (Gianni, same day: "they should come from real time metrc data"): each room's strains
   in flower in Metrc now with their plants, and the lights of the zone that holds each (none for a strain on no zone).
+  **The Overview's tasks are one list to scroll** (Gianni, 2026-12-03: "this should be a scroller (were we can scroll down
+  for future stuff and up for all past tasks[saved in the database]) with today kind of highlighted"): above a blue Today line
+  what the database holds (tasks marked complete, skipped or in progress, this cycle's and earlier cycles' (`CM.taskHistory`),
+  one-offs, runoff logged or skipped, Notes tasks done on their day) and the last 3 days' still to do; below it every task
+  still to come on the calendars (no 30-day cut; Notes tasks typed ahead, 30 days). Today's rows are tinted blue. The box
+  opens on the Today line, keeps its place through a redraw, and its Today button scrolls back.
   **Tasks are edited from the Overview too** (Gianni, same day: "it would probably be nice to be able to edit these from
   here as well"): each row's ⋯ opens the room page's own task editor (`taskMenu`: note, move to another day, skip, delete
   a one-off), the row shows the move and the note, and Add a task (`addTaskPop` with the rooms) picks the room in a

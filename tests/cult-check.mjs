@@ -444,7 +444,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /left \? `\$\{left\} zone\$\{left === 1 \? '' : 's'\} still blank` : ''/.test(html) && /ps\.unsent === ps\.strains \? 'not sent to Art yet' : `\$\{ps\.unsent\} not sent to Art yet`/.test(html),
     "a harvest waiting on its next run says In progress once its plan has numbers, until every zone is entered and sent to Art");
   ok(/return `<button class="btn tick" type="button" data-done="1" \$\{data\}>Mark complete<\/button>\$\{t\.status === 'progress' \? '' : `<button class="btn tprogb" type="button" data-prog="1" \$\{data\}>In progress<\/button>`\}`;/.test(html)
-    && /const act = canWork \? taskBtns\(t, room\) : '';/.test(html) && /const act = !canWork \? '' : taskBtns\(t, null\);/.test(html)
+    && /const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /const act = !canWork \? '' : taskBtns\(t, null\);/.test(html)
     && /for \(const b of document\.querySelectorAll\('#view-room \.tprogb'\)\) b\.addEventListener\('click', e => \{ e\.stopPropagation\(\); progTask\(V, b\); \}\);/.test(html)
     && /if \(room\) progTask\(roomView\(room, CM\.todayLA\(\)\), b\);/.test(html)
     && /data-prog="1" \$\{data\}>In progress<\/button>/.test((html.match(/function vegTaskRow[\s\S]*?\n\}/) || [''])[0]) && /el\.querySelectorAll\('\.vprog'\)/.test(html)
@@ -740,7 +740,8 @@ assert.equal(CM.runoffPct({ cup_ml: 500, tray_ml: 100 }), 20); assert.equal(CM.r
     && /return CM\.runoffDays\(V\.C, V\.P, V\.runoff, roNeed\(V\), today, 3, roSkips\(V\)\)\.filter\(r => r\.date === today \|\| use\);/.test(html)
     && /if \(!\(S\.me && \(S\.me\.work \|\| S\.me\.edit\)\)\) \{ openPanel\('runoff'\); return; \}/.test(html),
     "the room's Tasks list the day's runoff (and, where runoff is logged in the app, days not done) with Skip; Needs attention says which days weren't logged and opens that day; read-only people get the log");
-  ok(/for \(const x of views\) for \(const r of roDays\(x\.V, today\)\) if \(r\.status !== 'done' && r\.status !== 'skipped'\) list\.push\(\{ t: \{ date: r\.date, ro: r \}, x \}\);/.test(html)
+  ok(/for \(const r of roDays\(x\.V, today\)\) list\.push\(\{ t: \{ date: r\.date, ro: r \}, x \}\);/.test(html)
+    && /for \(const r of roHist\(x\.V, today\)\) list\.push\(\{ t: \{ date: r\.date, ro: r \}, x \}\);/.test(html)
     && /function ovRunoffRow\(r, room, canWork, today, band\)/.test(html) && /S\.roGoDay = b\.dataset\.roday \|\| null; location\.hash = `room=\$\{b\.dataset\.rogo\}&runoff`;/.test(html)
     && /if \(S\.toRunoff && S\.room && S\.me && \(S\.me\.work \|\| S\.me\.edit\)\) S\.runoffForm = \{ day: CM\.isDay\(S\.roGoDay\) && S\.roGoDay <= CM\.todayLA\(\) \? S\.roGoDay : CM\.todayLA\(\), draft: \{\} \};/.test(html)
     && /if \(S\.toRunoff\) history\.replaceState\(null, '', location\.pathname \+ location\.search \+ location\.hash\.replace\(\/&runoff\(=\[\\d-\]\+\)\?\(\?=&\|\$\)\/, ''\)\);/.test(html)
@@ -1319,8 +1320,28 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/data-done="1" \$\{data\}>Mark complete<\/button>/.test(html) && /'Completed' : 'Skipped'\}\$\{t\.doneBy \? ` by \$\{esc\(whoName\(t\.doneBy\)\)\}`/.test(html) && /whenSaid\(t\.doneAt\)/.test(html), 'Mark complete, then who completed it and when');
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
-  ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks, next 30 days<span class=\"grow\"><\/span><label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
-  ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
+  ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
+  // the Overview's tasks scroll (2026-12-03, Gianni: "scroll down for future stuff and up for all past tasks[saved in the database]
+  // with today kind of highlighted")
+  ok(/for \(const t of x\.V\.T\) if \(t\.status !== 'past'\) list\.push\(\{ t, x \}\);/.test(html) && /for \(const t of CM\.taskHistory\(x\.room, x\.V\.C, S\.done, S\.oneoffs, today\)\) list\.push\(\{ t, x \}\);/.test(html)
+    && /<div class="wrapx ovt-scroll" id="ov-tasks">/.test(html) && /h \+= t\.date === today \? row\.replace\('<tr class="', '<tr class="now '\) : row;/.test(html)
+    && /if \(box\) \{ const nw = box\.querySelector\('#ov-now'\); if \(keep != null && nw\) box\.scrollTop = nw\.offsetTop \+ keep; else ovToToday\(box\); \}/.test(html)
+    && /const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /\$\{canWork && !t\.old \? `<button class="btn ghost tmenu"/.test(html) && /\.ovt-scroll thead th\{position:sticky;top:0;z-index:2\}/.test(html)
+    && /\.eq\('status', 'done'\)\.lt\('done_day', today\)/.test(html) && /\.\.\.\(O\.past \|\| \[\]\)\.map\(t => \(\{ \.\.\.t, ovDay: t\.done_day \}\)\)/.test(html),
+    "the Overview's tasks: one list to scroll, the database's past above today's line (today's rows marked), all to come below; it opens on today and keeps its place");
+  {
+    const room = { id: 'R1', tasks: [{ day: 5, kind: 'SPRAY', text: 'Cal 58' }, { day: 36, kind: 'ACTION', text: 'Final leaf pull' }] }, C = { flip: '2026-12-01' };
+    const done = [{ room_id: 'R1', cycle: '2026-12-01', task_key: '5|CAL 58', status: 'done' },          // this cycle: tasks() has it
+      { room_id: 'R1', cycle: '2026-09-20', task_key: '5|CAL 58', status: 'done', done_by: 'a@x' },      // an earlier cycle
+      { room_id: 'R1', cycle: '2026-09-20', task_key: '9|OLD TASK', status: 'skipped' },                  // gone from the calendar
+      { room_id: 'R1', cycle: '2026-09-20', task_key: 'VEG|3|WATER', status: 'done' },                    // a veg tick
+      { room_id: 'R2', cycle: '2026-09-20', task_key: '5|CAL 58', status: 'done' }];                       // another room
+    const one = [{ id: 7, room_id: 'R1', due: '2026-10-01', kind: 'ACTION', text: 'Fix fan', status: 'done' }, { id: 8, room_id: 'R1', due: '2026-11-25', text: 'Open', status: 'open' }];
+    const H = CM.taskHistory(room, C, done, one, '2026-12-03');
+    assert.deepEqual(H.map(t => [t.date, t.text, t.status]), [['2026-09-24', 'Cal 58', 'done'], ['2026-09-28', 'OLD TASK', 'skipped'], ['2026-10-01', 'Fix fan', 'done']],
+      "earlier cycles' marks on their days (named from the calendar, else the key), and closed one-offs from before the cycle"); n++;
+  }
+  ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
   ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
     'the top bar has buttons for Overview, Trim Yields, Checklists and Alerts (they replaced the page selector)');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
@@ -1559,8 +1580,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       assert.equal(CM.mergeLines('a', 'a\nm', 'a'), 'a\nm', 'nobody else typed: mine'); n++;
       assert.equal(CM.mergeLines('a', 'a', 'a\nt'), 'a\nt', 'I typed nothing: theirs'); n++;
       // the Overview (2026-12-02: "I want these Notes tasks to be visible hear on the overview ... (maybe the daily tasks are indentented)")
-      ok(/for \(const n of ovNtList\(today\)\) if \(on\.has\(n\.site\) && n\.ovDay <= end\) list\.push\(\{ t: \{ date: n\.ovDay, nt: n \}, x: null \}\);/.test(html)
-        && /h \+= t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
+      ok(/for \(const n of ovNtList\(today\)\) if \(on\.has\(n\.site\)\) list\.push\(\{ t: \{ date: n\.ovDay, nt: n \}, x: null \}\);/.test(html)
+        && /const row = t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
         && /localStorage\.setItem\('cult\.ovNotes', ns\.checked \? '1' : '0'\)/.test(html) && /data-ntst="\$\{t\.id\}" data-ntday="\$\{day\}"/.test(html),
         "the Overview: each day's Notes tasks indented under its room tasks, tagged DAILY, with their own status; the Daily tasks box hides them");
       // carry-over follows use (2026-12-03): a task still to do moves on only from a day its facility marked something done
