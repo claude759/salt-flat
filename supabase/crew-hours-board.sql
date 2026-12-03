@@ -33,7 +33,8 @@ begin
   if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 400 then
     raise exception 'bad_range: from % to %', p_from, p_to;
   end if;
-  select coalesce(bool_or(a.is_admin), false) into adm from ts_access a where lower(a.email) = em and a.active;
+  adm := public.ts_is_admin();   -- a Google sign-in only (ts-app-signin.sql), like the Timesheet app's Admin
+
   select coalesce(array_agg(v.view_id order by v.view_id), '{}') into vs
     from crew_board_views v
    where adm or exists (select 1 from ts_view_grants g join ts_access a on lower(a.email) = lower(g.email) and a.active

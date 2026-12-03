@@ -22,9 +22,13 @@
 //     yourself or an admin.
 //     Bans the login, gives it a password nobody knows and ends its sign-ins (cult_people_signout), so it can't sign in to
 //     any Wizard Trees app; its history stays (cult_deleted, cult_people_log).
-//   action:'undelete' {user_id} - Restore login: lifts the ban and emails a new temporary password, returned once.
+//   action:'undelete' {user_id} - Restore login: lifts the ban and emails a new temporary password, returned once. Only a login
+//     deleted here (cult_deleted, claimed first so two Restores can't both go on); Delete login only someone added or given
+//     access on the People page, and not one already deleted. A login protected since its delete (below) comes back with no
+//     password: the BA app sets one.
 // Invite and reset don't touch someone whose access was removed (cult_removed) or whose login was deleted until an admin
-// restores it.
+// restores it. Invite, reset, delete and undelete never set or take away the password of someone with timesheet access
+// (ts_access) or of an admin (the BA app's, any region, or this app's): keepPassword() below.
 // Self-contained (no _shared import). Deploy from the repo root (the gateway checks the sign-in token):
 //   supabase functions deploy cult-account --project-ref dhiqhgtmelxwelyoowle --use-api
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -70,13 +74,15 @@ const creds = (email: string, pw: string) => `<div style="background:#f2f6f3;bor
   <div style="font-size:12px;color:#555">Your login</div><b style="font-size:15px">${esc(email)}</b>
   <div style="font-size:12px;color:#555;margin-top:6px">Temporary password</div><b style="font-size:15px">${esc(pw)}</b></div>`;
 const ADMIN_LINE = "You're an admin: on the People page you can add people, reset passwords and sign people out.";
-function inviteMail(name: string, email: string, pw: string | null, admin = false) {
+function inviteMail(name: string, email: string, pw: string | null, admin = false, temp = false) {
   const hi = `Hi ${esc(name || "there")},`;
   const adm = admin ? `<p style="margin:0 0 12px">${esc(ADMIN_LINE)}</p>` : "", admT = admin ? `\n\n${ADMIN_LINE}` : "";
   if (!pw) {
+    // the login keeps the password it has (2026-12-03: it may be one an admin set, not the field app's)
+    const how = temp ? "the temporary password in your latest Wizard Trees email that gave you one (you'll choose your own when you sign in)" : "the password you already have for it";
     const html = shell("You're set up on the cultivation app", `<p style="margin:0 0 12px">${hi} you can now use the Wizard Trees cultivation app: the rooms, the daily opening and closing checklists and the alerts.</p>
-      <p style="margin:0 0 12px">Sign in with the email and password you already use for the Wizard Trees field app (<b>${esc(email)}</b>).</p>${adm}${button}${tip}`);
-    const text = `${name ? `Hi ${name}` : "Hi"}, you can now use the Wizard Trees cultivation app. Sign in with the email and password you already use for the Wizard Trees field app (${email}).${admT}\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.`;
+      <p style="margin:0 0 12px">Sign in with your Wizard Trees email (<b>${esc(email)}</b>) and ${esc(how)}.</p>${adm}${button}${tip}`);
+    const text = `${name ? `Hi ${name}` : "Hi"}, you can now use the Wizard Trees cultivation app. Sign in with your Wizard Trees email (${email}) and ${how}.${admT}\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.`;
     return { subject: "You're set up on the Wizard Trees cultivation app", html, text };
   }
   const html = shell("You're set up on the cultivation app", `<p style="margin:0 0 12px">${hi} you're set up on the Wizard Trees cultivation app: the rooms, the daily opening and closing checklists and the alerts.</p>
@@ -106,13 +112,17 @@ async function caller(req: Request) {
 }
 type By = NonNullable<Awaited<ReturnType<typeof caller>>>;
 async function findLogin(email: string) {
-  const { data: p, error } = await db.from("profiles").select("id,email,full_name,role,non_ba,region").eq("email", email).maybeSingle();
+  const { data: p, error } = await db.from("profiles").select("id,email,full_name,role,non_ba,region,must_change_password").eq("email", email).maybeSingle();
   if (error) throw new Error(error.message);
   if (!p) return null;
   const { data: u, error: uErr } = await db.auth.admin.getUserById(p.id);
-  if (uErr || !u?.user) return null;
-  const providers = (u.user.identities || []).map((i: any) => i.provider);
-  return { id: p.id as string, name: p.full_name as string | null, password: providers.includes("email") };
+  if (uErr) throw new Error(uErr.message);
+  if (!u?.user) return null;
+  // a password set by an admin (here or in the BA app) adds no email identity, and an email identity can exist without a
+  // password, so ask the database whether the login has one
+  const { data: hp, error: hErr } = await db.rpc("cult_login_has_password", { p_user: p.id });
+  if (hErr) throw new Error(hErr.message);
+  return { id: p.id as string, name: p.full_name as string | null, password: hp === true, email: String(u.user.email || "").toLowerCase(), temp: p.must_change_password === true };
 }
 
 // someone whose access was removed on the People page is not added or given a password until an admin restores them
@@ -129,15 +139,46 @@ async function deletedLogin(id: string) {
   return !!data;
 }
 const DELETED = { ok: false, error: "deleted", message: "Their login was deleted. Press Restore login first." };
-// a login whose password also opens timesheets (ts_access.app_signin: the Timesheets page in this app, on its sign-in, 2026-12-03,
-// supabase/ts-app-signin.sql): nobody here sets its password, so no admin of this app can sign in as them and reach payroll
-// hours. Checked by email, so a login not made yet for such an email is refused too. Gianni resets it from the BA app.
+// someone with Timesheet access (a ts_access row: its app_signin lets their password open their payroll hours in this app's
+// Timesheets page, 2026-12-03, supabase/ts-app-signin.sql): nobody here sets or takes away their password, so no admin of this
+// app can sign in as them and reach payroll hours. Any row, switched on or not and active or not, since a password set before
+// it is switched on would open their hours after. Checked by email, so a login not made yet for such an email is refused too.
 async function timesheetLogin(email: string) {
-  const { data, error } = await db.from("ts_access").select("email").eq("email", email).eq("active", true).eq("app_signin", true).maybeSingle();
+  const { data, error } = await db.from("ts_access").select("email").eq("email", email).maybeSingle();
   if (error) throw new Error(error.message);
   return !!data;
 }
-const TIMESHEETS = { ok: false, error: "timesheets", message: "This login also opens timesheets, so its password can't be set here. Gianni resets it from the BA app." };
+const TIMESHEETS = { ok: false, error: "timesheets", message: "They have timesheet access, so only the BA app can set their password. Ask Gianni." };
+const TIMESHEETS_DEL = { ok: false, error: "timesheets", message: "They have timesheet access, so their login can't be deleted here. Ask Gianni." };
+// an admin of the BA app (profiles.role 'admin', any region: its admins set passwords there) or of this app (cult_admins, by the
+// login's address, as cult_admin_of reads it). Signing in as one would let an admin here reach the logins above through the BA
+// app, or act as another admin, so nobody here sets or takes away an admin's password either. A failed read refuses.
+async function adminLogin(emails: string[], id: string | null) {
+  if (id) {
+    const { data, error } = await db.from("profiles").select("id").eq("id", id).eq("role", "admin").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (data) return true;
+  }
+  for (const e of emails) {
+    const { data: p, error: pErr } = await db.from("profiles").select("id").eq("email", e).eq("role", "admin").limit(1);
+    if (pErr) throw new Error(pErr.message);
+    if (p && p.length) return true;
+    const { data: a, error: aErr } = await db.from("cult_admins").select("email").eq("email", e).maybeSingle();
+    if (aErr) throw new Error(aErr.message);
+    if (a) return true;
+  }
+  return false;
+}
+const ADMIN_PW = { ok: false, error: "admin", message: "This is an admin's login, so only the BA app can set its password. Ask Gianni." };
+const ADMIN_DEL = { ok: false, error: "admin", message: "An admin's login can't be deleted here." };
+// before any action that sets or takes away a password: the address typed and the login's own (they can differ), and the login.
+// del: the words for Delete login.
+async function keepPassword(emails: string[], id: string | null, del = false): Promise<Response | null> {
+  const es = [...new Set(emails.map((e) => String(e || "").trim().toLowerCase()).filter(Boolean))];
+  for (const e of es) if (await timesheetLogin(e)) return json(del ? TIMESHEETS_DEL : TIMESHEETS, 400);
+  if (await adminLogin(es, id)) return json(del ? ADMIN_DEL : ADMIN_PW, 400);
+  return null;
+}
 // the addresses copied on every invite (cult_invite_cc), never the person invited
 async function inviteCc(to: string) {
   const { data, error } = await db.from("cult_invite_cc").select("email");
@@ -153,7 +194,7 @@ async function invite(by: By, b: any) {
   if (was && await removedLogin(was.id)) return json(REMOVED, 400);
   if (was && await deletedLogin(was.id)) return json(DELETED, 400);
   const what = !was ? "new login" : was.password ? "has a password" : "no password yet";
-  if ((!was || !was.password) && await timesheetLogin(email)) return json(TIMESHEETS, 400);   // it would set a password
+  if (!was || !was.password) { const no = await keepPassword([email, was?.email ?? ""], was?.id ?? null); if (no) return no; }   // it would set a password
   if (dry) return json({ ok: true, dry: true, what, cc: (await inviteCc(email)).length });
   let pw: string | null = null, created = false;
   if (!was) {
@@ -180,8 +221,9 @@ async function invite(by: By, b: any) {
   }
   let emailed = false;
   const cc = await inviteCc(email);
-  try { const m = inviteMail(name || was?.name || "", email, pw, made); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
-  return json({ ok: true, what, created, temp_password: pw, emailed, listed: !cErr, admin: made, access: given, access_error: accErr, cc: cc.length });
+  const temp = !pw && !!was?.temp;   // kept, but still the temporary one they were given
+  try { const m = inviteMail(name || was?.name || "", email, pw, made, temp); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
+  return json({ ok: true, what, created, temp_password: pw, temp, emailed, listed: !cErr, admin: made, access: given, access_error: accErr, cc: cc.length });
 }
 
 async function reset(b: any) {
@@ -193,7 +235,7 @@ async function reset(b: any) {
   if (!was) return json({ ok: false, error: "no_login", message: "They have no login yet. Add them again." }, 400);
   if (await removedLogin(was.id)) return json(REMOVED, 400);
   if (await deletedLogin(was.id)) return json(DELETED, 400);
-  if (await timesheetLogin(email)) return json(TIMESHEETS, 400);
+  { const no = await keepPassword([email, was.email], was.id); if (no) return no; }
   const pw = tempPw();
   const { error } = await db.auth.admin.updateUserById(was.id, { password: pw });
   if (error) return json({ ok: false, error: "password_failed", message: error.message }, 400);
@@ -204,18 +246,32 @@ async function reset(b: any) {
   return json({ ok: true, temp_password: pw, emailed, cc: cc.length });
 }
 
-// Delete login / Restore login: any admin of this app; never yourself; never an admin
-async function target(by: By, b: any): Promise<{ err?: Response; id?: string; email?: string; name?: string }> {
+// Delete login / Restore login: any admin of this app; never yourself; Delete never an admin
+async function target(by: By, b: any, restore = false): Promise<{ err?: Response; id?: string; email?: string; name?: string }> {
   const id = String(b.user_id ?? "");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return { err: json({ ok: false, error: "bad_input", message: "Which login?" }, 400) };
-  if (id === by.id) return { err: json({ ok: false, error: "self", message: "You can't delete your own login." }, 400) };
+  if (id.toLowerCase() === by.id.toLowerCase()) return { err: json({ ok: false, error: "self", message: restore ? "That's your own login." : "You can't delete your own login." }, 400) };
   const { data: u, error } = await db.auth.admin.getUserById(id);
   if (error || !u?.user) return { err: json({ ok: false, error: "no_login", message: "There is no such login." }, 400) };
   const email = String(u.user.email || "").toLowerCase();
-  const { data: p } = await db.from("profiles").select("full_name,role,region,active").eq("id", id).maybeSingle();
-  const { data: a } = await db.from("cult_admins").select("email").eq("email", email).maybeSingle();
-  if ((p && p.role === "admin" && p.active !== false && !p.region) || a) return { err: json({ ok: false, error: "admin", message: "An admin's login can't be deleted here." }, 400) };
+  const { data: p, error: pErr } = await db.from("profiles").select("full_name,role,region,active").eq("id", id).maybeSingle();
+  if (pErr) throw new Error(pErr.message);
+  const { data: a, error: aErr } = await db.from("cult_admins").select("email").eq("email", email).maybeSingle();
+  if (aErr) throw new Error(aErr.message);
+  // an admin of the BA app (any region, active or not) or of this app
+  if (!restore && ((p && p.role === "admin") || a)) return { err: json(ADMIN_DEL, 400) };
   return { id, email, name: (p?.full_name as string) || email };
+}
+// added on the People page (cult_people) or given access there (cult_access). Not someone who only opened the page (cult_seen)
+// or was only removed (cult_removed: Remove access takes any id without a trace): Delete then Restore would hand their login's
+// new password to the admin. A failed read refuses.
+async function onPeople(email: string) {
+  for (const [t, col, v] of [["cult_people", "email", email], ["cult_access", "email", email]] as const) {
+    const { data, error } = await db.from(t).select(col).eq(col, v).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (data) return true;
+  }
+  return false;
 }
 async function note(by: By, id: string, email: string, action: string, detail: string | null = null) {
   await db.from("cult_people_log").insert({ by_email: by.email, by_name: by.name, user_id: id, email, action, detail });
@@ -223,22 +279,50 @@ async function note(by: By, id: string, email: string, action: string, detail: s
 async function del(by: By, b: any) {
   const t = await target(by, b);
   if (t.err) return t.err;
+  if (!(await onPeople(t.email!))) return json({ ok: false, error: "not_listed", message: "They were never added here, so their login can't be deleted here." }, 400);
+  { const no = await keepPassword([t.email!], t.id!, true); if (no) return no; }
+  if (await deletedLogin(t.id!)) return json({ ok: false, error: "deleted", message: "Their login is already deleted." }, 400);
+  // the record first: Restore login only lifts a delete it can find, so a ban without one could never be undone here
+  const stamp = new Date().toISOString();
+  const { error: rErr } = await db.from("cult_deleted").insert({ user_id: t.id, email: t.email, deleted_at: stamp, deleted_by: by.name || by.email });
+  if (rErr) return json(rErr.code === "23505" ? { ok: false, error: "deleted", message: "Their login is already deleted." } : { ok: false, error: "delete_failed", message: rErr.message }, 400);
   const { error } = await db.auth.admin.updateUserById(t.id!, { ban_duration: "876000h", password: crypto.randomUUID() + crypto.randomUUID() });
-  if (error) return json({ ok: false, error: "delete_failed", message: error.message }, 400);
+  if (error) {
+    // the answer may be lost after the ban took: take this call's record back only when a fresh read shows for sure that the
+    // login isn't banned; banned, or it can't be told, goes on as a delete (Restore login undoes it either way)
+    const { data: now, error: nErr } = await db.auth.admin.getUserById(t.id!);
+    const until = (now?.user as any)?.banned_until;
+    if (!nErr && now?.user && !(until && Date.parse(until) > Date.now())) {
+      const { error: dErr } = await db.from("cult_deleted").delete().eq("user_id", t.id!).eq("deleted_at", stamp);
+      return json({ ok: false, error: "delete_failed", message: error.message + (dErr ? " Its record stays: Restore login clears it." : "") }, 400);
+    }
+  }
   const so = await by.as.rpc("cult_people_signout", { p_user: t.id });   // ends every sign-in (logged as a sign-out)
-  await db.from("cult_deleted").upsert({ user_id: t.id, email: t.email, deleted_at: new Date().toISOString(), deleted_by: by.name || by.email }, { onConflict: "user_id" });
   await note(by, t.id!, t.email!, "delete");
   return json({ ok: true, signed_out: so.error ? null : (so.data?.signed_out ?? 0), signout_error: so.error?.message ?? null });
 }
 async function undel(by: By, b: any) {
-  const t = await target(by, b);
+  const t = await target(by, b, true);
   if (t.err) return t.err;
-  if (await timesheetLogin(t.email!)) return json(TIMESHEETS, 400);   // Restore login sets a password
+  // claim the record first (taking it is the claim), so two Restores, or a Restore and a Delete's rollback, can't both go on;
+  // it goes back if the restore doesn't happen
+  const { data: rec, error: cErr } = await db.from("cult_deleted").delete().eq("user_id", t.id!).select("user_id,email,deleted_at,deleted_by");
+  if (cErr) throw new Error(cErr.message);
+  if (!rec || !rec.length) return json({ ok: false, error: "not_deleted", message: "That login wasn't deleted here, so it can't be restored here." }, 400);
+  const putBack = async () => { await db.from("cult_deleted").insert(rec[0]); };
+  let prot: Response | null;
+  try { prot = await keepPassword([t.email!], t.id!); } catch (e) { await putBack(); throw e; }
+  // protected since the delete (timesheet access, or an admin now): lift the ban with no password; the BA app sets one
+  if (prot) {
+    const { error } = await db.auth.admin.updateUserById(t.id!, { ban_duration: "none" });
+    if (error) { await putBack(); return json({ ok: false, error: "restore_failed", message: error.message }, 400); }
+    await note(by, t.id!, t.email!, "undelete", "no password: the BA app sets it");
+    return json({ ok: true, temp_password: null, emailed: false, cc: 0, no_password: true });
+  }
   const pw = tempPw();
   const { error } = await db.auth.admin.updateUserById(t.id!, { ban_duration: "none", password: pw });
-  if (error) return json({ ok: false, error: "restore_failed", message: error.message }, 400);
+  if (error) { await putBack(); return json({ ok: false, error: "restore_failed", message: error.message }, 400); }
   await db.from("profiles").update({ must_change_password: true }).eq("id", t.id);
-  await db.from("cult_deleted").delete().eq("user_id", t.id);
   await note(by, t.id!, t.email!, "undelete");
   let emailed = false;
   const cc = await inviteCc(t.email!);

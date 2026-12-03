@@ -953,11 +953,27 @@ launch. The check fails if one of the three pieces is missing.
   `app_signin` and this app counts the session (`cult_can_view`: still open, not removed, may open the app), so Sign out
   everywhere, Remove access and Delete login on People end it too. Admin (who sees what) and Crew hours (enter, approve) stay
   Google-only (`ts_google_email`), so a password someone set can at most see and fix that person's hours; Gianni's own
-  Cultivation sign-in sees every CA hour through a `*`/`*` grant, like Victoria's. This app's People page never sets a password
-  on such a login (Add, Reset password, Restore login: `cult-account`'s `timesheetLogin`); a BA-app admin still can (the
-  trade-off he chose). The button shows when `ts_me` answers active (not in Grower view; asked again on Refresh and the poll
-  if that failed). Marked: Gianni, Raul, Victoria (paused on 12/3 until `cult-account` is deployed: the deploy was blocked by a
-  safety check and waits on Gianni's yes); Scott, Antonio, Liz and Nick have no Timesheet access yet.
+  Cultivation sign-in sees every CA hour through a `*`/`*` grant, like Victoria's. **This app's People page never sets or
+  takes away the password of anyone with Timesheet access (any `ts_access` row, switched on or not, active or not) or of any
+  admin** (the BA app's of any region, whose admins set passwords there, or this app's `cult_admins`): Add and Reset password
+  refuse them ("only the BA app can set their password. Ask Gianni"), Delete login won't delete them, and Restore login brings
+  one protected since its delete back with no password (`cult-account`'s `keepPassword`, by the address typed and the login's
+  own; a failed read refuses). These are Claude's rules after independent reviews before the switch-on (2026-12-03; Gianni:
+  "Yes, deploy the fix and switch Timesheets on"), which found a Cultivation admin could otherwise take over a BA-app admin (Add
+  or Reset password) and from there reset a timesheet login in the BA app. With them: Restore login lifts only a delete made
+  here (`cult_deleted`, written before the ban, once, taken back only when a fresh read proves the ban didn't take, and
+  claimed by Restore first so two Restores can't both go on), Delete login takes only someone added or given access on People
+  (not someone who only opened the page: Delete then Restore would hand their new password to the admin), Add keeps a password an admin set (`cult_login_has_password`,
+  service-only: a password set by an admin adds no email identity) and says truly what to sign in with, and Reset password
+  isn't offered on an admin's row. A universal BA-app admin can still set any password (the trade-off he chose). The real off
+  switches: the Timesheet Admin page's Active (Google), or `app_signin` false from Gianni's Mac. Mark only a login that
+  exists and whose password the person set. The button shows when `ts_me` answers active (not in Grower view; asked again on
+  Refresh and the poll if that failed). Marked: nobody yet. Gianni approved switching on Gianni, Raul and Victoria (2026-12-03),
+  which waits on `cult-account`'s new version going live: the auto-mode safety check refused the deploy twice (it wants
+  Gianni's own yes in the session that deploys). Run `~/claude-sql/pending/ts-app-signin-people-2026-12-03.sql` only after a
+  download of the deployed function matches the repo. Scott, Antonio, Liz and Nick have no Timesheet access yet. Not done (his call): People can still set the password of other non-admin logins (BAs, office
+  staff, people with other apps' access) and demote another Cultivation admin first; limiting its password actions to
+  growers' logins would close that.
 - **Signing people out and Remove access** (Gianni, 2026-12-02: "I need to be able to log other users out. I don't want
   them to have to sign in over and over again on the same device, but I also need to be able to log them out", then "Yes,
   plus Remove access"). A sign-in lasts until it is signed out (the project sets no session time limit). People lists the
@@ -974,10 +990,14 @@ launch. The check fails if one of the three pieces is missing.
   minute and as it comes to the front, so it shows the sign-in again ("You were signed out") or says their access was
   removed within a minute.
   **Delete login** (Gianni, 2026-12-02: "a delete user option as well, that signs them out and deletes there login
-  credentials so they can't get back in"; then "Let them delete too"): any admin of this app, never yourself or an admin. cult-account bans the login, gives it a password nobody knows and ends its sign-ins, so it can't sign in to any
-  Wizard Trees app (BA app included); the account and its history stay (`cult_deleted`, shown "Login deleted"), since
-  deleting the account itself would delete its history in the BA app. Restore login lifts the ban and emails a new temporary
-  password; Add and Reset password refuse a deleted login until then.
+  credentials so they can't get back in"; then "Let them delete too"): any admin of this app, never yourself or an admin (the
+  BA app's of any region, or this app's), nor anyone with Timesheet access, and only someone added or given access on People.
+  cult-account records
+  the delete (`cult_deleted`), then bans the login, gives it a password nobody knows and ends its sign-ins, so it can't sign in
+  to any Wizard Trees app (BA app included); the account and its history stay (shown "Login deleted"), since deleting the
+  account itself would delete its history in the BA app. Restore login lifts only a delete made here and emails a new
+  temporary password (someone given timesheet access or made an admin since comes back with no password: the BA app sets
+  one); Add and Reset password refuse a deleted login until then, and Delete login refuses one already deleted.
 - **Room pages read in one screen** (Gianni, 2026-11-24: "Yes, tidy it", to folding the panels down so a room page reads
   in one screen; then the runs layout, below). Needs attention never folds, and a press on an item opens what it is about
   (the task's row, the crop's trim report, the zones, the map, the flip date, the Growlink tile it names, the runs). Tasks

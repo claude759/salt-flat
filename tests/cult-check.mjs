@@ -110,7 +110,7 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
     && /revoke all on table public\.cult_deleted from anon, authenticated;/.test(sql), "admins are the BA app's admins of every region or this app's own (cult_admins), set on the People page");
   ok(/function public\.cult_people_admin[\s\S]*?if not public\.cult_is_admin\(\)[\s\S]*?restore it first[\s\S]*?if uid = auth\.uid\(\) then raise exception/.test(sql)
     && /select lower\(u\.email\), public\.cult_admin_of\(u\.id\) into em, adm from auth\.users u where u\.id = p_user;/.test(sql), "any admin makes or unmakes this app's admins, never their own; admins can't be removed");
-  ok(!/by\.ba\b/.test(fn) && /if \(id === by\.id\) return \{ err:/.test(fn) && /An admin's login can't be deleted here/.test(fn)
+  ok(!/by\.ba\b/.test(fn) && /if \(id\.toLowerCase\(\) === by\.id\.toLowerCase\(\)\) return \{ err:/.test(fn) && /An admin's login can't be deleted here/.test(fn)
     && /ban_duration: "876000h", password: crypto\.randomUUID\(\) \+ crypto\.randomUUID\(\)/.test(fn) && /await by\.as\.rpc\("cult_people_signout", \{ p_user: t\.id \}\)/.test(fn)
     && /ban_duration: "none", password: pw/.test(fn) && /if \(was && await deletedLogin\(was\.id\)\) return json\(DELETED, 400\);/.test(fn) && /if \(await deletedLogin\(was\.id\)\) return json\(DELETED, 400\);/.test(fn),
     "Delete login: any admin, never yourself or an admin; banned, password gone, signed out; Restore login emails a new one");
@@ -600,9 +600,39 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /where a\.email = public\.ts_google_email\(\) and a\.active and is_staff\(\)\),/.test(sql) && !/@wizardtrees\.com'(?!\s*$)/m.test(sql.replace(/'automation@wizardtrees\.com'/g, '')),
     "the server takes this app's sign-in only for an allowlist row marked app_signin while this app counts the session; admin (who sees what) and Crew hours stay Google-only; no one's address in the file");
   const fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
-  ok(/async function timesheetLogin\(email: string\)/.test(fn) && /\.eq\("app_signin", true\)/.test(fn) && /if \(\(!was \|\| !was\.password\) && await timesheetLogin\(email\)\) return json\(TIMESHEETS, 400\);/.test(fn)
-    && /if \(await timesheetLogin\(email\)\) return json\(TIMESHEETS, 400\);\n  const pw = tempPw\(\);/.test(fn) && /if \(await timesheetLogin\(t\.email!\)\) return json\(TIMESHEETS, 400\);   \/\/ Restore login sets a password/.test(fn),
-    "no admin of this app sets a password on a login that opens timesheets (Add, Reset password, Restore login)");
+  // (2026-12-03, after two independent reviews before the switch-on) nobody with Timesheet access (any ts_access row, switched on
+  // or not) nor any admin (the BA app's of any region, whose admins set passwords there, or this app's), by the address typed
+  // and the login's own
+  const adm = (fn.match(/async function adminLogin\(emails: string\[\], id: string \| null\) \{[\s\S]*?\n\}/) || [''])[0];
+  const tsl = (fn.match(/async function timesheetLogin\(email: string\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/\.from\("ts_access"\)\.select\("email"\)\.eq\("email", email\)\.maybeSingle\(\);/.test(tsl) && !/app_signin|active/.test(tsl.replace(/\/\/[^\n]*/g, ''))
+    && /\.eq\("id", id\)\.eq\("role", "admin"\)\.maybeSingle\(\)/.test(adm) && /\.eq\("email", e\)\.eq\("role", "admin"\)\.limit\(1\)/.test(adm) && /\.from\("cult_admins"\)\.select\("email"\)\.eq\("email", e\)/.test(adm) && !/region|active/.test(adm)
+    && /for \(const e of es\) if \(await timesheetLogin\(e\)\) return json\(del \? TIMESHEETS_DEL : TIMESHEETS, 400\);\s+if \(await adminLogin\(es, id\)\) return json\(del \? ADMIN_DEL : ADMIN_PW, 400\);/.test(fn)
+    && /if \(!was \|\| !was\.password\) \{ const no = await keepPassword\(\[email, was\?\.email \?\? ""\], was\?\.id \?\? null\); if \(no\) return no; \}   \/\/ it would set a password\n  if \(dry\)/.test(fn)
+    && /\{ const no = await keepPassword\(\[email, was\.email\], was\.id\); if \(no\) return no; \}\n  const pw = tempPw\(\);/.test(fn)
+    && /\{ const no = await keepPassword\(\[t\.email!\], t\.id!, true\); if \(no\) return no; \}\n  if \(await deletedLogin\(t\.id!\)\) return json\(\{ ok: false, error: "deleted"/.test(fn)
+    && /try \{ prot = await keepPassword\(\[t\.email!\], t\.id!\); \} catch \(e\) \{ await putBack\(\); throw e; \}/.test(fn)
+    && /if \(prot\) \{\n    const \{ error \} = await db\.auth\.admin\.updateUserById\(t\.id!, \{ ban_duration: "none" \}\);\n    if \(error\) \{ await putBack\(\);/.test(fn) && /no_password: true \}\);/.test(fn),
+    "no admin of this app sets or takes away the password of anyone with Timesheet access or of any admin (Add, Reset password, Delete login, Restore login)");
+  // Restore claims the record first (two Restores can't both go on) and puts it back when it doesn't restore; Delete records it
+  // before the ban, once, and takes this call's record back only when a fresh read proves the login isn't banned
+  ok(/const \{ data: rec, error: cErr \} = await db\.from\("cult_deleted"\)\.delete\(\)\.eq\("user_id", t\.id!\)\.select\("user_id,email,deleted_at,deleted_by"\);\n  if \(cErr\) throw new Error\(cErr\.message\);\n  if \(!rec \|\| !rec\.length\) return json\(\{ ok: false, error: "not_deleted"/.test(fn)
+    && /if \(error\) \{ await putBack\(\); return json\(\{ ok: false, error: "restore_failed"/.test(fn) && /if \(!\(await onPeople\(t\.email!\)\)\) return json\(\{ ok: false, error: "not_listed"/.test(fn)
+    && /\["cult_people", "email", email\], \["cult_access", "email", email\]\] as const\)/.test(fn) && !/"cult_seen", "user_id"/.test(fn)
+    && /const stamp = new Date\(\)\.toISOString\(\);\n  const \{ error: rErr \} = await db\.from\("cult_deleted"\)\.insert\(\{ user_id: t\.id, email: t\.email, deleted_at: stamp, /.test(fn)
+    && /if \(rErr\) return json\(rErr\.code === "23505" \? \{ ok: false, error: "deleted"/.test(fn)
+    && /if \(!nErr && now\?\.user && !\(until && Date\.parse\(until\) > Date\.now\(\)\)\) \{\n      const \{ error: dErr \} = await db\.from\("cult_deleted"\)\.delete\(\)\.eq\("user_id", t\.id!\)\.eq\("deleted_at", stamp\);/.test(fn)
+    && /if \(id\.toLowerCase\(\) === by\.id\.toLowerCase\(\)\) return/.test(fn) && /if \(!restore && \(\(p && p\.role === "admin"\) \|\| a\)\) return \{ err: json\(ADMIN_DEL, 400\) \};/.test(fn)
+    && /if \(pErr\) throw new Error\(pErr\.message\);\n  const \{ data: a, error: aErr \} = await db\.from\("cult_admins"\)/.test(fn),
+    "Restore login only for a login deleted here, claimed first; one protected since comes back with no password; Delete records first, once, and takes back only its own record when the ban surely didn't take; Delete only for someone added or given access; the admin test fails closed and counts every BA admin");
+  ok(/const \{ data: hp, error: hErr \} = await db\.rpc\("cult_login_has_password", \{ p_user: p\.id \}\);\s+if \(hErr\) throw new Error\(hErr\.message\);/.test(fn)
+    && /create or replace function public\.cult_login_has_password\(p_user uuid\) returns boolean[\s\S]{0,300}u\.encrypted_password <> ''/.test(readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'))
+    && /revoke all on function public\.cult_login_has_password\(uuid\) from public, anon, authenticated;\ngrant execute on function public\.cult_login_has_password\(uuid\) to service_role;/.test(readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'))
+    && /if \(r\.added && r\.login && !r\.removed_at && !r\.admin\) acts\.push\(`<button class="btn ghost" type="button" data-ppreset=/.test(html)
+    && /if \(uErr\) throw new Error\(uErr\.message\);/.test(fn) && /password: hp === true, email:/.test(fn) && /temp: p\.must_change_password === true \};/.test(fn) && /const temp = !pw && !!was\?\.temp;/.test(fn)
+    && /the temporary password in your latest Wizard Trees email that gave you one/.test(fn) && /P\.res = x\.no_password \? /.test(html)
+    && !/field app \(|the BA app's\), so it stays|their BA app password/.test(fn + html) && /already has a password for their Wizard Trees login, so it stays as it is\$\{r\.temp \?/.test(html),
+    "Add keeps a working password an admin set (no email identity), asked through a service-only function, and says truly what to sign in with; Reset password isn't offered on an admin's row");
 }
 // the Metrc check on the page: on a run Raul entered only, words say "planned", Alerts and Needs attention for those who set up
 // rooms whatever the task use, a naming problem opens Strains, the plans that hold runs' zones read again, every plant row read

@@ -607,6 +607,16 @@ create table if not exists public.cult_deleted (
 alter table public.cult_deleted enable row level security;
 revoke all on table public.cult_deleted from anon, authenticated;
 
+-- does this login have a password? (2026-12-03) A password an admin sets (cult-account, the BA app) adds no email identity, so
+-- the identities can't tell; cult-account asks this before Add, so a working password is never replaced. The edge function only
+-- (service_role): it says nothing else about the login.
+create or replace function public.cult_login_has_password(p_user uuid) returns boolean
+language sql stable security definer set search_path = public, auth as $$
+  select coalesce((select u.encrypted_password is not null and u.encrypted_password <> '' from auth.users u where u.id = p_user), false);
+$$;
+revoke all on function public.cult_login_has_password(uuid) from public, anon, authenticated;
+grant execute on function public.cult_login_has_password(uuid) to service_role;
+
 -- the People list (admins only): the people added here or given access, everyone who has opened the app and everyone
 -- removed, with their access,
 -- open sign-ins (counted to 1,000), whether they are an admin or the caller, and the newest sign-out, removal or restore
