@@ -1068,6 +1068,13 @@ launch. The check fails if one of the three pieces is missing.
   one-offs, runoff logged or skipped, Notes tasks done on their day) and the last 3 days' still to do; below it every task
   still to come on the calendars (no 30-day cut; Notes tasks typed ahead, 30 days). Today's rows are tinted blue. The box
   opens on the Today line, keeps its place through a redraw, and its Today button scrolls back.
+  **Still open | All** (Gianni, 2026-12-03: "two sub buttons (still open, all) with still open as the default, that should make
+  it a bit easier to view what's left to do"): beside the title of the Overview's Tasks and on a room page's Tasks (`tshowSeg`,
+  `S.taskShow`), one choice for both, kept for the visit only, so every visit opens on Still open. Still open hides what is
+  done, skipped, submitted or logged and an earlier cycle's history (`ovRowOpen`, `taskOpen`; in progress is still open; a
+  task more than 3 days past and never marked is past, not open). A row closed while its list is on screen (Mark complete,
+  another person's save) stays there with its Undo until the list is left or switched (`S.tsKeep`, let go in `route()`), so
+  nothing vanishes under a press.
   **The daily checklists are on the Overview's task list** (Gianni, 2026-12-03: "I feel like the opening a closing checklist
   should show up as the first and last task for each room on the overview page"): a facility's opening list is the first row of
   its day and its closing list the last (checklists are a facility's, so "25th · Whole facility"; its Task cell reads OPENING or CLOSING,

@@ -777,7 +777,7 @@ assert.equal(CM.runoffPct({ cup_ml: 500, tray_ml: 100 }), 20); assert.equal(CM.r
     "the runoff form: a line per zone in the sheet's order (feed amount, EC, pH; runoff amount, EC, pH), the % as it is typed, a day today or before");
   ok(/await sb\.rpc\('cult_runoff_add', \{ p_room: V\.room\.id, p_row: row \}\)/.test(wire) && /else delete F\.draft\[row\.zone \|\| 0\];/.test(wire) && /d\[i\.dataset\.rf\] = i\.value;/.test(wire),
     'Save logs each zone typed (what failed stays typed); what is typed survives a redraw');
-  ok(/const RO = roDays\(V, today\)\.filter\(r => \(r\.status !== 'done' && r\.status !== 'skipped'\) \|\| r\.date === today\);/.test(html) && /runoffRow\(r, canWork\)/.test(html) && /data-roday="\$\{r\.date\}"/.test(html)
+  ok(/const RO = roDays\(V, today\)\.filter\(r => \(r\.status !== 'done' && r\.status !== 'skipped'\) \|\| \(open \? !!\(carry && carry\.has\('r:' \+ r\.date\)\) : r\.date === today\)\);/.test(html) && /runoffRow\(r, canWork\)/.test(html) && /data-roday="\$\{r\.date\}"/.test(html)
     && /data-roskip="\$\{r\.date\}"/.test(html) && /p_task: 'RUNOFF\|' \+ day, p_set: \{ status: skip \? 'skipped' : 'open' \}/.test(html)
     && /\.concat\(HV\.R \? CM\.trimWait\(HV\.R\.crops, today\) : \[\], roMissed\(V, today\)\);/.test(html) && /if \(a\.k === 'runoff'\) \{ roOpen\(room, a\.key\.slice\(7\)\); return; \}/.test(html)
     && /return CM\.runoffDays\(V\.C, V\.P, V\.runoff, roNeed\(V\), today, 3, roSkips\(V\)\)\.filter\(r => r\.date === today \|\| use\);/.test(html)
@@ -1364,7 +1364,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/data-done="1" \$\{data\}>Mark complete<\/button>/.test(html) && /'Completed' : 'Skipped'\}\$\{t\.doneBy \? ` by \$\{esc\(whoName\(t\.doneBy\)\)\}`/.test(html) && /whenSaid\(t\.doneAt\)/.test(html), 'Mark complete, then who completed it and when');
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
-  ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
+  ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
   ok(/const ckOrd = y => \(y\.t\.ck \? \(y\.t\.ck\.kind === 'open' \? -1 : 1\) : 0\);/.test(html) && /a\.t\.date > b\.t\.date \? 1 : ckOrd\(a\) - ckOrd\(b\)/.test(html)
     && /if \(ckT \|\| S\.ovCk\.err\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /status: ckT \? 'none' : 'unread'/.test(html) && /const row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
     && /\.lt\('day', today\)\.gte\('day', CM\.addDays\(today, -200\)\)/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
@@ -1393,6 +1393,13 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(H.map(t => [t.date, t.text, t.status]), [['2026-09-24', 'Cal 58', 'done'], ['2026-09-28', 'OLD TASK', 'skipped'], ['2026-10-01', 'Fix fan', 'done']],
       "earlier cycles' marks on their days (named from the calendar, else the key), and closed one-offs from before the cycle"); n++;
   }
+  // Still open | All (2026-12-03, Gianni: "two sub buttons (still open, all) with still open as the default")
+  ok(/S\.taskShow = 'open'; S\.tsKeep = null;/.test(html) && /const taskOpen = t => !\['done', 'skipped', 'past'\]\.includes\(t\.status\);/.test(html)
+    && /const shown = open \? list\.filter\(y => ovRowOpen\(y\.t, today\) \|\| \(carry && !y\.t\.old && carry\.has\(ovRowKey\(y\.t, y\.x\)\)\)\) : list;/.test(html)
+    && /for \(const \{ t, x \} of shown\) \{/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}/.test(html)
+    && /tshowSeg\(\) \+ seg \+ add \+ ed, b\);/.test(html) && /const G = \{ earlier: open \? \[\] : G0\.earlier, now: G0\.now\.filter\(keepT\), later: G0\.later\.filter\(keepT\) \};/.test(html)
+    && /if \(S\.tsKeep && S\.tsKeep\.view !== pg\) S\.tsKeep = null;/.test(html) && /tshowWire\(el, render\);/.test(html) && /tshowWire\(\$\('view-room'\), \(\) => renderRoom\(room\)\);/.test(html) && !/localStorage[^\n]*taskShow/.test(html),
+    "the Overview's tasks and a room's Tasks have Still open | All, Still open each visit; a row closed while the list is on screen stays until it is left");
   // runoff out of range (2026-12-03, Raul: "EC we want to keep between 3 - 7 and PH 5.8 to 6.0"; above 9 the meter reads OR)
   {
     const w = r => CM.runoffIssues(r).map(x => x.what);

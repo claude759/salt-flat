@@ -718,6 +718,8 @@
   .ovk tr.ovnt .nt-st{min-width:96px}
   .panel.ov>h3 .ov-ntsw{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;margin-right:10px}
   .panel.ov>h3 #ov-task-add{margin-left:auto;font-size:12px}
+  .panel.ov>h3 .tshow{margin-left:12px} .panel.ov>h3 .tshow button{padding:3px 9px;font-size:12.5px}
+  .panel.ov>h3 .tshow button[aria-pressed="false"],.panel.ov>h3 #ov-today{color:var(--ov-hd-ink)}   /* the header's own ink: 4.5:1 or better on its lavender */
   .ovg td.n b{display:block;font-variant-numeric:tabular-nums} .ovg td.n small{display:block;font-size:11px;color:var(--muted)}
   .ovg td.n.off{background:var(--amber-soft)} .ovg td.n.off b{color:var(--amber)} .ovg td.n.old b{color:var(--faint)}
   .ovg td.ov-none{color:var(--muted)}
@@ -3186,6 +3188,9 @@ function route() {
   S.people = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && /(?:^#|&)people\b/.test(location.hash) && !!(S.me && S.me.admin);   // People
   S.notes = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && /(?:^#|&)notes\b/.test(location.hash);   // Notes
   S.ts = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && /(?:^#|&)timesheets\b/.test(location.hash) && !!S.tsOk;   // Timesheets
+  // leaving a task list lets go of the rows it kept (Still open shows only what is left when it is opened again)
+  const pg = S.room ? 'room:' + S.room : S.veg || S.trims || S.alerts || S.check || S.people || S.notes || S.ts ? 'other' : 'ov';
+  if (S.tsKeep && S.tsKeep.view !== pg) S.tsKeep = null;
   if (S.check) ckRoute();
   if (S.notes) ntRoute();
   S.ck.edit = false;
@@ -3404,6 +3409,32 @@ const OVF = [['all', 'All'], ['F', '25th'], ['S', '23rd'], ['I', '15th'], ['O', 
 S.ovf = 'all';
 try { const f = localStorage.getItem('cult.ovf'); if (OVF.some(x => x[0] === f)) S.ovf = f; } catch (e) { /* All */ }
 function setOvf(f) { S.ovf = f; try { localStorage.setItem('cult.ovf', f); } catch (e) { /* this visit only */ } }
+/* Still open | All on the Overview's tasks and a room's Tasks (Gianni, 2026-12-03: "two sub buttons (still open, all) with
+   still open as the default, that should make it a bit easier to view what's left to do"): one choice for both, kept for the
+   visit only, so each visit opens on Still open. Still open hides what is done, skipped, submitted or logged, and an earlier
+   cycle's history; in progress is still open. A row closed while the list is on screen (Mark complete, someone else's save)
+   stays, with its Undo, until the list is left or switched (S.tsKeep: the keys the list last showed), so nothing vanishes
+   under a press. */
+S.taskShow = 'open'; S.tsKeep = null;
+const tshowSeg = () => `<span class="seg tshow" role="group" aria-label="Which tasks">${[['open', 'Still open'], ['all', 'All']].map(([k, l]) => `<button type="button" data-tshow="${k}" aria-pressed="${S.taskShow === k}">${l}</button>`).join('')}</span>`;
+const taskOpen = t => !['done', 'skipped', 'past'].includes(t.status);   // past: never marked and more than 3 days ago (or before the facility used the app)
+// the keys a list kept for this view, when Still open is on
+const tsCarry = vk => (S.taskShow !== 'all' && S.tsKeep && S.tsKeep.view === vk ? S.tsKeep.keys : null);
+function tshowWire(root, redraw) {
+  for (const b of root.querySelectorAll('[data-tshow]')) b.addEventListener('click', () => {
+    if (S.taskShow === b.dataset.tshow) return;
+    S.taskShow = b.dataset.tshow; S.tsKeep = null; redraw();
+  });
+}
+// a row of the Overview's tasks still to do: a task (an earlier cycle's row is history), a runoff day not logged or skipped,
+// a checklist not submitted, a Notes task not done; and its key, the same from one drawing to the next
+function ovRowOpen(t, today) {
+  if (t.ck) return t.ck.status !== 'submitted';
+  if (t.nt) return ntState(t.nt, t.nt.ovDay, t.nt.ovDay === today ? S.ovNt.daily : []).s !== 'done';
+  if (t.ro) return t.ro.status !== 'done' && t.ro.status !== 'skipped';
+  return !t.old && taskOpen(t);
+}
+const ovRowKey = (t, x) => (t.ck ? `c:${t.ck.site}|${t.ck.kind}|${t.ck.day}` : t.nt ? `n:${t.nt.id}|${t.nt.ovDay}` : t.ro ? `r:${x.room.id}|${t.date}` : `t:${x.room.id}|${t.key}`);
 const ovShown = today => (S.ovf === 'all' || S.ovf === 'veg' ? ovRooms(today) : ovRooms(today).filter(g => g.site.id === S.ovf));
 // the rooms switched on, by site, each with its view and runs
 function ovRooms(today) {
@@ -3465,14 +3496,17 @@ function renderRooms() {
     || (a.t.ck && b.t.ck ? ntSiteN(a.t.ck.site) - ntSiteN(b.t.ck.site) : 0) || (a.t.nt ? 1 : 0) - (b.t.nt ? 1 : 0)
     || (a.t.nt ? ntSiteN(a.t.nt.site) - ntSiteN(b.t.nt.site) || ntSec(a.t.nt.section) - ntSec(b.t.nt.section) || a.t.nt.sort - b.t.nt.sort || a.t.nt.id - b.t.nt.id
       : views.indexOf(a.x) - views.indexOf(b.x) || (a.t.ro ? -1 : 0) - (b.t.ro ? -1 : 0))));
-  h += `<div class="panel ov"><h3>Tasks<span class="grow"></span>${list.length ? '<button class="btn ghost" type="button" id="ov-today">Today</button>' : ''}<label class="ov-ntsw"><input type="checkbox" id="ov-ntsw"${S.ovNtOn ? ' checked' : ''}>Daily tasks</label>`
+  const open = S.taskShow !== 'all', carry = tsCarry('ov');
+  const shown = open ? list.filter(y => ovRowOpen(y.t, today) || (carry && !y.t.old && carry.has(ovRowKey(y.t, y.x)))) : list;
+  S.tsKeep = open ? { view: 'ov', keys: new Set(shown.map(y => ovRowKey(y.t, y.x))) } : null;
+  h += `<div class="panel ov"><h3>Tasks${list.length ? tshowSeg() : ''}<span class="grow"></span>${list.length ? '<button class="btn ghost" type="button" id="ov-today">Today</button>' : ''}<label class="ov-ntsw"><input type="checkbox" id="ov-ntsw"${S.ovNtOn ? ' checked' : ''}>Daily tasks</label>`
     + `${canWork ? '<button class="btn" type="button" id="ov-task-add">Add a task</button>' : ''}</h3>`;
   if (!list.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing on the calendars yet.</p></div>';
   else {
     let band = 0, last = null, now = false;
-    const nowRow = has => `<tr class="ovt-now" id="ov-now"><td colspan="6">${esc(`Today · ${CM.wday(today)}${has ? '' : ' · nothing on the calendars'}`)}</td></tr>`;
+    const nowRow = has => `<tr class="ovt-now" id="ov-now"><td colspan="6">${esc(`Today · ${CM.wday(today)}${has ? '' : open ? ' · nothing left to do' : ' · nothing on the calendars'}`)}</td></tr>`;
     h += `<div class="wrapx ovt-scroll" id="ov-tasks"><table class="ovt ovk"><thead><tr><th>Date</th><th>Location</th><th>Day</th><th>Task</th><th>Notes</th><th></th></tr></thead><tbody>`;
-    for (const { t, x } of list) {
+    for (const { t, x } of shown) {
       if (!now && t.date >= today) { now = true; h += nowRow(t.date === today); }
       const first = t.date !== last;
       if (first) { band = (band + 1) % 2; last = t.date; }
@@ -3499,7 +3533,7 @@ function renderRooms() {
   }
   h += '</div></div></div>';
   // a redraw keeps the place, measured from the Today line (rows read later land above it without moving the view)
-  const box0 = $('ov-tasks'), now0 = box0 && box0.querySelector('#ov-now'), sig = `${S.ovf}|${S.ovNtOn}`;
+  const box0 = $('ov-tasks'), now0 = box0 && box0.querySelector('#ov-now'), sig = `${S.ovf}|${S.ovNtOn}|${S.taskShow}`;
   const keep = now0 && S.ovTk === sig ? box0.scrollTop - now0.offsetTop : null;
   el.innerHTML = h;
   S.ovTk = sig;
@@ -3507,7 +3541,7 @@ function renderRooms() {
   if (box) { const nw = box.querySelector('#ov-now'); if (keep != null && nw) box.scrollTop = nw.offsetTop + keep; else ovToToday(box); }
   const tb = $('ov-today');
   if (tb) tb.addEventListener('click', () => { const b = $('ov-tasks'); if (b) ovToToday(b, true); });
-  ovWire(el); ovfWire(el);
+  ovWire(el); ovfWire(el); tshowWire(el, render);
   ovGlLoad();
   ovVegLoad();
 }
@@ -6944,18 +6978,22 @@ function runoffRow(r, canWork) {
     <div class="x"><span><span class="kind">Runoff</span>Feed and runoff, each zone</span>${st}</div><span class="tact">${act}</span></li>`;
 }
 function tasksPanel(V, canWork, today) {
-  const { C, T } = V, days = S.range;
-  const G = CM.taskGroups(C, T, today, Math.max(0, days));
-  const RO = roDays(V, today).filter(r => (r.status !== 'done' && r.status !== 'skipped') || r.date === today);   // today's, and days not done (late)
+  const { C, T: T0 } = V, days = S.range, open = S.taskShow !== 'all', vk = 'room:' + V.room.id, carry = tsCarry(vk);
+  // Still open: what is still to do, and what closed while the list was on screen (tshowSeg)
+  const keepT = t => !open || t.src === 'flip' || taskOpen(t) || !!(carry && carry.has('t:' + t.key));
+  const T = T0.filter(keepT), G0 = CM.taskGroups(C, T0, today, Math.max(0, days));
+  const G = { earlier: open ? [] : G0.earlier, now: G0.now.filter(keepT), later: G0.later.filter(keepT) };
+  const RO = roDays(V, today).filter(r => (r.status !== 'done' && r.status !== 'skipped') || (open ? !!(carry && carry.has('r:' + r.date)) : r.date === today));   // today's (All), and days not done (late)
+  S.tsKeep = open ? { view: vk, keys: new Set([...(days < 0 ? T : G.now.concat(G.later)).map(t => 't:' + t.key), ...RO.map(r => 'r:' + r.date)]) } : null;
   const seg = `<span class="seg" role="group" aria-label="Range">${[[-1, 'Whole cycle'], [0, 'Today'], [7, '7 days'], [30, '30 days']].map(([d, l]) => `<button type="button" data-range="${d}" aria-pressed="${d === days}">${l}</button>`).join('')}</span>`;
   const add = canWork ? '<button class="btn" type="button" id="task-add">Add a task</button>' : '';
   const group = (g, label, list) => `<button type="button" class="tline" data-tgrp="${g}" aria-expanded="${!!S.tOpen[g]}" aria-controls="tg-${g}"><span class="chev" aria-hidden="true"></span>${esc(label)}</button><ul class="tasks" id="tg-${g}"${S.tOpen[g] ? '' : ' hidden'}>${list.map(t => taskRow(t, canWork)).join('')}</ul>`;
   let b = '';
-  if (!T.length && !G.now.length && !RO.length) b = '<div class="empty">The task calendar starts at the next flip.</div>';
+  if (!T0.length && !G0.now.length && !RO.length) b = '<div class="empty">The task calendar starts at the next flip.</div>';
   else if (days < 0) {   // the sheet's whole schedule, the day's runoff (and days not done) on their days
     const all = T.map(t => ({ d: t.date, o: 1, h: taskRow(t, canWork) })).concat(RO.map(r => ({ d: r.date, o: 0, h: runoffRow(r, canWork) })))
       .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.o - b.o));
-    b = `<ul class="tasks">${all.map(x => x.h).join('')}${G.now.filter(t => t.src === 'flip').map(flipRow).join('')}</ul>`;
+    b = `${all.length ? '' : '<p class="muted tnone">Nothing left to do this cycle.</p>'}<ul class="tasks">${all.map(x => x.h).join('')}${G.now.filter(t => t.src === 'flip').map(flipRow).join('')}</ul>`;
   }
   else {
     if (G.earlier.length) {
@@ -6969,7 +7007,7 @@ function tasksPanel(V, canWork, today) {
     // nothing open still to do in the range (only late, done or skipped ones): say what comes next
     if (!G.now.some(t => t.src !== 'flip' && t.status !== 'done' && t.status !== 'skipped' && t.date >= today) && !RO.some(r => r.status === 'today')) {
       const nx = CM.comingUp(C, T, today, 400).find(x => x.date > CM.addDays(today, days)) || null;
-      const none = G.now.length ? '' : `Nothing on the calendar ${days ? `in the next ${days} days` : 'today'}.`;
+      const none = G.now.length ? '' : open && G0.now.length ? `Nothing left to do ${days ? `in the next ${days} days` : 'today'}.` : `Nothing on the calendar ${days ? `in the next ${days} days` : 'today'}.`;
       if (none || nx) b += `<p class="muted tnone">${none}${nx ? `${none ? ' ' : ''}Next: ${esc(CM.wday(nx.date))}, ${esc(tidy(nx.text))}.` : ''}</p>`;
     }
     if (G.later.length) {
@@ -6977,10 +7015,10 @@ function tasksPanel(V, canWork, today) {
       b += group('later', n === 1 ? `Later: 1 task, ${CM.wday(last)}` : `Later: ${n} tasks, to ${CM.wday(last)}`, G.later);
     }
   }
-  const doneN = T.filter(t => t.status === 'done').length;
+  const doneN = T0.filter(t => t.status === 'done').length;
   if (S.editCal) return fpanel('tasks', 'Tasks', tasksSum(V, today), 'editing the calendar', '', calEditor(V));
   const ed = S.me && S.me.edit ? '<button class="btn" type="button" id="cal-edit">Edit calendar</button>' : '';
-  return fpanel('tasks', 'Tasks', tasksSum(V, today), C.flip ? esc(`cycle from ${CM.short(C.flip)}${doneN ? ` · ${doneN} done` : ''}`) : '', seg + add + ed, b);
+  return fpanel('tasks', 'Tasks', tasksSum(V, today), C.flip ? esc(`cycle from ${CM.short(C.flip)}${doneN ? ` · ${doneN} done` : ''}`) : '', tshowSeg() + seg + add + ed, b);
 }
 // the typed next flip, in the list as a plain row
 const flipRow = t => `<li class="next"><div class="d"><b>${esc(CM.wday(t.date))}</b></div><div class="x"><span><span class="kind">Flip</span>${esc(t.text)}</span></div><span></span><span></span></li>`;
@@ -7991,6 +8029,7 @@ function wireRoom(V, canEdit) {
   if (S.editCal) wireCalEditor(room);
   if (S.editEnv) wireEnvEditor(room);
   const ar = $('arrange'); if (ar) ar.addEventListener('click', () => { S.arrange = true; S.peek.map = 1; closePop(); renderRoom(room); });
+  tshowWire($('view-room'), () => renderRoom(room));
   for (const b of document.querySelectorAll('#view-room [data-range]')) b.addEventListener('click', () => {
     S.range = +b.dataset.range; try { localStorage.setItem('cult.range2', String(S.range)); } catch (e) { /* kept for this visit only */ }
     renderRoom(room);
