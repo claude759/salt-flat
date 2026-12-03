@@ -1583,4 +1583,44 @@ $$;
 revoke all on function public.cult_harvest_emailed() from public, anon;
 grant execute on function public.cult_harvest_emailed() to authenticated;
 
+-- ---------------------------------------------------------------- answers to alerts (2026-12-02)
+-- Gianni, of Alerts: "we need to add some obvious response options to the alerts", e.g. an empty room's "no readings are
+-- expected". One row per alert of a room (akey: what the alert is and its episode, made by the page, so a new episode is a
+-- new alert): In progress (someone is on it) or set aside ('dismissed': "Not an issue", "No readings expected"), with who and
+-- when. Undo sets it open again (the row is kept). Saved only through cult_alert_respond, by people who may check off tasks,
+-- in their own facilities (cult_scope_guard); read by anyone who can open those rooms.
+create table if not exists public.cult_alert_responses (
+  room_id  text not null references public.cult_rooms(id) on delete cascade,
+  akey     text not null check (length(akey) between 1 and 200),
+  status   text not null check (status in ('open', 'progress', 'dismissed')),
+  reason   text check (length(reason) <= 60),
+  text     text check (length(text) <= 500),
+  resp_by  text,
+  resp_at  timestamptz not null default now(),
+  primary key (room_id, akey)
+);
+alter table public.cult_alert_responses enable row level security;
+drop policy if exists cult_alert_responses_select on public.cult_alert_responses;
+create policy cult_alert_responses_select on public.cult_alert_responses for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+revoke insert, update, delete on table public.cult_alert_responses from anon, authenticated;
+grant select on table public.cult_alert_responses to authenticated;
+create or replace trigger cult_scope_guard before insert or update or delete on public.cult_alert_responses for each row execute function public.cult_scope_guard();
+
+create or replace function public.cult_alert_respond(p_room text, p_key text, p_status text, p_reason text default null, p_text text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.cult_can_work() then raise exception 'not allowed'; end if;
+  if not exists (select 1 from public.cult_rooms where id = p_room) then raise exception 'no such room'; end if;
+  if coalesce(length(p_key), 0) not between 1 and 200 then raise exception 'an alert key is 1 to 200 characters'; end if;
+  if coalesce(p_status, '') not in ('open', 'progress', 'dismissed') then raise exception 'status must be open, progress or dismissed'; end if;
+  insert into public.cult_alert_responses as a (room_id, akey, status, reason, text, resp_by, resp_at)
+  values (p_room, p_key, p_status, case when p_status = 'dismissed' then left(nullif(btrim(coalesce(p_reason, '')), ''), 60) end,
+          left(nullif(btrim(coalesce(p_text, '')), ''), 500), public.cult_jwt_email(), now())
+  on conflict (room_id, akey) do update set status = excluded.status, reason = excluded.reason,
+    text = coalesce(excluded.text, a.text), resp_by = excluded.resp_by, resp_at = excluded.resp_at;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.cult_alert_respond(text, text, text, text, text) from public, anon;
+grant execute on function public.cult_alert_respond(text, text, text, text, text) to authenticated;
+
 notify pgrst, 'reload schema';

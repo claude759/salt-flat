@@ -318,6 +318,18 @@
   .tasks li.skipped .x>span{text-decoration:line-through;text-decoration-color:var(--faint)}
   .tasks .tmenu{padding:0 8px;font-size:16px;line-height:1.2}
   small.tprog{display:block;color:var(--blue);font-weight:600}
+  .ulnk{all:unset;cursor:pointer;color:var(--muted);font-weight:400;text-decoration:underline;text-underline-offset:2px;margin-left:4px}
+  .ulnk:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+  span.tact{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  .al-acts{display:flex;flex-wrap:wrap;gap:6px;margin:5px 0 2px}
+  .al-acts .btn{padding:2px 9px;font-size:12px;white-space:nowrap}
+  .alist li.inprog::before{background:var(--blue)} .al-t li.inprog::marker{color:var(--blue)}
+  .al-aside{margin-top:10px;font-size:13px}
+  .al-ash{display:inline-flex;align-items:center;gap:8px;background:none;border:0;padding:2px 0;font:inherit;font-weight:600;color:var(--muted);cursor:pointer}
+  .al-ash[aria-expanded="false"]>.chev{transform:rotate(-45deg);margin-bottom:0}
+  .al-aside ul{margin:6px 0 0;padding-left:18px;text-align:left}
+  .al-aside li{margin:4px 0}
+  .al-aside small{display:block;color:var(--muted)}
   .tasks .tnote{color:var(--muted)!important;font-style:italic}
   .ta{width:100%;background:var(--panel);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;font:inherit;color:inherit;resize:vertical}
   .rnotes{margin:0;white-space:pre-wrap}
@@ -430,6 +442,7 @@
   .panel>h3 .btn{padding:3px 9px;font-size:12.5px;white-space:nowrap}
   #att:not(:has(.alist)){display:none}
   .panel[data-p="att"]:not(:has(.alist))>h3{border-bottom:0}
+  #att:has(.al-aside){display:block} .panel[data-p="att"]:has(.al-aside)>h3{border-bottom:1px solid var(--line)}
   .alist .ago{all:unset;cursor:pointer;display:block}
   .alist .ago:hover{text-decoration:underline;text-decoration-color:var(--faint)}
   .alist .ago:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
@@ -1170,23 +1183,42 @@ const CM = (() => {
     return out;
   }
   // what needs attention: tasks not ticked in the last 7 days, how long the room has stood empty, tables given more lights
-  // than they have, and the room's warnings (passed in)
+  // than they have, and the room's warnings (passed in). rk: the alert's key for its answers (In progress, Not an issue), what
+  // it is and its episode (the harvest, the table and its numbers, the warning's words), so a new episode is a new alert
   function attention(C, T, today, cap, warnings) {
     const out = [];
     for (const t of (T || []).filter(x => !closed(x.status) && x.status !== 'progress' && x.date < today && diff(x.date, today) <= 7))
       out.push({ k: 'missed', date: t.date, key: t.key, task: t.text, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
     if (C && (C.state === 'empty' || C.state === 'harvested') && C.lastHarvest && !(C.typed && C.typed > C.lastHarvest.day)) {
       const n = diff(C.lastHarvest.day, today);
-      if (n >= 1) out.push({ k: 'empty', text: `${C.state === 'empty' ? 'Empty' : 'Harvested'} ${n} day${n === 1 ? '' : 's'} ago (${short(C.lastHarvest.day)}) and no next flip set` });
+      if (n >= 1) out.push({ k: 'empty', rk: 'empty:' + C.lastHarvest.day, text: `${C.state === 'empty' ? 'Empty' : 'Harvested'} ${n} day${n === 1 ? '' : 's'} ago (${short(C.lastHarvest.day)}) and no next flip set` });
     }
-    for (const c of cap || []) if (c.over) out.push({ k: 'over', text: `Table ${c.letter} (zone ${c.zone}) is given ${c.used} lights but has ${c.has}` });
-    for (const w of warnings || []) out.push({ k: 'warn', text: w });
+    for (const c of cap || []) if (c.over) out.push({ k: 'over', rk: `over:${c.letter}:${c.used}:${c.has}`, text: `Table ${c.letter} (zone ${c.zone}) is given ${c.used} lights but has ${c.has}` });
+    for (const w of warnings || []) out.push({ k: 'warn', rk: 'warn:' + hkey(w), text: w });
     return out;
   }
   // veg work on a room's calendar (Gianni, 2026-12-02: Nick and Liz "should only see veg related alerts"): cutting clones
   // ("CUT CLONES", "CUT ZANGBANGER"), transplanting them, the moms, and anything that says veg
   const VEG_TASK = /^\s*cut\b|\bclones?\b|\btransplant|\bmoms?\b|\bmothers?\b|\bveg\b/i;
   function vegTask(text) { return VEG_TASK.test(String(text == null ? '' : text)); }
+  // an alert's key from its words (a warning has no other name): a short hash, the same in every browser
+  function hkey(s) {
+    const t = String(s == null ? '' : s);
+    let h = 5381;
+    for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+  /* how far the next run's plan has got (Gianni, 2026-12-02, of a harvest waiting on its next run: "Once Raul start putting
+     number into this room it should show 'In Progress'"): rows, the plan's zones (a row seeded from the last run's zones keeps
+     its lights, strain blank); entered, rows with a strain and its plants; unsent, strains entered and not sent to Art yet.
+     Started once a row has a strain or plants; done once every row is entered and sent to Art. */
+  function planState(zones) {
+    const R = (Array.isArray(zones) ? zones : []).filter(z => z && +z.zone >= 1);
+    const has = z => z.plants != null && z.plants !== '' && +z.plants > 0, E = R.filter(z => z.strain && has(z));
+    const unsent = new Set(E.filter(z => !z.sent).map(z => key(z.strain))).size, started = R.some(z => z.strain || has(z));
+    return { rows: R.length, entered: E.length, strains: new Set(E.map(z => key(z.strain))).size, plants: E.reduce((a, z) => a + +z.plants, 0), unsent,
+      started, done: started && E.length === R.length && !unsent };
+  }
   // Notes: whether a facility's list shows a task on a day (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be
   // auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for
   // the closing checklist today"). An every-day task, and a task on its own day, always; a task done, on the day it was done;
@@ -1330,24 +1362,27 @@ const CM = (() => {
   }
   // what Needs attention lists from Growlink: a reading off the plan, or a light level at odds with the schedule, for
   // GL.ATTN minutes; readings that stopped coming, blamed on what stopped: this page's reads (src.readErr, last good read
-  // src.readAt), the job on Gianni's Mac (its last run src.jobAt), or Growlink
+  // src.readAt), the job on Gianni's Mac (its last run src.jobAt), or Growlink. src.keyed: each as { k, rk, text } for the
+  // answers to alerts, rk being the alert and its episode (no readings: this crop, src.cycle; stopped: the last reading; off
+  // the plan: the reading, which way, and the day it began), so a new episode is a new alert; what this page or the job can't
+  // read has no key (nothing to answer)
   function glAttention(V, now, src) {
     const out = [];
     if (!V) return out;
-    const s = src || {}, old = t => t != null && t > 0 && now - t > GL.ATTN * 6e4;
-    if (s.readErr && old(s.readAt)) out.push(`This page hasn't been able to read the room's Growlink readings since ${glClock(s.readAt, now)}`);
-    else if (old(s.jobAt)) out.push(`The Growlink job on Gianni's Mac last ran ${glClock(s.jobAt, now)}`);
-    else if (V.at == null) { if (V.tiles.length) out.push('Growlink has no recent readings for this room'); }
-    else if (old(V.at)) out.push(`Growlink hasn't sent a reading for this room since ${glClock(V.at, now)}`);
+    const s = src || {}, old = t => t != null && t > 0 && now - t > GL.ATTN * 6e4, day = t => todayLA(new Date(t));
+    if (s.readErr && old(s.readAt)) out.push({ k: 'glsys', text: `This page hasn't been able to read the room's Growlink readings since ${glClock(s.readAt, now)}` });
+    else if (old(s.jobAt)) out.push({ k: 'glsys', text: `The Growlink job on Gianni's Mac last ran ${glClock(s.jobAt, now)}` });
+    else if (V.at == null) { if (V.tiles.length) out.push({ k: 'glnone', rk: 'gl:none:' + (s.cycle || ''), text: 'Growlink has no recent readings for this room' }); }
+    else if (old(V.at)) out.push({ k: 'glnone', rk: 'gl:stop:' + V.at, text: `Growlink hasn't sent a reading for this room since ${glClock(V.at, now)}` });
     for (const t of V.tiles) {
       if (t.since == null || now - t.since < GL.ATTN * 6e4 || t.stale) continue;
       const from = `${t.open ? 'since at least' : 'since'} ${glClock(t.since, now)}`;
       if (t.state === 'high' || t.state === 'low')
-        out.push(`${t.label} ${glVal(t.m, t.v, t.unit)} is ${t.state === 'high' ? 'above' : 'below'} this week's ${t.when} plan of ${glVal(t.m, t.plan, t.unit)} ${from}`);
+        out.push({ k: 'gloff', rk: `gl:${t.m}:${t.state}:${day(t.since)}`, text: `${t.label} ${glVal(t.m, t.v, t.unit)} is ${t.state === 'high' ? 'above' : 'below'} this week's ${t.when} plan of ${glVal(t.m, t.plan, t.unit)} ${from}` });
       else if (t.odd)
-        out.push(`Light reads ${glVal(t.m, t.v, t.unit)} but ${V.schedule && V.schedule.typed ? "the room's light hours have" : "Growlink's schedule has"} the lights ${t.odd === 'dark' ? 'on' : 'off'} ${from}`);
+        out.push({ k: 'gloff', rk: `gl:light:${t.odd}:${day(t.since)}`, text: `Light reads ${glVal(t.m, t.v, t.unit)} but ${V.schedule && V.schedule.typed ? "the room's light hours have" : "Growlink's schedule has"} the lights ${t.odd === 'dark' ? 'on' : 'off'} ${from}` });
     }
-    return out;
+    return s.keyed ? out : out.map(x => x.text);
   }
   // ---- Growlink equipment (cult_growlink_now.equipment, from the job's read of Growlink's device log): rows of one kind of
   // device and identical behaviour, each with its hours on in the last 24 hours, 48 half hours and the last 7 days. A row
@@ -1833,7 +1868,7 @@ const CM = (() => {
   }
   // a crop harvested 15 to 45 days ago whose trim (or the trim of its last harvest) isn't on the trim sheets yet
   function trimWait(crops, today) {
-    return (crops || []).filter(c => c.state === 'waiting').map(c => ({ k: 'trim', date: c.last,
+    return (crops || []).filter(c => c.state === 'waiting').map(c => ({ k: 'trim', rk: 'trim:' + c.last, date: c.last,
       text: `Harvested ${wday(c.last)} (${c.waitDays} days ago) and ${c.partly ? 'only partly on' : 'not on'} the trim sheets yet` }));
   }
 
@@ -2279,8 +2314,10 @@ const CM = (() => {
      copied: 23rd Room 1's copy of 11/24 held the run harvested 11/21, not the one after it. Same as last run brings them
      back. `metrc`: the harvest came before Raul began entering the new runs (RAUL_FROM; Gianni, 2026-12-02: "In the future
      starting today, Raul will input the new strain for the new run and send to Art, but for past stuff you can just get
-     this info from METRC"), so the new run's strains are Metrc's and no one is asked for them, unless the harvest email
-     went out for it (mailed: the room's emailed harvest days; 15th Room A's of 11/29 was sent to Raul by hand on 12/2). */
+     this info from METRC") and Metrc has the new run in flower, so its strains are Metrc's and no one is asked for them,
+     unless the harvest email went out for it (mailed: the room's emailed harvest days; 15th Room A's of 11/29 was sent to
+     Raul by hand on 12/2). A room still empty after such a harvest waits for its next run like any other (Gianni, 2026-12-02,
+     of 23rd Room 1, harvested 11/21 and empty since: "shouldn't there be an alert/task for the new run in this room??"). */
   const RAUL_FROM = '2026-12-02';
   // a harvest Raul was asked to enter the next run for: from RAUL_FROM, or one the harvest email went out for
   const raulHv = (hv, mailed) => isDay(hv) && (hv >= RAUL_FROM || (mailed || []).some(d => d >= hv));
@@ -2304,7 +2341,7 @@ const CM = (() => {
       const d = todayLA(new Date(z.updated_at));
       return d >= hv && (!/^seed/i.test(z.updated_by || '') || !!(P.total > 0 && C.flip && C.flip <= d));
     };
-    return all.some(since) ? null : { rows: all, hv, metrc: !raulHv(hv, mailed) };
+    return all.some(since) ? null : { rows: all, hv, metrc: !raulHv(hv, mailed) && P.total > 0 };
   }
   /* the Metrc check (Gianni, 2026-12-02: "some sort of checker that confirms what's in metrc = what Raul entered", then "Yes,
      add it" to flagging it on Alerts): each strain's plants planned (the zones' Plants, from the run's plan or Edit zones)
@@ -2358,7 +2395,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, hkey, planState,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
@@ -2578,16 +2615,18 @@ function paintEnv(room) {
   if (pb && !S.editEnv) pb.innerHTML = envBody(S.envE, W, D);   // never over the targets being edited
   if (pc) pc.innerHTML = glChartsHTML(D);
 }
-function glAtt(V) {
+// cycle: the room's crop (a room with no readings is answered for this crop: renderRoom passes it, the redraws after it use
+// S.envFlip, which renderRoom sets)
+function glAtt(V, cycle) {
   if (!V) return [];
   const m = S.gl.meta;
   const now = Date.now(), EQ = CM.glEquip(S.gl.now && S.gl.now.equipment, V, now);
-  const items = CM.glAttention(V, now, { readErr: !!S.gl.err, readAt: S.gl.at || null, jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null });
+  const items = CM.glAttention(V, now, { readErr: !!S.gl.err, readAt: S.gl.at || null, jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null, keyed: true, cycle: cycle === undefined ? S.envFlip : cycle });
   for (const f of EQ ? EQ.flags : []) {   // one line per reading: its equipment joins its own item, which names the plan
-    const i = items.findIndex(t => t.startsWith(f.label + ' '));
-    if (i >= 0) items[i] += `, and ${f.clause}`; else items.push(f.text);
+    const i = items.findIndex(t => t.text.startsWith(f.label + ' '));
+    if (i >= 0) items[i] = { ...items[i], text: items[i].text + `, and ${f.clause}` }; else items.push({ k: 'gloff', rk: 'gl:eq:' + CM.hkey(f.text), text: f.text });
   }
-  return items.map(text => ({ k: 'warn', text }));
+  return items;
 }
 // the room's equipment under the tiles (Growlink's device log, read by the job): one line folded, a strip per row open
 function glEqHTML(EQ, now) {
@@ -2617,13 +2656,17 @@ function paintAtt(list) {
   const el = $('att'); if (!el) return;
   const a = document.activeElement, was = a && el.contains(a) && a.classList.contains('ago') ? a.textContent : null;
   el.innerHTML = attHTML(list);
-  const n = $('att-n'); if (n) n.textContent = list.length || 'nothing';
+  const n = $('att-n'); if (n) n.textContent = S.attShown.length || 'nothing';
   const ap = el.closest('.panel'); if (ap) ap.hidden = !list.length;
   if (was != null) { const b = [...el.querySelectorAll('.ago')].find(x => x.textContent === was); if (b) b.focus(); }
 }
+// each item with its answers under it (In progress, Not an issue); what was set aside folds under the list
 function attHTML(list) {
-  S.attShown = list;   // a press on an item opens what it is about (attGo)
-  return list.length ? `<ul class="alist">${list.map((a, i) => `<li class="${a.k}"><button type="button" class="ago" data-ai="${i}">${esc(a.text)}</button></li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Nothing needs attention.</p>';
+  const id = S.room, canWork = !!(S.me && (S.me.work || S.me.edit)), shown = list.filter(a => !arAside(id, a)), aside = list.filter(a => arAside(id, a));
+  S.attShown = shown;   // a press on an item opens what it is about (attGo)
+  const room = S.rooms.find(r => r.id === id) || { id, name: '' };
+  return (shown.length ? `<ul class="alist">${shown.map((a, i) => { const r = arOf(id, a.rk); return `<li class="${a.k}${r && r.status === 'progress' ? ' inprog' : ''}"><button type="button" class="ago" data-ai="${i}">${esc(a.text)}</button>${arHTML(id, a, canWork)}</li>`; }).join('')}</ul>` : '<p class="muted" style="margin:0">Nothing needs attention.</p>')
+    + arAsideHTML(aside.map(a => ({ room, a })), canWork, false);
 }
 function glHTML(room, V) {
   const now = Date.now(), G = CM.GL;
@@ -3009,7 +3052,7 @@ function topNav() {
   nav.hidden = !S.rooms.length;
   for (const b of nav.querySelectorAll('[data-pg]')) b.setAttribute('aria-pressed', String(b.dataset.pg === on));
   if (!S.rooms.length) return;
-  qLoad();
+  qLoad(); arLoad();
   const n = alertCount(), a = $('anum');
   a.hidden = !n; a.textContent = n > 99 ? '99+' : String(n);
 }
@@ -3484,10 +3527,12 @@ function vegTaskRow(t, x, vs, canWork, today, band, withLoc) {
   const by = closed ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
   const data = `data-vroom="${esc(x.room.id)}" data-vkey="${esc(t.key)}" data-vanchor="${esc(vs.anchor)}" data-vcycles="${esc(t.cycles.join(','))}"`;
   const act = !canWork ? '' : t.status === 'done' ? `<button class="lnk vtick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`
-    : t.status === 'skipped' ? '' : `<button class="btn vtick" type="button" data-done="1" ${data}>Mark complete</button>`;
+    : t.status === 'skipped' ? '' : `<button class="btn vtick" type="button" data-done="1" ${data}>Mark complete</button>${t.status === 'progress' ? '' : `<button class="btn vprog" type="button" data-prog="1" ${data}>In progress</button>`}`;
+  const prog = t.status !== 'progress' ? '' : `<small class="tprog">In progress${t.doneBy ? ` · ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}`
+    + `${canWork ? ` <button class="ulnk vprog" type="button" data-prog="0" ${data} aria-label="Undo in progress: ${esc(t.text)}">Undo</button>` : ''}</small>`;
   const loc = withLoc ? `<td class="ov-room"><button class="lnk" type="button" data-veg="${esc(x.room.site)}">${esc(`Veg · ${x.room.name}`)}</button></td>` : '';
   return `<tr class="b${band}${closed ? ' closed' : ''}">${ovDateTd(t.date, t.status === 'done' ? 'done' : t.late ? 'late' : '', today)}${loc}<td class="ov-day">Day ${t.day}</td>`
-    + `<td class="ov-k ${t.kind === 'ACTION' ? 'act' : ''}">${esc(t.kind)}</td><td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}</td>`
+    + `<td class="ov-k ${t.kind === 'ACTION' ? 'act' : ''}">${esc(t.kind)}</td><td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${prog}</td>`
     + `<td class="tact"><span class="ov-ta">${act}</span></td></tr>`;
 }
 // a facility's rooms, each with the veg schedule of the run going into it (or its editor)
@@ -3588,9 +3633,22 @@ async function vegMark(b) {
   if (done) S.done.push({ room_id: room.id, cycle: anchor, task_key: key, status: 'done', done_at: new Date().toISOString(), done_by: S.me && S.me.email || '' });
   await loadAll(true, ['done']); render();
 }
+// In progress on a veg task (or its Undo): stored under the run's flip, as Mark complete is
+async function vegProg(b) {
+  const room = S.rooms.find(r => r.id === b.dataset.vroom), anchor = b.dataset.vanchor, key = b.dataset.vkey, on = b.dataset.prog === '1';
+  if (!room || !CM.isDay(anchor)) return;
+  const was = S.done.filter(d => d.room_id === room.id && d.task_key === key && d.status === 'progress').map(d => d.cycle);
+  b.disabled = true;
+  for (const cy of on || !was.length ? [anchor] : was) {
+    const { error } = await sb.rpc('cult_task_set', { p_room: room.id, p_cycle: cy, p_task: key, p_set: { status: on ? 'progress' : 'open' } });
+    if (error) { b.disabled = false; alert("Couldn't save that: " + error.message); await loadAll(true, ['done']); render(); return; }
+  }
+  await loadAll(true, ['done']); render();
+}
 function vegWire(el) {
   ovWire(el);   // the room and Veg buttons
   for (const b of el.querySelectorAll('.vtick')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', e => { e.stopPropagation(); vegMark(b); }); }
+  for (const b of el.querySelectorAll('.vprog')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', e => { e.stopPropagation(); vegProg(b); }); }
   for (const b of el.querySelectorAll('[data-vedit]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', e => { e.stopPropagation(); S.vegEdit = b.dataset.vedit; render(); }); }
   if (S.vegEdit) { const room = S.rooms.find(r => r.id === S.vegEdit); if (room) wireVegEditor(room); }
 }
@@ -4548,7 +4606,7 @@ function tasksInUse(site) {
 const vegAlerts = () => !!(S.me && S.me.veg_alerts);
 const setupMine = () => !!(S.me && S.me.edit) && !vegAlerts();
 const appliesTo = (a, setup) => (vegAlerts() ? a.k === 'missed' && CM.vegTask(a.task) : setup || a.k === 'missed');
-const glAttMine = V => (vegAlerts() ? [] : glAtt(V));
+const glAttMine = (V, cycle) => (vegAlerts() ? [] : glAtt(V, cycle));
 const qMine = rows => (rows && vegAlerts() ? rows.filter(q => q.veg) : rows);
 /* a harvest someone was asked to enter the next run for (from RAUL_FROM, or one the harvest email went out for) whose
    strains aren't entered yet: listed first, whatever the facility's task use, once the room's plans are read. A press opens
@@ -4557,11 +4615,21 @@ const qMine = rows => (rows && vegAlerts() ? rows.filter(q => q.veg) : rows);
 function nextRunItem(x) {
   const ZL = x.V.zonesLast, e = S.runsBy[x.room.id];
   if (!ZL || ZL.metrc || !e || !e.at) return null;
-  if (x.V.P.total) return { text: `${num(x.V.P.total)} plants in flower here, and this run's strains aren't entered yet`, go: `room=${x.room.id}&strains` };
-  const nx = x.RN.next[0];
-  if (nxPlanned(nx)) return null;
-  const sent = hvMailSent(x.room.id, ZL.hv), h = S.hist[x.room.id];   // a run's number is known once the room's history is read
-  return { text: `Harvested ${CM.short(ZL.hv)}: ${nx && nx.n && h && h.data ? `Run ${nx.n}'s` : "the next run's"} strains aren't entered yet${sent ? ` (harvest email sent ${CM.short(sent)})` : ''}`, go: `room=${x.room.id}&nextrun` };
+  const rk = 'next:' + ZL.hv;
+  if (x.V.P.total) return { k: 'next', rk, text: `${num(x.V.P.total)} plants in flower here, and this run's strains aren't entered yet`, go: `room=${x.room.id}&strains` };
+  const nx = x.RN.next[0], ps = CM.planState(nx && nx.plan && nx.plan.zones);
+  if (ps.done) return null;
+  const h = S.hist[x.room.id], nm = nx && nx.n && h && h.data ? `Run ${nx.n}` : '';   // a run's number is known once the room's history is read
+  if (!ps.started) {
+    const sent = hvMailSent(x.room.id, ZL.hv);
+    return { k: 'next', rk, text: `Harvested ${CM.short(ZL.hv)}: ${nm ? `${nm}'s` : "the next run's"} strains aren't entered yet${sent ? ` (harvest email sent ${CM.short(sent)})` : ''}`, go: `room=${x.room.id}&nextrun` };
+  }
+  // started (Gianni, 2026-12-02: "Once Raul start putting number into this room it should show 'In Progress'"): In progress,
+  // with who changed the plan last and when, until every zone has its strain and plants and all of them are sent to Art
+  const left = ps.rows - ps.entered;
+  const what = [`${ps.strains} entered${ps.plants ? ` (${num(ps.plants)} plants)` : ''}`, left ? `${left} zone${left === 1 ? '' : 's'} still blank` : '',
+    !ps.unsent ? '' : ps.unsent === ps.strains ? 'not sent to Art yet' : `${ps.unsent} not sent to Art yet`].filter(Boolean).join(', ');
+  return { k: 'next', rk, auto: { by: nx.plan.updated_by || null, at: nx.plan.updated_at || null }, text: `Harvested ${CM.short(ZL.hv)}: ${nm ? `${nm}'s` : "the next run's"} strains: ${what}`, go: `room=${x.room.id}&nextrun` };
 }
 /* a run Raul entered that Metrc doesn't match (CM.metrcCheck's due; Gianni, 2026-12-02: "Yes, add it" to flagging it on
    Alerts): for those who set up rooms, whatever the facility's task use, on Alerts and the room's Needs attention. A Metrc
@@ -4571,21 +4639,90 @@ function metrcItems(x, today) {
   const K = mcOf(x.V);
   if (!K || !K.raul || !K.due) return [];
   const out = [], names = K.off.filter(r => r.kind === 'name'), codes = names.flatMap(r => r.codes), rest = K.off.filter(r => r.kind !== 'name');
-  if (names.length) out.push({ k: 'mcname', text: `Metrc strain${codes.length === 1 ? '' : 's'} ${codes.join(', ')} ${codes.length === 1 ? 'has' : 'have'} no name here yet (${num(names.reduce((a, r) => a + r.now, 0))} plants in flower)`, go: `room=${x.room.id}&strains` });
+  if (names.length) out.push({ k: 'mcname', rk: 'mcname:' + codes.join(','), text: `Metrc strain${codes.length === 1 ? '' : 's'} ${codes.join(', ')} ${codes.length === 1 ? 'has' : 'have'} no name here yet (${num(names.reduce((a, r) => a + r.now, 0))} plants in flower)`, go: `room=${x.room.id}&strains` });
   const h = S.hist[x.room.id], cur = x.RN && x.RN.cur, plan = cur && cur.n && h && h.data ? `Run ${cur.n}'s plan` : "this run's plan";
-  if (rest.length) out.push({ k: 'metrc', text: `Metrc doesn't match ${plan}${rest.length === 1 ? ` (${mcRow(rest[0])})` : `: ${rest.length} strains differ`}`, go: `room=${x.room.id}&metrc` });
+  if (rest.length) out.push({ k: 'metrc', rk: `metrc:${x.V.C.flip || ''}:${CM.hkey(rest.map(mcRow).join('|'))}`, text: `Metrc doesn't match ${plan}${rest.length === 1 ? ` (${mcRow(rest[0])})` : `: ${rest.length} strains differ`}`, go: `room=${x.room.id}&metrc` });
   return out;
 }
 function alertItems(x, today, now) {
   const setup = setupMine(), nr = setup ? nextRunItem(x) : null, mc = setup ? metrcItems(x, today) : [], use = tasksInUse(x.room.site);
-  const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty') && appliesTo(a, setup)).map(a => a.text) : [];   // the next run's line says the room is empty
+  const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty') && appliesTo(a, setup)) : [];   // the next run's line says the room is empty
   out.unshift(...mc);
   if (nr) out.unshift(nr);
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
-  if (row && !vegAlerts()) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null }));
+  if (row && !vegAlerts()) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null, keyed: true, cycle: x.V.C.flip || null }));
   const late = use ? vegOf(x, today).rows.filter(t => t.late && CM.diff(t.date, today) <= 7) : [];
-  if (late.length) out.push(`Veg: ${late.length} task${late.length === 1 ? '' : 's'} not marked complete (${[...new Set(late.map(t => CM.short(t.date)))].join(', ')})`);
+  if (late.length) out.push({ k: 'veg', text: `Veg: ${late.length} task${late.length === 1 ? '' : 's'} not marked complete (${[...new Set(late.map(t => CM.short(t.date)))].join(', ')})` });
   return out;
+}
+/* answers to alerts (Gianni, 2026-12-02: "we need to add some obvious response options to the alerts", e.g. an empty room's
+   "no readings are expected"): each alert of a room has a key (rk: what it is and its episode, so a new episode is a new
+   alert), and anyone who may check off tasks answers it: In progress (someone is on it: it stays listed in blue with who and
+   when, and leaves the count) or the kind's "not an issue" (No readings expected for Growlink with no readings: it moves
+   under Set aside, with why, who, when and Undo, until the alert's episode ends). A task's alert is answered on the task
+   (Mark complete, In progress); a harvest waiting on its next run says In progress by itself once its plan has numbers; what
+   this page or the Mac job can't read, and the veg line, have no answers. cult_alert_responses (supabase/cultivation.sql),
+   read with the alerts at most every 2 minutes and on Refresh; saved only through cult_alert_respond. */
+S.ar = { by: new Map(), sig: '', err: null, at: 0, busy: false }; S.arAsideOpen = false;
+async function arLoad(force) {
+  const A = S.ar;
+  if (!sb || A.busy || (!force && A.at && Date.now() - A.at < (A.err ? 60e3 : 2 * 60e3))) return;
+  A.busy = true;
+  let r;
+  try { r = await sb.from('cult_alert_responses').select('room_id,akey,status,reason,resp_by,resp_at'); }
+  catch (e) { r = { error: { message: String(e && e.message || e) } }; }
+  A.busy = false; A.at = Date.now();
+  if (r.error) { A.err = /does not exist|schema cache|relation/i.test(r.error.message || '') ? 'none' : 'read'; return; }   // the alerts show, unanswered
+  A.err = null;
+  const by = new Map();
+  for (const x of r.data || []) if (x.status === 'progress' || x.status === 'dismissed') by.set(`${x.room_id}|${x.akey}`, x);
+  const sig = [...by].map(([k, x]) => `${k}|${x.status}|${x.resp_at}`).sort().join(';');
+  A.by = by;
+  if (sig !== A.sig) { A.sig = sig; S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); else if (S.room) glRefresh(); }
+}
+const arOf = (room, rk) => { const r = rk ? S.ar.by.get(`${room}|${rk}`) : null; return r && r.status !== 'open' ? r : null; };
+const arAside = (room, a) => { const r = arOf(room, a.rk); return !!(r && r.status === 'dismissed'); };
+const arHeld = (room, a) => !!(a.auto || arOf(room, a.rk));   // answered (or a plan under way): not counted
+const AR_NO = { glnone: 'No readings expected' };
+const arNo = a => AR_NO[a.k] || 'Not an issue';
+// under an alert: In progress and the kind's "not an issue", or who has it in progress (Undo); none for a harvest waiting on
+// its next run (its plan says), or for what has no key
+function arHTML(room, a, canWork) {
+  if (!a.rk || a.k === 'next') return '';
+  const r = arOf(room, a.rk), data = `data-ar-room="${esc(room)}" data-ar-key="${esc(a.rk)}" data-ar-text="${esc(a.text)}"`;
+  const no = canWork ? `<button class="btn" type="button" data-ar="dismissed" data-ar-why="${esc(arNo(a))}" ${data}>${esc(arNo(a))}</button>` : '';
+  if (r && r.status === 'progress') return `<small class="tprog">In progress${r.resp_by ? ` · ${esc(whoName(r.resp_by))}` : ''}${r.resp_at ? ` · ${esc(whenSaid(r.resp_at))}` : ''}${canWork ? ` <button class="ulnk" type="button" data-ar="open" ${data}>Undo</button>` : ''}</small>${no ? `<span class="al-acts">${no}</span>` : ''}`;
+  return canWork ? `<span class="al-acts"><button class="btn" type="button" data-ar="progress" ${data}>In progress</button>${no}</span>` : '';
+}
+// what was set aside, folded under the list (a press on its line opens it): each with why, who, when and Undo (and its room,
+// on Alerts)
+function arAsideHTML(list, canWork, withRoom) {
+  if (!list.length) return '';
+  const open = !!S.arAsideOpen;
+  return `<div class="al-aside"><button type="button" class="al-ash" data-araside aria-expanded="${open}"><span class="chev" aria-hidden="true"></span>Set aside (${list.length})</button>${open ? `<ul>${list.map(({ room, a }) => {
+    const r = arOf(room.id, a.rk) || {};
+    return `<li>${withRoom ? `<b>${esc(room.name)}</b> · ` : ''}${esc(a.text)}<small>${esc([r.reason || 'Not an issue', r.resp_by ? whoName(r.resp_by) : '', r.resp_at ? whenSaid(r.resp_at) : ''].filter(Boolean).join(' · '))}`
+      + `${canWork ? ` <button class="ulnk" type="button" data-ar="open" data-ar-room="${esc(room.id)}" data-ar-key="${esc(a.rk)}">Undo</button>` : ''}</small></li>`;
+  }).join('')}</ul>` : ''}</div>`;
+}
+async function arSet(b) {
+  const room = b.dataset.arRoom, key = b.dataset.arKey, st = b.dataset.ar;
+  if (!room || !key || !['open', 'progress', 'dismissed'].includes(st)) return;
+  b.disabled = true;
+  const reason = st === 'dismissed' ? b.dataset.arWhy || 'Not an issue' : null;
+  const r = await sb.rpc('cult_alert_respond', { p_room: room, p_key: key, p_status: st, p_reason: reason, p_text: b.dataset.arText || null });
+  if (r.error) { b.disabled = false; alert(/does not exist|schema cache/i.test(r.error.message || '') ? "Answers to alerts aren't on the server yet." : "Couldn't save that: " + r.error.message); return; }
+  const k = `${room}|${key}`;   // kept if the re-read fails
+  S.ar.by.set(k, { room_id: room, akey: key, status: st, reason, resp_by: S.me && S.me.email || '', resp_at: new Date().toISOString() });
+  S.ar.sig = ''; S.alertK = null; topNav();
+  if (S.room) glRefresh(); else render();
+  arLoad(true);
+}
+// on Alerts, an alert's own buttons: a task's Mark complete and In progress; a plan under way says so; the rest are answered
+function alActs(x, a, canWork) {
+  if (a.k === 'missed') { const t = x.V.T.find(y => y.key === a.key); return t && canWork ? `<span class="al-acts">${taskBtns(t, x.room)}</span>` : ''; }
+  if (a.auto) return `<small class="tprog">In progress${a.auto.by ? ` · ${esc(whoName(a.auto.by))}` : ''}${a.auto.at ? ` · ${esc(whenSaid(a.auto.at))}` : ''}</small>`;
+  return arHTML(x.room.id, a, canWork);
 }
 // the top bar's count: open questions and every room's alerts (worked out again at most once a minute, or after a read)
 // a room whose zones are its run's plan, or that has no zones saved since its harvest (in flower, or waiting on Raul's next
@@ -4603,7 +4740,7 @@ function alertCount() {
       // a run in flower whose zones are (or may be) its plan's is read again when 15 minutes old, so a plan saved meanwhile counts
       const read = !!(S.runsBy[x.room.id] && S.runsBy[x.room.id].at), planted = x.V.P.total > 0 && x.V.zones.some(z => z.plan_plants != null && z.plan_plants !== '');
       if (setupMine() && S.rooms.some(r => r.id === x.room.id) && (plansMatter(x.V) || (!read && planted))) loadRuns(x.room).then(ok => { if (ok) { S.alertK = null; topNav(); if (S.alerts && !S.room) alertsSoon(); } });
-      n += alertItems(x, today, now).length;
+      n += alertItems(x, today, now).filter(a => !arHeld(x.room.id, a)).length;
     }
     S.alertK = k; S.alertN = n;
   }
@@ -4637,7 +4774,7 @@ function qHTML(q, canWork) {
 function renderAlerts() {
   const el = $('view-room'), today = CM.todayLA(), now = Date.now(), Q = S.qs, canWork = !!(S.me && (S.me.work || S.me.edit));
   const ans = /(?:^#|&)answered\b/.test(location.hash);
-  qLoad(); ovGlLoad(); hvMailLoad();
+  qLoad(); ovGlLoad(); hvMailLoad(); arLoad();
   for (const r of S.rooms) { if (!S.runsBy[r.id] || !S.runsBy[r.id].at || (setupMine() && plansMatter(roomView(r, today)))) loadRuns(r).then(ok => { if (ok) alertsSoon(); }); loadHistory(r.id); }
   const QR = qMine(Q.rows) || [];
   const open = QR.filter(q => !q.answer);
@@ -4652,10 +4789,14 @@ function renderAlerts() {
     h += !Q.rows ? `<p class="muted" style="margin:0">${qMsg}</p>` : done.length ? done.map(q => qHTML(q, canWork)).join('') : '<p class="muted" style="margin:0">No question has an answer yet.</p>';
     h += '</div></div>';
   } else {
-    const groups = ovRooms(today).map(g => ({ g, rooms: g.rooms.map(x => ({ x, items: alertItems(x, today, now) })).filter(r => r.items.length) })).filter(r => r.rooms.length);
-    const nR = groups.reduce((a, r) => a + r.rooms.length, 0);
+    // each room's alerts, those set aside apart; a room needs attention while one of its alerts has no answer
+    const all = ovRooms(today).map(g => ({ g, rooms: g.rooms.map(x => { const L = alertItems(x, today, now); return { x, items: L.filter(a => !arAside(x.room.id, a)), aside: L.filter(a => arAside(x.room.id, a)) }; }) }));
+    const groups = all.map(r => ({ g: r.g, rooms: r.rooms.filter(y => y.items.length) })).filter(r => r.rooms.length);
+    const aside = all.flatMap(r => r.rooms.flatMap(y => y.aside.map(a => ({ room: y.x.room, a }))));
+    const nR = groups.reduce((a, r) => a + r.rooms.filter(y => y.items.some(a => !arHeld(y.x.room.id, a))).length, 0);
+    const nP = groups.reduce((a, r) => a + r.rooms.reduce((b, y) => b + y.items.filter(a => arHeld(y.x.room.id, a)).length, 0), 0);
     const qs = Q.rows ? (open.length ? `${open.length} open question${open.length === 1 ? '' : 's'}` : 'No open questions') + ' · ' : '';
-    h = `<div class="rhead"><div><h1>Alerts</h1><div class="sub">${esc(`${qs}${nR ? `${nR} room${nR === 1 ? '' : 's'} need${nR === 1 ? 's' : ''} attention` : 'No room needs attention'} · ${CM.wday(today)}`)}</div></div>${seg}</div>`;
+    h = `<div class="rhead"><div><h1>Alerts</h1><div class="sub">${esc(`${qs}${nR ? `${nR} room${nR === 1 ? '' : 's'} need${nR === 1 ? 's' : ''} attention` : 'No room needs attention'}${nP ? ` · ${nP} in progress` : ''} · ${CM.wday(today)}`)}</div></div>${seg}</div>`;
     const sq = S.qSaved && (Q.rows || []).find(q => q.id === S.qSaved && q.answer);
     if (sq) h += `<p class="q-saved">${esc(`Answer saved: “${sq.question}” is under Answered questions.`)}</p>`;
     if (!Q.rows || open.length) {   // no open question: no panel (the line above says so, and Answered questions has the rest)
@@ -4667,12 +4808,16 @@ function renderAlerts() {
     if (!groups.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing needs attention.</p></div>';
     else {
       h += '<div class="wrapx"><table class="ovt al-t"><thead><tr><th>Location</th><th>Room</th><th>What needs attention</th></tr></thead><tbody>';
-      const li = t => typeof t === 'string' ? `<li>${esc(t)}</li>` : `<li><a class="al-go" href="#${esc(t.go)}">${esc(t.text)}</a></li>`;
+      const li = (x, t) => {
+        const r = arOf(x.room.id, t.rk), prog = !!(t.auto || (r && r.status === 'progress'));
+        return `<li${prog ? ' class="inprog"' : ''}>${t.go ? `<a class="al-go" href="#${esc(t.go)}">${esc(t.text)}</a>` : esc(t.text)}${alActs(x, t, canWork)}</li>`;
+      };
       for (const { g, rooms } of groups) rooms.forEach(({ x, items }, i) => {
-        h += `<tr>${i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length}">${esc(g.site.short || g.site.name)}</th>`}${ovRoomTd(x.room)}<td class="al-i"><ul>${items.map(li).join('')}</ul></td></tr>`;
+        h += `<tr>${i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length}">${esc(g.site.short || g.site.name)}</th>`}${ovRoomTd(x.room)}<td class="al-i"><ul>${items.map(t => li(x, t)).join('')}</ul></td></tr>`;
       });
       h += '</tbody></table></div>';
     }
+    if (aside.length) h += `<div class="pbody">${arAsideHTML(aside, canWork, true)}</div>`;
     h += '</div>';
   }
   el.innerHTML = h;
@@ -4897,20 +5042,59 @@ function ovWire(el) {
       if (room) markTask(roomView(room, CM.todayLA()), cb);
     });
   }
+  for (const b of el.querySelectorAll('.tprogb')) if (!b.dataset.w) {
+    b.dataset.w = '1';
+    b.addEventListener('click', e => {
+      e.stopPropagation();
+      const room = (S.ovAll || S.rooms).find(r => r.id === b.dataset.roomId);
+      if (room) progTask(roomView(room, CM.todayLA()), b);
+    });
+  }
 }
-// one task row, as the sheet lays it out: date, location, day, task kind, notes; then Mark complete (who and when once done)
+// a task's buttons (the Overview, the room page, Alerts): Mark complete, and In progress beside it (Gianni, 2026-12-02, of the
+// Overview's tasks: "why am i not seeing other option besides mark complete, like in progress"; the task's ⋯ has it too); a
+// task in progress says so on its row, with Undo (taskProgLine)
+function taskData(t, room) { return `${room ? `data-room-id="${esc(room.id)}" ` : ''}data-task="${esc(t.key)}" data-src="${t.src}" data-id="${t.id || ''}" data-cycles="${esc((t.cycles || []).join(','))}"`; }
+function taskBtns(t, room) {
+  const data = taskData(t, room);
+  if (t.status === 'done') return `<button class="lnk tick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`;
+  if (t.status === 'skipped') return '';
+  return `<button class="btn tick" type="button" data-done="1" ${data}>Mark complete</button>${t.status === 'progress' ? '' : `<button class="btn tprogb" type="button" data-prog="1" ${data}>In progress</button>`}`;
+}
+function taskProgLine(t, room, canWork) {
+  if (t.status !== 'progress') return '';
+  return `<small class="tprog">In progress${t.doneBy ? ` · ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}`
+    + `${canWork ? ` <button class="ulnk tprogb" type="button" data-prog="0" ${taskData(t, room)} aria-label="Undo in progress: ${esc(t.text)}">Undo</button>` : ''}</small>`;
+}
+// In progress (or its Undo) from a task's row: saved under this cycle's flip, as the ⋯ menu saves it; Undo sets it open under
+// each cycle it is in progress under
+async function progTask(V, b) {
+  const on = b.dataset.prog === '1', task = b.dataset.task, one = b.dataset.src === 'one';
+  b.disabled = true;
+  let r = null;
+  if (one) r = await sb.rpc('cult_room_task_set', { p_id: +b.dataset.id, p_set: { status: on ? 'progress' : 'open' } });
+  else {
+    const was = S.done.filter(d => d.room_id === V.room.id && d.task_key === task && d.status === 'progress').map(d => d.cycle);
+    for (const cy of on || !was.length ? [V.C.flip] : was) {
+      r = await sb.rpc('cult_task_set', { p_room: V.room.id, p_cycle: cy, p_task: task, p_set: { status: on ? 'progress' : 'open' } });
+      if (r.error) break;
+    }
+  }
+  if (r && r.error) { b.disabled = false; alert("Couldn't save that: " + r.error.message); await loadAll(true, [one ? 'oneoffs' : 'done']); render(); return; }
+  await loadAll(true, [one ? 'oneoffs' : 'done']); render();
+}
+// one task row, as the sheet lays it out: date, location, day, task kind, notes; then Mark complete and In progress (who and
+// when once done or started)
 function ovTaskRow(t, room, canWork, today, band) {
   const closedRow = t.status === 'done' || t.status === 'skipped';
   const by = closedRow ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
-  const data = `data-room-id="${esc(room.id)}" data-task="${esc(t.key)}" data-src="${t.src}" data-id="${t.id || ''}" data-cycles="${esc((t.cycles || []).join(','))}"`;
-  const act = !canWork ? '' : t.status === 'done' ? `<button class="lnk tick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`
-    : t.status === 'skipped' ? '' : `<button class="btn tick" type="button" data-done="1" ${data}>Mark complete</button>`;
+  const act = canWork ? taskBtns(t, room) : '';
   const kind = String(t.kind || 'TASK').toUpperCase();
   const st = t.status === 'done' ? 'done' : !closedRow && t.status !== 'progress' && t.date < today ? 'late' : '';
   return `<tr class="b${band}${closedRow ? ' closed' : ''}">${ovDateTd(t.date, st, today)}`
     + `<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
     + `<td class="ov-day">${t.day != null ? `Day ${t.day}` : ''}</td><td class="ov-k ${kind === 'ACTION' ? 'act' : ''}">${esc(kind)}</td>`
-    + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${t.status === 'progress' ? `<small class="tprog">In progress${t.doneBy ? ` · ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : ''}</td>`
+    + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${taskProgLine(t, room, canWork)}</td>`
     + `<td class="tact"><span class="ov-ta">${act}${canWork ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" data-room-id="${esc(room.id)}" aria-label="Edit ${esc(t.text)}">&#8943;</button>` : ''}</span></td></tr>`;
 }
 /* Growlink on the Overview: every switched-on room's cult_growlink_now row (no log, no equipment), read when the Overview
@@ -5594,8 +5778,8 @@ function renderRoom(room) {
   const cap = CM.capacity(room.layout, placed);
   const att = roomAttList(V, RN, today);
   S.attBase = att;
-  const attAll = att.concat(glAttMine(GV));
-  S.attShown = attAll;   // the Now box counts them before the panel is drawn
+  const attAll = att.concat(glAttMine(GV, C.flip || null));
+  S.attShown = attAll.filter(a => !arAside(room.id, a));   // the Now box counts them before the panel is drawn
   // the simpler room page, like the sheet's room tabs (Gianni, 2026-11-25: "Maybe we should start with something a bit
   // simpler like the google sheet rooms"): what needs doing (only when something does), Growlink now with this crop's
   // charts folded under it, the room timeline carrying the run's days, the map beside the strains, the weekly targets
@@ -5603,7 +5787,7 @@ function renderRoom(room) {
   S.envFlip = C.flip || null;
   S.envEnd = (C.state === 'harvested' || C.state === 'empty') && C.lastHarvest && C.flip && C.lastHarvest.day >= C.flip ? C.lastHarvest.day : null;
   const GH = glHistOf(room);
-  h += `<div class="panel" data-p="att"${attAll.length ? '' : ' hidden'}><h3>Needs attention <span class="grow"></span><small id="att-n">${attAll.length || 'nothing'}</small></h3><div class="pbody" id="att">${attHTML(attAll)}</div></div>`;
+  h += `<div class="panel" data-p="att"${attAll.length ? '' : ' hidden'}><h3>Needs attention <span class="grow"></span><small id="att-n">${S.attShown.length || 'nothing'}</small></h3><div class="pbody" id="att">${attHTML(attAll)}</div></div>`;
   h += `<div id="gl" class="gl gl-top">${glHTML(room, GV)}</div>`;
   h += fpanel('chart', "This crop's temperature and humidity", 'lights on and off against the plan, from the flip', '', '', glChartsHTML(GH.D));
   h += `<div class="panel" data-p="tl"><h3><span class="ptt">Room timeline</span><span class="tl-sub">clone cut to trim, a column a day</span><span class="grow"></span>${TL_KEY}</h3>
@@ -6071,12 +6255,12 @@ function strainsBody(V, cap, notes, canEdit) {
   const { room, P, placed, col } = V, fromM = !!(V.zonesLast && V.zonesLast.metrc);
   let h = notes || '';
   if (S.editZones) return h + zonesEditor(V);
-  if (V.zonesLast && !P.total) {   // harvested: the next run is entered on its plan, under Runs and plans (Gianni, 2026-12-02); after a
-    // past harvest it will be Metrc's (CM.zonesLast's metrc), so the button is there but not pressed on anyone
+  if (V.zonesLast && !P.total) {   // harvested: the next run is entered on its plan, under Runs and plans (Gianni, 2026-12-02), whatever
+    // the harvest day (an empty room waits for its next run; a past harvest's run is Metrc's only once Metrc has it in flower)
     const nx = V.nx, pz = nxPlanned(nx), nm = nx && nx.n ? `Run ${nx.n}` : 'the next run', Nm = nm[0].toUpperCase() + nm.slice(1);
-    const t = `Harvested ${CM.short(V.zonesLast.hv)}.${pz ? ` ${Nm}: ${pz.strains} strain${pz.strains === 1 ? '' : 's'}${pz.plants ? `, ${num(pz.plants)} plants` : ''} planned.` : fromM ? ' Nothing in flower here in Metrc yet.' : ''}`;
+    const t = `Harvested ${CM.short(V.zonesLast.hv)}.${pz ? ` ${Nm}: ${pz.strains} strain${pz.strains === 1 ? '' : 's'}${pz.plants ? `, ${num(pz.plants)} plants` : ''} planned.` : ''}`;
     const b = pz ? `Open ${nm}'s plan` : canEdit ? `Plan ${nm}` : '';   // the new run is for those who set up rooms
-    return h + `<div class="zl"><p class="zl-t">${esc(t)}</p>` + (b ? `<div class="zl-b"><button class="btn${pz || fromM ? '' : ' primary'}" type="button" data-toplan>${esc(b)}</button></div>` : '') + '</div>';
+    return h + `<div class="zl"><p class="zl-t">${esc(t)}</p>` + (b ? `<div class="zl-b"><button class="btn${pz ? '' : ' primary'}" type="button" data-toplan>${esc(b)}</button></div>` : '') + '</div>';
   }
   if (V.zonesLast && canEdit) {   // in flower with no plan for this run: its strains go in here (after a past harvest they are Metrc's: From Metrc puts them on zones)
     h += `<div class="zl"><p class="zl-t">${esc(fromM ? `${num(P.total)} plants in flower here in Metrc.` : `${num(P.total)} plants in flower here; this run's strains aren't entered yet.`)}</p>`
@@ -6250,11 +6434,9 @@ function taskRow(t, canWork) {
   const k = /SPRAY/.test(t.kind) ? 'spray' : '';
   const closedRow = t.status === 'done' || t.status === 'skipped';
   const by = closedRow ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
-  const data = `data-task="${esc(t.key)}" data-src="${t.src}" data-id="${t.id || ''}" data-cycles="${esc((t.cycles || []).join(','))}"`;
-  const act = !canWork ? '' : t.status === 'done' ? `<button class="lnk tick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`
-    : t.status === 'skipped' ? '' : `<button class="btn tick" type="button" data-done="1" ${data}>Mark complete</button>`;
+  const act = !canWork ? '' : taskBtns(t, null);
   return `<li class="${t.status}"><div class="d"><b>${esc(CM.wday(t.date))}</b>${t.day != null ? `Day ${t.day}` : ''}</div>
-    <div class="x"><span><span class="kind ${k}">${esc(CM.nice(t.kind || 'Task'))}</span>${esc(tidy(t.text))}${t.src === 'one' ? ' <span class="faint">one-off</span>' : ''}</span>${by}${t.status === 'progress' ? `<small class="tprog">In progress${t.doneBy ? ` · ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : ''}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${t.status === 'today' ? '<small>Today</small>' : t.status === 'late' ? '<small style="color:var(--amber)">Not marked complete yet</small>' : ''}</div>
+    <div class="x"><span><span class="kind ${k}">${esc(CM.nice(t.kind || 'Task'))}</span>${esc(tidy(t.text))}${t.src === 'one' ? ' <span class="faint">one-off</span>' : ''}</span>${by}${taskProgLine(t, null, canWork)}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${t.status === 'today' ? '<small>Today</small>' : t.status === 'late' ? '<small style="color:var(--amber)">Not marked complete yet</small>' : ''}</div>
     <span class="tact">${act}</span>${canWork ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" aria-label="More for ${esc(t.text)}">&#8943;</button>` : ''}</li>`;
 }
 /* ----- step 2: a task's menu (note, new date, skip; delete a one-off), Add a task, the runoff log and room notes.
@@ -6687,6 +6869,7 @@ function wireRoom(V, canEdit) {
     }
   }
   for (const cb of document.querySelectorAll('#view-room .tick')) cb.addEventListener('click', e => { e.stopPropagation(); markTask(V, cb); });
+  for (const b of document.querySelectorAll('#view-room .tprogb')) b.addEventListener('click', e => { e.stopPropagation(); progTask(V, b); });
   const fe = $('flip-edit'); if (fe) fe.addEventListener('click', e => { e.stopPropagation(); flipPop(V, fe); });
   const ze = $('zones-edit'); if (ze) ze.addEventListener('click', () => { S.editZones = true; S.peek.zones = 1; renderRoom(room); });
   for (const b of document.querySelectorAll('#view-room [data-toplan]')) b.addEventListener('click', e => { e.stopPropagation(); toNextPlan(room); });
@@ -6879,13 +7062,15 @@ function roomAttn(V, RN, today, warns) {
   const planned = nx && nx.flip && nx.flip.src !== 'lined' && nx.flip.d >= today;
   return CM.attention(V.C, V.T, today, CM.capacity(V.room.layout, V.placed), (warns || roomWarns(V, RN)).map(w => w[0]))
     .filter(x => !(planned && x.k === 'empty'))
-    // after a past harvest the next run comes from Metrc: say that Metrc has none, not that no one set a flip
-    .map(x => (x.k === 'empty' && V.zonesLast && V.zonesLast.metrc && !V.P.total ? { ...x, text: x.text.replace(/ and no next flip set$/, ' and nothing in flower here in Metrc since') } : x))
     .concat(HV.R ? CM.trimWait(HV.R.crops, today) : []);
 }
 // the room page's folds, the lines inside a panel, and Needs attention's items: one listener, bound once (renderRoom
 // rebuilds the page; a listener there would add one more each time)
 $('view-room').addEventListener('click', e => {
+  const arb = e.target.closest('[data-ar]');
+  if (arb) { e.stopPropagation(); arSet(arb); return; }
+  const asb = e.target.closest('[data-araside]');
+  if (asb) { S.arAsideOpen = !S.arAsideOpen; if (S.room) glRefresh(); else renderAlerts(); const nb = document.querySelector('#view-room [data-araside]'); if (nb) nb.focus(); return; }
   const ob = e.target.closest('[data-envoff]');
   if (ob) {
     const [wk, m] = ob.dataset.envoff.split('|'), same = S.envOff && S.envOff.week === +wk && S.envOff.m === m;
@@ -6985,7 +7170,7 @@ async function startApp() {
 $('refresh').addEventListener('click', async () => {
   $('refresh').disabled = true;
   try {
-    if (S.loadedAt) hvMailLoad(true);
+    if (S.loadedAt) { hvMailLoad(true); arLoad(true); }
     if (!S.loadedAt) await startApp(); else if (await loadAll(true, null, true)) {
       render();
       if (S.room) { loadHistory(S.room, true); const rr = S.rooms.find(x => x.id === S.room); if (rr && await loadRuns(rr, true) && S.room === rr.id) { if (formOpen()) paintRuns(rr); else renderRoom(rr); } }
@@ -7135,7 +7320,8 @@ function demoClient(D) {
   const T = { cult_rooms: D.rooms || [], cult_zones: D.zones || [], cult_strain_codes: D.codes || [], cult_metrc_plants: D.plants || [],
     cult_metrc_meta: D.meta || [], cult_task_done: D.done || [], cult_room_tasks: D.oneoffs || [], cult_runoff: D.runoff || [],
     cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [],
-    cult_notes_tasks: D.nt_tasks || [], cult_notes_daily: D.nt_daily || [], cult_notes_meetings: D.nt_meetings || [], cult_notes_people: D.nt_people || [] };
+    cult_notes_tasks: D.nt_tasks || [], cult_notes_daily: D.nt_daily || [], cult_notes_meetings: D.nt_meetings || [], cult_notes_people: D.nt_people || [],
+    cult_alert_responses: D.alert_responses || [] };
   let seq = 1000;
   const DOM = '@' + 'wizardtrees.com', PV = 'preview' + DOM;   // made-up accounts for the local preview only
   const q = rows => {
@@ -7198,6 +7384,8 @@ function demoClient(D) {
     cult_people_admin: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
       if (p) Object.assign(p, { admin_cult: a.p_on, admin: a.p_on || !!p.admin_ba, last: { action: a.p_on ? 'admin_on' : 'admin_off', at: now, by: 'Preview' } }); return { ok: true, changed: true }; },
     cult_harvest_emailed: () => D.harvest_emailed || [],
+    cult_alert_respond: a => { T.cult_alert_responses = T.cult_alert_responses.filter(x => !(x.room_id === a.p_room && x.akey === a.p_key))
+      .concat({ room_id: a.p_room, akey: a.p_key, status: a.p_status, reason: a.p_status === 'dismissed' ? a.p_reason : null, text: a.p_text, resp_by: PV, resp_at: new Date().toISOString() }); return { ok: true }; },
     cult_question_answer: a => { const q = T.cult_questions.find(x => x.id === a.p_id); Object.assign(q, { answer: a.p_answer || null, answered_by: a.p_answer ? PV : null, answered_at: a.p_answer ? new Date().toISOString() : null }); return { ok: true }; },
     cult_run_save: a => { let r = T.cult_runs.find(x => x.room_id === a.p_room && x.run_key === a.p_run.run_key && !x.deleted_at);
       if (!r) T.cult_runs.push(r = { room_id: a.p_room, run_key: a.p_run.run_key, flip_on: null, cut_by: null, transplant_on: null, plants_per_light: null, zones: [], note: null });

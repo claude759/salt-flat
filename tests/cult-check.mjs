@@ -394,7 +394,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   const hv = [{ day: '2026-11-21', plants: 444 }];
   const empty = { total: 0, harvested: hv }, Cempty = { flip: '2026-09-25', state: 'harvested', lastHarvest: { day: '2026-11-21', plants: 444 } };
   let z = CM.zonesLast(seed, empty, Cempty);
-  assert.ok(z && z.hv === '2026-11-21' && z.metrc === true && z.rows === seed, 'a harvest before 12/2: the zones are the last run\'s and the new run is Metrc\'s'); n++;
+  assert.ok(z && z.hv === '2026-11-21' && z.metrc === false && z.rows === seed, 'a harvest before 12/2 with nothing in flower since: the zones are the last run\'s and the room waits for its next run like any other (2026-12-02: "shouldn\'t there be an alert/task for the new run in this room??")'); n++;
   // Art puts the new run into flower on 12/3: the sheet's copy of 11/24 is still the run before, never this one's
   z = CM.zonesLast(seed, { total: 300, harvested: hv }, { flip: '2026-12-03', state: 'flower', lastHarvest: { day: '2026-11-21' } });
   assert.ok(z && z.hv === '2026-11-21' && z.metrc === true, 'a sheet copy made before the run went into flower is not that run\'s'); n++;
@@ -409,7 +409,47 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   // a harvest the email went out for is Raul's whatever its day (15th Room A's of 11/29, emailed to him by hand on 12/2)
   z = CM.zonesLast(seed, empty, Cempty, ['2026-11-21']);
   assert.ok(z && z.metrc === false && z.hv === '2026-11-21', 'a harvest emailed waits for Raul\'s strains, whatever its day'); n++;
-  assert.equal(CM.zonesLast(seed, empty, Cempty, ['2026-10-02']).metrc, true, 'an email for an earlier harvest is not this one\'s'); n++;
+  assert.equal(CM.zonesLast(seed, { total: 300, harvested: hv }, { flip: '2026-12-03', state: 'flower', lastHarvest: { day: '2026-11-21' } }, ['2026-10-02']).metrc, true, 'an email for an earlier harvest is not this one\'s'); n++;
+}
+// answers to alerts (2026-12-02, Gianni: "we need to add some obvious response options to the alerts", and "Once Raul start
+// putting number into this room it should show 'In Progress'")
+{ const ps = CM.planState([{ zone: 1, strain: 'A', plants: 40, sent: '2026-12-02' }, { zone: 2, strain: 'B', plants: 30 }, { zone: 3, strain: null, lights: 12 }]);
+  assert.deepEqual([ps.rows, ps.entered, ps.strains, ps.plants, ps.unsent, ps.started, ps.done], [3, 2, 2, 70, 1, true, false], 'a plan partly entered is under way'); n++;
+  assert.equal(CM.planState([{ zone: 1, strain: null, lights: 12 }, { zone: 2, strain: '', lights: 10 }]).started, false, "the last run's zones with their lights only: not started"); n++;
+  assert.equal(CM.planState([{ zone: 1, strain: 'A', plants: 40, sent: '2026-12-02' }, { zone: 2, slot: 2, strain: 'B', plants: 30, sent: '2026-12-03' }]).done, true, 'every zone entered and sent to Art: done'); n++;
+  assert.equal(CM.planState([{ zone: 1, strain: 'A', plants: 40 }]).done, false, 'entered but not sent to Art yet: still under way'); n++;
+  assert.deepEqual([CM.planState([{ zone: 1, strain: 'A', plants: '' }]).entered, CM.planState([{ zone: 1, strain: 'A', plants: '' }]).started], [0, true], 'a strain with its plants blank is started, not entered'); n++;
+  assert.deepEqual(CM.planState(null), { rows: 0, entered: 0, strains: 0, plants: 0, unsent: 0, started: false, done: false }, 'no plan'); n++;
+  assert.ok(CM.hkey('a warning') === CM.hkey('a warning') && CM.hkey('a warning') !== CM.hkey('a warning.'), 'a warning is keyed by its words'); n++;
+  const A = CM.attention({ state: 'harvested', lastHarvest: { day: '2026-11-21' } }, [], '2026-12-02', [{ over: true, letter: 'A', zone: 1, used: 30, has: 24 }], ['w1']);
+  assert.deepEqual(A.map(a => a.rk), ['empty:2026-11-21', 'over:A:30:24', 'warn:' + CM.hkey('w1')], 'each alert has its key: the harvest, the table and its numbers, the words'); n++;
+  assert.equal(CM.trimWait([{ state: 'waiting', last: '2026-11-01', waitDays: 20 }], '2026-11-21')[0].rk, 'trim:2026-11-01', 'a trim not on the sheets: keyed by its harvest'); n++;
+  const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
+  ok(/create table if not exists public\.cult_alert_responses \(/.test(sql)
+    && /create policy cult_alert_responses_select on public\.cult_alert_responses for select to authenticated using \(public\.cult_can_view\(\) and room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\)\);/.test(sql)
+    && /revoke insert, update, delete on table public\.cult_alert_responses from anon, authenticated;/.test(sql)
+    && /create or replace trigger cult_scope_guard before insert or update or delete on public\.cult_alert_responses for each row/.test(sql)
+    && /function public\.cult_alert_respond\(p_room text, p_key text, p_status text, p_reason text default null, p_text text default null\)\nreturns jsonb language plpgsql security definer set search_path = public as \$\$\nbegin\n  if not public\.cult_can_work\(\) then raise exception 'not allowed'; end if;/.test(sql)
+    && /revoke all on function public\.cult_alert_respond\(text, text, text, text, text\) from public, anon;\ngrant execute on function public\.cult_alert_respond\(text, text, text, text, text\) to authenticated;/.test(sql)
+    && /\nnotify pgrst, 'reload schema';\n$/.test(sql),
+    'answers to alerts: read in your own rooms, saved only through cult_alert_respond by people who may check off tasks, in their own facilities');
+  ok(/sb\.from\('cult_alert_responses'\)\.select\('room_id,akey,status,reason,resp_by,resp_at'\)/.test(html) && /sb\.rpc\('cult_alert_respond', \{ p_room: room, p_key: key, p_status: st, p_reason: reason,/.test(html)
+    && /const AR_NO = \{ glnone: 'No readings expected' \};/.test(html) && /const arNo = a => AR_NO\[a\.k\] \|\| 'Not an issue';/.test(html)
+    && /n \+= alertItems\(x, today, now\)\.filter\(a => !arHeld\(x\.room\.id, a\)\)\.length;/.test(html)
+    && /const arHeld = \(room, a\) => !!\(a\.auto \|\| arOf\(room, a\.rk\)\);/.test(html) && /qLoad\(\); arLoad\(\);\n  const n = alertCount\(\)/.test(html)
+    && /if \(arb\) \{ e\.stopPropagation\(\); arSet\(arb\); return; \}/.test(html) && /aside\.length\) h \+= `<div class="pbody">\$\{arAsideHTML\(aside, canWork, true\)\}<\/div>`/.test(html)
+    && /shown = list\.filter\(a => !arAside\(id, a\)\), aside = list\.filter\(a => arAside\(id, a\)\);/.test(html),
+    'an alert answered In progress stays listed and leaves the count; one set aside folds under Set aside, on Alerts and the room page');
+  ok(/if \(ps\.done\) return null;/.test(html) && /auto: \{ by: nx\.plan\.updated_by \|\| null, at: nx\.plan\.updated_at \|\| null \}/.test(html)
+    && /left \? `\$\{left\} zone\$\{left === 1 \? '' : 's'\} still blank` : ''/.test(html) && /ps\.unsent === ps\.strains \? 'not sent to Art yet' : `\$\{ps\.unsent\} not sent to Art yet`/.test(html),
+    "a harvest waiting on its next run says In progress once its plan has numbers, until every zone is entered and sent to Art");
+  ok(/return `<button class="btn tick" type="button" data-done="1" \$\{data\}>Mark complete<\/button>\$\{t\.status === 'progress' \? '' : `<button class="btn tprogb" type="button" data-prog="1" \$\{data\}>In progress<\/button>`\}`;/.test(html)
+    && /const act = canWork \? taskBtns\(t, room\) : '';/.test(html) && /const act = !canWork \? '' : taskBtns\(t, null\);/.test(html)
+    && /for \(const b of document\.querySelectorAll\('#view-room \.tprogb'\)\) b\.addEventListener\('click', e => \{ e\.stopPropagation\(\); progTask\(V, b\); \}\);/.test(html)
+    && /if \(room\) progTask\(roomView\(room, CM\.todayLA\(\)\), b\);/.test(html)
+    && /data-prog="1" \$\{data\}>In progress<\/button>/.test((html.match(/function vegTaskRow[\s\S]*?\n\}/) || [''])[0]) && /el\.querySelectorAll\('\.vprog'\)/.test(html)
+    && /if \(a\.k === 'missed'\) \{ const t = x\.V\.T\.find\(y => y\.key === a\.key\); return t && canWork \? `<span class="al-acts">\$\{taskBtns\(t, x\.room\)\}<\/span>` : ''; \}/.test(html),
+    'In progress sits beside Mark complete on every task row (the Overview, the room page, Alerts, the veg schedule)');
 }
 // the Metrc check (2026-12-02, "Yes, add it" to flagging it on Alerts, after three reviews): a strain matches when Metrc's plants
 // in flower now <= the plants planned <= the plants that went in since the harvest before the run; more in flower than planned,
@@ -529,8 +569,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /if \(!K\.metrc && !K\.off\.length\) return/.test(card) && /const edit = canEdit && !S\.editZones && !V\.zonesPlan \?/.test(card)
     && /Metrc matches the plan: /.test(card) && !/entered/.test(card) && /data-runact="zones">Edit zones<\/button>/.test(card) && !/in flower now/.test(card),
     "the run's card: the check only on a run Raul entered, in the plan's words (never \"entered\", Metrc's word for clones), with Edit zones");
-  ok(/if \(!K \|\| !K\.raul \|\| !K\.due\) return \[\];/.test(item) && /k: 'mcname'[\s\S]{0,200}go: `room=\$\{x\.room\.id\}&strains`/.test(item)
-    && /rest = K\.off\.filter\(r => r\.kind !== 'name'\)/.test(item) && /if \(rest\.length\) out\.push\(\{ k: 'metrc', text: `Metrc doesn't match \$\{plan\}/.test(item) && /go: `room=\$\{x\.room\.id\}&metrc`/.test(item),
+  ok(/if \(!K \|\| !K\.raul \|\| !K\.due\) return \[\];/.test(item) && /k: 'mcname', rk: 'mcname:' \+ codes\.join\(','\),[\s\S]{0,220}go: `room=\$\{x\.room\.id\}&strains`/.test(item)
+    && /rest = K\.off\.filter\(r => r\.kind !== 'name'\)/.test(item) && /if \(rest\.length\) out\.push\(\{ k: 'metrc', rk: `metrc:\$\{x\.V\.C\.flip \|\| ''\}:\$\{CM\.hkey\(rest\.map\(mcRow\)\.join\('\|'\)\)\}`, text: `Metrc doesn't match \$\{plan\}/.test(item) && /go: `room=\$\{x\.room\.id\}&metrc`/.test(item),
     'the alert: a strain number with no name opens Strains, and what else does not match is its own item, opening the check');
   ok(/if \(setupMine\(\)\) att\.unshift\(\.\.\.metrcItems\(\{ room: V\.room, V, RN \}, today\)\);/.test(html) && /out\.unshift\(\.\.\.mc\);\n  if \(nr\) out\.unshift\(nr\);/.test(html)
     && /if \(a\.k === 'mcname'\) \{ openPanel\('zones'\); return; \}/.test(html) && /if \(a\.k === 'metrc'\) \{\n    const p = openPanel\('runs', false\)/.test(html)
@@ -559,15 +599,15 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /if \(!Q\.rows \|\| open\.length\) \{/.test(html) && /S\.qSaved = q\.id;/.test(html),
     'Alerts has two pages, Open and Answered questions (#alerts&answered); an answer saved says where it went');
   ok(/function nextRunItem\(x\) \{\n  const ZL = x\.V\.zonesLast, e = S\.runsBy\[x\.room\.id\];\n  if \(!ZL \|\| ZL\.metrc \|\| !e \|\| !e\.at\) return null;/.test(html)
-    && /if \(nxPlanned\(nx\)\) return null;/.test(html) && /go: `room=\$\{x\.room\.id\}&nextrun`/.test(html) && /if \(nr\) out\.unshift\(nr\);/.test(html)
+    && /if \(ps\.done\) return null;/.test(html) && /go: `room=\$\{x\.room\.id\}&nextrun`/.test(html) && /if \(nr\) out\.unshift\(nr\);/.test(html)
     && /<a class="al-go" href="#\$\{esc\(t\.go\)\}">/.test(html) &&/hvMailLoad\(\);\n  clearInterval\(pollTimer\);/.test(html) && /cult_harvest_emailed: \(\) => D\.harvest_emailed \|\| \[\]/.test(html),
     "a harvest waiting on its next run's strains is listed on Alerts whatever the task use, and opens that run's plan");
 }
 { ok(/fromM && P\.total \? '<button class="btn primary" type="button" data-zseed="metrc">From Metrc<\/button>' : ''/.test(html)
-    && /Nothing in flower here in Metrc yet\./.test(html) && /if \(k === 'metrc'\) rows = V\.P\.strains\.filter\(x => x\.plants > 0\)/.test(html)
+    && !/Nothing in flower here in Metrc yet\./.test(html) && /if \(k === 'metrc'\) rows = V\.P\.strains\.filter\(x => x\.plants > 0\)/.test(html)
     && /if \(V\.zonesLast && !fromM && setupMine\(\) && \(P\.total \|\| !nxPlanned\(V\.nx\)\)\) w\.push/.test(html) && /if \(unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
-    && /' and nothing in flower here in Metrc since'/.test(html),
-    'after a past harvest the Strains panel takes the new run from Metrc (From Metrc fills the zone editor) and asks no one for it');
+    && !/' and nothing in flower here in Metrc since'/.test(html) && /<button class="btn\$\{pz \? '' : ' primary'\}" type="button" data-toplan>/.test(html),
+    'after a past harvest the Strains panel takes the new run from Metrc once Metrc has it in flower (From Metrc fills the zone editor); a room still empty asks for its next run like any other');
   ok(/function cutWords\(r, today, use = true\)/.test(html) && /: \['', false\];   \/\/ a task reminder: follows use/.test(html)
     && /cutWords\(nx, today, tasksInUse\(V\.room\.site\)\)/.test(html) && /cutWords\(r, today, tasksInUse\(room\.site\)\)/.test(html)
     && /V\.P\.total \? ' · no flip day yet' : ' · not in Metrc yet'/.test(html),
@@ -599,7 +639,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /p_yields boolean default false, p_veg_alerts boolean default null\) returns jsonb/.test(sql) && /veg_alerts = coalesce\(p_veg_alerts, ca\.veg_alerts\)/.test(sql)
     && /alter table public\.cult_questions add column if not exists veg boolean not null default false;/.test(sql) && /p_veg_alerts: acc\.veg_alerts === true/.test(fn),
     'veg alerts only: set per person (never for an admin), on Add a person and Change access; it reloads their page; questions can be marked veg');
-  ok(/const vegAlerts = \(\) => !!\(S\.me && S\.me\.veg_alerts\);/.test(html) && /const glAttMine = V => \(vegAlerts\(\) \? \[\] : glAtt\(V\)\);/.test(html)
+  ok(/const vegAlerts = \(\) => !!\(S\.me && S\.me\.veg_alerts\);/.test(html) && /const glAttMine = \(V, cycle\) => \(vegAlerts\(\) \? \[\] : glAtt\(V, cycle\)\);/.test(html)
     && (html.match(/concat\(glAttMine\(/g) || []).length === 3 && !/concat\(glAtt\(/.test(html) && /if \(row && !vegAlerts\(\)\) out\.push/.test(html)
     && /let n = \(qMine\(S\.qs\.rows\) \|\| \[\]\)\.filter\(q => !q\.answer\)\.length;/.test(html) && /const QR = qMine\(Q\.rows\) \|\| \[\];/.test(html)
     && /select\('id,room_id,site,kind,veg,question,why,answer,answered_by,answered_at,created_at'\)/.test(html)
@@ -645,7 +685,7 @@ assert.deepEqual(att.map(a => a.k), ['missed', 'over', 'warn'], 'a task not tick
     && /cult_task_done_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql) && /cult_room_tasks_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql),
     'the database takes In progress for calendar tasks and one-offs');
   ok(/id="tm-prog">\$\{t\.status === 'progress' \? 'Not in progress' : 'In progress'\}<\/button>/.test(html) && /send\(\{ status: t\.status === 'progress' \? 'open' : 'progress'/.test(html)
-    && (html.match(/\$\{by\}\$\{t\.status === 'progress' \? `<small class="tprog">In progress/g) || []).length === 2 && /!closedRow && t\.status !== 'progress' && t\.date < today \? 'late'/.test(html),
+    && (html.match(/\$\{by\}\$\{taskProgLine\(t, (?:room|null), canWork\)\}/g) || []).length === 2 && /function taskProgLine\(t, room, canWork\) \{\n  if \(t\.status !== 'progress'\) return '';\n  return `<small class="tprog">In progress/.test(html) && /!closedRow && t\.status !== 'progress' && t\.date < today \? 'late'/.test(html),
     "a task's menu sets In progress; the room page's and the Overview's rows say who and when, and it isn't late");
 }
 const harvestedC = CM.cycle(roomM, Pc, '2026-12-14');
@@ -991,6 +1031,11 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
   assert.equal(CM.glView(G, holes, E, NOW, 'flower').tiles[0].since, at('2026-11-24T19:40:00Z'), 'a row without the reading does not end its run'); n++;
   const none = CM.glView({ ...G, reading_at: null, sensors: G.sensors.map(s => ({ ...s, v: null, at: null, parts: s.parts && s.parts.map(x => ({ ...x, v: null, at: null })) })) }, log, E, NOW, 'flower');
   assert.deepEqual(CM.glAttention(none, NOW), ['Growlink has no recent readings for this room'], 'no readings at all is still listed'); n++;
+  // keyed for the answers to alerts (2026-12-02): no readings by the crop, stopped by the last reading, nothing for the job
+  assert.deepEqual(CM.glAttention(none, NOW, { keyed: true, cycle: '2026-09-25' }), [{ k: 'glnone', rk: 'gl:none:2026-09-25', text: 'Growlink has no recent readings for this room' }],
+    'no readings: answered for this crop (a new run is a new alert)'); n++;
+  assert.equal(CM.glAttention(old, NOW, { keyed: true })[0].rk, 'gl:stop:' + old.at, 'readings that stopped: answered until they stop again'); n++;
+  assert.deepEqual(CM.glAttention(old, NOW, { keyed: true, jobAt: NOW - 40 * 6e4 })[0], { k: 'glsys', text: "The Growlink job on Gianni's Mac last ran 11:50 AM" }, "the job not running has nothing to answer"); n++;
   assert.deepEqual(CM.glAttention(old, NOW, { readErr: true, readAt: NOW - 40 * 6e4, jobAt: NOW - 50 * 6e4 }).slice(0, 1), ["This page hasn't been able to read the room's Growlink readings since 11:50 AM"],
     "the page's own failed reads are not blamed on Growlink or the job"); n++;
   assert.deepEqual(CM.glAttention(old, NOW, { jobAt: NOW - 40 * 6e4 }).slice(0, 1), ["The Growlink job on Gianni's Mac last ran 11:50 AM"], 'a job that stopped is named'); n++;
@@ -1237,7 +1282,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
   ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks, next 30 days\$\{canWork \?/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
-  ok(/function ovTaskRow\(t, room, canWork, today, band\)[\s\S]*?>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
+  ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
   ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
     'the top bar has buttons for Overview, Trim Yields, Checklists and Alerts (they replaced the page selector)');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
@@ -1390,7 +1435,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)\.map\(a => a\.text\) : \[\];/.test(html),
+    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\) : \[\];/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");

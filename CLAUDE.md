@@ -1098,6 +1098,10 @@ launch. The check fails if one of the three pieces is missing.
   use, and a press opens that plan (`#room=<id>&nextrun`); in flower with nothing entered, it opens Strains (`nextRunItem`).
   The page learns which harvests were emailed from `cult_harvest_emailed()` (`supabase/cultivation.sql`, applied from
   Gianni's Mac; the rooms the person sees, never who it went to), read at the start, with the 15-minute poll and on Refresh.
+  **It says In progress once the plan has numbers** (Gianni, 2026-12-02: "Once Raul start putting number into this room it
+  should show 'In Progress'"): a strain or plants on any row of the next run's plan, and the item reads "Harvested 11/29: Run
+  8's strains: 3 entered (120 plants), 5 zones still blank, not sent to Art yet" with "In progress · who · when" (the plan's
+  last change), leaves the count, and goes once every row has its strain and plants and all are sent to Art (`CM.planState`).
   **A run Metrc doesn't match is listed too** (Gianni, same day: "Yes, add it" to flagging a run where what Raul entered
   doesn't match Metrc; the rule had three independent reviews first, the code two): the run card's Metrc check (below;
   `metrcItems`), for people who set up rooms (`setupMine`), whatever the task use, on Alerts, its count and the room's
@@ -1108,6 +1112,18 @@ launch. The check fails if one of the three pieces is missing.
   run's plan, or that has none saved since its harvest (in flower, or waiting on Raul's next run), has its plans read again
   when 15 minutes old on Alerts, the count and Refresh, for those who set up rooms (`plansMatter`), so a plan saved
   elsewhere counts without a reload; a plans read under way is shared by every caller.
+  **Answers to alerts** (Gianni, 2026-12-02: "we need to add some obvious response options to the alerts", e.g. an empty
+  room's "no readings are expected"): under each alert, for people who may check off tasks, In progress and the kind's
+  "not an issue" (No readings expected for Growlink with no readings; Not an issue for the rest). In progress keeps it listed
+  in blue with who and when (Undo) and drops it from the count and "N rooms need attention" ("· 1 in progress" says how
+  many); Not an issue moves it under a folded Set aside line, with why, who, when and Undo, on Alerts and the room's Needs
+  attention. A task reminder's buttons are the task's own (Mark complete, In progress); a harvest waiting on its next run says
+  In progress by itself; what this page or the Mac job can't read, and the veg line, have none. Each alert has a key (`rk`:
+  what it is and its episode: no readings by the crop's flip, stopped readings by the last one, off plan by the reading, way
+  and day, an empty room by its harvest, a table by its numbers, a warning by its words, the Metrc check by its rows), so an
+  answer lasts until the episode ends and a new one is a new alert. Stored in `cult_alert_responses` (`supabase/cultivation.sql`,
+  applied from Gianni's Mac; Undo sets a row open, nothing deleted), read with the alerts at most every 2 minutes and on
+  Refresh, saved only through `cult_alert_respond` (`cult_can_work`, the caller's own facilities by `cult_scope_guard`).
 - **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, the top bar's Checklists; Gianni, 2026-12-01, with the
   Opening and Closing Checklist SOPs: "a thing the growers are supposed to complete each day for each location", several
   growers working one list "simultaneously (like a google sheet)", tracking "who checked off which part and when", and
@@ -1301,17 +1317,17 @@ launch. The check fails if one of the three pieces is missing.
   ones sent; a run copied from another never carries it). The card says what was sent when, what isn't yet and which strains
   have no plants entered. The run in the room keeps Edit plan and Copy for text while its zones are its plan's, so strains
   loaded after Metrc has the first ones are added on the same plan.
-  **Harvests before 2026-12-02 take the new run from Metrc** (Gianni, 2026-12-02, of 23rd Room 1's 11/21 harvest: "In the
-  future starting today, Raul will input the new strain for the new run and send to Art, but for past stuff you can just get
-  this info from METRC"). `CM.zonesLast` (in the model, tested) marks a harvest before `CM.RAUL_FROM` (2026-12-02) `metrc`:
-  no one is asked for strains (no "not entered" or "on no zone" warnings, Enter strains not the primary button); with
-  nothing in flower yet, Strains says "Nothing in flower here in Metrc yet", Needs attention says "... and nothing in flower
-  here in Metrc since" and the next run's line "not in Metrc yet"; once Metrc has plants in flower there, the run, its flip,
-  plants and clone cut are Metrc's as for any run, Strains lists Metrc's strains, and From Metrc fills the zone editor with
-  each strain and its plants for the zones to be typed (Metrc has no zones). On 2026-12-02 Metrc had nothing in 23rd Room 1
-  or 15th Room A since their harvests: no plants into flower, no tagged veg plants, and the clone room's batches name no room.
-  A harvest the harvest email went out for is Raul's whatever its day (`zonesLast`'s `mailed`): 15th Room A's of 11/29,
-  sent to him by hand on 12/2, waits for his strains like any later harvest; 23rd Room 1's (not emailed) stays Metrc's.
+  **Harvests before 2026-12-02 take the new run from Metrc once Metrc has it in flower** (Gianni, 2026-12-02, of 23rd Room 1's
+  11/21 harvest: "In the future starting today, Raul will input the new strain for the new run and send to Art, but for past
+  stuff you can just get this info from METRC"). `CM.zonesLast` (in the model, tested) marks a harvest before `CM.RAUL_FROM`
+  (2026-12-02) `metrc` once Metrc has plants in flower there: no one is asked for strains (no "not entered" or "on no zone"
+  warnings, Enter strains not the primary button), the run, its flip, plants and clone cut are Metrc's as for any run,
+  Strains lists Metrc's strains, and From Metrc fills the zone editor with each strain and its plants for the zones to be
+  typed (Metrc has no zones). **A room still empty waits for its next run like any other** (Gianni, same day, of 23rd Room 1,
+  empty since 11/21: "shouldn't there be an alert/task for the new run in this room??"): whatever the harvest day, Alerts
+  lists "Harvested 11/21: Run N's strains aren't entered yet" and Strains offers Plan Run N. A harvest the harvest email went
+  out for is Raul's whatever its day (`zonesLast`'s `mailed`): 15th Room A's of 11/29, sent to him by hand on 12/2; 23rd
+  Room 1's notice is still held (not emailed).
   **A sheet copy counts only for a run in flower on its day**: the zones copied from the sheet on 11/24 count as a run's
   only when that run had flipped by then (23rd Room 1's copy was the run harvested 11/21, so it never becomes the next one's).
   **The next run's passed clone cut follows use** (same day): "cut-by passed N days ago, not marked complete" shows only once
@@ -1341,7 +1357,10 @@ launch. The check fails if one of the three pieces is missing.
   **In progress** (Gianni, 2026-12-02: "Can we add some more options to the task like in progress?", then "Yes, add it"): a
   task's ⋯ menu has In progress / Not in progress beside Skip (status 'progress' in `cult_task_done` and `cult_room_tasks`);
   the row (room page and Overview) says "In progress · who · when" in blue and keeps Mark complete; it is never late, never
-  "Not marked complete", and stays in Tasks' now group. Veg tasks have no menu, so no In progress.
+  "Not marked complete", and stays in Tasks' now group. **In progress is a button beside Mark complete** (Gianni, same day, of
+  the Overview's tasks: "why am i not seeing other option besides mark complete, like in progress"): on every task row (the
+  Overview, room pages, Alerts' task reminders and the veg schedule; `taskBtns`, `progTask`, `vegProg`), the blue line with
+  Undo; the ⋯ menu keeps it too.
 - **Every pick-list is typable** (input + datalist, resolved with `pickFrom`; anything else is refused and the last good
   value stays). The check fails on a `<select>`.
 - **Growlink is read only** (Gianni, 2026-11-24: "this api should be used for read only no writes"). The job uses the API
