@@ -645,8 +645,8 @@ check('page: a view hides the company chips + department select and renders the 
   const r = appFn('render');
   ok(/if \(!lay\.companyChips\) S\.coSel = \[\];/.test(r) && /if \(!lay\.deptSelect\) S\.dept = '';/.test(r), 'a hidden control must stop filtering');
   const c = appFn('renderContent');
-  ok(c.includes("if (lay.flat) setHTML(el, S.view === 'emp' ? flatEmpView(rows, crew) : flatDayView(rows, C.anyJob(base), crew));"), 'a view renders flat (with the crew lines not on Gusto it shows)');
-  ok(c.includes("else setHTML(el, S.view === 'emp' ? empView(rows) : dayView(rows));"), 'Everyone renders grouped');
+  ok(c.includes("if (lay.flat) setHTML(el, S.view === 'emp' ? flatEmpView(rows, crew, gm) : flatDayView(rows, C.anyJob(base), crew, gm));"), 'a view renders flat (with the crew lines not on Gusto it shows, and the days paid by Gusto off-cycle)');
+  ok(c.includes("else setHTML(el, S.view === 'emp' ? empView(rows, gm) : dayView(rows, gm));"), 'Everyone renders grouped (and the days paid by Gusto off-cycle)');
   const nc = c.slice(c.indexOf('off.length === sel.length'), c.indexOf('const names = off.map(coName)'));
   ok(/const inView = layout\(\)\.flat && activeView\(\);/.test(nc) && /inView\.label/.test(nc) && !/coName|department/.test(nc) && /return;/.test(nc),
     'the "not connected" empty state in a view names the view, never a company');
@@ -1253,7 +1253,7 @@ check('phone header pieces: the dropdown face drops the year this year; the sync
 });
 check('phones render cards (By Day, By Employee, flat and grouped); desktop and print keep the tables', () => {
   const rc = appFn('renderContent');
-  ok(rc.includes("if (compact()) setHTML(el, lay.flat ? (S.view === 'emp' ? phoneFlatEmp(rows, crew) : phoneFlatDay(rows, crew)) : (S.view === 'emp' ? phoneEmp(rows) : phoneDay(rows)));"), 'renderContent has no phone branch');
+  ok(rc.includes("if (compact()) setHTML(el, lay.flat ? (S.view === 'emp' ? phoneFlatEmp(rows, crew, gm) : phoneFlatDay(rows, crew, gm)) : (S.view === 'emp' ? phoneEmp(rows, gm) : phoneDay(rows, gm)));"), 'renderContent has no phone branch');
   ok(block('ts-app').includes("const PHONE_Q = '(max-width: 700px), (pointer: coarse) and (max-width: 999px), (pointer: coarse) and (max-height: 500px)';") &&
      /const PHONE_MQ = window\.matchMedia \? window\.matchMedia\(PHONE_Q\) : null;/.test(block('ts-app')), 'cards at 700px and below, and on a touch screen up to 999px wide or 500px tall (a phone held sideways)');
   ok(src.includes('@media ' + PHONE_CSS + '{'), 'the phone CSS block opens on the same condition as PHONE_Q');
@@ -5065,7 +5065,7 @@ check('crew lines not on Gusto on the page: read with the days (never throws), o
   ok(/sb\.rpc\('crew_board', \{ p_from: from, p_to: to \}\)/.test(f) && /NG\.state = isSetupError\(e\) \? 'missing'/.test(f) && /catch \(e\)/.test(f), 'the read, and a server without it shows nothing');
   ok(/NG\.views\.includes\(v\.id\)/.test(appFn('crewOn')) && /S\.region !== 'NY'/.test(appFn('crewOn')), 'only the views it names');
   ok(/C\.crewFilter\(\[\.\.\.NG\.rows\.values\(\)\], \{ from: S\.from, to: S\.to, search: S\.q, flaggedOnly: S\.flaggedOnly, work: w, site: w === 'deleaf' \? S\.site : '' \}\)/.test(appFn('crewShown')), 'the board\'s filters');
-  ok(/const crew = crewShown\(\);/.test(appFn('renderContent')) && /if \(rows\.length \|\| crew\.length\) \{/.test(appFn('renderContent')), 'a view with crew lines only still draws');
+  ok(/const crew = crewShown\(\);/.test(appFn('renderContent')) && /if \(rows\.length \|\| crew\.length \|\| gm\.length\) \{/.test(appFn('renderContent')), 'a view with crew lines only still draws');
   for (const fn of ['crewDayCard', 'crewEmpHTML', 'crewCard', 'crewDayCards', 'crewPeopleCards', 'renderCrewBar']) ok(/Not on Gusto/.test(appFn(fn)), fn + ' says Not on Gusto');
   ok(/crewDayCard\(ng\.get\(d\.date\)\)/.test(appFn('flatDayView')) && /crewEmpHTML\(crew\)/.test(appFn('flatEmpView')) && /crewDayCards\(ng\.get\(d\.date\)\)/.test(appFn('phoneFlatDay')) && /crewPeopleCards\(crew\)/.test(appFn('phoneFlatEmp')), 'each view');
   ok(!/\brate\b|\btotal\b|\$\d|pay_rate|default_rate/.test(appFn('crewTr') + appFn('crewCard') + appFn('crewEmpHTML')), 'hours only, never pay');
@@ -5074,7 +5074,7 @@ check('crew lines not on Gusto on the page: read with the days (never throws), o
   ok(/if \(!crewCovered\(S\.from, S\.to\)\) \{/.test(appFn('renderCrewBar')) && /Couldn't read the crew hours not on Gusto for these days\./.test(appFn('renderCrewBar')) && /NG\.fetched = mergeRanges\(NG\.fetched\.concat/.test(appFn('fetchCrewBoard')), 'a range read only when crew_board answered');
   ok(/NG\.fetched = \[\];/.test(appFn('reload')) && /!crewCovered\(from, to\)\) fetchCrewBoard\(from, to\)/.test(appFn('setRange')), 'Reload and a range already loaded ask again');
   ok(/per\.has\(k\)/.test(appFn('fetchCrewBoard')), 'a line paid with a later period refreshes that period too');
-  ok(/crewAll/.test(appFn('renderContent')) && /crew lines' not on Gusto in this range, but none match|crew line', 'crew lines'\) \+ ' not on Gusto in this range, but none match\./.test(appFn('renderContent')), 'filters that hide only crew lines offer Clear filters');
+  ok(/crewAll/.test(appFn('renderContent')) && /crewAll \? plural\(crewAll, 'crew line', 'crew lines'\) \+ ' not on Gusto' : ''/.test(appFn('renderContent')) && /' in this range, but none match\.'/.test(appFn('renderContent')), 'filters that hide only crew lines offer Clear filters');
   ok(/The crew lines not on Gusto aren\\'t in the file/.test(appFn('exportCsv')), 'the CSV says the crew lines are not in it');
   ok(/workSitesNow\(base\)/.test(appFn('renderControls')) && /workSitesNow\(base\)/.test(appFn('render')), "the crew lines' locations are offered");
   ok(/renderCrewBar\(\);/.test(appFn('render')) && /<div class="ngbar" id="crewBar" role="region" aria-label="Crew hours not on Gusto" hidden><\/div>/.test(markup), 'the bar above the board');
@@ -5087,6 +5087,166 @@ check('crew lines not on Gusto on the page: read with the days (never throws), o
   const sql = fs.existsSync(new URL('../supabase/crew-hours-board.sql', import.meta.url)) ? fs.readFileSync(new URL('../supabase/crew-hours-board.sql', import.meta.url), 'utf8') : '';
   ok(sql && /security definer/.test(sql) && /grant execute on function public\.crew_board\(date, date\) to authenticated/.test(sql) && /revoke all on function public\.crew_board\(date, date\) from public, anon/.test(sql), 'crew_board: definer, signed-in only');
   ok(!/'rate'|'total'/.test(sql) && /public\.crew_row_is_crew\(s\)/.test(sql) && !/@wizardtrees\.com/.test(sql), 'no pay, the crew rule, no addresses in the file');
+});
+// (2026-12-02) days paid by Gusto off-cycle: CA labor board lines marked gusto-missed (a day worked that no payroll paid, paid
+// later on a Gusto off-cycle payroll), read through crew_board_missed() as the Gusto person they belong to, shown wherever that
+// person's Gusto days show, apart from the Gusto rows and the crew lines. Made-up people only.
+const GML = o => Object.assign({ id: 'm1', kind: 'gusto_missed', work_date: '2026-11-03', region: 'CA', company: 'filifera', employee_uuid: 'gm-u1',
+  department: 'Cultivation Hourly', employee_name: 'Test Missed Alpha', board_name: 'Test Board Alpha', site: 'Olympic', category: 'harvest',
+  clock_in: '08:00', clock_out: '17:15', break_minutes: 30, hours: 8.75, people: 1, period: '2026-11-21', note: 'Gusto pays 8 h regular + 0.75 h overtime',
+  on_gusto: false }, o);
+check('days paid by Gusto off-cycle: the line as read (hours only, never pay, even when sent), the check date of the payroll that paid it, their totals, the bar\'s groups and words', () => {
+  const a = C.missedLine(GML({ rate: 20, total: 175, gross: 347.51, net: 306.4, pay: 1, amount: 306.4, source_id: 'gusto-missed:r1:2026-11-03', roster_id: 'r1', photo_path: 'x.jpg' }));
+  eq(a, { id: 'gm:m1', work_date: '2026-11-03', company: 'filifera', employee_uuid: 'gm-u1', department: 'Cultivation Hourly', region: 'CA',
+    employee_name: 'Test Missed Alpha', name: 'Test Missed Alpha', board_name: 'Test Board Alpha', site: 'Olympic', kind: 'deleaf', in: '08:00', out: '17:15',
+    break_min: 30, people: 1, worked_min: 525, period: '2026-11-21', check: '2026-12-09', note: 'Gusto pays 8 h regular + 0.75 h overtime', on_gusto: false }, 'no pay kept even when sent');
+  eq([C.missedLine(null), C.missedLine({ id: '', work_date: '2026-11-03' }), C.missedLine({ id: 'x', work_date: '11/3' })], [null, null, null], 'unreadable lines are dropped');
+  const none = C.missedLine(GML({ company: null, employee_uuid: null, department: null, region: null, employee_name: null }));
+  eq(['company', 'employee_uuid', 'department', 'region', 'name'].map(k => none[k]), [null, null, C.NO_DEPT, 'CA', 'Test Board Alpha'], 'no Gusto person (an admin\'s only): the board\'s name');
+  eq([C.missedLine(GML({ employee_uuid: '' })).company, C.missedLine(GML({ company: '' })).employee_uuid], [null, null], 'a company and a person, or neither');
+  eq(['Paid $25 an hour', 'About $ 300 in all', 'just a $ sign', null].map(n => C.missedLine(GML({ note: n })).note), ['', '', 'just a $ sign', ''], 'a note with a dollar figure is never shown');
+  eq([C.missedLine(GML({ on_gusto: true })).on_gusto, C.missedLine(GML({ on_gusto: 'yes' })).on_gusto], [true, false]);
+  eq([C.missedLine(GML({ category: 'distro' })).kind, C.missedLine(GML({ hours: 8.167 })).worked_min, C.missedLine(GML({ period: null })).check], ['pack', 490, null]);
+  eq([C.missedCheck('2026-11-21'), C.fmtDay(C.missedCheck('2026-11-21')), C.missedCheck('2026-11-07'), C.missedCheck('x')], ['2026-12-09', 'Wed, Dec 9', '2026-11-25', null], 'the Wednesday after its pay period ends');
+  const b = C.missedLine(GML({ id: 'm2', work_date: '2026-11-04', clock_in: '08:30', clock_out: '17:10', hours: 8.167 }));
+  eq(C.crewTotals([a, b]), { lines: 2, people: 1, days: 2, worked_min: 1015 }, 'their own totals');
+  eq([C.missedDaysText(['2026-11-04', '2026-11-03']), C.missedDaysText(['2026-11-03']), C.missedDaysText(['2026-11-03', '2026-11-04', '2026-11-05']),
+      C.missedDaysText(['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-12']), C.missedDaysText([])],
+    ['Tue Nov 3 and Wed Nov 4', 'Tue Nov 3', 'Tue Nov 3, Wed Nov 4 and Thu Nov 5', '4 days from Nov 3 to Nov 12', '']);
+  const bar = o => C.missedBar([a, b], o);
+  eq(bar({ from: '2026-11-21', to: '2026-12-04', today: '2026-12-02' }), [{ name: 'Test Missed Alpha', check: '2026-12-09', days: ['2026-11-03', '2026-11-04'], worked_min: 1015, from: '2026-11-03', to: '2026-11-04' }],
+    'one person: their days, hours and check date');
+  eq([bar({ from: '2026-11-21', to: '2026-12-04', today: '2026-12-23' }).length, bar({ from: '2026-11-21', to: '2026-12-04', today: '2026-12-24' }).length], [1, 0], 'until the check date is 14 days past');
+  eq([bar({ from: '2026-10-24', to: '2026-11-06', today: '2026-12-02' }).length, bar({ from: '2026-11-04', to: '2026-11-17', today: '2026-12-02' }).length], [0, 1], 'only while one of the days is off screen');
+  const other = C.missedLine(GML({ id: 'm3', employee_uuid: 'gm-u2', employee_name: 'Test Missed Bravo', period: '2026-11-07' }));
+  eq(C.missedBar([a, b, other], { from: '2026-11-21', to: '2026-12-04', today: '2026-12-02' }).map(g => [g.name, g.check]), [['Test Missed Alpha', '2026-12-09'], ['Test Missed Bravo', '2026-11-25']],
+    'one entry per person and check date, the latest check first');
+  eq(C.missedBar([none], { from: '2026-11-21', to: '2026-12-04', today: '2026-12-02' }).map(g => g.name), ['Test Board Alpha'], 'a line with no Gusto person by its name');
+  eq(C.MISSED_BAR_DAYS, 14);
+});
+check('days paid by Gusto off-cycle go wherever that person\'s Gusto days go (a view holding the person or their department, a grant, Everyone), never with Flagged only or in New York; the deleaf crew\'s buttons and the crew grouping helpers place them', () => {
+  const a = C.missedLine(GML()), b = C.missedLine(GML({ id: 'm2', work_date: '2026-11-04', hours: 8.167 })), none = C.missedLine(GML({ id: 'm9', company: null, employee_uuid: null, department: null, employee_name: null }));
+  const V = members => ({ id: 'v', label: 'V', members });
+  const keys = (ls, f) => C.filterRows(ls, f).map(l => l.id);
+  eq(keys([a, b, none], {}), ['gm:m1', 'gm:m2', 'gm:m9'], 'Everyone (as the server answered an admin)');
+  eq(keys([a, b, none], { view: V([{ company: 'filifera', employee_uuid: 'gm-u1' }]) }), ['gm:m1', 'gm:m2'], 'a view with the person; never a line with no Gusto person');
+  eq(keys([a, b, none], { view: V([{ company: 'filifera', department: 'Cultivation Hourly' }]) }), ['gm:m1', 'gm:m2'], 'a view with their department');
+  eq(keys([a, b, none], { view: V([{ company: 'filifera', employee_uuid: 'someone-else' }, { company: 'slane', department: 'Cultivation Hourly' }]) }), [], 'a view without them');
+  const MGRV = (views, grants) => ({ active: true, is_admin: false, grants: grants || [], views: views.map(V) });
+  eq(keys([a, b], { viewer: MGRV([[{ company: 'filifera', employee_uuid: 'gm-u1' }]]) }), ['gm:m1', 'gm:m2'], 'a previewed manager whose view has them');
+  eq(keys([a, b], { viewer: MGRV([], [{ company: 'filifera', department: 'Cultivation Hourly' }]) }), ['gm:m1', 'gm:m2'], 'a department grant');
+  eq(keys([a, b], { viewer: MGRV([[{ company: 'slane', employee_uuid: 'gm-u1' }]]) }), [], 'the same uuid at another company is someone else');
+  eq(keys([a, b, none], { viewer: MGRV([[{ company: 'filifera', department: 'Cultivation Hourly' }]]) }), ['gm:m1', 'gm:m2'], 'a line with no Gusto person is never a manager\'s');
+  eq(keys([a, b, none], { viewer: { active: true, is_admin: true } }), ['gm:m1', 'gm:m2', 'gm:m9'], 'an admin');
+  eq([keys([a], { region: 'NY' }), keys([a], { flaggedOnly: true }), keys([a], { search: 'missed alp' }), keys([a], { search: 'zulu' }), keys([a], { companies: ['slane'] }), keys([a], { department: 'Trim' })],
+    [[], [], ['gm:m1'], [], [], []], 'New York, Flagged only, the search, the company chips and the department box');
+  eq(keys([a, b], { from: '2026-11-04', to: '2026-11-30' }), ['gm:m2'], 'the dates');
+  eq([C.crewFilter([a, b], { work: 'deleaf', site: 'Olympic' }).map(l => l.id), C.crewFilter([a, b], { work: 'pack' }), C.crewFilter([a, b], { work: 'deleaf', site: 'Slane' })],
+    [['gm:m2', 'gm:m1'], [], []], "the deleaf crew's buttons go by the board's work and place, newest day first");
+  const days = C.crewDays([{ date: '2026-11-05', rows: [1], totals: {} }], C.crewByDay([a, b]));
+  eq(days.map(x => [x.date, x.rows.length]), [['2026-11-05', 1], ['2026-11-04', 0], ['2026-11-03', 0]], 'a date with only these days gets its own section');
+  eq(C.crewByPerson([b, a]).map(p => [p.name, p.lines.map(l => l.id)]), [['Test Missed Alpha', ['gm:m1', 'gm:m2']]], 'one card per person, days oldest first');
+});
+check('days paid by Gusto off-cycle on the page: read with the days and the bar\'s last 93 days (never throws; a server without the function shows nothing), in every tab, Everyone and on phones as a dashed card with a Paid by Gusto off-cycle pill, never in the Gusto rows, their totals, flags, OT, Edit, Move, + Add time or the CSV', () => {
+  const app = block('ts-app');
+  ok(/const mz = fetchMissedDays\(from, to\);/.test(appFn('fetchDays')) && /await mz;/.test(appFn('fetchDays')), 'with the days');
+  const f = appFn('fetchMissedDays');
+  ok(/sb\.rpc\('crew_board_missed', \{ p_from: r\.from, p_to: r\.to \}\)/.test(f) && /GM\.state = isSetupError\(e\) \? 'missing'/.test(f) && /\} catch \(e\) \{/.test(f), 'the read, and a server without it shows nothing');
+  ok(!/S\.rows|loadErr|toast|throw new/.test(f), 'never in the Gusto rows, never an error on the page, never thrown out');
+  ok(/MISSED_BACK = 92/.test(app) && /C\.daysBetween\(a, b\) <= 400/.test(f), "the bar's last 93 days, in the range's read when they fit in one");
+  const mt = appFn('missedTab');
+  ok(/const fv = filterViewer\(\);/.test(mt) && /\{ region: S\.region, viewer: fv, view: activeView\(\) \}/.test(mt), "the board's own view and viewer filters (a preview sees what that sign-in sees)");
+  ok(/l\.company \|\| !fv \|\| fv\.is_admin/.test(mt), "a line with no Gusto person: an admin's only, never a preview's");
+  ok(!/crewOn/.test(mt + appFn('missedBase') + appFn('missedShown')), 'in every tab, not only the crew views');
+  ok(/companies: S\.coSel, department: S\.dept, search: S\.q, flaggedOnly: S\.flaggedOnly/.test(appFn('missedShown')) && /work: w, site: w === 'deleaf' \? S\.site : ''/.test(appFn('missedShown')), "and the board's other filters");
+  const rc = appFn('renderContent');
+  ok(/const gm = missedShown\(\);/.test(rc) && /if \(rows\.length \|\| crew\.length \|\| gm\.length\) \{/.test(rc), 'a range with only these days still draws');
+  ok(/const gmAll = missedBase\(\)\.length;/.test(rc) && /' paid by Gusto off-cycle'/.test(rc), 'filters that hide only these days offer Clear filters');
+  const each = { flatDayView: /gmDayCard\(od\.get\(d\.date\)\)/, flatEmpView: /gmEmpHTML\(gm\)/, phoneFlatDay: /gmDayCards\(od\.get\(d\.date\)\)/, phoneFlatEmp: /gmPeopleCards\(gm\)/,
+    dayView: /gmDayCard\(od\.get\(d\.date\), true\)/, empView: /gmEmpHTML\(gm, true\)/, phoneDay: /gmDayCards\(od\.get\(d\.date\), true\)/, phoneEmp: /gmPeopleCards\(gm, true\)/ };
+  for (const [fn, re] of Object.entries(each)) ok(re.test(appFn(fn)), fn + ' draws them');
+  for (const fn of ['dayView', 'flatDayView', 'phoneDay', 'phoneFlatDay']) ok(/C\.crewDays\(/.test(appFn(fn)), fn + ': a date with only these days gets its own section');
+  ok(/const GM_PILL = 'Paid by Gusto off-cycle';/.test(app), 'the pill');
+  for (const fn of ['gmDayCard', 'gmEmpHTML', 'gmCard', 'gmDayCards', 'gmPeopleCards', 'renderMissedBar']) ok(/GM_PILL/.test(appFn(fn)), fn + ' carries the pill');
+  const cards = ['gmDayCard', 'gmEmpHTML', 'gmCard', 'gmDayCards', 'gmPeopleCards', 'gmTr', 'gmNoteRow', 'gmNoteP'].map(appFn).join('\n');
+  ok(!/data-act|edit-day|place-move|place-ok|flagsCell|flagPills|otCell|otSum|editCell|statLine|canEditRow|addDayBtn|addPersonBtn|C\.totals|groupBy(Day|Employee)|flatBy(Day|Person)/.test(cards), 'no Edit, Move, flags, OT, Gusto totals or + Add time on them');
+  ok(!/\brate\b|\btotal\b|\$\d|gross|\bnet\b|pay_rate|default_rate/.test(cards), 'hours only, never pay');
+  ok(/<span class="gm-dup">\$\{GM_TWICE\}<\/span>/.test(appFn('gmNoteRow')) && /const GM_TWICE = "Gusto's time tracking has this day too: check it isn't paid twice\.";/.test(app), 'a day Gusto has too says to check it is not paid twice');
+  ok(!/coName/.test(appFn('gmDayCard') + appFn('gmTr')) && /const gmCo = l => l\.company \? coName\(l\.company\) : 'No Gusto match';/.test(app), 'a company only where co asks for it (Everyone)');
+  const ex = appFn('exportCsv');
+  ok(/The days paid by Gusto off-cycle aren\\'t in the file/.test(ex) && /crewN \|\| gmN \? 'Nothing from Gusto to export\.'/.test(ex) && /const rows = shownRows\(baseRows\(\)\);/.test(ex), 'the CSV is the Gusto rows only, and says these days are not in it');
+  ok(/\.card\.gm-card\{border-style:dashed/.test(src) && /\.gm-pill\{[^}]*border:1px solid /.test(src) && /\.ng-pill\{[^}]*border:1px dashed /.test(src), "a dashed card and a solid pill (the crew's pill is dashed)");
+  ok(/if \(!DEMO && GM\.state !== 'missing' && !missedCovered\(from, to\)\) fetchMissedDays\(from, to\)/.test(appFn('setRange')), 'a range already loaded asks again');
+  ok(/if \(GM\.state === 'missing'\) GM\.state = 'off';/.test(appFn('reload')) && /GM\.fetched = \[\];/.test(appFn('reload')), 'a reload asks again (the SQL may have been applied since)');
+  ok(/C\.crewFilter\(missedBase\(\), \{ work: 'deleaf' \}\)/.test(appFn('workSitesNow')), "their places are offered on the deleaf crew's buttons");
+  // the bar above the board
+  ok(/renderMissedBar\(\);/.test(appFn('render')) && /<div class="gmbar" id="missedBar" role="region" aria-label="Days paid by Gusto off-cycle" hidden><\/div>/.test(markup), 'the bar above the board');
+  const mb = appFn('renderMissedBar');
+  ok(/C\.missedBar\(missedTab\(\), \{ from: S\.from, to: S\.to, today: C\.todayLA\(\) \}\)/.test(mb), 'every such day the tab shows, outside the dates on screen');
+  ok(/!missedCovered\(S\.from, S\.to\)/.test(mb) && /Couldn't read the days paid by Gusto off-cycle for these dates\./.test(mb) && /data-act="reload"/.test(mb), 'a failed read says so');
+  ok(/data-act="gm-show" data-from="\$\{g\.from\}" data-to="\$\{g\.to\}"/.test(mb) && /case 'gm-show': showMissed\(d\.from, d\.to\); break;/.test(app), 'Show');
+  const sm = appFn('showMissed');
+  ok(/C\.clampRange\(from, to, CUSTOM_MAX_DAYS\)/.test(sm) && /\$\('fromIn'\)\.value = r\.from; \$\('toIn'\)\.value = r\.to;/.test(sm) && /setRange\(r\.from, r\.to, 'custom'/.test(sm), 'Show: a Custom range over those days, in the date fields');
+  // the demo
+  ok(Array.isArray(demo.missed) && demo.missed.length === 2, 'two made-up days');
+  const ml = demo.missed.map(C.missedLine);
+  ok(ml.every(l => l && l.company && l.work_date < demo.today && l.check > demo.today), 'readable, worked before today, paid with a check still ahead');
+  ok(ml.every(l => D.NAMES.includes(l.name)), 'a made-up person');
+  const caViews = C.normViews(demo.views).filter(v => v.members.every(m => m.company !== 'wtny'));
+  ok(ml.every(l => caViews.some(v => C.viewHas(v, l.company, l.employee_uuid, l.department))), 'their person is in a California demo view');
+  ok(ml.every(l => !demo.rows.some(r => r.company === l.company && r.employee_uuid === l.employee_uuid && r.work_date === l.work_date)), 'no Gusto day on those days');
+  ok(ml.every(l => l.work_date < C.presetRange('lastperiod', demo.today).from), 'before the dates the page opens on, so the bar names them');
+  ok(/GM\.rows = new Map\(\(d\.missed \|\| \[\]\)\.map\(C\.missedLine\)/.test(appFn('loadDemo')), 'the demo page loads them');
+  ok(!/<select/i.test(src), 'no <select>');
+});
+await acheck('days paid by Gusto off-cycle, the read run with stand-ins: one read with the bar\'s last 93 days when they fit in one (else two), the range replaced and the rest kept, a server without the function shows nothing and is not asked again, another failure keeps what was loaded, nothing ever thrown', async () => {
+  const run = async (o) => {
+    const calls = [];
+    const sb = { rpc: async (fn, args) => { calls.push([fn, args]); const r = o.res(args); if (r instanceof Error) throw r; return r; } };
+    const GM = { rows: new Map(o.had || []), state: o.state || 'off', fetched: o.fetched || [] };
+    const CC = Object.assign(Object.create(C), { todayLA: () => '2026-12-02' });
+    const f = new Function('sb', 'GM', 'DEMO', 'console', 'C', 'MISSED_BACK',
+      appFn('isSetupError') + appFn('mergeRanges') + appFn('missedWindow') + appFn('fetchMissedDays') + '\nreturn fetchMissedDays;')(sb, GM, false, { warn: () => {} }, CC, 92);
+    await f(o.from || '2026-11-21', o.to || '2026-12-04');
+    return { GM, calls };
+  };
+  const row = (id, d) => GML({ id, work_date: d });
+  const ok1 = await run({ res: () => ({ data: [row('a', '2026-11-03'), row('b', '2026-11-04'), { id: 'bad' }], error: null }),
+    had: [['gm:old', C.missedLine(row('old', '2026-11-10'))], ['gm:far', C.missedLine(row('far', '2026-06-01'))]] });
+  eq(ok1.calls, [['crew_board_missed', { p_from: '2026-09-01', p_to: '2026-12-04' }]], 'one read: the last 93 days through the end of the range');
+  eq([ok1.GM.state, [...ok1.GM.rows.keys()].sort(), ok1.GM.fetched], ['ok', ['gm:a', 'gm:b', 'gm:far'], [{ from: '2026-09-01', to: '2026-12-04' }]], 'the range replaced, other days kept, an unreadable line dropped');
+  const far = await run({ from: '2025-01-01', to: '2025-01-14', res: () => ({ data: [], error: null }) });
+  eq(far.calls.map(c => c[1]), [{ p_from: '2025-01-01', p_to: '2025-01-14' }, { p_from: '2026-09-01', p_to: '2026-12-02' }], 'a range far back: two reads, never one over 400 days');
+  for (const err of [{ code: 'PGRST202', message: 'Could not find the function public.crew_board_missed(p_from, p_to) in the schema cache' }, { code: '42883', message: 'function public.crew_board_missed(date, date) does not exist' }]) {
+    const m = await run({ res: () => ({ data: null, error: err }) });
+    eq([m.GM.state, m.GM.rows.size, m.GM.fetched], ['missing', 0, []], err.code + ': nothing shows, no error');
+  }
+  eq((await run({ state: 'missing', res: () => ({ data: [], error: null }) })).calls, [], 'missing: not asked again until a reload');
+  eq((await run({ res: () => ({ data: null, error: { code: '57014', message: 'timeout' } }) })).GM.state, 'error', 'another failure before any read: error');
+  const kept = await run({ state: 'ok', had: [['gm:x', C.missedLine(row('x', '2026-11-03'))]], res: () => new Error('network down') });
+  eq([kept.GM.state, [...kept.GM.rows.keys()], kept.GM.fetched], ['ok', ['gm:x'], []], 'after a good read, a thrown failure keeps what was loaded and covers nothing');
+});
+check('supabase/crew-board-missed.sql: a definer read for Timesheet sign-ins only, the ts_days rule (ts_can_view) per line, hours only, the board\'s gusto-missed lines and nothing of the crew\'s; its verify rolls back', () => {
+  const sql = fs.readFileSync(path.join(ROOT, 'supabase', 'crew-board-missed.sql'), 'utf8'), code = sql.replace(/--[^\n]*/g, '');
+  ok(/create or replace function public\.crew_board_missed\(p_from date, p_to date\) returns jsonb\s+language plpgsql stable security definer set search_path = public/.test(code), 'a stable definer with search_path=public');
+  ok(/revoke all on function public\.crew_board_missed\(date, date\) from public, anon;/.test(code) && /grant execute on function public\.crew_board_missed\(date, date\) to authenticated;/.test(code), 'signed-in only');
+  ok(/notify pgrst, 'reload schema';/.test(code), 'PostgREST sees it at once');
+  ok(/a\.email = public\.ts_my_email\(\) and a\.active/.test(code) && /public\.ts_can_view\(g\.company, coalesce\(g\.department, 'No department'\), g\.employee_uuid\)/.test(code), 'a Timesheet sign-in, and the ts_days rule per line');
+  ok(!/is_staff/.test(code), 'never is_staff alone');
+  ok(/s\.source_id like 'gusto-missed:%'/.test(code) && /coalesce\(s\.company, ''\) <> 'WTNY'/.test(code) && /bad_range/.test(code), 'the gusto-missed lines of California, a bounded range');
+  ok(/public\.crew_name_key\(/.test(code) && /c\.region = 'CA'/.test(code) && /where m\.n = 1\) g on true/.test(code) && !/n_active/.test(code), 'exactly one Gusto person (active or not) by the roster name or alias, else none');
+  const obj = code.slice(code.indexOf('jsonb_build_object('), code.indexOf('order by s.work_date'));
+  ok(obj.length > 200 && !/'(rate|total|roster_id|source_id|photo_path|entered_by|entered_via|updated_by|pay|gross|net)'/.test(obj), 'hours only: no pay or board ids in what it returns');
+  ok(/'note', case when s\.note ~ '\[\$\]\[\[:space:\]\]\*\[0-9\]' then null/.test(code), 'a note with a dollar figure comes back null');
+  ok(!/@wizardtrees\.com/.test(sql) && !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(sql), 'no emails or ids (the repo is public)');
+  ok(!/crew_row_is_crew\(|function public\.crew_board\(|alter table|create policy|drop /i.test(code), 'crew_board, the crew rule, the tables and their policies stay as they are');
+  const vf = fs.readFileSync(path.join(ROOT, 'supabase', 'crew-board-missed-verify.sql'), 'utf8');
+  ok(/^begin;$/m.test(vf) && /^rollback;\s*$/m.test(vf) && !/^commit;/m.test(vf), 'the verify is one transaction that rolls back');
+  ok(['B1 anon', 'B2 a stranger', 'E1 admin', 'M1 a view with the person', 'M3 a view with the person', 'M4 a view holding someone else', 'M5 a department grant', 'E2 hours only',
+    'E4 L2', 'E14 a range that ends before it starts', 'X1 crew_board answers the same'].every(t => vf.includes(t)),
+    'it proves anon, a stranger, the admin, a manager by person, department and grant, another view, no pay keys, the $ note, bad_range and crew_board unchanged');
+  ok(!(vf.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || []).some(u => !/^e1e1e1e1-/i.test(u)), 'only its own made-up ids');
+  ok((vf.match(/[a-z0-9.-]+@wizardtrees\.com/gi) || []).every(e => /^(gianni|automation)@wizardtrees\.com$/i.test(e)), 'only the two sign-ins the harness needs');
 });
 // (2026-11-28) Move to <job> and Job is right ask first: a box says whose shift, what the press changes and how to take it
 // back; Cancel has the focus; its yes runs the same placeMoveOne / placeOkOne

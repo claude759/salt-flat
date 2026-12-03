@@ -736,6 +736,22 @@ launch. The check fails if one of the three pieces is missing.
 - **Names the reader misreads** (2026-11-30): a line whose name isn't on the roster shows "Did you mean" buttons, the
   closest active roster names (`CM.rosterSuggest`: letters in common, either way round and aliases); a tap picks that
   person, as picking the name in the box does. An uploaded sign-in sheet is deleaf work (Gianni, same day).
+- **Days paid by Gusto off-cycle** (Gianni, 2026-12-02: "make sure it shows up on the timsheet app too", of a crew member's
+  two missed days paid on a Gusto correction payroll). A CA board line whose `source_id` starts `gusto-missed:` is a day
+  someone worked that no payroll paid, paid later on a Gusto off-cycle payroll; Gusto's time tracking never has that day.
+  Such lines reach the Timesheet app through `crew_board_missed()` (`supabase/crew-board-missed.sql`, applied from Gianni's
+  Mac with `node ~/claude-sql/run-sql-ca.mjs`, never by the Pipeline deploy; `supabase/crew-board-missed-verify.sql` rolls
+  back and every row must say pass). Whose line it is: the ONE CA Gusto person (active or not) whose name is the line's
+  roster person's name or alias, by `crew_view_autofill`'s rule; none or several: no company, admins only. Who sees it: the
+  ts_days rule (`ts_can_view`), so wherever that person's Gusto days show (views, Everyone, managers' pages, previews).
+  Hours only: never rate, total, roster or source ids; a note with a $ figure comes back empty. Drawn as its own dashed
+  card with a solid "Paid by Gusto off-cycle" pill (`C.missedLine`, the `gm*` renderers): site and work, in and out, unpaid
+  break, hours, the board's note and the check date (the paid-with pay period's last day plus 5); never in the Gusto rows,
+  their totals, flags, OT, Edit, Move, + Add time or the CSV. A bar above the board names such days in any tab that shows
+  the person while the check date is at most 14 days past or still ahead ("... Tue Nov 3 and Wed Nov 4, 16.92 h, check
+  Wed, Dec 9 · Show"). A day Gusto's time tracking also has says "check it isn't paid twice". Never turn these lines into
+  crew lines (Norma's team, or a `source_id` without "gusto-"): they would join the crew pay totals, the submission and
+  the lock. The payroll app (~/payroll, local) places the off-cycle check itself as a one-off line on its run.
 - **Rules:** hours only on the page, never pay (like the Timesheet app); a person Gusto pays that day (the roster's
   Gusto date, or their Gusto name on the day) is never saved as crew; an unreadable lunch is never saved as 0; a day of
   a period already submitted pays with the open one ("missed, paid here"). Every pick-list is typable.
