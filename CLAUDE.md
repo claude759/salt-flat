@@ -1171,7 +1171,7 @@ launch. The check fails if one of the three pieces is missing.
   first day the app saw it (`sk`: kept once in `cult_alert_seen` through `cult_alert_seen_add`, noted by anyone's page when it
   counts or draws the alert; `supabase/cultivation.sql`, applied from Gianni's Mac). A harvest email counts for its harvest
   when Metrc moves the day up to 3 weeks later (`CM.MAIL_SAME`; 15th Room A was emailed for 11/29, and Metrc had 12/1 on 12/3).
-- **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, the top bar's Checklists; Gianni, 2026-12-01, with the
+- **Daily checklists** (`#check&site=F&kind=open&day=YYYY-MM-DD`, opened from the Overview's Opening and Closing rows and the reminder emails: its top-bar button went 2026-12-03, Gianni: "not sure if the checklist needs it's own page?", then "Yes, remove it" to dropping the button and keeping the screen; Gianni, 2026-12-01, with the
   Opening and Closing Checklist SOPs: "a thing the growers are supposed to complete each day for each location", several
   growers working one list "simultaneously (like a google sheet)", tracking "who checked off which part and when", and
   "submitted and it sends a little email Like the BA app mileage submissions"). One opening and one closing list per

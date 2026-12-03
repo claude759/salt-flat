@@ -814,7 +814,7 @@
       <div class="logo"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 6c-3 5-3 10 0 14 3-4 3-9 0-14zM8 13c2 4 5 6 8 7-1-4-4-6-8-7zm16 0c-4 1-7 3-8 7 3-1 6-3 8-7zM16 20v6"/></svg></div>
       <div><b>Cultivation</b><span>Wizard Trees grows</span></div>
     </div>
-    <span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview</button><button type="button" data-pg="notes">Notes</button><button type="button" data-pg="trims">Trim Yields</button><button type="button" data-pg="check">Checklists</button><button type="button" data-pg="alerts">Alerts<b class="anum" id="anum" hidden></b></button><button type="button" data-pg="people" hidden>People</button></span>
+    <span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview</button><button type="button" data-pg="notes">Notes</button><button type="button" data-pg="trims">Trim Yields</button><button type="button" data-pg="alerts">Alerts<b class="anum" id="anum" hidden></b></button><button type="button" data-pg="people" hidden>People</button></span>
     <div class="grow"></div>
     <span class="seg gview" id="gview" role="group" aria-label="Grower view" hidden></span>
     <span id="fresh" aria-live="polite"></span>
@@ -3404,9 +3404,12 @@ function renderRooms() {
   ovCkLoad();
   const ckSites = groups.map(g => g.site.id);
   for (const l of S.ovCk.lists || []) if (ckSites.includes(l.site)) list.push({ t: { date: l.day, ck: l }, x: null });
-  if (S.ovCk.today) for (const site of ckSites) for (const kind of ['open', 'close']) {
-    const l = S.ovCk.today.find(y => y.site === site && y.kind === kind);
-    list.push({ t: { date: today, ck: l || { site, kind, day: today, status: 'none' } }, x: null });
+  // today's rows are the way in to the checklists (no top-bar button since 2026-12-03), so they are there even when the read
+  // failed: then they say so, never "not started"; a copy read on another day isn't today's
+  const ckT = S.ovCk.day === today ? S.ovCk.today : null;
+  if (ckT || S.ovCk.err) for (const site of ckSites) for (const kind of ['open', 'close']) {
+    const l = ckT && ckT.find(y => y.site === site && y.kind === kind);
+    list.push({ t: { date: today, ck: l || { site, kind, day: today, status: ckT ? 'none' : 'unread' } }, x: null });
   }
   // the Notes lists' tasks (ovNtRow): each on its day, after that day's room tasks, indented; the Daily tasks box hides them
   if (S.ovNtOn) {
@@ -5033,10 +5036,10 @@ async function ovCkLoad(force) {
     if (p.error || d.error || t.error) throw (p.error || d.error || t.error);
     const ids = (d.data || []).map(l => l.id), k = ids.length ? await sb.from('cult_checklist_ticks').select('list_id,done').in('list_id', ids) : { data: [] };
     if (k.error) throw k.error;
-    Object.assign(O, { lists: p.data || [], today: d.data || [], ticks: k.data || [], tpls: t.data || [], day: today });
-  } catch (e) { /* unread: today's rows wait (never "not started" on a failed read) */ }
+    Object.assign(O, { lists: p.data || [], today: d.data || [], ticks: k.data || [], tpls: t.data || [], day: today, err: false });
+  } catch (e) { O.err = true; }   // unread: today's rows say so (never "not started" on a failed read)
   O.busy = false; O.at = Date.now();
-  const sig = JSON.stringify([O.lists, O.today, O.ticks, O.tpls.length]);
+  const sig = JSON.stringify([O.lists, O.today, O.ticks, O.tpls.length, O.day, !!O.err]);
   if (sig !== O.sig) { O.sig = sig; if (ovOn() && S.ovf !== 'veg') render(); }
 }
 setInterval(() => { if (ovOn() && !document.hidden) ovCkLoad(); }, 60e3);
@@ -5045,8 +5048,8 @@ function ovCkRow(c, canWork, today, band) {
   const tpl = (S.ovCk.tpls || []).find(x => x.kind === c.kind), n = Array.isArray(c.items) ? c.items.length : tpl && Array.isArray(tpl.items) ? tpl.items.length : 0;
   const got = c.id ? (S.ovCk.ticks || []).filter(k => k.list_id === c.id && k.done).length : 0, shut = c.status === 'submitted';
   const sub = shut ? `Submitted${c.submitted_by ? ` by ${whoName(c.submitted_by)}` : ''}${c.submitted_at ? ` · ${whenSaid(c.submitted_at)}` : ''}`
-    : c.status === 'none' ? `Not started${n ? ` · ${n} items` : ''}` : c.day === today ? `${got} of ${n || '?'} checked` : 'Started, not submitted';
-  const act = `<button class="btn${shut ? ' ghost' : ''}" type="button" data-ckgo="${esc(go)}">${!canWork || shut ? 'View' : c.status === 'none' ? 'Start' : 'Continue'}</button>`;
+    : c.status === 'unread' ? "Couldn't read it yet" : c.status === 'none' ? `Not started${n ? ` · ${n} items` : ''}` : c.day === today ? `${got} of ${n || '?'} checked` : 'Started, not submitted';
+  const act = `<button class="btn${shut ? ' ghost' : ''}" type="button" data-ckgo="${esc(go)}">${c.status === 'unread' ? 'Open list' : !canWork || shut ? 'View' : c.status === 'none' ? 'Start' : 'Continue'}</button>`;
   return `<tr class="b${band} ovck${shut ? ' closed' : ''}">${ovDateTd(c.day, shut ? 'done' : c.day < today ? 'late' : '', today)}`
     + `<td class="ov-room"><button class="lnk" type="button" data-ckgo="${esc(go)}">${esc(`${facShort(c.site)} · Whole facility`)}</button></td>`
     + `<td class="ov-day"></td><td class="ov-k">${c.kind === 'open' ? 'OPENING' : 'CLOSING'}</td><td class="ov-n">${esc(word)}<small${shut ? ' class="tdone"' : ''}>${esc(sub)}</small></td>`

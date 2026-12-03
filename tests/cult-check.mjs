@@ -1344,12 +1344,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
   ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
   ok(/const ckOrd = y => \(y\.t\.ck \? \(y\.t\.ck\.kind === 'open' \? -1 : 1\) : 0\);/.test(html) && /a\.t\.date > b\.t\.date \? 1 : ckOrd\(a\) - ckOrd\(b\)/.test(html)
-    && /if \(S\.ovCk\.today\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /const row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
+    && /if \(ckT \|\| S\.ovCk\.err\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /status: ckT \? 'none' : 'unread'/.test(html) && /const row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
     && /\.lt\('day', today\)\.gte\('day', CM\.addDays\(today, -200\)\)/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     "the Overview's tasks: each facility's opening checklist first in its day and its closing checklist last, today's always, earlier days' when started");
   ok(/<td class="ov-k">\$\{c\.kind === 'open' \? 'OPENING' : 'CLOSING'\}<\/td>/.test(html) && !/ovck-k/.test(html), "a checklist row's task reads OPENING or CLOSING, with no fill of its own");
   ok(/table\.ovk \.ov-d\.dn\{background:var\(--ov-lon\);color:var\(--ov-lon-ink\);text-decoration:none;font-weight:700\}/.test(html) && /table\.ovk \.ov-d\.dn::before\{content:'\\2713'/.test(html)
-    && /\$\{!canWork \|\| shut \? 'View' : c\.status === 'none' \? 'Start' : 'Continue'\}/.test(html) && /\$\{shut \? 'View' : 'Enter numbers'\}/.test(html) && !/\? 'Open' : /.test(html),
+    && /\$\{c\.status === 'unread' \? 'Open list' : !canWork \|\| shut \? 'View' : c\.status === 'none' \? 'Start' : 'Continue'\}/.test(html) && /\$\{shut \? 'View' : 'Enter numbers'\}/.test(html) && !/\? 'Open' : /.test(html),
     "a completed row in the task lists has a green date with a check (not struck through), and a finished checklist's or runoff's button reads View");
   // the Overview's tasks scroll (2026-12-03, Gianni: "scroll down for future stuff and up for all past tasks[saved in the database]
   // with today kind of highlighted")
@@ -1419,8 +1419,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       "task reminders start on the facility's first day of use (never before 12/3): Alerts, Needs attention, Tasks, the Overview and the clone cut");
   }
   ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
-  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
-    'the top bar has buttons for Overview, Trim Yields, Checklists and Alerts (they replaced the page selector)');
+  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
+    && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
+    'the top bar has buttons for Overview, Notes, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /data-atrep="every"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
