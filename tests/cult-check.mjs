@@ -1541,6 +1541,13 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'a submit locks the list and asks for the email; checks follow live; the SOPs make 14 opening and 16 closing items');
     ok(/db\.rpc\("cult_notify_authorized", \{ candidate: secret \}\)/.test(fn) && /from\("cult_checklist_recipients"\)/.test(fn) && /from\("cult_checklist_mail_log"\)/.test(fn) && !/@wizardtrees\.com/i.test(fn),
       'the email function needs the secret, mails the recipients the server keeps, once a submit, and names no address');
+    // checklist reminders from the clock (2026-12-03): the hourly growers who clocked in on Gusto
+    const rs = readFileSync(new URL('../supabase/cult-reminders.sql', import.meta.url), 'utf8');
+    ok(/where a\.can_work and not a\.can_setup/.test(rs) && /join public\.ts_days d on d\.work_date = /.test(rs) && /unique \(day, email, kind\)/.test(rs)
+      && /k\.kind = 'open' and c\.first_in <= now\(\) - make_interval\(mins => st\.open_after_min\)/.test(rs) && /k\.kind = 'close' and c\.on_clock/.test(rs)
+      && /revoke all on table public\.cult_ck_remind_settings, public\.cult_ck_remind_cc, public\.cult_ck_reminders from anon, authenticated;/.test(rs)
+      && /if \(body\.job === "remind"\) return json\(await remind\(Number\(body\.id\), body\.dry === true\)\);/.test(fn) && /if \(l && l\.status === "submitted"\)/.test(fn),
+      "checklist reminders go to hourly growers who clocked in (no room setup), once per person, kind and day, the list checked again before sending");
     ok(/add column if not exists cc boolean not null default false;/.test(sql) && /select\("email,active,cc"\)/.test(fn)
       && /async function checklist\(id: number, dry: boolean\) \{[\s\S]*?const \{ to, cc \} = await recipients\(\);[\s\S]*?await sendMail\(to, subject, html, plain, cc\);[\s\S]*?sent_to: \[\.\.\.to, \.\.\.cc\]/.test(fn)
       && /filter\(\(e\) => e\.includes\("@"\) && !to\.includes\(e\)\)/.test(fn), 'checklist emails copy the recipients marked cc (Raul: Gianni, 2026-12-02), never someone already on To');

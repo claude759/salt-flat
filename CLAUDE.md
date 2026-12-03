@@ -1166,6 +1166,15 @@ launch. The check fails if one of the three pieces is missing.
   be optomized for phones"; `body.pg-check`): the top bar scrolls away, the facilities fill a row, bigger boxes and buttons,
   an item's words check it too, inputs at 16px (no zoom), Edit checklist at the bottom, and a bar fixed at the bottom with
   the count and Submit (`.ck-pbar`).
+  **Reminders from the clock** (Gianni, 2026-12-03: "maybe there should be some kind of connection between this app and the
+  timesheet app so we can see who clocked in, and if they haven't completed (or haven't started) the opening checklist, they
+  receive a reminder email?", then "Yes, build it"; "Nick and Liz don't do the checklists only the hourly employees"): the hourly
+  growers are the people with check-off access who can't change room setup and clocked in on Gusto that day (the Timesheet app's
+  `ts_days`, matched by name). 30 minutes after a grower's first clock-in, if their facility's opening list isn't submitted, they
+  get one email (not started, or how far it got, with a link); from 4 PM, anyone still clocked in whose closing list isn't
+  submitted gets one too. Once per person, kind and day, copying Raul (`cult_ck_remind_cc`, set from Gianni's Mac). Checked every
+  10 minutes by cron (`cult_ck_remind_check`, `supabase/cult-reminders.sql`, applied from Gianni's Mac), sent by cult-notify's
+  'remind' job, which checks the list again first; on from `cult_ck_remind_settings.emails_from` (null: off).
 - **Notes** (`#notes&site=F&day=YYYY-MM-DD`, the top bar's Notes after Overview; Gianni, 2026-12-02, with the growers'
   meeting notes doc: "this is their daily tasks sheet, They meet every morning creating this list of tast that need to be
   done at each facility", then "Let's just call the page Notes. Build it", taking the defaults offered: anyone who may check

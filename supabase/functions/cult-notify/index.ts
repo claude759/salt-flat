@@ -16,6 +16,12 @@
 //                     but doesn't set up rooms, never an admin), one email per facility, and one copy of everything to
 //                     cult_invite_cc (Gianni). Once per press (cult_notes_sends.emailed_at); fills in who it went to, by name.
 //                     dry: true with id, or with day and sites (and by), answers with the emails instead of sending.
+//   job:'remind'    - from cult_ck_remind_check() (every 10 minutes; supabase/cult-reminders.sql): an hourly grower clocked in on
+//                     Gusto and their facility's opening list isn't submitted 30 minutes on, or they're still clocked in at 4 PM
+//                     and the closing list isn't (Gianni, 2026-12-03: "if they haven't completed (or haven't started) the opening
+//                     checklist, they receive a reminder email"). Checks the list again first (submitted since: not sent), says
+//                     whether it was started and how far it got, links to it, copies cult_ck_remind_cc (Raul). dry: true answers
+//                     with the email instead of sending.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
 // a leaf (Gianni, 2026-12-02: "a little weedleaf symbol in the Subject line for alerts from this app"), written as an RFC 2047
 // encoded word (LEAF) so the subject stays plain ASCII: denomailer's own encoding of a non-ASCII subject breaks long ones. Callers prove
@@ -169,6 +175,54 @@ async function harvest(id: number, dry: boolean, preview = false) {
   return { sent: to.length, cc: cc.length, ...(uErr ? { logged: false } : {}) };
 }
 
+// ---- checklist reminders from the clock ----
+async function remindCc(to: string) {
+  const { data, error } = await db.from("cult_ck_remind_cc").select("email");
+  if (error) return [] as string[];
+  return [...new Set((data || []).map((r: any) => String(r.email || "").toLowerCase()).filter((e: string) => e.includes("@") && e !== to.toLowerCase()))];
+}
+async function remind(id: number, dry: boolean) {
+  if (!Number.isFinite(id)) return { sent: 0, why: "no reminder id" };
+  const { data: r, error } = await db.from("cult_ck_reminders").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!r) return { sent: 0, why: "no such reminder" };
+  if (r.sent_at && !dry) return { sent: 0, why: "already sent" };
+  if (r.note && !dry) return { sent: 0, why: "not to be emailed" };
+  const { data: l, error: lErr } = await db.from("cult_checklists").select("id,items,status").eq("site", r.site).eq("day", r.day).eq("kind", r.kind).maybeSingle();
+  if (lErr) throw new Error(lErr.message);
+  if (l && l.status === "submitted") {   // submitted since it was due
+    if (!dry) await db.from("cult_ck_reminders").update({ note: "submitted before the reminder went" }).eq("id", id);
+    return { sent: 0, why: "submitted" };
+  }
+  let n = 0, done = 0;
+  if (l) {
+    n = Array.isArray(l.items) ? l.items.length : 0;
+    const { count } = await db.from("cult_checklist_ticks").select("item_key", { count: "exact", head: true }).eq("list_id", l.id).eq("done", true);
+    done = count || 0;
+  } else {
+    const { data: t } = await db.from("cult_checklist_templates").select("items").eq("kind", r.kind).maybeSingle();
+    n = t && Array.isArray(t.items) ? t.items.length : 0;
+  }
+  const { data: p } = await db.from("profiles").select("full_name").eq("email", r.email).maybeSingle();
+  const first = String(p?.full_name || who(r.email)).trim().split(/\s+/)[0];
+  const site = SITES[r.site] || r.site, word = r.kind === "open" ? "opening" : "closing", day = dayLabel(r.day);
+  const state = !l ? "hasn't been started yet" : `has ${done} of ${n || "?"} items checked and isn't submitted yet`;
+  const ask = r.kind === "open" ? "Please go through it and submit it." : "Please finish it and submit it before you clock out.";
+  const when = r.kind === "open" && r.first_in ? `you clocked in at ${clock(r.first_in)} and ` : "";
+  const link = `${PAGE_URL}#check&site=${r.site}&kind=${r.kind}&day=${r.day}`;
+  const subject = `${site} ${word} checklist: ${!l ? "not started" : `${done} of ${n || "?"} checked, not submitted`}`;
+  const html = shell(`${site} ${word} checklist`, `<p style="margin:0 0 12px">Hi ${esc(first)}, ${esc(when)}the <b>${esc(site)} ${word} checklist</b> for <b>${esc(day)}</b> ${esc(state)}.</p>`
+    + `<p style="margin:0 0 4px">${esc(ask)}</p>${button(link, `Open the ${word} checklist`)}`
+    + `<p style="margin:12px 0 0;font-size:13px;color:#777">Open it in Safari or Chrome, not the preview inside your email app.</p>`);
+  const plain = `Hi ${first}, ${when}the ${site} ${word} checklist for ${day} ${state}.\n\n${ask}\n${link}\n`;
+  const cc = await remindCc(r.email);
+  if (dry) return { dry: true, to: 1, cc: cc.length, subject, html };
+  await db.from("cult_ck_reminders").update({ tries: (r.tries || 0) + 1 }).eq("id", id);
+  await sendMail([r.email], subject, html, plain, cc);
+  const { error: uErr } = await db.from("cult_ck_reminders").update({ sent_at: new Date().toISOString() }).eq("id", id);
+  return { sent: 1, cc: cc.length, ...(uErr ? { logged: false } : {}) };
+}
+
 // ---- Notes: Send to team ----
 const SECT: [string, string][] = [["flower", "Flower"], ["veg", "Veg"], ["fix", "To fix / build"]];
 const PLACE: Record<string, string> = { veg: "Veg", dry: "Dry room" };
@@ -296,6 +350,7 @@ Deno.serve(async (req) => {
     if (body.job === "checklist") return json(await checklist(Number(body.id), body.dry === true));
     if (body.job === "harvest") return json(await harvest(Number(body.id), body.dry === true, body.preview === true));
     if (body.job === "notes") return json(await notes(body));
+    if (body.job === "remind") return json(await remind(Number(body.id), body.dry === true));
     return json({ error: "unknown job" }, 400);
   } catch (e) {
     dropMail();
