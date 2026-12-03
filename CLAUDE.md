@@ -1162,7 +1162,10 @@ launch. The check fails if one of the three pieces is missing.
   was used** (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for the closing checklist today"): a task still to do moves to the next day
   only when something on its facility's list was marked done that day, and on from there while each day holds ("from
   yesterday", "from Mon 11/30"; `CM.noteShows`, the days from `cult_notes_done_days()`); one in progress stays until it is
-  done; an every-day task shows each day with that day's own status (`cult_notes_daily`). **Nothing carries over until its
+  done; an every-day task shows each day with that day's own status (`cult_notes_daily`). **Carry-over is off for now**
+  (Gianni, 2026-12-02: "Don't carry over any unfinished tasks for tomorrow, not enough people are using it yet"): a day shows
+  only its own tasks, the every-day ones and any done that day (`CM.NOTES_CARRY` false); the rules here apply once he switches
+  it back on. **Nothing carries over until its
   day has ended** (Gianni, 2026-12-02, of 23rd's open tasks showing on tomorrow's list after a grower marked two done: "They
   shouldn't be carried over until the day has ended and no one marked off the tasks"): a day still to come shows only its own
   tasks and the every-day ones, never today's still to do or in progress (`noteShows`'s `today`). Today and up to 2 weeks ahead can be changed, past days

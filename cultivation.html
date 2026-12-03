@@ -1264,11 +1264,16 @@ const CM = (() => {
   // Nothing carries into a day until the day before it has ended (Gianni, 2026-12-02: "They shouldn't be carried over until
   // the day has ended and no one marked off the tasks"): a day still to come shows only its own tasks and the every-day ones,
   // never today's still to do or in progress (today: the Los Angeles day, now when not given).
-  function noteShows(t, day, used, today) {
+  // Carry-over is off for now (Gianni, 2026-12-02: "Don't carry over any unfinished tasks for tomorrow, not enough people are
+  // using it yet"): a day shows only its own tasks, the every-day ones and any done that day. NOTES_CARRY (or carry = true)
+  // brings back the rules above.
+  const NOTES_CARRY = false;
+  function noteShows(t, day, used, today, carry = NOTES_CARRY) {
     if (!t || !isDay(t.day) || !isDay(day) || t.day > day) return false;
     if (t.daily || t.day === day) return true;
     if (day > (isDay(today) ? today : todayLA())) return false;
     if (t.status === 'done' && isDay(t.done_day)) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
+    if (!carry) return false;
     if (t.status === 'progress' && t.status_at && todayLA(new Date(t.status_at)) <= day) return true;
     for (let d = t.day; d < day; d = addDays(d, 1)) if (!(used && used.has(`${t.site}|${d}`))) return false;
     return true;
@@ -2432,7 +2437,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, hkey, planState,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, NOTES_CARRY, hkey, planState,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
@@ -4037,7 +4042,7 @@ async function ntRead(site, day) {
   // into a day still to come (CM.noteShows)
   const rows = t.data || [], today = CM.todayLA(), lo = rows.reduce((a, x) => (!x.daily && x.day < day && (!a || x.day < a) ? x.day : a), null);
   let used = new Set();
-  if (lo && day <= today) {
+  if (lo && day <= today && CM.NOTES_CARRY) {
     const u = await sb.rpc('cult_notes_done_days', { p_from: lo, p_to: day });
     if (u.error) throw u.error;
     used = new Set((u.data || []).map(x => `${x.site}|${x.day}`));

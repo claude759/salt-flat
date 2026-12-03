@@ -1531,26 +1531,30 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       ok(blk.length > 1000 && !/functions\.invoke|cult-notify/.test(blk), 'the Notes page calls no email or notification');
       // carry-over follows use (2026-12-03): a task still to do moves on only from a day its facility marked something done
       const U = new Set(['S|2026-12-02', 'S|2026-12-03']), tk = o => ({ id: 1, site: 'S', day: '2026-12-02', status: 'todo', daily: false, ...o }), T9 = '2026-12-09';
-      assert.ok(CM.noteShows(tk({}), '2026-12-02', new Set(), T9) && !CM.noteShows(tk({ day: '2026-12-04' }), '2026-12-03', U, T9), 'a task shows from its own day, never before'); n++;
-      assert.ok(!CM.noteShows(tk({ site: 'F' }), '2026-12-03', U, T9), 'nothing marked done at its facility that day: it does not carry over'); n++;
-      assert.ok(CM.noteShows(tk({}), '2026-12-03', U, T9) && CM.noteShows(tk({}), '2026-12-04', U, T9) && !CM.noteShows(tk({}), '2026-12-05', U, T9),
+      assert.ok(CM.noteShows(tk({}), '2026-12-02', new Set(), T9, true) && !CM.noteShows(tk({ day: '2026-12-04' }), '2026-12-03', U, T9, true), 'a task shows from its own day, never before'); n++;
+      assert.ok(!CM.noteShows(tk({ site: 'F' }), '2026-12-03', U, T9, true), 'nothing marked done at its facility that day: it does not carry over'); n++;
+      assert.ok(CM.noteShows(tk({}), '2026-12-03', U, T9, true) && CM.noteShows(tk({}), '2026-12-04', U, T9, true) && !CM.noteShows(tk({}), '2026-12-05', U, T9, true),
         'it carries on while each day had something marked done, and stops after a day with nothing'); n++;
-      assert.ok(CM.noteShows(tk({ daily: true }), '2026-12-09', new Set(), '2026-12-02'), 'an every-day task shows every day, days to come too'); n++;
-      assert.ok(CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-09', new Set(), T9)
-        && !CM.noteShows(tk({ status: 'progress', status_at: '2026-12-04T18:00:00Z' }), '2026-12-03', new Set(), T9), 'in progress stays until it is done; before it was started it is to do'); n++;
-      assert.ok(CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-03', U, T9) && !CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-04', U, T9),
+      assert.ok(CM.noteShows(tk({ daily: true }), '2026-12-09', new Set(), '2026-12-02', true), 'an every-day task shows every day, days to come too'); n++;
+      assert.ok(CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-09', new Set(), T9, true)
+        && !CM.noteShows(tk({ status: 'progress', status_at: '2026-12-04T18:00:00Z' }), '2026-12-03', new Set(), T9, true), 'in progress stays until it is done; before it was started it is to do'); n++;
+      assert.ok(CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-03', U, T9, true) && !CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-04', U, T9, true),
         'a done task shows on the day it was done, not after'); n++;
       // nothing carries over until its day has ended (2026-12-02): tomorrow's list has no "from yesterday" tasks while today is still going
-      assert.ok(!CM.noteShows(tk({}), '2026-12-03', U, '2026-12-02') && CM.noteShows(tk({}), '2026-12-03', U, '2026-12-03') && CM.noteShows(tk({}), '2026-12-03', U, '2026-12-04'),
+      assert.ok(!CM.noteShows(tk({}), '2026-12-03', U, '2026-12-02', true) && CM.noteShows(tk({}), '2026-12-03', U, '2026-12-03', true) && CM.noteShows(tk({}), '2026-12-03', U, '2026-12-04', true),
         'a task still to do carries into a day only once the day before has ended'); n++;
-      assert.ok(!CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', new Set(), '2026-12-02')
-        && CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', new Set(), '2026-12-03')
-        && CM.noteShows(tk({ day: '2026-12-03' }), '2026-12-03', new Set(), '2026-12-02') && !CM.noteShows(tk({}), '2026-12-04', U, '2026-12-03'),
+      assert.ok(!CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', new Set(), '2026-12-02', true)
+        && CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', new Set(), '2026-12-03', true)
+        && CM.noteShows(tk({ day: '2026-12-03' }), '2026-12-03', new Set(), '2026-12-02', true) && !CM.noteShows(tk({}), '2026-12-04', U, '2026-12-03', true),
         'a day to come shows its own tasks, and nothing in progress or to do from before it yet'); n++;
+      // carry-over is off for now (2026-12-02): nothing still to do or in progress moves to another day, whatever was marked done
+      assert.ok(CM.NOTES_CARRY === false && !CM.noteShows(tk({}), '2026-12-03', U, T9) && !CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', U, T9)
+        && CM.noteShows(tk({}), '2026-12-02', U, T9) && CM.noteShows(tk({ daily: true }), '2026-12-03', U, T9) && CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-03', U, T9),
+        'carry-over is off: a day shows its own tasks, the every-day ones and those done that day'); n++;
       ok(/function public\.cult_notes_done_days\(p_from date, p_to date\)\s+returns table \(site text, day date\) language sql stable security invoker/.test(nt)
         && nt.includes('grant execute on function public.cult_notes_done_days(date, date) to authenticated;')
         && /const u = await sb\.rpc\('cult_notes_done_days', \{ p_from: lo, p_to: day \}\);/.test(html) && /return \{ rows: rows\.filter\(x => CM\.noteShows\(x, day, used, today\)\), daily: d\.data \|\| \[\] \};/.test(html)
-        && /if \(lo && day <= today\) \{\s+const u = await sb\.rpc\('cult_notes_done_days'/.test(html),
+        && /if \(lo && day <= today && CM\.NOTES_CARRY\) \{\s+const u = await sb\.rpc\('cult_notes_done_days'/.test(html),
         "Notes: the days each facility marked something done are read in the caller's facilities, and the list follows them");
     }
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
