@@ -1030,7 +1030,7 @@ launch. The check fails if one of the three pieces is missing.
   row per room with its live readings judged like the room page's tiles (`CM.glView` with no log), the lights and the read
   time, from every switched-on room's `cult_growlink_now` row (no log or equipment), read on open, every 5 minutes while
   shown and on Refresh. Every Overview table has the site in its own cell spanning its rooms, and the sheet's colours
-  (`--ov-*`): lavender headers and sites, a date to come pale yellow, done green struck through, today or late red,
+  (`--ov-*`): lavender headers and sites, a date to come pale yellow, done green with a check (struck through until 2026-12-03), today or late red,
   tomorrow orange, ACTION red, task rows banded by date; the dark look keeps the hues, darker. Off-plan Growlink cells
   are amber, as on the room page. The Lights cell is green while Growlink's schedule has the lights on and red while off (Gianni,
   same day: "maybe on in green and off in red?"). **One line per room** (Gianni, same day: "I want the next dates and growlink data on a
@@ -1061,7 +1061,8 @@ launch. The check fails if one of the three pieces is missing.
   **A completed row has a green date with a check** (Gianni, 2026-12-03, of the struck-through dates: "why are some crossed
   off ... I think we can do a better job of visualizing that they're complete", then "Go with option B (green date)" of three
   mockups): in the task lists (`table.ovk`: the Overview's tasks, the veg schedule) a done row's date cell is green with a
-  check, not struck through, and its words stay full strength; the Rooms table's finished dates keep the sheet's strikethrough.
+  check, not struck through, and its words stay full strength. The Rooms table's finished dates (clone cut, harvest, trim) and
+  Next trims' got the same green check the same day (Gianni: "green check"), so done looks one way on the Overview.
   A finished checklist's or runoff's button reads View (it opens it to look at; it never re-opens anything), not Open.
   **Tasks are edited from the Overview too** (Gianni, same day: "it would probably be nice to be able to edit these from
   here as well"): each row's ⋯ opens the room page's own task editor (`taskMenu`: note, move to another day, skip, delete

@@ -1348,9 +1348,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /\.lt\('day', today\)\.gte\('day', CM\.addDays\(today, -200\)\)/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     "the Overview's tasks: each facility's opening checklist first in its day and its closing checklist last, today's always, earlier days' when started");
   ok(/<td class="ov-k">\$\{c\.kind === 'open' \? 'OPENING' : 'CLOSING'\}<\/td>/.test(html) && !/ovck-k/.test(html), "a checklist row's task reads OPENING or CLOSING, with no fill of its own");
-  ok(/table\.ovk \.ov-d\.dn\{background:var\(--ov-lon\);color:var\(--ov-lon-ink\);text-decoration:none;font-weight:700\}/.test(html) && /table\.ovk \.ov-d\.dn::before\{content:'\\2713'/.test(html)
+  ok(/\.ovt \.ov-d\.dn\{background:var\(--ov-lon\);color:var\(--ov-lon-ink\);font-weight:700\}/.test(html) && /\.ovt \.ov-d\.dn::before\{content:'\\2713'/.test(html) && !/line-through;color:var\(--muted\)\}/.test(html.match(/\.ovt \.ov-d\.up[^\n]*/)[0])
     && /\$\{c\.status === 'unread' \? 'Open list' : !canWork \|\| shut \? 'View' : c\.status === 'none' \? 'Start' : 'Continue'\}/.test(html) && /\$\{shut \? 'View' : 'Enter numbers'\}/.test(html) && !/\? 'Open' : /.test(html),
-    "a completed row in the task lists has a green date with a check (not struck through), and a finished checklist's or runoff's button reads View");
+    "a finished date on the Overview (task lists, the Rooms table, Next trims) is green with a check, not struck through, and a finished checklist's or runoff's button reads View");
   // the Overview's tasks scroll (2026-12-03, Gianni: "scroll down for future stuff and up for all past tasks[saved in the database]
   // with today kind of highlighted")
   ok(/for \(const t of x\.V\.T\) if \(t\.status !== 'past'\) list\.push\(\{ t, x \}\);/.test(html) && /for \(const t of CM\.taskHistory\(x\.room, x\.V\.C, S\.done, S\.oneoffs, today\)\) list\.push\(\{ t, x \}\);/.test(html)
