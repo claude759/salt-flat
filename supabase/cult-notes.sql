@@ -341,3 +341,74 @@ revoke all on function public.cult_notes_send(date, text[], boolean) from public
 grant execute on function public.cult_notes_send(date, text[], boolean) to authenticated;
 
 notify pgrst, 'reload schema';
+
+-- the growers' meeting notes doc into Notes, until they type their lists in the app (Gianni, 2026-12-03: "maybe you can check it
+-- and update the daily tasks until they start using the app properly"). Called every 15 minutes by the job on Gianni's Mac
+-- (~/ar-automation/cult-notes-doc-sync.py) with today's section of the doc. p_doc null: the crew names, to read who a line is
+-- for. Otherwise the day's meeting is filled while nobody has typed it in the app, and each facility's lines follow the doc:
+-- new lines are added, the job's own lines the doc dropped are taken away while untouched (not started, no note), and a
+-- facility someone has started typing in the app that day is left alone (they're using it). The job's lines are created by
+-- 'meeting notes doc' ('meeting notes 12/3' was the first day, loaded by hand). Token-gated like the other Mac jobs.
+create or replace function public.cult_notes_doc_sync(p_token text, p_day date, p_doc jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  today date := (now() at time zone 'America/Los_Angeles')::date;
+  s text; it jsonb; k text; want text[]; r record; m public.cult_notes_meetings;
+  n_add int := 0; n_del int := 0; n_keep int := 0; app text[] := '{}';
+begin
+  if not exists (select 1 from public.cult_job_secret where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'utf8')), 'hex')) then
+    raise exception 'bad token';
+  end if;
+  if p_doc is null then
+    return jsonb_build_object('people', coalesce((select jsonb_agg(p.name order by p.name) from public.cult_notes_people p), '[]'::jsonb));
+  end if;
+  if p_day is null or p_day not between today - 1 and today then raise exception 'today or yesterday only'; end if;
+  -- the meeting, while nobody has typed it in the app
+  select * into m from public.cult_notes_meetings where day = p_day;
+  if p_doc ? 'meeting' and (m.day is null or coalesce(m.updated_by, '') like 'meeting notes%'
+      or (coalesce(btrim(m.attendees, E' \n\r\t'), '') = '' and coalesce(btrim(m.updates, E' \n\r\t'), '') = '')) then
+    insert into public.cult_notes_meetings (day, attendees, updates, updated_by)
+    values (p_day, nullif(btrim(p_doc->'meeting'->>'attendees'), ''), nullif(btrim(p_doc->'meeting'->>'updates'), ''), 'meeting notes doc')
+    on conflict (day) do update set attendees = excluded.attendees, updates = excluded.updates, updated_by = excluded.updated_by, updated_at = now()
+     where cult_notes_meetings.attendees is distinct from excluded.attendees or cult_notes_meetings.updates is distinct from excluded.updates;
+  end if;
+  for s in select jsonb_object_keys(coalesce(p_doc->'sites', '{}'::jsonb)) loop
+    if s not in ('F', 'S', 'I', 'O') then continue; end if;
+    if exists (select 1 from public.cult_notes_tasks t where t.site = s and t.day = p_day and not t.daily and t.deleted_at is null
+               and coalesce(t.created_by, '') not like 'meeting notes%') then
+      app := app || s; continue;   -- someone typed this facility's day in the app
+    end if;
+    want := '{}';
+    for it in select e from jsonb_array_elements(coalesce(p_doc->'sites'->s, '[]'::jsonb)) e loop
+      if coalesce(it->>'section', '') not in ('flower', 'veg', 'fix') or coalesce(btrim(it->>'text'), '') = '' then continue; end if;
+      k := (it->>'section') || '|' || lower(regexp_replace(it->>'text', '[^A-Za-z0-9]+', '', 'g'));
+      if k = any(want) then continue; end if;
+      want := want || k;
+      select t.id, t.sort into r from public.cult_notes_tasks t where t.site = s and t.day = p_day and not t.daily and t.deleted_at is null
+        and coalesce(t.created_by, '') like 'meeting notes%' and t.section || '|' || lower(regexp_replace(t.text, '[^A-Za-z0-9]+', '', 'g')) = k limit 1;
+      if found then
+        if (it->>'sort') ~ '^\d{1,6}$' and r.sort is distinct from (it->>'sort')::int then update public.cult_notes_tasks set sort = (it->>'sort')::int where id = r.id; end if;
+        n_keep := n_keep + 1;
+      else
+        insert into public.cult_notes_tasks (site, section, text, room_id, who, daily, day, sort, created_by, updated_by)
+        values (s, it->>'section', left(btrim(it->>'text'), 500),
+          case when exists (select 1 from public.cult_rooms x where x.id = it->>'room' and x.site = s) then it->>'room' end,
+          coalesce((select array_agg(v) from jsonb_array_elements_text(coalesce(it->'who', '[]'::jsonb)) v where v in (select p.name from public.cult_notes_people p)), '{}'),
+          false, p_day, case when (it->>'sort') ~ '^\d{1,6}$' then (it->>'sort')::int else 0 end, 'meeting notes doc', 'meeting notes doc');
+        n_add := n_add + 1;
+      end if;
+    end loop;
+    -- the job's own lines the doc no longer has, while nobody has touched them
+    for r in select t.id, t.section || '|' || lower(regexp_replace(t.text, '[^A-Za-z0-9]+', '', 'g')) as k from public.cult_notes_tasks t
+      where t.site = s and t.day = p_day and not t.daily and t.deleted_at is null and coalesce(t.created_by, '') like 'meeting notes%'
+        and t.status = 'todo' and t.note is null loop
+      if not (r.k = any(want)) then
+        update public.cult_notes_tasks set deleted_at = now(), deleted_by = 'meeting notes doc' where id = r.id;
+        n_del := n_del + 1;
+      end if;
+    end loop;
+  end loop;
+  return jsonb_build_object('added', n_add, 'removed', n_del, 'kept', n_keep, 'app', to_jsonb(app));
+end $$;
+revoke all on function public.cult_notes_doc_sync(text, date, jsonb) from public;
+grant execute on function public.cult_notes_doc_sync(text, date, jsonb) to anon, authenticated;

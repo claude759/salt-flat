@@ -1221,6 +1221,13 @@ launch. The check fails if one of the three pieces is missing.
   `cult_notes_person_add`; `supabase/cult-notes.sql`, applied from Gianni's Mac). **No notifications** (Gianni, same day:
   "Since this feature is just being added today, no one should receive any notification yet"). The 12/2 meeting's list
   was loaded as the start (`~/claude-sql/pending/cult-notes-seed.sql`, names kept out of this repo).
+  **The meeting doc fills Notes until they use the app** (Gianni, 2026-12-03: "maybe you can check it and update the daily
+  tasks until they start using the app properly"): every 15 minutes, 5 AM to 9 PM, a job on Gianni's Mac
+  (`~/ar-automation/cult-notes-doc-sync.py`, launchd `com.wizardtrees.cult-notes-doc`) reads today's section of the growers'
+  meeting notes Google doc (its id in `~/ar-automation/.env`, never here) and sends it to the token-gated `cult_notes_doc_sync()`:
+  new lines are added (created by 'meeting notes doc'), its own untouched lines the doc dropped are taken away, the meeting is
+  filled while nobody has typed it in the app, and a facility whose day someone has typed in the app is left alone. Off: touch
+  `~/ar-automation/data/cult/notes-doc-off`.
 - **Tasks from the Overview, any room** (Gianni, 2026-11-27: "From the overview page we should be able to add/remove tasks
   from any facility seemlessly"): Add a task takes any room (typable) and Once (a one-off) or Every cycle (onto the room's
   calendar at the day of flower its date falls on this cycle, 1 to 150); a task's ⋯ has Skip (this cycle), Delete (a
