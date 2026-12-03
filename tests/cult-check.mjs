@@ -629,8 +629,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /if \(V\.zonesLast && !fromM && setupMine\(\) && \(P\.total \|\| !nxPlanned\(V\.nx\)\)\) w\.push/.test(html) && /if \(unplaced\.length && !\(V\.zonesLast && V\.zonesLast\.metrc\)\) warns\.push/.test(html)
     && !/' and nothing in flower here in Metrc since'/.test(html) && /<button class="btn\$\{pz \? '' : ' primary'\}" type="button" data-toplan>/.test(html),
     'after a past harvest the Strains panel takes the new run from Metrc once Metrc has it in flower (From Metrc fills the zone editor); a room still empty asks for its next run like any other');
-  ok(/function cutWords\(r, today, use = true\)/.test(html) && /: \['', false\];   \/\/ a task reminder: follows use/.test(html)
-    && /cutWords\(nx, today, tasksInUse\(V\.room\.site\)\)/.test(html) && /cutWords\(r, today, tasksInUse\(room\.site\)\)/.test(html)
+  ok(/function cutWords\(r, today, use = true, from = null\)/.test(html) && /: \['', false\];   \/\/ a task reminder: follows use/.test(html)
+    && /cutWords\(nx, today, tasksInUse\(V\.room\.site\), tasksFrom\(V\.room\.site\)\)/.test(html) && /cutWords\(r, today, tasksInUse\(room\.site\), tasksFrom\(room\.site\)\)/.test(html)
     && /V\.P\.total \? ' · no flip day yet' : ' · not in Metrc yet'/.test(html),
     'the next run\'s passed clone cut follows use, and an empty room\'s next run says it is not in Metrc yet');
 }
@@ -706,7 +706,7 @@ assert.deepEqual(att.map(a => a.k), ['missed', 'over', 'warn'], 'a task not tick
     && /cult_task_done_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql) && /cult_room_tasks_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql),
     'the database takes In progress for calendar tasks and one-offs');
   ok(/id="tm-prog">\$\{t\.status === 'progress' \? 'Not in progress' : 'In progress'\}<\/button>/.test(html) && /send\(\{ status: t\.status === 'progress' \? 'open' : 'progress'/.test(html)
-    && (html.match(/\$\{by\}\$\{taskProgLine\(t, (?:room|null), canWork\)\}/g) || []).length === 2 && /function taskProgLine\(t, room, canWork\) \{\n  if \(t\.status !== 'progress'\) return '';\n  return `<small class="tprog">In progress/.test(html) && /!closedRow && t\.status !== 'progress' && t\.date < today \? 'late'/.test(html),
+    && (html.match(/\$\{by\}\$\{taskProgLine\(t, (?:room|null), canWork\)\}/g) || []).length === 2 && /function taskProgLine\(t, room, canWork\) \{\n  if \(t\.status !== 'progress'\) return '';\n  return `<small class="tprog">In progress/.test(html) && /const st = t\.status === 'done' \? 'done' : t\.status === 'late' \? 'late' : '';/.test(html),
     "a task's menu sets In progress; the room page's and the Overview's rows say who and when, and it isn't late");
 }
 const harvestedC = CM.cycle(roomM, Pc, '2026-12-14');
@@ -1366,6 +1366,24 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const H = CM.taskHistory(room, C, done, one, '2026-12-03');
     assert.deepEqual(H.map(t => [t.date, t.text, t.status]), [['2026-09-24', 'Cal 58', 'done'], ['2026-09-28', 'OLD TASK', 'skipped'], ['2026-10-01', 'Fix fan', 'done']],
       "earlier cycles' marks on their days (named from the calendar, else the key), and closed one-offs from before the cycle"); n++;
+  }
+  // reminders start with use (2026-12-03, Gianni: "They've just started using the app today so lets not give them alerts for older stuff")
+  {
+    const room = { id: 'R1', tasks: [{ day: 2, kind: 'SPRAY', text: 'A' }, { day: 4, kind: 'SPRAY', text: 'B' }] }, C = { flip: '2026-12-01' };
+    const T = CM.tasks(room, C, [], '2026-12-05', [], '2026-12-03');   // A was due 12/2, before the facility's first day; B 12/4
+    assert.deepEqual(T.map(t => [t.text, t.status, !!t.pre]), [['A', 'past', true], ['B', 'late', false]], 'a task due before the first day of use is past, never late'); n++;
+    assert.deepEqual(CM.attention(C, T, '2026-12-05', [], []).filter(a => a.k === 'missed').map(a => a.task), ['B'], 'and never "not marked complete"'); n++;
+    assert.deepEqual(CM.tasks(room, C, [], '2026-12-05', []).map(t => [t.status, 'pre' in t]), [['late', false], ['late', false]], 'no first day given: as before'); n++;
+    const one = [{ id: 3, room_id: 'R1', due: '2026-12-02', text: 'Old one-off', status: 'open' }];
+    assert.deepEqual(CM.tasks({ id: 'R1', tasks: [] }, C, [], '2026-12-04', one, '2026-12-03').map(t => [t.status, !!t.pre]), [['past', true]], 'one-off tasks too'); n++;
+    const vr = { id: 'R1', veg_tasks: [{ day: 1, kind: 'ACTION', text: 'X' }, { day: 3, kind: 'ACTION', text: 'Y' }] }, run = { tr: { d: '2026-12-02' }, flip: { d: '2026-12-16' } };
+    assert.deepEqual(CM.vegSchedule(vr, run, [], '2026-12-05', '2026-12-03').rows.map(t => [t.text, t.late]), [['X', false], ['Y', true]], 'veg tasks: late only from the first day of use'); n++;
+    assert.deepEqual(CM.vegSchedule(vr, run, [], '2026-12-05').rows.map(t => t.late), [true, true], 'veg tasks with no first day: as before'); n++;
+    ok(/const TASKS_FROM = '2026-12-03';/.test(html) && /return first && first > TASKS_FROM \? first : TASKS_FROM;/.test(html)
+      && /const T = CM\.tasks\(room, C, S\.done, today, S\.oneoffs, tasksFrom\(room\.site\)\);/.test(html)
+      && /CM\.vegSchedule\(x\.room, x\.RN\.next\[0\] \|\| null, S\.done, today, tasksFrom\(x\.room\.site\)\)/.test(html)
+      && /cutD < today && !cutTask\.pre\)/.test(html) && /CM\.diff\(t\.date, today\) <= 7 && !t\.pre\)\.length/.test(html),
+      "task reminders start on the facility's first day of use (never before 12/3): Alerts, Needs attention, Tasks, the Overview and the clone cut");
   }
   ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
   ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),

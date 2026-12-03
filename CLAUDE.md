@@ -1098,6 +1098,12 @@ launch. The check fails if one of the three pieces is missing.
   its count only once someone there has marked a task complete, skipped, moved or noted one in the last 30 days
   (`tasksInUse`, `USE_DAYS`); Growlink's problems, the crew questions, a harvest waiting on its next run and a run Metrc
   doesn't match (both below) always show. A room page keeps its setup items and hides only the task reminders until then.
+  **Reminders start with use** (Gianni, 2026-12-03, of a week of "Not marked complete" on Alerts the day 25th began: "Again,
+  They've just started using the app today so lets not give them alerts for older stuff"): a task due before the day its
+  facility first marked a task (`tasksFrom(site)`, never before `TASKS_FROM` = 2026-12-03, the day the growers started) is
+  never late and never "not marked complete" (`pre` on the task): on Alerts and its count, a room's Needs attention and
+  Tasks, the Overview's list, the veg schedule and the clone cut's day. What a room needs now (a harvest waiting on its next
+  run, Growlink, Metrc strains on no zone) still shows whatever its day.
   **Answered questions are a page of their own** (Gianni, 2026-12-02: "answered questions are just clutter those should be in
   a subpage"): Open | Answered questions at the top (`#alerts`, `#alerts&answered`, the newest answer first, each with
   Change). Open has the questions still open (no panel when there are none) and every room's Needs attention; an answer

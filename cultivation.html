@@ -984,8 +984,10 @@ const CM = (() => {
   const closed = st => st === 'done' || st === 'skipped';
   // In progress (2026-12-02): being worked on, never late
   const stateOf = (st, date, today) => st === 'done' ? 'done' : st === 'skipped' ? 'skipped' : st === 'progress' ? 'progress' : date === today ? 'today' : date > today ? 'next' : diff(date, today) <= 3 ? 'late' : 'past';
-  function tasks(room, C, done, today, oneOffs) {
-    const out = [];
+  // useFrom: the day the facility began marking tasks (the page's tasksFrom; none: no such day). A task due before it that was
+  // never marked is just past, never late, and carries pre, so nothing reminds anyone of work from before they used the app
+  function tasks(room, C, done, today, oneOffs, useFrom) {
+    const out = [], pre = d => isDay(useFrom) && d < useFrom, stOf = (st, d) => { const s = stateOf(st, d, today); return s === 'late' && pre(d) ? 'past' : s; };
     if (C && C.flip) {
       const ticks = new Map();
       for (const d of done || []) {
@@ -1005,16 +1007,18 @@ const CM = (() => {
         const planned = addDays(C.flip, dd - 1), k = taskKey(t), e = ticks.get(k), d = e ? e.d : null;
         const st = d ? d.status || 'done' : 'open', date = d && isDay(d.moved_to) ? d.moved_to : planned;
         out.push({ src: 'cal', day: dd, kind: String(t.kind || '').toUpperCase(), text: String(t.text || ''), key: k, date, planned,
-          moved: date !== planned, status: stateOf(st, date, today), note: d && d.note || null,
-          doneBy: d && (closed(st) || st === 'progress') ? d.done_by : null, doneAt: d && (closed(st) || st === 'progress') ? d.done_at : null, cycles: e ? e.cycles : [] });
+          moved: date !== planned, status: stOf(st, date), note: d && d.note || null,
+          doneBy: d && (closed(st) || st === 'progress') ? d.done_by : null, doneAt: d && (closed(st) || st === 'progress') ? d.done_at : null, cycles: e ? e.cycles : [],
+          ...(pre(date) ? { pre: true } : {}) });
       }
     }
     const from = C && C.flip ? addDays(C.flip, -14) : addDays(today, -30);
     for (const o of oneOffs || []) {
       if (!o || o.room_id !== room.id || o.deleted_at || !isDay(o.due) || (o.due < from && closed(o.status))) continue;
       out.push({ src: 'one', id: o.id, day: C && C.flip ? diff(C.flip, o.due) + 1 : null, kind: String(o.kind || 'ACTION').toUpperCase(), text: String(o.text || ''),
-        key: `one:${o.id}`, date: o.due, planned: o.due, moved: false, status: stateOf(o.status || 'open', o.due, today), note: o.note || null,
-        doneBy: closed(o.status) || o.status === 'progress' ? o.done_by : null, doneAt: closed(o.status) || o.status === 'progress' ? o.done_at : null, createdBy: o.created_by || null, cycles: [] });
+        key: `one:${o.id}`, date: o.due, planned: o.due, moved: false, status: stOf(o.status || 'open', o.due), note: o.note || null,
+        doneBy: closed(o.status) || o.status === 'progress' ? o.done_by : null, doneAt: closed(o.status) || o.status === 'progress' ? o.done_at : null, createdBy: o.created_by || null, cycles: [],
+        ...(pre(o.due) ? { pre: true } : {}) });
     }
     return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.day || 0) - (b.day || 0) || a.text.localeCompare(b.text)));
   }
@@ -1301,7 +1305,7 @@ const CM = (() => {
   // day the app saw it, where it has none (a table over its lights; the page keys the warnings)
   function attention(C, T, today, cap, warnings) {
     const out = [];
-    for (const t of (T || []).filter(x => !closed(x.status) && x.status !== 'progress' && x.date < today && diff(x.date, today) <= 7))
+    for (const t of (T || []).filter(x => !closed(x.status) && x.status !== 'progress' && x.date < today && diff(x.date, today) <= 7 && !x.pre))   // pre: from before the facility used the app
       out.push({ k: 'missed', date: t.date, since: t.date, key: t.key, task: t.text, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
     if (C && (C.state === 'empty' || C.state === 'harvested') && C.lastHarvest && !(C.typed && C.typed > C.lastHarvest.day)) {
       const n = diff(C.lastHarvest.day, today);
@@ -2216,7 +2220,7 @@ const CM = (() => {
         if (cutD > today) cutD = today;
       }
       const cut = cutD ? { d: cutD, src: cutDone ? 'tick' : plan && realDay(plan.cut_by) ? 'plan' : cutTask ? 'task' : 'est', done: cutDone,
-        task: cutTask ? cutTask.key : null, late: !!(cutTask && !cutDone && cutTask.status !== 'skipped' && cutTask.status !== 'progress' && cutD < today) } : null;
+        task: cutTask ? cutTask.key : null, late: !!(cutTask && !cutDone && cutTask.status !== 'skipped' && cutTask.status !== 'progress' && cutD < today && !cutTask.pre) } : null;
       const trD = plan && realDay(plan.transplant_on) ? plan.transplant_on : trTask ? trTask.date : cutD ? addDays(cutD, ROOT_DAYS) : null;
       const tr = trD ? { d: flipD ? minDay(trD, flipD) : trD, src: plan && realDay(plan.transplant_on) ? 'plan' : trTask ? 'task' : 'est', done: !!(trTask && trTask.status === 'done') } : null;
       const hv = flipD ? addDays(flipD, H - 1) : null;
@@ -2434,7 +2438,7 @@ const CM = (() => {
      the clone cut), day 1 the transplant as the sheet counts. Ticks are cult_task_done rows of the room keyed VEG|day|TEXT,
      stored under the run's flip (else its transplant); one counts while that day is within 3 weeks of the run's. ----- */
   const vegKey = t => (typeof t.key === 'string' && t.key ? t.key : `VEG|${+t.day}|${String(t.text || '').replace(/\s+/g, ' ').trim().toUpperCase()}`).slice(0, 200);
-  function vegSchedule(room, run, done, today) {
+  function vegSchedule(room, run, done, today, from) {   // from: as tasks()'s, a veg task due before it is never late
     const L = (Array.isArray(room && room.veg_tasks) ? room.veg_tasks : []).filter(t => t && +t.day >= 1 && String(t.text || '').trim());
     const tr = run && run.tr && isDay(run.tr.d) ? run.tr : null;
     if (!tr || !L.length) return { run: run || null, rows: [], t0: null, anchor: null, est: false, end: null, pastFlip: false, n: L.length };
@@ -2446,7 +2450,7 @@ const CM = (() => {
       const k = ticks[0] || null, status = k && k.status !== 'open' ? k.status : 'open';
       const date = k && isDay(k.moved_to) ? k.moved_to : planned;
       return { key, day: +t.day, kind: String(t.kind || 'ACTION').toUpperCase(), text: String(t.text).replace(/\s+/g, ' ').trim(), date, planned, moved: date !== planned,
-        status, late: status === 'open' && date < today, doneBy: k && k.done_by || null, doneAt: k && k.done_at || null, note: k && k.note || null, cycles: ticks.map(x => x.cycle) };
+        status, late: status === 'open' && date < today && !(isDay(from) && date < from), doneBy: k && k.done_by || null, doneAt: k && k.done_at || null, note: k && k.note || null, cycles: ticks.map(x => x.cycle) };
     }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.day - b.day));
     const end = addDays(tr.d, Math.max(...rows.map(r => r.day)) - 1);
     return { run, rows, t0: tr.d, anchor, est: tr.src === 'est', end, pastFlip: !!(run.flip && isDay(run.flip.d) && end > run.flip.d), n: L.length };
@@ -2944,7 +2948,7 @@ function roomView(room, today) {
     pack: null, metrc_strain: null, plan_plants: z.plants ?? null, updated_at: null, updated_by: 'plan' })) : ZL ? [] : all;
   const placed = CM.place(zones, P);
   const col = CM.colors(placed);
-  const T = CM.tasks(room, C, S.done, today, S.oneoffs);
+  const T = CM.tasks(room, C, S.done, today, S.oneoffs, tasksFrom(room.site));
   const runoff = S.runoff.filter(r => r.room_id === room.id);
   return { room, P, C, zones, zonesLast: PZ ? null : ZL, zonesPlan: PZ ? PZ.run_key : null, placed, col, T, runoff, lights: zones.reduce((a, z) => a + (+z.lights || 0), 0) };
 }
@@ -3726,7 +3730,7 @@ const siteLicense = site => { const r = S.rooms.find(x => x.site === site); retu
    (the sheet's ROOM / CUTTING DAY list), and its veg tasks dated for the run going into it (CM.vegSchedule) with Mark
    complete; a facility's Veg page edits its rooms' schedules. All Veg (#allveg) has every facility's Metrc veg, clone
    cuts and the veg tasks of the next 30 days. ----- */
-const vegOf = (x, today) => CM.vegSchedule(x.room, x.RN.next[0] || null, S.done, today);
+const vegOf = (x, today) => CM.vegSchedule(x.room, x.RN.next[0] || null, S.done, today, tasksFrom(x.room.site));
 const ovDateEst = (d, st, today, est) => (est ? ovDateTd(d, st, today).replace(/>([^<>]*)<\/td>$/, (m, w) => `>≈ ${w}</td>`) : ovDateTd(d, st, today));
 function vegCutsHTML(groups, today, withSite) {
   let h = `<div class="wrapx"><table class="ovt"><thead><tr>${withSite ? '<th>Location</th>' : ''}<th>Room</th><th>Next run</th><th>Clone cut</th><th>Transplant</th><th>Flip</th></tr></thead><tbody>`;
@@ -5326,6 +5330,17 @@ async function qLoad(force) {
    facility's task reminders and setup items count once someone there has marked a task complete, skipped, moved or noted
    one in the last 30 days; Growlink's problems and the crew questions always do */
 const USE_DAYS = 30;
+/* reminders start with use (Gianni, 2026-12-03, of a week of "Not marked complete" on Alerts the day 25th began: "Again,
+   They've just started using the app today so lets not give them alerts for older stuff"): a task due before the day its
+   facility first marked one (never before TASKS_FROM, the day the growers started) is never late and never "not marked
+   complete": on Alerts, its count, a room's Needs attention and Tasks, the Overview's list and the clone cut's day */
+const TASKS_FROM = '2026-12-03';
+function tasksFrom(site) {
+  const rooms = new Set((S.allRooms || S.rooms).filter(r => r.site === site).map(r => r.id));
+  let first = null;
+  for (const d of S.done) if (rooms.has(d.room_id) && d.done_at) { const day = CM.todayLA(new Date(d.done_at)); if (!first || day < first) first = day; }
+  return first && first > TASKS_FROM ? first : TASKS_FROM;
+}
 function tasksInUse(site) {
   const cut = Date.now() - USE_DAYS * 864e5, rooms = new Set((S.allRooms || S.rooms).filter(r => r.site === site).map(r => r.id));
   return S.done.some(d => rooms.has(d.room_id) && d.done_at && Date.parse(d.done_at) > cut);
@@ -5913,7 +5928,7 @@ function ovTaskRow(t, room, canWork, today, band) {
   const by = closedRow ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
   const act = canWork && !t.old ? taskBtns(t, room) : '';   // an earlier cycle's row is history: its buttons would act on this cycle
   const kind = String(t.kind || 'TASK').toUpperCase();
-  const st = t.status === 'done' ? 'done' : !closedRow && t.status !== 'progress' && t.date < today ? 'late' : '';
+  const st = t.status === 'done' ? 'done' : t.status === 'late' ? 'late' : '';   // late: the last 3 days, from the facility's first day of use
   return `<tr class="b${band}${closedRow ? ' closed' : ''}">${ovDateTd(t.date, st, today)}`
     + `<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
     + `<td class="ov-day">${t.day != null ? `Day ${t.day}` : ''}</td><td class="ov-k ${kind === 'ACTION' ? 'act' : ''}">${esc(kind)}</td>`
@@ -6079,11 +6094,11 @@ const weeksOf = H => (H === 56 ? '8-week' : H === 63 ? '9-week' : `${H}-day`);
 const RUN_STATE = { flowering: 'Flowering', veg: 'Veg', drying: 'Drying', trimming: 'Trimming', trimmed: 'Trimmed', finished: 'Finished', planned: 'Planned', rooting: 'Rooting',
   partly: 'Part trimmed', check: 'Check the trim sheets', harvested: 'Harvested', waiting: 'Waiting for the trim' };
 // the next run's clone cut, in words: [text, warn?]
-function cutWords(r, today, use = true) {
+function cutWords(r, today, use = true, from = null) {
   if (!r || !r.cut) return ['no clone cut day', false];
   const c = r.cut, n = CM.diff(today, c.d);
   if (c.done) return [`clones cut ${CM.wday(c.d)}`, false];
-  if (n < 0) return use ? [`cut-by passed ${-n} day${n === -1 ? '' : 's'} ago${c.task ? ', not marked complete' : ''}`, true] : ['', false];   // a task reminder: follows use
+  if (n < 0) return use && !(from && c.d < from) ? [`cut-by passed ${-n} day${n === -1 ? '' : 's'} ago${c.task ? ', not marked complete' : ''}`, true] : ['', false];   // a task reminder: follows use
   if (n === 0) return ['cut today', false];
   return [`${n} day${n === 1 ? '' : 's'} left to cut`, false];
 }
@@ -6110,7 +6125,7 @@ function nowNextHTML(V, RN, today) {
   const nx = RN.next[0];
   let h = '';
   if (nx) {
-    const [cw, warn] = cutWords(nx, today, tasksInUse(V.room.site));
+    const [cw, warn] = cutWords(nx, today, tasksInUse(V.room.site), tasksFrom(V.room.site));
     h += `<div class="rn-next${warn ? ' w' : ''}"><b>Next: ${esc(runName(nx))}</b>${nx.cut ? ` · cut by ${esc(CM.wday(nx.cut.d))}${cw ? ` · <span class="cw">${esc(cw)}</span>` : ''}` : ''}${nx.flip ? ` · flips ${esc(CM.wday(nx.flip.d))}` : V.P.total ? ' · no flip day yet' : ' · not in Metrc yet'}</div>`;
   }
   const a = RN.align, turn = RN.usual.turn;
@@ -6242,7 +6257,7 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
       h += '<button class="btn" type="button" data-runact="print">Print door sheet</button></div>';
     }
   } else {
-    const [cw, warn] = cutWords(r, today, tasksInUse(room.site));
+    const [cw, warn] = cutWords(r, today, tasksInUse(room.site), tasksFrom(room.site));
     if (r.cut) h += `<div class="rn-mt${warn ? ' w' : r.cut.done ? '' : ' q'}">${esc(r.cut.done ? `Clones cut ${CM.wday(r.cut.d)}` : `Cut by ${CM.wday(r.cut.d)}${cw ? `: ${cw}` : ''}`)}</div>`;
     if (S.planEdit && S.planEdit === (r.key || (r === RN.next[0] ? NOKEY : null))) h += planFormHTML(V, RN, r, today);
     else {
@@ -6900,7 +6915,7 @@ function tasksSum(V, today) {
   const { C, T } = V;
   const RO = roDays(V, today);
   if (!T.length && !RO.length) return 'The task calendar starts at the next flip';
-  const late = T.filter(t => t.status !== 'done' && t.status !== 'skipped' && t.status !== 'progress' && t.date < today && CM.diff(t.date, today) <= 7).length + RO.filter(r => r.status === 'late').length;
+  const late = T.filter(t => t.status !== 'done' && t.status !== 'skipped' && t.status !== 'progress' && t.date < today && CM.diff(t.date, today) <= 7 && !t.pre).length + RO.filter(r => r.status === 'late').length;
   const due = T.filter(t => t.status === 'today').length + RO.filter(r => r.status === 'today').length;
   const nx = CM.comingUp(C, T, today, 400)[0];
   const parts = [];
