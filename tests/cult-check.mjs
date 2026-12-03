@@ -1319,7 +1319,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/data-done="1" \$\{data\}>Mark complete<\/button>/.test(html) && /'Completed' : 'Skipped'\}\$\{t\.doneBy \? ` by \$\{esc\(whoName\(t\.doneBy\)\)\}`/.test(html) && /whenSaid\(t\.doneAt\)/.test(html), 'Mark complete, then who completed it and when');
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
-  ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks, next 30 days\$\{canWork \?/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
+  ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks, next 30 days<span class=\"grow\"><\/span><label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
   ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
   ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="check">Checklists<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html),
     'the top bar has buttons for Overview, Trim Yields, Checklists and Alerts (they replaced the page selector)');
@@ -1514,10 +1514,15 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         && /create policy cult_notes_daily_select on public\.cult_notes_daily for select to authenticated using \(public\.cult_can_view\(\) and site = any/.test(nt)
         && /revoke insert, update, delete on table public\.cult_notes_meetings, public\.cult_notes_people, public\.cult_notes_tasks, public\.cult_notes_daily from anon, authenticated;/.test(nt)
         && /foreach t in array array\['cult_notes_tasks', 'cult_notes_daily'\]/.test(nt), 'Notes: read in your own facilities, written only through the functions, saves kept to your facilities');
-      for (const f of ['cult_note_add(text, date, text, text, text, text[], boolean, text)', 'cult_note_set(bigint, jsonb)', 'cult_note_daily(bigint, date, text)', 'cult_notes_meeting_set(date, text, text)', 'cult_notes_person_add(text)'])
+      for (const f of ['cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision)', 'cult_notes_send(date, text[], boolean)', 'cult_note_set(bigint, jsonb)', 'cult_note_daily(bigint, date, text)', 'cult_notes_meeting_set(date, text, text)', 'cult_notes_person_add(text)'])
         ok(nt.includes(`revoke all on function public.${f} from public, anon;`) && nt.includes(`grant execute on function public.${f} to authenticated;`), `${f}: signed-in callers only`);
-      ok((nt.match(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/g) || []).length === 5 && !/net\.http_post|cult_notify|notify_/i.test(nt.replace(/notify pgrst/g, '')),
-        'every Notes save needs the check-off permission; Notes sends no notifications');
+      ok((nt.match(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/g) || []).length === 5 && (nt.match(/cult_notify\(/g) || []).length === 1 && !/net\.http_post/.test(nt)
+        && /function public\.cult_notes_send\(p_day date, p_sites text\[\], p_dry boolean default false\)[\s\S]{0,500}if not public\.cult_can_edit\(\) then raise exception 'not allowed';[\s\S]*?perform public\.cult_notify\('notes', nid\);/.test(nt)
+        && nt.includes('revoke all on function public.cult_notes_growers(text[]) from public, anon, authenticated;') && nt.includes('grant execute on function public.cult_notes_growers(text[]) to service_role;')
+        && /where a\.can_work and not coalesce\(a\.can_setup, false\)[\s\S]{0,120}public\.cult_admin_of\(u\.id\)/.test(nt)
+        && /create policy cult_notes_sends_select on public\.cult_notes_sends for select to authenticated\s+using \(public\.cult_can_view\(\) and sites && \(select public\.cult_my_sites\(\)\)::text\[\]\);/.test(nt)
+        && /sent_names text\[\],/.test(nt) && !/sent_to /.test(nt),
+        "every Notes save needs the check-off permission; only Send to team emails, from who sets up rooms, to the facility's growers (never an admin), and the page reads names, never addresses");
       ok(/data-pg="notes">Notes<\/button>/.test(html) && /S\.notes = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && \/\(\?:\^#\|&\)notes\\b\/\.test\(location\.hash\);/.test(html)
         && /else if \(notes\) renderNotes\(\)/.test(html) && /\.lte\('day', day\)\.or\(`done_day\.is\.null,done_day\.gte\.\$\{day\}`\)/.test(html)
         && /const NT_NEXT = \{ todo: 'progress', progress: 'done', done: 'todo' \};/.test(html) && /h \+= ntRoomHTML\(room\) \+ tasksPanel\(V, canWork, today\);/.test(html),
@@ -1528,7 +1533,36 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       ok(/id="nt-cal" aria-haspopup="dialog"/.test(html) && /else ntCalOpen\(cb\)/.test(html) && /data-ntcalday="\$\{d\}"\$\{d > last \? ' disabled' : ''\}/.test(html)
         && /if \(!e\.target\.closest\('\[data-ntcal\]'\)\) return;\s+e\.stopPropagation\(\);/.test(html), 'Notes: the date opens a calendar, up to 2 weeks ahead');
       const blk = html.slice(html.indexOf('/* ----- Notes (#notes'), html.indexOf('/* ----- People (#people'));
-      ok(blk.length > 1000 && !/functions\.invoke|cult-notify/.test(blk), 'the Notes page calls no email or notification');
+      ok(blk.length > 1000 && !/functions\.invoke|cult-notify/.test(blk) && (blk.match(/sb\.rpc\('cult_notes_send'/g) || []).length === 2
+        && /const ntCanSend = \(\) => !!\(S\.me && S\.me\.edit\)/.test(blk) && /p_dry: true \}\);[\s\S]*?N\.send = \{ info: r\.data\.sites \|\| \[\] \};/.test(blk),
+        'the Notes page emails only through Send to team: who sets up rooms, after it says who gets each list');
+      // the doc (2026-12-02: "like a google doc that Raul, Nick, and Liz can seemlessly put together during their morning 7am meetings")
+      ok(/if \(doc && doc\.dataset\.shape === shape\) \{ ntPatch\(doc\); return; \}/.test(blk) && /if \(!want\.has\(el\.dataset\.ntid\) && !el\.contains\(act\)\) el\.remove\(\);/.test(blk)
+        && /if \(ti !== act && ti\.value !== text\) \{ ti\.value = text; ntGrowT\(ti\); \}/.test(blk) && /if \(ri !== act && ri\.value !== where\) ri\.value = where;/.test(blk)
+        && /if \(a && a !== act && !N\.mdirty && a\.value !== \(M\.attendees \|\| ''\)\) a\.value = M\.attendees \|\| '';/.test(blk)
+        && /if \(S\.notes && !S\.room\) renderNotes\(\);   \/\/ the doc is patched in place/.test(blk),
+        "Notes is drawn once and patched: a read never replaces the box someone is typing in");
+      ok(/if \(e\.key === 'Enter'\) \{\s+e\.preventDefault\(\);\s+if \(!t\.value\.trim\(\)\) return;\s+const k = ntNewLine\(el\.dataset\.site, ntSecOf\(el\), el\.dataset\.ntid\);/.test(blk)
+        && /else if \(e\.key === 'Backspace' && !t\.value && !e\.repeat\) \{ e\.preventDefault\(\); ntDeleteLine\(el, true\); \}/.test(blk)
+        && /data-ntplus="\$\{site\}\|\$\{sec\}"/.test(blk) && />\+ Task<\/button>/.test(blk) && /ntSay\(`Deleted "\$\{[^`]*`, site, id\);/.test(blk) && /p_set: \{ restore: true \}/.test(blk)
+        && /doc\.addEventListener\('paste', e =>/.test(blk) && /const parts = CM\.notePaste\(txt\)/.test(blk),
+        'Notes: Enter makes the next line, Backspace on an empty line deletes it (with Undo), + Task adds one, a paste of several lines makes several tasks');
+      ok(/const ntPlaces = site => \[NT_WHOLE, \.\.\.ntRooms\(site\)\.map\(ntShort\), NT_PLACE\.veg, NT_PLACE\.dry\];/.test(blk) && /<input class="ntl-r" type="text" list="nt-rooms-\$\{site\}"/.test(blk)
+        && /const pick = pickFrom\(ntPlaces\(site\), words\);/.test(blk) && /if \(!v\) \{ ri\.value = was; ntSay\(/.test(blk) && !/<select/.test(blk),
+        "Notes: each task's room is a typable box (Whole facility, its rooms, Veg, Dry room) that only takes one of them");
+      const P = CM.notePaste('Cultivation Meeting Notes DATE 12/2/2026\nAttendees: Raul, Nick\nUpdates:\nIMPERIAL\nFLOWER TAKS\nTASK 1-  SPRAY ZEROTOL WHOLE FACILITY\nTASK 2 - TURN OFF LIGHTS IN ROOM A\nTASK 5 - \n VEG TASKS\nTASK 1- DAILY CHECKS- TEAM\n• Mom inventory\n2. Clean veg filters -\nTO FIX/ BUILD\nNew clone racks\n23RD\n');
+      assert.deepEqual(P, [{ section: 'flower' }, { text: 'SPRAY ZEROTOL WHOLE FACILITY' }, { text: 'TURN OFF LIGHTS IN ROOM A' }, { section: 'veg' }, { text: 'DAILY CHECKS- TEAM' },
+        { text: 'Mom inventory' }, { text: 'Clean veg filters' }, { section: 'fix' }, { text: 'New clone racks' }], 'a pasted doc: a task a line, headings set the section, numbers and bullets go'); n++;
+      assert.equal(CM.mergeLines('a\nb', 'a\nb\nc', 'a\nb\nd'), 'a\nb\nc\nd', 'two people adding a line each keep both'); n++;
+      assert.equal(CM.mergeLines('a\nb', 'b', 'a\nb\nd'), 'b\nd', 'a line taken out stays out, a line added by the other stays'); n++;
+      assert.equal(CM.mergeLines('a', 'a2', 'a\nx'), 'a2\nx', 'a line changed is the change'); n++;
+      assert.equal(CM.mergeLines('a', 'a\nm', 'a'), 'a\nm', 'nobody else typed: mine'); n++;
+      assert.equal(CM.mergeLines('a', 'a', 'a\nt'), 'a\nt', 'I typed nothing: theirs'); n++;
+      // the Overview (2026-12-02: "I want these Notes tasks to be visible hear on the overview ... (maybe the daily tasks are indentented)")
+      ok(/for \(const n of ovNtList\(today\)\) if \(on\.has\(n\.site\) && n\.ovDay <= end\) list\.push\(\{ t: \{ date: n\.ovDay, nt: n \}, x: null \}\);/.test(html)
+        && /h \+= t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
+        && /localStorage\.setItem\('cult\.ovNotes', ns\.checked \? '1' : '0'\)/.test(html) && /data-ntst="\$\{t\.id\}" data-ntday="\$\{day\}"/.test(html),
+        "the Overview: each day's Notes tasks indented under its room tasks, tagged DAILY, with their own status; the Daily tasks box hides them");
       // carry-over follows use (2026-12-03): a task still to do moves on only from a day its facility marked something done
       const U = new Set(['S|2026-12-02', 'S|2026-12-03']), tk = o => ({ id: 1, site: 'S', day: '2026-12-02', status: 'todo', daily: false, ...o }), T9 = '2026-12-09';
       assert.ok(CM.noteShows(tk({}), '2026-12-02', new Set(), T9, true) && !CM.noteShows(tk({ day: '2026-12-04' }), '2026-12-03', U, T9, true), 'a task shows from its own day, never before'); n++;

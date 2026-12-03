@@ -2,7 +2,7 @@
 -- project, the current tasks we have are the broader more abstract tasks but this is their daily tasks sheet, They meet
 -- every morning creating this list of tast that need to be done at each facility", then "Let's just call the page Notes.
 -- Build it"). Applied from Gianni's Mac: node ~/claude-sql/run-sql-ca.mjs supabase/cult-notes.sql (not pipeline_* tables,
--- so never by the Pipeline deploy). Safe to run again. Nothing here sends a notification.
+-- so never by the Pipeline deploy). Safe to run again. Only Send to team (cult_notes_send) sends anything.
 --
 -- A day's meeting (who came, the updates) is one row for every facility (cult_notes_meetings). Each task belongs to its
 -- facility (cult_notes_tasks): its section (flower, veg, or fix for to fix / build), its words, the room it names, who it is
@@ -49,6 +49,15 @@ create table if not exists public.cult_notes_tasks (
   deleted_by text
 );
 create index if not exists cult_notes_tasks_site_day on public.cult_notes_tasks (site, day);
+-- the doc-style page (Gianni, 2026-12-02: "Something were they can just seemlessly plug stuff in like their docs (same
+-- indentations), for each task they should be able to select the room from typable dropdown, with Whole facility, room 1,
+-- room 2, ect", then "Yes, build it"): a task is in one of its facility's rooms (room_id), its veg or its dry room (place),
+-- or the whole facility (neither); a line typed between two others takes a sort between theirs
+alter table public.cult_notes_tasks add column if not exists place text check (place in ('veg', 'dry'));
+alter table public.cult_notes_tasks alter column sort type double precision;
+do $$ begin
+  alter table public.cult_notes_tasks add constraint cult_notes_tasks_one_place check (room_id is null or place is null);
+exception when duplicate_object then null; end $$;
 create table if not exists public.cult_notes_daily (
   task_id   bigint not null references public.cult_notes_tasks(id) on delete cascade,
   day       date not null,
@@ -93,9 +102,12 @@ do $$ begin
   end if;
 end $$;
 
--- a task: today or up to 2 weeks ahead (a "tomorrow" line), in its facility's room, for people on the crew list
+-- a task: today or up to 2 weeks ahead (a "tomorrow" line), in its facility's room, veg or dry room (or the whole facility),
+-- for people on the crew list; p_sort places it between two lines (else last)
+drop function if exists public.cult_note_add(text, date, text, text, text, text[], boolean, text);
 create or replace function public.cult_note_add(p_site text, p_day date, p_section text, p_text text, p_room text default null,
-  p_who text[] default '{}', p_daily boolean default false, p_ref text default null) returns jsonb
+  p_who text[] default '{}', p_daily boolean default false, p_ref text default null, p_place text default null,
+  p_sort double precision default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare t text := btrim(coalesce(p_text, '')); today date := (now() at time zone 'America/Los_Angeles')::date; bad text; nid bigint;
 begin
@@ -107,31 +119,39 @@ begin
   if p_room is not null and not exists (select 1 from public.cult_rooms r where r.id = p_room and r.site = p_site) then
     raise exception 'that room is not at this facility';
   end if;
+  if p_place is not null and p_place not in ('veg', 'dry') then raise exception 'the place is veg or dry'; end if;
+  if p_room is not null and p_place is not null then raise exception 'a room or a place, not both'; end if;
+  if p_sort is not null and (p_sort = 'NaN'::double precision or abs(p_sort) > 1e12) then raise exception 'not a place in the list'; end if;
   select string_agg(w, ', ') into bad from unnest(coalesce(p_who, '{}'::text[])) w
    where not exists (select 1 from public.cult_notes_people p where p.name = w and p.active);
   if bad is not null then raise exception 'not on the crew list: %', bad; end if;
   if p_ref is not null and (length(p_ref) > 200 or p_ref !~ '^cal\|') then raise exception 'not a calendar task'; end if;
-  insert into public.cult_notes_tasks (site, section, text, room_id, who, daily, day, ref, sort, created_by, updated_by)
-  values (p_site, p_section, t, p_room, coalesce(p_who, '{}'::text[]), coalesce(p_daily, false), p_day, p_ref,
-    coalesce((select max(x.sort) + 1 from public.cult_notes_tasks x where x.site = p_site and x.section = p_section and x.deleted_at is null), 0),
+  insert into public.cult_notes_tasks (site, section, text, room_id, place, who, daily, day, ref, sort, created_by, updated_by)
+  values (p_site, p_section, t, p_room, p_place, coalesce(p_who, '{}'::text[]), coalesce(p_daily, false), p_day, p_ref,
+    coalesce(p_sort, (select max(x.sort) + 1 from public.cult_notes_tasks x where x.site = p_site and x.section = p_section and x.deleted_at is null), 0),
     public.cult_jwt_email(), public.cult_jwt_email())
   returning id into nid;
   return jsonb_build_object('ok', true, 'id', nid);
 end $$;
-revoke all on function public.cult_note_add(text, date, text, text, text, text[], boolean, text) from public, anon;
-grant execute on function public.cult_note_add(text, date, text, text, text, text[], boolean, text) to authenticated;
+revoke all on function public.cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision) from public, anon;
+grant execute on function public.cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision) to authenticated;
 
--- change a task: its status (one that isn't every-day), words, section, room, who, every day, note, or delete it (kept)
+-- change a task: its status (one that isn't every-day), words, section, room or place, who, every day, note, its place in
+-- the list (sort), or delete it (kept) and restore it (the page's Undo)
 create or replace function public.cult_note_set(p_id bigint, p_set jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare x public.cult_notes_tasks; me text := public.cult_jwt_email(); today date := (now() at time zone 'America/Los_Angeles')::date; bad text;
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
-  select * into x from public.cult_notes_tasks where id = p_id and deleted_at is null;
-  if x.id is null then raise exception 'no such task'; end if;
   if jsonb_typeof(p_set) is distinct from 'object'
-     or exists (select 1 from jsonb_object_keys(p_set) k where k not in ('status', 'text', 'section', 'room_id', 'who', 'daily', 'note', 'delete')) then
-    raise exception 'only status, text, section, room_id, who, daily, note or delete';
+     or exists (select 1 from jsonb_object_keys(p_set) k where k not in ('status', 'text', 'section', 'room_id', 'place', 'who', 'daily', 'note', 'sort', 'delete', 'restore')) then
+    raise exception 'only status, text, section, room_id, place, who, daily, note, sort, delete or restore';
+  end if;
+  select * into x from public.cult_notes_tasks where id = p_id and (deleted_at is null or p_set ? 'restore');
+  if x.id is null then raise exception 'no such task'; end if;
+  if p_set ? 'restore' then
+    update public.cult_notes_tasks set deleted_at = null, deleted_by = null, updated_by = me, updated_at = now() where id = p_id;
+    return jsonb_build_object('ok', true);
   end if;
   if p_set ? 'delete' then
     update public.cult_notes_tasks set deleted_at = now(), deleted_by = me where id = p_id;
@@ -147,6 +167,9 @@ begin
      and not exists (select 1 from public.cult_rooms r where r.id = p_set->>'room_id' and r.site = x.site) then
     raise exception 'that room is not at this facility';
   end if;
+  if nullif(p_set->>'place', '') is not null and p_set->>'place' not in ('veg', 'dry') then raise exception 'the place is veg or dry'; end if;
+  if nullif(p_set->>'place', '') is not null and nullif(p_set->>'room_id', '') is not null then raise exception 'a room or a place, not both'; end if;
+  if p_set ? 'sort' and (jsonb_typeof(p_set->'sort') <> 'number' or abs((p_set->>'sort')::double precision) > 1e12) then raise exception 'not a place in the list'; end if;
   if p_set ? 'who' then
     if jsonb_typeof(p_set->'who') <> 'array' then raise exception 'who is a list of names'; end if;
     select string_agg(w, ', ') into bad from jsonb_array_elements_text(p_set->'who') w
@@ -162,10 +185,12 @@ begin
     done_day = case when p_set ? 'status' then case when p_set->>'status' = 'done' then greatest(today, day) end else done_day end,
     text = case when p_set ? 'text' then btrim(p_set->>'text') else text end,
     section = case when p_set ? 'section' then p_set->>'section' else section end,
-    room_id = case when p_set ? 'room_id' then nullif(p_set->>'room_id', '') else room_id end,
+    room_id = case when p_set ? 'room_id' then nullif(p_set->>'room_id', '') when nullif(p_set->>'place', '') is not null then null else room_id end,
+    place = case when p_set ? 'place' then nullif(p_set->>'place', '') when nullif(p_set->>'room_id', '') is not null then null else place end,
     who = case when p_set ? 'who' then array(select jsonb_array_elements_text(p_set->'who')) else who end,
     daily = case when p_set ? 'daily' then (p_set->>'daily')::boolean else daily end,
     note = case when p_set ? 'note' then nullif(btrim(coalesce(p_set->>'note', '')), '') else note end,
+    sort = case when p_set ? 'sort' then (p_set->>'sort')::double precision else sort end,
     updated_by = me, updated_at = now()
    where id = p_id;
   return jsonb_build_object('ok', true);
@@ -234,5 +259,85 @@ returns table (site text, day date) language sql stable security invoker set sea
 $$;
 revoke all on function public.cult_notes_done_days(date, date) from public, anon;
 grant execute on function public.cult_notes_done_days(date, date) to authenticated;
+
+-- Send to team (Gianni, 2026-12-02: "There should be a Send to team button at the bottom that sends an Email alert to the
+-- growers letting them know new tasks have been added for the day", then "Yes, build it"): each press is a row; the cult-notify
+-- edge function emails each facility's list to its growers and one copy of everything to cult_invite_cc (Gianni), then fills
+-- in who it went to (names only, never addresses) and when. The page reads the rows of the person's facilities.
+create table if not exists public.cult_notes_sends (
+  id         bigint generated always as identity primary key,
+  day        date not null,
+  sites      text[] not null,
+  task_ids   bigint[] not null default '{}',       -- the tasks on those lists when it was sent (what's new next time)
+  sent_by    text,
+  sent_at    timestamptz not null default now(),
+  sent_names text[],                               -- who it went to, by name (cult-notify)
+  sent_count int,
+  emailed_at timestamptz,
+  error      text
+);
+create index if not exists cult_notes_sends_day on public.cult_notes_sends (day);
+alter table public.cult_notes_sends enable row level security;
+drop policy if exists cult_notes_sends_select on public.cult_notes_sends;
+create policy cult_notes_sends_select on public.cult_notes_sends for select to authenticated
+  using (public.cult_can_view() and sites && (select public.cult_my_sites())::text[]);
+revoke insert, update, delete on table public.cult_notes_sends from anon, authenticated;
+revoke all on table public.cult_notes_sends from anon;
+grant select on table public.cult_notes_sends to authenticated;
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    begin alter publication supabase_realtime add table public.cult_notes_sends; exception when duplicate_object then null; end;
+  end if;
+end $$;
+
+-- a facility's growers: the people on it who check off tasks but don't set up rooms (the hourly growers), never an admin,
+-- a login removed from the app or one deleted. For cult-notify (addresses) and
+-- cult_notes_send (names) only.
+create or replace function public.cult_notes_growers(p_sites text[]) returns table (site text, email text, name text)
+language sql stable security definer set search_path = public, auth as $$
+  select s.site, lower(a.email), initcap(btrim(regexp_replace(split_part(a.email, '@', 1), '[._-]+', ' ', 'g')))
+    from unnest(coalesce(p_sites, '{}'::text[])) s(site)
+    join public.cult_access a on s.site = any(a.sites)
+   where a.can_work and not coalesce(a.can_setup, false)
+     and not exists (select 1 from auth.users u where lower(u.email) = lower(a.email) and public.cult_admin_of(u.id))
+     and not exists (select 1 from public.cult_removed r where lower(r.email) = lower(a.email))
+     and not exists (select 1 from public.cult_deleted d where lower(d.email) = lower(a.email))
+   order by 1, 3;
+$$;
+revoke all on function public.cult_notes_growers(text[]) from public, anon, authenticated;
+grant execute on function public.cult_notes_growers(text[]) to service_role;
+
+-- Send to team: the day's list of each facility shown (today or up to 2 weeks ahead) to its growers, by whoever may set up
+-- rooms there (the growers' leads). p_dry answers who would get what without sending. A facility with no tasks, or no growers,
+-- is left out and said.
+create or replace function public.cult_notes_send(p_day date, p_sites text[], p_dry boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare today date := (now() at time zone 'America/Los_Angeles')::date; me text := public.cult_jwt_email();
+  mine text[] := public.cult_my_sites(); s text; ids bigint[]; names text[]; info jsonb := '[]'::jsonb; go text[] := '{}';
+  all_ids bigint[] := '{}'; nid bigint;
+begin
+  if not public.cult_can_edit() then raise exception 'not allowed'; end if;
+  if p_day is null or p_day < today or p_day > today + 14 then raise exception 'today or up to 2 weeks ahead only'; end if;
+  if coalesce(array_length(p_sites, 1), 0) = 0 then raise exception 'no facility'; end if;
+  foreach s in array (select array_agg(distinct x) from unnest(p_sites) x) loop
+    if not (s = any(coalesce(mine, '{}'::text[]))) then raise exception 'that facility is not one of yours'; end if;
+    select coalesce(array_agg(t.id order by t.id), '{}') into ids from public.cult_notes_tasks t
+     where t.site = s and t.deleted_at is null and ((not t.daily and t.day = p_day) or (t.daily and t.day <= p_day))
+       and not (not t.daily and t.status = 'done');
+    select coalesce(array_agg(g.name order by g.name), '{}') into names from public.cult_notes_growers(array[s]) g;
+    info := info || jsonb_build_array(jsonb_build_object('site', s, 'tasks', coalesce(array_length(ids, 1), 0), 'growers', to_jsonb(names)));
+    if coalesce(array_length(ids, 1), 0) > 0 and coalesce(array_length(names, 1), 0) > 0 then go := go || s; all_ids := all_ids || ids; end if;
+  end loop;
+  if coalesce(p_dry, false) then return jsonb_build_object('ok', true, 'sites', info); end if;
+  if coalesce(array_length(go, 1), 0) = 0 then raise exception 'nothing to send: no tasks, or no growers to send them to'; end if;
+  if exists (select 1 from public.cult_notes_sends x where x.sent_by = me and x.day = p_day and x.sent_at > now() - interval '20 seconds') then
+    raise exception 'sent a moment ago';
+  end if;
+  insert into public.cult_notes_sends (day, sites, task_ids, sent_by) values (p_day, go, all_ids, me) returning id into nid;
+  perform public.cult_notify('notes', nid);
+  return jsonb_build_object('ok', true, 'id', nid, 'sites', info);
+end $$;
+revoke all on function public.cult_notes_send(date, text[], boolean) from public, anon;
+grant execute on function public.cult_notes_send(date, text[], boolean) to authenticated;
 
 notify pgrst, 'reload schema';

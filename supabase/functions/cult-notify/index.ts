@@ -10,6 +10,12 @@
 //                     next run's plan (#room=<id>&nextrun), copying cult_invite_cc (Gianni); marks the notice sent; counts each try. dry: true answers with the
 //                     subject and page instead. preview: true sends it as "Draft:" to the people copied on invites
 //                     (cult_invite_cc: Gianni, 2026-12-02: "Send me a draft first"), held notices too, and marks nothing.
+//   job:'notes'     - from cult_notes_send() (the Notes page's Send to team; Gianni, 2026-12-02: "a Send to team button at the
+//                     bottom that sends an Email alert to the growers letting them know new tasks have been added for the
+//                     day"): each facility's list for the day to its growers (cult_notes_growers(): who checks off tasks there
+//                     but doesn't set up rooms, never an admin), one email per facility, and one copy of everything to
+//                     cult_invite_cc (Gianni). Once per press (cult_notes_sends.emailed_at); fills in who it went to, by name.
+//                     dry: true with id, or with day and sites (and by), answers with the emails instead of sending.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
 // a leaf (Gianni, 2026-12-02: "a little weedleaf symbol in the Subject line for alerts from this app"), written as an RFC 2047
 // encoded word (LEAF) so the subject stays plain ASCII: denomailer's own encoding of a non-ASCII subject breaks long ones. Callers prove
@@ -163,6 +169,123 @@ async function harvest(id: number, dry: boolean, preview = false) {
   return { sent: to.length, cc: cc.length, ...(uErr ? { logged: false } : {}) };
 }
 
+// ---- Notes: Send to team ----
+const SECT: [string, string][] = [["flower", "Flower"], ["veg", "Veg"], ["fix", "To fix / build"]];
+const PLACE: Record<string, string> = { veg: "Veg", dry: "Dry room" };
+// a task as the growers read it: its words with each @name that is a name on it taken out, then (who)
+function taskWords(t: any) {
+  const names: string[] = Array.isArray(t.who) ? t.who : [];
+  const words = String(t.text || "").replace(/@([^\s@,;]+)/g, (_m: string, n: string) =>
+    names.some((w) => w.toLowerCase().startsWith(n.toLowerCase())) ? "" : n).replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").trim();
+  return { words, names };
+}
+async function notesLists(day: string, sites: string[]) {
+  const [tq, dq, rq] = await Promise.all([
+    db.from("cult_notes_tasks").select("id,site,section,text,room_id,place,who,daily,day,status,sort").in("site", sites).is("deleted_at", null).lte("day", day),
+    db.from("cult_notes_daily").select("task_id,status").eq("day", day),
+    db.from("cult_rooms").select("id,name"),
+  ]);
+  for (const r of [tq, dq, rq]) if (r.error) throw new Error(r.error.message);
+  const dailyDone = new Set((dq.data || []).filter((d: any) => d.status === "done").map((d: any) => d.task_id));
+  const dailyProg = new Set((dq.data || []).filter((d: any) => d.status === "progress").map((d: any) => d.task_id));
+  const room = new Map((rq.data || []).map((r: any) => [r.id, String(r.name || "").replace(/^\S+\s+(?=Room\b)/, "")]));
+  const order = (t: any) => SECT.findIndex(([k]) => k === t.section);
+  const lists: Record<string, any[]> = {};
+  for (const t of (tq.data || []) as any[]) {
+    const on = t.daily ? t.day <= day : t.day === day;
+    if (!on) continue;
+    const done = t.daily ? dailyDone.has(t.id) : t.status === "done";
+    if (done) continue;
+    const prog = t.daily ? dailyProg.has(t.id) : t.status === "progress";
+    (lists[t.site] ||= []).push({ ...t, prog, where: t.room_id ? room.get(t.room_id) || "" : t.place ? PLACE[t.place] || "" : "" });
+  }
+  for (const k of Object.keys(lists)) lists[k].sort((a, b) => order(a) - order(b) || a.sort - b.sort || a.id - b.id);
+  return lists;
+}
+function listHTML(rows: any[], fresh: Set<number> | null) {
+  let h = "", text = "";
+  for (const [k, label] of SECT) {
+    const part = rows.filter((t) => t.section === k);
+    if (!part.length) continue;
+    h += `<div style="margin:14px 0 4px;font-weight:700;color:#2f6b45">${esc(label)}</div><ol style="margin:0;padding-left:22px">`;
+    text += `\n${label}\n`;
+    part.forEach((t, i) => {
+      const { words, names } = taskWords(t), isNew = fresh && fresh.has(t.id);
+      h += `<li style="margin:4px 0">${t.where ? `<b>${esc(t.where)}</b> &middot; ` : ""}${esc(words)}`
+        + `${names.length ? ` <span style="color:#555">(${esc(names.join(", "))})</span>` : ""}`
+        + `${t.daily ? ` <span style="color:#777;font-size:12px">every day</span>` : ""}`
+        + `${t.prog ? ` <span style="color:#1d5fa8;font-size:12px;font-weight:600">In progress</span>` : ""}`
+        + `${isNew ? ` <span style="background:#e6f1fb;color:#0c447c;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px">NEW</span>` : ""}</li>`;
+      text += `${i + 1}. ${t.where ? `${t.where}: ` : ""}${words}${names.length ? ` (${names.join(", ")})` : ""}${t.daily ? " (every day)" : ""}${t.prog ? " (in progress)" : ""}${isNew ? " NEW" : ""}\n`;
+    });
+    h += "</ol>";
+  }
+  return { h, text };
+}
+async function notes(body: any) {
+  const dry = body.dry === true;
+  let send: any = null;
+  if (Number.isFinite(Number(body.id)) && body.id != null) {
+    const { data, error } = await db.from("cult_notes_sends").select("*").eq("id", Number(body.id)).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return { sent: 0, why: "no such send" };
+    if (data.emailed_at && !dry) return { sent: 0, why: "already sent" };
+    send = data;
+  } else if (dry && /^\d{4}-\d{2}-\d{2}$/.test(String(body.day)) && Array.isArray(body.sites)) {
+    send = { id: null, day: body.day, sites: body.sites.filter((x: string) => SITES[x]), sent_by: body.by || "", task_ids: [] };
+  } else return { sent: 0, why: "no send" };
+  const day: string = send.day, sites: string[] = send.sites || [];
+  const lists = await notesLists(day, sites);
+  const { data: gs, error: gErr } = await db.rpc("cult_notes_growers", { p_sites: sites });
+  if (gErr) throw new Error(gErr.message);
+  // what each facility was sent before today's press: the tasks not on it are new
+  const { data: prev, error: pErr } = await db.from("cult_notes_sends").select("id,sites,task_ids").eq("day", day).not("emailed_at", "is", null);
+  if (pErr) throw new Error(pErr.message);
+  const before = (site: string) => {
+    const old = (prev || []).filter((p: any) => p.id !== send.id && (p.sites || []).includes(site));
+    return old.length ? new Set<number>(old.flatMap((p: any) => p.task_ids || []).map(Number)) : null;
+  };
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
+  const dl = dayLabel(day).replace(",", ""), when = day === today ? "today" : dl, by = who(send.sent_by);
+  const out: any[] = [], names: string[] = [];
+  let copyH = "", copyT = "", errs: string[] = [];
+  for (const site of sites) {
+    const rows = lists[site] || [], name = SITES[site] || site;
+    const to = (gs || []).filter((g: any) => g.site === site);
+    if (!rows.length || !to.length) continue;
+    const old = before(site), fresh = old ? new Set<number>(rows.map((t: any) => t.id).filter((id: number) => !old.has(id))) : null;
+    const { h, text } = listHTML(rows, fresh);
+    const link = `${PAGE_URL}#notes&site=${site}${day === today ? "" : `&day=${day}`}`;
+    const lead = old
+      ? `${esc(by)} updated the <b>${esc(name)}</b> tasks for <b>${esc(dl)}</b>${fresh && fresh.size ? `: <b>${fresh.size} new</b>` : ""}.`
+      : `${esc(by)} posted the <b>${esc(name)}</b> tasks for <b>${esc(dl)}</b>.`;
+    const html = shell(`${name} tasks, ${dl}`, `<p style="margin:0 0 4px">${lead}</p>${h}${button(link, when === "today" ? "Open today's tasks" : `Open the tasks for ${dl}`)}`
+      + `<p style="margin:12px 0 0;font-size:13px;color:#777">Mark each one To do, In progress or Done there. Open it in Safari or Chrome, not the preview inside your email app.</p>`);
+    const subject = old ? `Tasks updated: ${name}, ${dl}${fresh && fresh.size ? ` (${fresh.size} new)` : ""}` : `${when === "today" ? "Today's tasks" : `Tasks for ${dl}`}: ${name}`;
+    const plain = `${old ? `${by} updated the ${name} tasks for ${dl}.` : `${by} posted the ${name} tasks for ${dl}.`}\n${text}\nOpen the tasks: ${link}\n`;
+    const toNames = to.map((g: any) => g.name);
+    out.push({ site, to: toNames, subject, html });
+    copyH += `<div style="margin:16px 0 0;padding-top:10px;border-top:1px solid #eee"><b>${esc(name)}</b> <span style="color:#777">to ${esc(toNames.join(", "))}</span>${h}</div>`;
+    copyT += `\n${name} (to ${toNames.join(", ")})${text}`;
+    if (!dry) {
+      try { await sendMail(to.map((g: any) => g.email), subject, html, plain); names.push(...toNames); }
+      catch (e) { errs.push(`${name}: ${String((e as Error)?.message || e)}`); dropMail(); }
+    }
+  }
+  const copyTo = await harvestCc([]);
+  const copySubject = `Copy: tasks sent to the growers, ${dl}`;
+  const copyHtml = shell(`Tasks sent, ${dl}`, `<p style="margin:0">${esc(by)} sent these from the Notes page.</p>${copyH || "<p>Nothing was sent: no tasks, or no growers.</p>"}`);
+  if (dry) return { dry: true, emails: out, copy: { to: copyTo.length, subject: copySubject, html: copyHtml } };
+  if (out.length && copyTo.length) {
+    try { await sendMail(copyTo, copySubject, copyHtml, `${by} sent these from the Notes page.\n${copyT}`); }
+    catch (e) { errs.push(`copy: ${String((e as Error)?.message || e)}`); dropMail(); }
+  }
+  const { error: uErr } = await db.from("cult_notes_sends").update({
+    emailed_at: new Date().toISOString(), sent_names: [...new Set(names)], sent_count: new Set(names).size, error: errs.length ? errs.join("; ") : out.length ? null : "nothing to send",
+  }).eq("id", send.id);
+  return { sent: names.length, facilities: out.length, ...(errs.length ? { errors: errs } : {}), ...(uErr ? { logged: false } : {}) };
+}
+
 Deno.serve(async (req) => {
   try {
     if (req.method !== "POST") return json({ error: "POST only" }, 405);
@@ -172,6 +295,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     if (body.job === "checklist") return json(await checklist(Number(body.id), body.dry === true));
     if (body.job === "harvest") return json(await harvest(Number(body.id), body.dry === true, body.preview === true));
+    if (body.job === "notes") return json(await notes(body));
     return json({ error: "unknown job" }, 400);
   } catch (e) {
     dropMail();

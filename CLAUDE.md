@@ -1172,6 +1172,27 @@ launch. The check fails if one of the three pieces is missing.
   only read; the meeting can be edited for the week before too. The room calendars' tasks due today are offered to add
   (their own words; marking one done here marks the calendar's too, `ref` cal|room|cycle|key). A room page shows its room's
   tasks of the day in a Notes panel just before Tasks (`ntRoomHTML`, status buttons only). Live like Checklists (Realtime,
+  **The page is a doc** (Gianni, 2026-12-02: "Something were they can just seemlessly plug stuff in like their docs (same
+  indentations)", "like a google doc that Raul, Nick, and Liz can seemlessly put together during their morning 7am meetings",
+  "probably going to need an + task", then "Yes, build it" to the mockup): Attendees and Updates typed in place, then each
+  facility with Flower tasks, Veg tasks and To fix / build as numbered lines typed straight in. Enter makes the next line,
+  Backspace on an empty line deletes it (Undo; `cult_note_set`'s `restore`), + Task adds one at the end, a paste of several
+  lines makes a task of each (`CM.notePaste`: their doc's "TASK 3 -" and bullets go, its headings set the section). Each
+  line has a typable room box (Whole facility, the facility's rooms, Veg, Dry room: `room_id`, else `place` 'veg' | 'dry';
+  read from the words until one is picked; Veg tasks start in Veg), its status and ⋯ (every day, move, note, delete).
+  @names live in the words ("@Ri" becomes "@Rick" on leaving the line; `who` is read from them). Lines save as they are
+  typed (`p_sort` places a line between two others) and the others' come in live: the doc is drawn once and patched
+  (`ntPatch`), never replacing a box someone is typing in; two people typing the updates keep each other's lines
+  (`CM.mergeLines`). **Send to team** (Gianni, same day: "a Send to team button at the bottom that sends an Email alert to
+  the growers letting them know new tasks have been added for the day"): for who may set up rooms (`ntCanSend`), under the
+  lists shown; it says first who gets each facility's list (`cult_notes_send` with `p_dry`), then cult-notify (job 'notes')
+  emails each facility's growers (`cult_notes_growers()`: who checks off tasks there but doesn't set up rooms, never an admin
+  or a login removed or deleted) their list, and one copy of everything to `cult_invite_cc` (Gianni). A press is a
+  `cult_notes_sends` row (names only, never addresses); the bar then says when, by whom and to whom, and how many tasks were
+  added since (Send update marks them NEW). **The Overview shows the Notes tasks** (Gianni, same day: "I want these Notes
+  tasks to be visible hear on the overview ... (maybe the daily tasks are indentented)"): today's lists and the tasks typed
+  for days ahead, each on its day after that day's room tasks, indented (↳ facility · room), tagged DAILY, with their own
+  To do / In progress / Done (`ovNtRow`, `ovNtLoad`, read every minute); the Daily tasks box hides them (`cult.ovNotes`).
   every 30 seconds besides). Reads and saves stay in the person's facilities (the read policies and `cult_scope_guard`);
   every save needs the check-off permission (`cult_note_add`, `cult_note_set`, `cult_note_daily`, `cult_notes_meeting_set`,
   `cult_notes_person_add`; `supabase/cult-notes.sql`, applied from Gianni's Mac). **No notifications** (Gianni, same day:
