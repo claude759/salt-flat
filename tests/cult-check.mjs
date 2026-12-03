@@ -617,9 +617,9 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 // what applies to whom (2026-12-02, Gianni, of the hourly growers: alerts "just for their facility and only if it applies to
 // them, like the new run thing is only for admins"): room setup items go only to those who set up rooms
 { ok(/const setupMine = \(\) => !!\(S\.me && S\.me\.edit\) && !vegAlerts\(\);/.test(html)
-    && /const appliesTo = \(a, setup\) => \(vegAlerts\(\) \? a\.k === 'missed' && CM\.vegTask\(a\.task\) : setup \|\| a\.k === 'missed'\);/.test(html)
+    && /const appliesTo = \(a, setup\) => \(vegAlerts\(\) \? a\.k === 'missed' && CM\.vegTask\(a\.task\) : setup \|\| a\.k === 'missed' \|\| a\.k === 'runoff'\);/.test(html)
     && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);/.test(html)
-    && /\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
+    && /\.filter\(a => \(use \|\| a\.k === 'runoff'\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
     && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html)
     && /const b = pz \? `Open \$\{nm\}'s plan` : canEdit \? `Plan \$\{nm\}` : '';/.test(html) && /if \(V\.zonesLast && canEdit\) \{   \/\/ in flower with no plan/.test(html),
     'growers see task, Growlink and question alerts; the next run and other room setup items go to those who set up rooms');
@@ -709,11 +709,49 @@ assert.deepEqual(T3.map(t => t.date), [...T3.map(t => t.date)].sort(), 'tasks ru
 assert.ok(!CM.comingUp(CM.cycle(room, P, today), T3, '2026-10-15', 7).some(t => t.text === 'CAL 58'), 'a skipped task is not coming up'); n++;
 assert.ok(!CM.attention(CM.cycle(room, P, today), T3, '2026-10-17', [], []).some(a => /CAL 58/.test(a.text)), 'nor missed'); n++;
 assert.equal(CM.runoffPct({ cup_ml: 500, tray_ml: 100 }), 20); assert.equal(CM.runoffPct({ cup_ml: 0, tray_ml: 5 }), null); n += 2;
+// the daily runoff task (2026-12-02, the growers' RUN OFF & FEED LOG sheet: "a runoff task ... daily, for each room each day"):
+// each day in flower, every zone's feed and runoff; done when every zone has a row; a day not done stays 3 days (late)
+{ const Cf = { state: 'flower', flip: '2026-11-20' }, Pf = { total: 300 }, R = (day, zone, by, at) => ({ day, zone, created_by: by || 'a@x', created_at: at || day + 'T17:00:00Z' });
+  const rows = [R('2026-12-07', 1), R('2026-12-07', 2, 'b@x', '2026-12-07T18:30:00Z'), R('2026-12-06', 1), R('2026-12-06', 2), R('2026-12-06', 3), R('2026-12-06', 4), R('2026-12-04', 1), R('2026-12-07', 9)];
+  const D = CM.runoffDays(Cf, Pf, rows, [4, 1, 2, 3], '2026-12-07', 3);
+  assert.deepEqual(D.map(r => [r.date, r.status, r.got.join(), r.left.join()]), [['2026-12-04', 'late', '1', '2,3,4'], ['2026-12-05', 'late', '', '1,2,3,4'], ['2026-12-06', 'done', '1,2,3,4', ''], ['2026-12-07', 'today', '1,2', '3,4']],
+    'a day per day in flower: done when every zone has a row, today, or late for 3 days; a zone not asked for is not counted'); n++;
+  assert.ok(D[3].day === 18 && D[3].by === 'b@x', 'day of flower and who logged last'); n++;
+  const Ds = CM.runoffDays(Cf, Pf, rows, [1, 2, 3, 4], '2026-12-07', 3, { '2026-12-05': { by: 'c@x', at: '2026-12-06T01:00:00Z' } });
+  assert.ok(Ds[1].status === 'skipped' && Ds[1].by === 'c@x' && Ds[0].status === 'late', 'a day someone said had no runoff is skipped, never late'); n++;
+  assert.equal(CM.RUNOFF_FROM, '2026-12-03'); n++;
+  assert.deepEqual(CM.runoffDays(Cf, Pf, rows, [1, 2], '2026-12-04', 3).map(r => r.date), ['2026-12-03', '2026-12-04'], 'nothing before 12/3 (12/2 was logged on paper)'); n++;
+  assert.deepEqual(CM.runoffDays(Cf, Pf, rows, [1, 2], '2026-12-02', 3).map(r => [r.date, r.status]), [['2026-12-02', 'today']], 'before 12/3 only today shows'); n++;
+  assert.deepEqual(CM.runoffDays({ state: 'flower', flip: '2026-12-06' }, Pf, rows, [1, 2, 3, 4], '2026-12-07').map(r => r.date), ['2026-12-06', '2026-12-07'], 'nothing before the flip'); n++;
+  assert.equal(CM.runoffDays({ state: 'harvested', flip: '2026-10-01' }, { total: 0 }, rows, [1], '2026-12-07').length, 0, 'a room not in flower has no runoff task'); n++;
+  assert.equal(CM.runoffDays(Cf, { total: 0 }, rows, [1], '2026-12-07').length, 0, 'nothing in flower in Metrc: no runoff task'); n++;
+  assert.deepEqual(CM.runoffDays(Cf, Pf, [{ day: '2026-12-07', zone: null }], [], '2026-12-07', 0).map(r => r.status), ['done'], 'a room with no zones: any row that day'); n++;
+}
+{ const roForm = (html.match(/function roFormHTML\(V, canEdit\) \{[\s\S]*?\n\}/) || [''])[0], wire = (html.match(/function wireRunoff\(V\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/const RO_F = \[\['cup_ml', 'Feed amount \(ml\)'[\s\S]{0,80}\['feed_ec', 'Feed EC'[\s\S]{0,40}\['feed_ph', 'Feed pH'[\s\S]{0,40}\['tray_ml', 'Runoff amount \(ml\)'[\s\S]{0,60}\['runoff_ec', 'Runoff EC'[\s\S]{0,40}\['runoff_ph', 'Runoff pH'/.test(html)
+    && /<th>Zone<\/th>\$\{RO_F\.map\(f => `<th>\$\{f\[1\]\}<\/th>`\)\.join\(''\)\}<th>Runoff %<\/th><th>Initials<\/th>/.test(html) && /const roNum = v => /.test(html)
+    && /data-rz="\$\{z\}"/.test(roForm) && /data-rp>/.test(roForm) && /id="ro-day" value="\$\{day\}" max="\$\{today\}"/.test(roForm),
+    "the runoff form: a line per zone in the sheet's order (feed amount, EC, pH; runoff amount, EC, pH), the % as it is typed, a day today or before");
+  ok(/await sb\.rpc\('cult_runoff_add', \{ p_room: V\.room\.id, p_row: row \}\)/.test(wire) && /else delete F\.draft\[row\.zone \|\| 0\];/.test(wire) && /d\[i\.dataset\.rf\] = i\.value;/.test(wire),
+    'Save logs each zone typed (what failed stays typed); what is typed survives a redraw');
+  ok(/const RO = roDays\(V, today\)\.filter\(r => \(r\.status !== 'done' && r\.status !== 'skipped'\) \|\| r\.date === today\);/.test(html) && /runoffRow\(r, canWork\)/.test(html) && /data-roday="\$\{r\.date\}"/.test(html)
+    && /data-roskip="\$\{r\.date\}"/.test(html) && /p_task: 'RUNOFF\|' \+ day, p_set: \{ status: skip \? 'skipped' : 'open' \}/.test(html)
+    && /\.concat\(HV\.R \? CM\.trimWait\(HV\.R\.crops, today\) : \[\], roMissed\(V, today\)\);/.test(html) && /if \(a\.k === 'runoff'\) \{ roOpen\(room, a\.key\.slice\(7\)\); return; \}/.test(html)
+    && /return CM\.runoffDays\(V\.C, V\.P, V\.runoff, roNeed\(V\), today, 3, roSkips\(V\)\)\.filter\(r => r\.date === today \|\| use\);/.test(html)
+    && /if \(!\(S\.me && \(S\.me\.work \|\| S\.me\.edit\)\)\) \{ openPanel\('runoff'\); return; \}/.test(html),
+    "the room's Tasks list the day's runoff (and, where runoff is logged in the app, days not done) with Skip; Needs attention says which days weren't logged and opens that day; read-only people get the log");
+  ok(/for \(const x of views\) for \(const r of roDays\(x\.V, today\)\) if \(r\.status !== 'done' && r\.status !== 'skipped'\) list\.push\(\{ t: \{ date: r\.date, ro: r \}, x \}\);/.test(html)
+    && /function ovRunoffRow\(r, room, canWork, today, band\)/.test(html) && /S\.roGoDay = b\.dataset\.roday \|\| null; location\.hash = `room=\$\{b\.dataset\.rogo\}&runoff`;/.test(html)
+    && /if \(S\.toRunoff && S\.room && S\.me && \(S\.me\.work \|\| S\.me\.edit\)\) S\.runoffForm = \{ day: CM\.isDay\(S\.roGoDay\) && S\.roGoDay <= CM\.todayLA\(\) \? S\.roGoDay : CM\.todayLA\(\), draft: \{\} \};/.test(html)
+    && /if \(S\.toRunoff\) history\.replaceState\(null, '', location\.pathname \+ location\.search \+ location\.hash\.replace\(\/&runoff\(=\[\\d-\]\+\)\?\(\?=&\|\$\)\/, ''\)\);/.test(html)
+    && /go: `room=\$\{V\.room\.id\}&runoff=\$\{late\[0\]\.date\}`/.test(html) && /if \(rq && rq\[1\]\) S\.roGoDay = rq\[1\];/.test(html),
+    "the Overview lists the runoff still to log (today's in every room in flower), and its button opens the room's form for that day; the link leaves the address");
+}
 assert.deepEqual(CM.latestRunoff([{ zone: 2, day: '2026-11-24' }, { zone: 1, day: '2026-11-24' }, { zone: 2, day: '2026-11-20' }]).map(r => [r.zone, r.day]), [[1, '2026-11-24'], [2, '2026-11-24']]); n++;
 for (const f of ['cult_task_set', 'cult_room_task_add', 'cult_room_task_set', 'cult_runoff_add', 'cult_runoff_delete'])
   ok(html.includes(`sb.rpc('${f}'`), `the page uses ${f}`);
 ok(/canWork = !!\(S\.me && \(S\.me\.work \|\| S\.me\.edit\)\)/.test(html), 'the crew (work) can tick, the editors too');
-ok(/list="kind-list"/.test(html) && /list="ro-zones"/.test(html), 'the new pick-lists are typable');
+ok(/list="kind-list"/.test(html) && !/list="ro-zones"/.test(html), 'the new pick-lists are typable (the runoff form has a line per zone, no zone box)');
 // no roles yet (Gianni 2026-11-24: "My app doesn't really need login stuff yet"): one sign-in, then everyone can do everything
 ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the page');
 {
@@ -912,13 +950,13 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(!/<details/.test(html), 'no <details> (the page redraws whole)');
   ok(!/\$\('view-room'\)\.addEventListener/.test(rr) && /\$\('view-room'\)\.addEventListener\('click'/.test(html), "the room page's one listener is bound once, not in renderRoom");
   ok(!/renderRoom/.test((html.match(/function foldToggle[\s\S]*?\n\}/) || [''])[0]), 'a fold never redraws the page (nothing typed is lost)');
-  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : S\.toPlan \|\| S\.toCheck \? \{ runs: 1 \} : \{\}/.test(html), "a zone link opens the map for the visit (the harvest link and Alerts' Metrc check, Runs and plans)");
+  ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : S\.toPlan \|\| S\.toCheck \? \{ runs: 1 \} : S\.toRunoff \? \{ runoff: 1 \} : \{\}/.test(html), "a zone link opens the map for the visit (the harvest link and Alerts' Metrc check, Runs and plans; the Overview's runoff, the Runoff log)");
   ok(/<button type="button" class="ago" data-ai="\$\{i\}">/.test(html) && /function attGo\(i\)/.test(html), 'a Needs attention item opens what it is about');
   ok(/const formIn = k => \(k === 'map' && !!S\.arrange\) \|\| \(k === 'zones' && !!S\.editZones\) \|\| \(k === 'env' && !!S\.editEnv\) \|\| \(k === 'tasks' && !!S\.editCal\) \|\| \(k === 'runoff' && !!S\.runoffForm\) \|\| \(k === 'notes' && !!S\.editNotes\) \|\| \(k === 'runs' && !!S\.planEdit\);/.test(html), 'a panel with a form open stays open');
   // from the review of the folded page
   ok(/\.ptog \.ptt\{white-space:nowrap\}/.test(html) && !/^\s*\.pt\{white-space:nowrap\}/m.test(html), "a panel title's no-wrap rule leaves the door sheet's tables (table.pt) alone");
   ok(/if \(a\) \{ e\.stopPropagation\(\); closePop\(\); attGo\(\+a\.dataset\.ai\); \}/.test(html), 'a Needs attention press keeps the card it opens open');
-  ok(['S.editZones = true; S.peek.zones = 1;', 'S.arrange = true; S.peek.map = 1;', 'S.runoffForm = true; S.peek.runoff = 1;', 'S.editNotes = true; S.peek.notes = 1;'].every(x => html.includes(x)), 'a form keeps its panel open for the rest of the visit, after Save or Cancel too');
+  ok(['S.editZones = true; S.peek.zones = 1;', 'S.arrange = true; S.peek.map = 1;', 'S.runoffForm = { day, draft: {} }; S.peek.runoff = 1;', 'S.editNotes = true; S.peek.notes = 1;'].every(x => html.includes(x)), 'a form keeps its panel open for the rest of the visit, after Save or Cancel too');
   ok(/\.panel\[data-p="att"\]:not\(:has\(\.alist\)\)>h3\{border-bottom:0\}/.test(html) && !/:has\([^)]*:has\(/.test(html), 'no :has() inside :has() (browsers drop the rule)');
   ok(/@media \(max-width:900px\)\{\.grid2\{grid-template-columns:minmax\(0,1fr\)\}\}/.test(html) && !/max-width:1050px\)\{\.grid2/.test(html), 'two columns down to 900px wide');
   // In Metrc and Zones are one Strains panel (Gianni 2026-11-24: "the in metrc and zones section seem like they're doing the exact same thing?", then "Yes, merge them")
@@ -1435,7 +1473,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = use \? roomAttn\(x\.V, x\.RN, today\)\.filter\(a => !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\) : \[\];/.test(html),
+    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff'\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\);/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
@@ -1463,7 +1501,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /h \+= plan \? `<div class="panel ov"><h3>Plan a room<\/h3>/.test(html), 'Trim Yields: two pages, Trims (the default) and Plan a room');
     // alerts follow use (2026-12-02): a facility's task reminders and setup items once it marks tasks; Growlink and questions always
     ok(/function tasksInUse\(site\) \{[\s\S]{0,260}S\.done\.some\(d => rooms\.has\(d\.room_id\) && d\.done_at && Date\.parse\(d\.done_at\) > cut\)/.test(html)
-      && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);\n  const out = use \? roomAttn\(x\.V, x\.RN, today\)/.test(html)
+      && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);\n  const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff'\)/.test(html)
       && /const late = use \? vegOf\(x, today\)/.test(html) && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed'\) && appliesTo\(a, canEdit\)\)/.test(html),
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
@@ -1539,7 +1577,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.equal(CM.taskKey({ day: 3, text: ' cal 58  x ' }), '3|CAL 58 X', 'a task with no stored key: its day and words'); n++;
   }
   ok(/isOpen\('env'\) \|\| isOpen\('chart'\)/.test(html) && /if \(pc\) pc\.innerHTML = glChartsHTML\(D\);/.test(html) && !/h \+= glChartsHTML\(D\);/.test(html), "this crop's charts fold under Growlink; the weekly table keeps the actuals");
-  ok(/const formOpen = \(\) => !!\(S\.editZones \|\| S\.arrange \|\| S\.runoffForm \|\| S\.editNotes \|\| S\.planEdit \|\|/.test(html), 'an open plan form holds the poll and the resize redraw');
+  ok(/const formOpen = \(\) => !!\(S\.editZones \|\| S\.arrange \|\| roTyped\(\) \|\| S\.editNotes \|\| S\.planEdit \|\|/.test(html), 'an open plan form holds the poll and the resize redraw');
   ok(/S\.planEdit = null; S\.planSeed = null; S\.mapRun = 'now';/.test(html), 'a plan form and the map\'s planned view are per visit');
   ok(!/READS = \{[\s\S]*?cult_runs[\s\S]*?\};/.test(html.match(/const READS = \{[\s\S]*?\n\};/)[0]) && /async function loadRuns\(room, force\)/.test(html), "the runs are read apart from loadAll: the page works while they can't be read");
   ok(/sb\.from\('cult_runs'\)\.select\('room_id,run_key,flip_on,cut_by,transplant_on,plants_per_light,zones,note,updated_at,updated_by'\)\.eq\('room_id', room\.id\)/.test(html)

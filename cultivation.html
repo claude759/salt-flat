@@ -364,6 +364,20 @@
   .ed .row{display:grid;grid-template-columns:56px minmax(0,1fr) 66px minmax(0,84px) minmax(0,110px) 30px;gap:6px;align-items:center}
   #zed .row{grid-template-columns:56px minmax(0,1fr) 62px 70px minmax(0,130px) 30px}
   .mc{margin:10px 0 0;padding:8px 12px;border-radius:8px;font-size:13px} .mc-0{background:var(--panel2);color:var(--muted)} .mc-ok{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .rg{display:grid;gap:6px;margin:2px 0 10px}
+  .rg-day{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+  .rg-h,.rg-r{display:grid;grid-template-columns:62px repeat(6,minmax(0,1fr)) 52px minmax(0,1.4fr);gap:6px;align-items:center}
+  .rg-h{font-size:11.5px;color:var(--muted);font-weight:600;padding-top:4px}
+  .rg-r label{display:block;min-width:0} .rg-r input{width:100%;min-width:0}
+  .rg-z{font-weight:600;font-size:13px} .rg-p{font-size:12.5px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+  .rg-l{display:none} .rg-r.done{font-size:13px;color:var(--muted)} .rg-r.done .rg-v{font-variant-numeric:tabular-nums}
+  .rg-by{font-size:12px;color:var(--faint)} .rg-by .btn{padding:0 6px}
+  @media (max-width:640px){
+    .rg-h{display:none}
+    .rg-r{grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;padding:8px 10px;row-gap:6px}
+    .rg-z{grid-column:1/-1} .rg-l{display:block;font-size:11px;color:var(--muted)} .rg-r input,.rg-day input{font-size:16px}
+    .rg-p{grid-column:1/-1;text-align:left} .rg-p:empty{display:none} .rg-n,.rg-by{grid-column:1/-1}
+  }
   .mc-w{background:var(--amber-soft);color:var(--amber)} .mc-w ul,.mc-0 ul{margin:4px 0 0;padding-left:18px} .mc.flash{outline:2px solid var(--amber);outline-offset:2px} .mc-b{margin-top:8px}
   .ed .row.h{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .ed .row input{width:100%}
@@ -1140,6 +1154,29 @@ const CM = (() => {
     const out = new Map();
     for (const r of rows || []) { const z = r.zone == null ? 0 : +r.zone; if (!out.has(z)) out.set(z, r); }
     return [...out.entries()].sort((a, b) => a[0] - b[0]).map(([zone, r]) => ({ zone, ...r }));
+  }
+  /* the daily runoff task (Gianni, 2026-12-02, with the growers' RUN OFF & FEED LOG sheet: "We need to add a runoff task, looks
+     like it's daily, for each room each day where the growers can enter these numbers"): each day a room has plants in flower,
+     from its flip, one task: every zone's feed and runoff, that day's cult_runoff rows. Done when every zone given (the page's:
+     the zones holding plants) has a row (no zones: any row); skipped when someone said there was no runoff that day (skips:
+     day -> { by, at }, the task's 'RUNOFF|<day>' row); a day neither stays listed `back` days (late), like the calendar's tasks.
+     It begins on RUNOFF_FROM (the day after it shipped late on 12/2; the growers logged 12/2 on paper): an earlier day is
+     never late, and only today shows before it. */
+  const RUNOFF_FROM = '2026-12-03';
+  function runoffDays(C, P, rows, zones, today, back, skips) {
+    if (!C || C.state !== 'flower' || !P || !(P.total > 0) || !isDay(C.flip) || !isDay(today)) return [];
+    const Z = [...new Set((zones || []).map(Number).filter(z => z > 0))].sort((a, b) => a - b), out = [];
+    for (let i = back == null ? 3 : back; i >= 0; i--) {
+      const d = addDays(today, -i);
+      if (d < C.flip || (d < RUNOFF_FROM && d !== today)) continue;
+      const mine = (rows || []).filter(r => r && r.day === d);
+      const got = [...new Set(mine.map(r => +r.zone).filter(z => Z.includes(z)))].sort((a, b) => a - b);
+      const left = Z.filter(z => !got.includes(z)), done = Z.length ? !left.length : mine.length > 0, sk = !done && skips && skips[d];
+      const last = mine.slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null;
+      out.push({ date: d, day: diff(C.flip, d) + 1, zones: Z, got, left, rows: mine, status: done ? 'done' : sk ? 'skipped' : d === today ? 'today' : 'late',
+        by: sk ? sk.by || null : last ? last.created_by || null : null, at: sk ? sk.at || null : last ? last.created_at || null : null });
+    }
+    return out;
   }
   // a table's lights: the fixtures traced on the lighting diagram, else the number typed for it in Arrange zones (null: unknown)
   const tableLights = t => !t || typeof t !== 'object' ? null : Array.isArray(t.light_spots) && t.light_spots.length ? t.light_spots.length : (+t.lights > 0 ? +t.lights : null);
@@ -2394,7 +2431,7 @@ const CM = (() => {
       raul: raulHv(hv, mailed) || !!opt.plan || Z.some(z => z.updated_by === 'plan'), due: opt.fresh !== false && metrc > 0 && off.length > 0 };
   }
 
-  return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, hkey, planState,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
@@ -2452,7 +2489,7 @@ const READS = {
   meta: () => sb.from('cult_metrc_meta').select('license,synced_at,changed_at,note'),
   done: () => sb.from('cult_task_done').select('room_id,cycle,task_key,status,note,moved_to,done_at,done_by').gte('cycle', CM.addDays(CM.todayLA(), -200)),
   oneoffs: () => sb.from('cult_room_tasks').select('id,room_id,due,kind,text,status,note,created_by,done_at,done_by').gte('due', CM.addDays(CM.todayLA(), -200)),
-  runoff: () => sb.from('cult_runoff').select('id,room_id,day,zone,cup_ml,feed_ph,feed_ec,tray_ml,runoff_ph,runoff_ec,runoff_pct,note,created_by,created_at').gte('day', CM.addDays(CM.todayLA(), -120)).order('day', { ascending: false }).order('created_at', { ascending: false }).limit(1000),
+  runoff: () => sb.from('cult_runoff').select('id,room_id,day,zone,cup_ml,feed_ph,feed_ec,tray_ml,runoff_ph,runoff_ec,runoff_pct,note,created_by,created_at').gte('day', CM.addDays(CM.todayLA(), -40)).order('day', { ascending: false }).order('created_at', { ascending: false }).limit(1000),
   // every row, a page at a time (the server hands at most 1,000 a request; a short page is the last)
   plants: async () => {
     const out = [];
@@ -2792,7 +2829,7 @@ function roomView(room, today) {
    ----- */
 const HIST_TTL = 60 * 60e3;
 // a form or card is open: a redraw would lose what is typed in it (the poll, a resize and a late answer wait)
-const formOpen = () => !!(S.editZones || S.arrange || S.runoffForm || S.editNotes || S.planEdit || S.editEnv || S.editCal || S.vegEdit || !$('pop').hidden
+const formOpen = () => !!(S.editZones || S.arrange || roTyped() || S.editNotes || S.planEdit || S.editEnv || S.editCal || S.vegEdit || !$('pop').hidden
   || (S.alerts && document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-q]'))
   || (S.check && (S.ck.edit || (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !!document.activeElement.closest('#view-room')))));
 function histOf(room, today) {
@@ -3001,7 +3038,13 @@ function route() {
   S.toStrains = /(?:^#|&)strains\b/.test(location.hash); S.toStrainsAt = Date.now(); S.toStrainsY = null;   // the first harvest drafts' link: the room's Strains panel, open
   S.toPlan = /(?:^#|&)nextrun\b/.test(location.hash) ? { at: Date.now(), y: null, open: true } : null;   // the harvest email's link: the next run's plan
   S.toCheck = /(?:^#|&)metrc\b/.test(location.hash) ? { at: Date.now(), y: null } : null;   // Alerts' Metrc check: the check on the run's card
-  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : S.toPlan || S.toCheck ? { runs: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
+  const rq = location.hash.match(/(?:^#|&)runoff(?:=(\d{4}-\d{2}-\d{2}))?(?=&|$)/);   // the Overview's and Alerts' runoff: that day's form
+  S.toRunoff = rq ? { at: Date.now(), y: null } : null;
+  if (rq && rq[1]) S.roGoDay = rq[1];
+  if (S.toRunoff && S.room && S.me && (S.me.work || S.me.edit)) S.runoffForm = { day: CM.isDay(S.roGoDay) && S.roGoDay <= CM.todayLA() ? S.roGoDay : CM.todayLA(), draft: {} };   // only for those who may log it
+  S.roGoDay = null;
+  if (S.toRunoff) history.replaceState(null, '', location.pathname + location.search + location.hash.replace(/&runoff(=[\d-]+)?(?=&|$)/, ''));   // a reload doesn't open it again
+  S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : S.toPlan || S.toCheck ? { runs: 1 } : S.toRunoff ? { runoff: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
   closePop();
   render();
 }
@@ -3193,13 +3236,14 @@ function renderRooms() {
     if (t.date < today && (t.status === 'past' || t.status === 'done' || t.status === 'skipped')) continue;
     list.push({ t, x });
   }
-  list.sort((a, b) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : views.indexOf(a.x) - views.indexOf(b.x)));
+  for (const x of views) for (const r of roDays(x.V, today)) if (r.status !== 'done' && r.status !== 'skipped') list.push({ t: { date: r.date, ro: r }, x });   // runoff still to log
+  list.sort((a, b) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : views.indexOf(a.x) - views.indexOf(b.x) || (a.t.ro ? -1 : 0) - (b.t.ro ? -1 : 0)));
   h += `<div class="panel ov"><h3>Tasks, next 30 days${canWork ? '<span class="grow"></span><button class="btn" type="button" id="ov-task-add">Add a task</button>' : ''}</h3>`;
   if (!list.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing on the calendars in the next 30 days.</p></div>';
   else {
     let band = 0, last = null;
     h += `<div class="wrapx"><table class="ovt ovk"><thead><tr><th>Date</th><th>Location</th><th>Day</th><th>Task</th><th>Notes</th><th></th></tr></thead><tbody>`;
-    for (const { t, x } of list) { if (t.date !== last) { band = (band + 1) % 2; last = t.date; } h += ovTaskRow(t, x.room, canWork, today, band); }
+    for (const { t, x } of list) { if (t.date !== last) { band = (band + 1) % 2; last = t.date; } h += t.ro ? ovRunoffRow(t.ro, x.room, canWork, today, band) : ovTaskRow(t, x.room, canWork, today, band); }
     h += '</tbody></table></div>';
   }
   h += '</div>';
@@ -4605,7 +4649,7 @@ function tasksInUse(site) {
    complete (both follow use), and the crew questions marked veg; never Growlink or room setup items */
 const vegAlerts = () => !!(S.me && S.me.veg_alerts);
 const setupMine = () => !!(S.me && S.me.edit) && !vegAlerts();
-const appliesTo = (a, setup) => (vegAlerts() ? a.k === 'missed' && CM.vegTask(a.task) : setup || a.k === 'missed');
+const appliesTo = (a, setup) => (vegAlerts() ? a.k === 'missed' && CM.vegTask(a.task) : setup || a.k === 'missed' || a.k === 'runoff');   // the runoff reminder is a task reminder
 const glAttMine = (V, cycle) => (vegAlerts() ? [] : glAtt(V, cycle));
 const qMine = rows => (rows && vegAlerts() ? rows.filter(q => q.veg) : rows);
 /* a harvest someone was asked to enter the next run for (from RAUL_FROM, or one the harvest email went out for) whose
@@ -4646,7 +4690,7 @@ function metrcItems(x, today) {
 }
 function alertItems(x, today, now) {
   const setup = setupMine(), nr = setup ? nextRunItem(x) : null, mc = setup ? metrcItems(x, today) : [], use = tasksInUse(x.room.site);
-  const out = use ? roomAttn(x.V, x.RN, today).filter(a => !(nr && a.k === 'empty') && appliesTo(a, setup)) : [];   // the next run's line says the room is empty
+  const out = roomAttn(x.V, x.RN, today).filter(a => (use || a.k === 'runoff') && !(nr && a.k === 'empty') && appliesTo(a, setup));   // the next run's line says the room is empty; runoff follows its own use
   out.unshift(...mc);
   if (nr) out.unshift(nr);
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
@@ -5034,6 +5078,7 @@ function ovWire(el) {
     });
   }
   for (const b of el.querySelectorAll('[data-room]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', () => go(b.dataset.room)); }
+  for (const b of el.querySelectorAll('[data-rogo]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', e => { e.stopPropagation(); S.roGoDay = b.dataset.roday || null; location.hash = `room=${b.dataset.rogo}&runoff`; }); }
   for (const cb of el.querySelectorAll('.tick')) if (!cb.dataset.w) {
     cb.dataset.w = '1';
     cb.addEventListener('click', e => {
@@ -5082,6 +5127,13 @@ async function progTask(V, b) {
   }
   if (r && r.error) { b.disabled = false; alert("Couldn't save that: " + r.error.message); await loadAll(true, [one ? 'oneoffs' : 'done']); render(); return; }
   await loadAll(true, [one ? 'oneoffs' : 'done']); render();
+}
+// the day's runoff on the Overview: where it stands, and a press opens the room's form for the day
+function ovRunoffRow(r, room, canWork, today, band) {
+  const st = r.status === 'done' ? `<small class="tdone">Logged${roWho(r) ? ` by ${esc(roWho(r))}` : ''}</small>` : r.got.length ? `<small>${esc(`Zone${r.got.length === 1 ? '' : 's'} ${r.got.join(', ')} logged · not yet ${r.left.join(', ')}`)}</small>` : '';
+  const act = canWork && S.rooms.some(x => x.id === room.id) ? `<button class="btn${r.status === 'done' ? ' ghost' : ''}" type="button" data-rogo="${esc(room.id)}" data-roday="${r.date}">${r.status === 'done' ? 'Open' : 'Enter numbers'}</button>` : '';
+  return `<tr class="b${band}${r.status === 'done' ? ' closed' : ''}">${ovDateTd(r.date, r.status === 'done' ? 'done' : r.status === 'late' ? 'late' : '', today)}<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
+    + `<td class="ov-day">Day ${r.day}</td><td class="ov-k">RUNOFF</td><td class="ov-n">Feed and runoff, each zone${st}</td><td class="tact"><span class="ov-ta">${act}</span></td></tr>`;
 }
 // one task row, as the sheet lays it out: date, location, day, task kind, notes; then Mark complete and In progress (who and
 // when once done or started)
@@ -5810,7 +5862,7 @@ function renderRoom(room) {
   h += '<div class="more-h">More</div>';
   h += runsPanelHTML(V, RN, canEdit, canWork, today);
   h += fpanel('hv', 'Harvests', hvSum(HV, today), hvFresh(HV.e), '', hvBody(V, today), { id: 'hv-panel', bodyId: 'hv-body' });
-  h += fpanel('runoff', 'Runoff log', runoffSum(V, today), '', canWork && !S.runoffForm ? '<button class="btn" type="button" id="ro-add">Log runoff</button>' : '', runoffBody(V, canWork, canEdit, today));
+  h += fpanel('runoff', 'Runoff log', runoffSum(V, today), S.runoffForm && canWork ? `entering ${CM.wday(S.runoffForm.day)}` : '', canWork && !S.runoffForm ? '<button class="btn" type="button" id="ro-add">Log runoff</button>' : '', runoffBody(V, canWork, canEdit, today));
   h += fpanel('notes', 'Room notes', notesSum(room), '', canEdit && !S.editNotes ? `<button class="btn" type="button" id="notes-edit">${room.notes ? 'Edit' : 'Add'}</button>` : '', notesBody(room));
   $('view-room').innerHTML = h;
   wireRoom(V, canEdit);
@@ -5830,6 +5882,12 @@ function renderRoom(room) {
     const under = () => { const b = $('top'); return b && getComputedStyle(b).position === 'sticky' ? b.offsetHeight : 0; };   // the top bar sticks: the card's title would go under it
     if (tg && Date.now() - S.toPlan.at < 10e3 && (S.toPlan.y == null || Math.abs(window.scrollY - S.toPlan.y) < 4)) setTimeout(() => { window.scrollTo({ top: Math.max(0, tg.getBoundingClientRect().top + window.scrollY - under() - 8) }); if (S.toPlan) S.toPlan.y = window.scrollY; }, 60);
     else if (!S.toPlan.open) S.toPlan = null;
+  }
+  // the Overview's runoff link: the day's form in view while the room loads, until the reader scrolls (or 10 seconds pass)
+  if (S.toRunoff) {
+    const m = document.querySelector('#view-room .panel[data-p="runoff"]');
+    if (m && Date.now() - S.toRunoff.at < 10e3 && (S.toRunoff.y == null || Math.abs(window.scrollY - S.toRunoff.y) < 4)) setTimeout(() => { m.scrollIntoView({ block: 'start' }); if (S.toRunoff) S.toRunoff.y = window.scrollY; }, 60);
+    else S.toRunoff = null;
   }
   // Alerts' Metrc check: the check on the run's card in view while the room loads, until the reader scrolls (or 10 seconds pass)
   if (S.toCheck) {
@@ -5903,6 +5961,7 @@ function attGo(i) {
   const a = (S.attShown || [])[i], room = S.room && S.rooms.find(r => r.id === S.room);
   if (!a || !room) return;
   const today = CM.todayLA();
+  if (a.k === 'runoff') { roOpen(room, a.key.slice(7)); return; }   // the day's runoff form
   if (a.k === 'missed') {
     openPanel('tasks', false);
     const cb = [...document.querySelectorAll('#view-room .tick')].find(x => x.dataset.task === a.key);
@@ -6014,23 +6073,42 @@ function wireCalEditor(room) {
     await loadAll(true, ['rooms']); render();
   });
 }
+// the daily runoff task's row (CM.runoffDays): done, part of the zones, or not yet; a press opens the day's form
+function runoffRow(r, canWork) {
+  const st = r.status === 'done' ? `<small class="tdone">Logged${roWho(r) ? ` by ${esc(roWho(r))}` : ''}</small>`
+    : r.status === 'skipped' ? `<small>No runoff${roWho(r) ? ` · ${esc(roWho(r))}` : ''}</small>`
+    : r.got.length ? `<small${r.status === 'late' ? ' style="color:var(--amber)"' : ''}>${esc(`Zone${r.got.length === 1 ? '' : 's'} ${r.got.join(', ')} logged · not yet ${r.left.join(', ')}`)}</small>`
+    : r.status === 'late' ? '<small style="color:var(--amber)">Not logged</small>' : '<small>Today</small>';
+  const act = !canWork ? '' : r.status === 'skipped' ? `<button class="lnk" type="button" data-rounskip="${r.date}">Undo</button>`
+    : `<button class="btn${r.status === 'done' ? ' ghost' : ''}" type="button" data-roday="${r.date}">${r.status === 'done' ? 'Open' : 'Enter numbers'}</button>${r.status === 'done' ? '' : ` <button class="lnk" type="button" data-roskip="${r.date}" aria-label="No runoff on ${esc(CM.wday(r.date))}">Skip</button>`}`;
+  return `<li class="${r.status} ro"><div class="d"><b>${esc(CM.wday(r.date))}</b>Day ${r.day}</div>
+    <div class="x"><span><span class="kind">Runoff</span>Feed and runoff, each zone</span>${st}</div><span class="tact">${act}</span></li>`;
+}
 function tasksPanel(V, canWork, today) {
   const { C, T } = V, days = S.range;
   const G = CM.taskGroups(C, T, today, Math.max(0, days));
+  const RO = roDays(V, today).filter(r => (r.status !== 'done' && r.status !== 'skipped') || r.date === today);   // today's, and days not done (late)
   const seg = `<span class="seg" role="group" aria-label="Range">${[[-1, 'Whole cycle'], [0, 'Today'], [7, '7 days'], [30, '30 days']].map(([d, l]) => `<button type="button" data-range="${d}" aria-pressed="${d === days}">${l}</button>`).join('')}</span>`;
   const add = canWork ? '<button class="btn" type="button" id="task-add">Add a task</button>' : '';
   const group = (g, label, list) => `<button type="button" class="tline" data-tgrp="${g}" aria-expanded="${!!S.tOpen[g]}" aria-controls="tg-${g}"><span class="chev" aria-hidden="true"></span>${esc(label)}</button><ul class="tasks" id="tg-${g}"${S.tOpen[g] ? '' : ' hidden'}>${list.map(t => taskRow(t, canWork)).join('')}</ul>`;
   let b = '';
-  if (!T.length && !G.now.length) b = '<div class="empty">The task calendar starts at the next flip.</div>';
-  else if (days < 0) b = `<ul class="tasks">${T.map(t => taskRow(t, canWork)).join('')}${G.now.filter(t => t.src === 'flip').map(flipRow).join('')}</ul>`;   // the sheet's whole schedule
+  if (!T.length && !G.now.length && !RO.length) b = '<div class="empty">The task calendar starts at the next flip.</div>';
+  else if (days < 0) {   // the sheet's whole schedule, the day's runoff (and days not done) on their days
+    const all = T.map(t => ({ d: t.date, o: 1, h: taskRow(t, canWork) })).concat(RO.map(r => ({ d: r.date, o: 0, h: runoffRow(r, canWork) })))
+      .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.o - b.o));
+    b = `<ul class="tasks">${all.map(x => x.h).join('')}${G.now.filter(t => t.src === 'flip').map(flipRow).join('')}</ul>`;
+  }
   else {
     if (G.earlier.length) {
       const n = G.earlier.length, dn = G.earlier.filter(t => t.status === 'done').length, sk = G.earlier.filter(t => t.status === 'skipped').length;
       b += group('earlier', `Earlier this cycle: ${n} task${n === 1 ? '' : 's'} from ${CM.wday(C.flip || G.earlier[0].date)}${dn ? `, ${dn} complete` : ''}${sk ? `, ${sk} skipped` : ''}`, G.earlier);
     }
-    if (G.now.length) b += `<ul class="tasks">${G.now.map(t => t.src === 'flip' ? flipRow(t) : taskRow(t, canWork)).join('')}</ul>`;
+    // the calendar's tasks with the day's runoff, by date (the runoff first on its day)
+    const now = G.now.map(t => ({ d: t.date, o: 1, h: t.src === 'flip' ? flipRow(t) : taskRow(t, canWork) })).concat(RO.map(r => ({ d: r.date, o: 0, h: runoffRow(r, canWork) })))
+      .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.o - b.o));
+    if (now.length) b += `<ul class="tasks">${now.map(x => x.h).join('')}</ul>`;
     // nothing open still to do in the range (only late, done or skipped ones): say what comes next
-    if (!G.now.some(t => t.src !== 'flip' && t.status !== 'done' && t.status !== 'skipped' && t.date >= today)) {
+    if (!G.now.some(t => t.src !== 'flip' && t.status !== 'done' && t.status !== 'skipped' && t.date >= today) && !RO.some(r => r.status === 'today')) {
       const nx = CM.comingUp(C, T, today, 400).find(x => x.date > CM.addDays(today, days)) || null;
       const none = G.now.length ? '' : `Nothing on the calendar ${days ? `in the next ${days} days` : 'today'}.`;
       if (none || nx) b += `<p class="muted tnone">${none}${nx ? `${none ? ' ' : ''}Next: ${esc(CM.wday(nx.date))}, ${esc(tidy(nx.text))}.` : ''}</p>`;
@@ -6049,9 +6127,10 @@ function tasksPanel(V, canWork, today) {
 const flipRow = t => `<li class="next"><div class="d"><b>${esc(CM.wday(t.date))}</b></div><div class="x"><span><span class="kind">Flip</span>${esc(t.text)}</span></div><span></span><span></span></li>`;
 function tasksSum(V, today) {
   const { C, T } = V;
-  if (!T.length) return 'The task calendar starts at the next flip';
-  const late = T.filter(t => t.status !== 'done' && t.status !== 'skipped' && t.status !== 'progress' && t.date < today && CM.diff(t.date, today) <= 7).length;
-  const due = T.filter(t => t.status === 'today').length;
+  const RO = roDays(V, today);
+  if (!T.length && !RO.length) return 'The task calendar starts at the next flip';
+  const late = T.filter(t => t.status !== 'done' && t.status !== 'skipped' && t.status !== 'progress' && t.date < today && CM.diff(t.date, today) <= 7).length + RO.filter(r => r.status === 'late').length;
+  const due = T.filter(t => t.status === 'today').length + RO.filter(r => r.status === 'today').length;
   const nx = CM.comingUp(C, T, today, 400)[0];
   const parts = [];
   if (late) parts.push(`<span class="w">${late} not ticked</span>`);
@@ -6596,65 +6675,165 @@ function addTaskPop(V, anchor, rooms) {
   });
 }
 // the runoff log: the crew log what went in and what came out per zone; the last 30 rows show, with each zone's latest
+// the zones a day's runoff needs (the growers log a line per bench): those holding plants this run (Metrc's plants placed on
+// them); the map's (else the zones saved) when none are known or Metrc has strains on no zone. The form also offers the map's
+// other zones, so an extra table can still be logged.
+function roNeed(V) {
+  const held = [...new Set(V.placed.slots.filter(z => z.plants > 0).map(z => z.zone))].sort((a, b) => a - b);
+  if (held.length && !V.placed.unplaced.length) return held;
+  const map = [...CM.tableNs(V.room.layout)].sort((a, b) => a - b);
+  return map.length ? map : [...new Set((V.zones || []).map(z => +z.zone).filter(z => z > 0))].sort((a, b) => a - b);
+}
+const roLines = V => [...new Set(roNeed(V).concat([...CM.tableNs(V.room.layout)]))].sort((a, b) => a - b);
+// a facility logs its runoff in the app: a row in the last 30 days. The days before today not logged are listed (Tasks,
+// the Overview, Needs attention and Alerts) only then: the runoff reminders follow runoff use, as task reminders follow task use
+function runoffInUse(site) {
+  const cut = Date.now() - USE_DAYS * 864e5, rooms = new Set((S.allRooms || S.rooms).filter(r => r.site === site).map(r => r.id));
+  return S.runoff.some(r => rooms.has(r.room_id) && Date.parse(r.created_at) > cut);
+}
+// the days someone said had no runoff here: the task's 'RUNOFF|<day>' rows (cult_task_set), skipped, of this cycle
+function roSkips(V) {
+  const out = {};
+  for (const d of S.done) if (d.room_id === V.room.id && /^RUNOFF\|/.test(d.task_key || '') && d.status === 'skipped' && CM.isDay(d.cycle) && V.C.flip && Math.abs(CM.diff(V.C.flip, d.cycle)) <= 21)
+    out[d.task_key.slice(7)] = { by: d.done_by || null, at: d.done_at || null, cycle: d.cycle };
+  return out;
+}
+const roDays = (V, today) => { const use = runoffInUse(V.room.site); return CM.runoffDays(V.C, V.P, V.runoff, roNeed(V), today, 3, roSkips(V)).filter(r => r.date === today || use); };
+// a line of the sheet, in its order (the growers' RUN OFF & FEED LOG): feed amount, EC and pH, then the runoff's; also the print's
+const RO_F = [['cup_ml', 'Feed amount (ml)', 0.0001, 100000], ['feed_ec', 'Feed EC', 0, 30], ['feed_ph', 'Feed pH', 0, 14],
+  ['tray_ml', 'Runoff amount (ml)', 0, 100000], ['runoff_ec', 'Runoff EC', 0, 30], ['runoff_ph', 'Runoff pH', 0, 14]];
+// a typed number: digits with one point ("6.2", ".5"); a comma or a second point is refused (NaN), never rewritten
+const roNum = v => { const t = String(v == null ? '' : v).trim(); return t === '' ? null : /^(\d+(\.\d*)?|\.\d+)$/.test(t) ? +t : NaN; };
+const roWho = r => [r.by || r.created_by ? whoName(r.by || r.created_by) : '', r.at || r.created_at ? whenSaid(r.at || r.created_at) : ''].filter(Boolean).join(' · ');
+const roTyped = () => !!(S.runoffForm && Object.values(S.runoffForm.draft || {}).some(d => Object.values(d || {}).some(v => String(v).trim() !== '')));
+// the open form: { day, draft: { zone: { field: typed } } }; what is typed survives a redraw and a change of day
+function roFormHTML(V, canEdit) {
+  const F = S.runoffForm, today = CM.todayLA(), day = CM.isDay(F.day) ? F.day : today, lines = roLines(V);
+  const have = V.runoff.filter(r => r.day === day);
+  let open = 0;
+  const hd = `<div class="rg-h" aria-hidden="true"><span>Zone</span>${RO_F.map(f => `<span>${f[1]}</span>`).join('')}<span>%</span><span>Note</span></div>`;
+  const line = z => {
+    const got = have.filter(r => (z ? +r.zone === z : r.zone == null));
+    if (got.length) return got.map(r => {
+      const mine = S.me && r.created_by === S.me.email && Date.now() - Date.parse(r.created_at) < 864e5;
+      return `<div class="rg-r done"><span class="rg-z">${z ? `Zone ${z}` : 'Room'}</span>${RO_F.map(f => `<span class="rg-v"><span class="rg-l">${f[1]}</span>${r[f[0]] ?? ''}</span>`).join('')}`
+        + `<span class="rg-p">${r.runoff_pct != null ? esc(r.runoff_pct) + '%' : ''}</span><span class="rg-by">${esc(roWho(r))}${r.note ? ` · ${esc(r.note)}` : ''}`
+        + `${canEdit || mine ? ` <button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove ${z ? `zone ${z}` : 'this'} row">×</button>` : ''}</span></div>`;
+    }).join('');
+    open++;
+    const d = (F.draft || {})[z] || {}, n = k => (roNum(d[k]) == null || Number.isNaN(roNum(d[k])) ? null : roNum(d[k])), pct = CM.runoffPct({ cup_ml: n('cup_ml'), tray_ml: n('tray_ml') });
+    return `<div class="rg-r" data-rz="${z}"><span class="rg-z">${z ? `Zone ${z}` : 'Room'}</span>`
+      + RO_F.map(([k, l]) => `<label><span class="rg-l">${l}</span><input type="text" inputmode="decimal" autocomplete="off" data-rf="${k}" value="${esc(d[k] ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} ${l.toLowerCase()}"></label>`).join('')
+      + `<span class="rg-p" data-rp>${pct != null ? pct + '%' : ''}</span><label class="rg-n"><span class="rg-l">Note</span><input type="text" data-rf="note" maxlength="500" value="${esc(d.note ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} note"></label></div>`;
+  };
+  const body = (lines.length ? lines : [0]).map(line).join('');
+  return `<div class="rg"><label class="rg-day">Day <input type="date" id="ro-day" value="${day}" max="${today}"></label>${hd}${body}</div>
+    <div class="pickmsg" id="ro-msg"></div><div class="ed act"><span class="grow"></span>${open ? '<button class="btn ghost" type="button" id="ro-cancel">Cancel</button><button class="btn primary" type="button" id="ro-save">Save</button>' : '<button class="btn" type="button" id="ro-cancel">Close</button>'}</div>`;
+}
 function runoffBody(V, canWork, canEdit, today) {
   const rows = V.runoff;
   let h = '';
-  if (S.runoffForm) {
-    const zones = [...CM.tableNs(V.room.layout)].sort((a, b) => a - b).map(String);
-    h += `<datalist id="ro-zones">${zones.map(z => `<option value="${z}"></option>`).join('')}</datalist><div class="rform">
-      <label>Day<input type="date" id="ro-day" value="${today}" max="${today}"></label>
-      <label>Zone<input type="text" id="ro-zone" list="ro-zones" value="" data-ok="" autocomplete="off" placeholder="${zones[0] || ''}"></label>
-      <label>Cup ml<input type="number" id="ro-cup" min="0" step="any" inputmode="decimal"></label>
-      <label>Tray ml<input type="number" id="ro-tray" min="0" step="any" inputmode="decimal"></label>
-      <label>Feed pH<input type="number" id="ro-fph" min="0" max="14" step="0.01" inputmode="decimal"></label>
-      <label>Feed EC<input type="number" id="ro-fec" min="0" max="30" step="0.01" inputmode="decimal"></label>
-      <label>Runoff pH<input type="number" id="ro-rph" min="0" max="14" step="0.01" inputmode="decimal"></label>
-      <label>Runoff EC<input type="number" id="ro-rec" min="0" max="30" step="0.01" inputmode="decimal"></label>
-      <label class="wide">Note<input type="text" id="ro-note" maxlength="500"></label></div>
-      <div class="pickmsg" id="ro-msg"></div><div class="ed act"><span class="grow"></span><button class="btn ghost" type="button" id="ro-cancel">Cancel</button><button class="btn primary" type="button" id="ro-save">Save</button></div>`;
-  }
+  if (S.runoffForm && canWork) h += roFormHTML(V, canEdit);
   const latest = CM.latestRunoff(rows).filter(r => r.zone > 0);
-  if (latest.length) h += `<div class="caps">${latest.map(r => `<span><b>Zone ${r.zone}</b> · ${esc(CM.short(r.day))}${r.runoff_ec != null ? ` · EC ${esc(r.runoff_ec)}` : ''}${r.runoff_ph != null ? ` · pH ${esc(r.runoff_ph)}` : ''}${r.runoff_pct != null ? ` · ${esc(r.runoff_pct)}%` : ''}</span>`).join('')}</div>`;
+  if (latest.length && !S.runoffForm) h += `<div class="caps">${latest.map(r => `<span><b>Zone ${r.zone}</b> · ${esc(CM.short(r.day))}${r.runoff_ec != null ? ` · EC ${esc(r.runoff_ec)}` : ''}${r.runoff_ph != null ? ` · pH ${esc(r.runoff_ph)}` : ''}${r.runoff_pct != null ? ` · ${esc(r.runoff_pct)}%` : ''}</span>`).join('')}</div>`;
   if (rows.length) {
-    h += '<div class="wrapx"><table class="t"><thead><tr><th>Day</th><th>Zone</th><th class="n">Feed pH</th><th class="n">Feed EC</th><th class="n">Runoff pH</th><th class="n">Runoff EC</th><th class="n">Runoff %</th><th>By</th><th></th></tr></thead><tbody>';
-    for (const r of rows.slice(0, 30)) {
+    h += '<div class="wrapx"><table class="t"><thead><tr><th>Day</th><th>Zone</th>' + RO_F.map(f => `<th class="n">${f[1]}</th>`).join('') + '<th class="n">%</th><th>By</th><th></th></tr></thead><tbody>';
+    for (const r of rows.filter(x => !(S.runoffForm && canWork && x.day === S.runoffForm.day)).slice(0, 30)) {
       const mine = S.me && r.created_by === S.me.email && Date.now() - Date.parse(r.created_at) < 864e5;
-      h += `<tr><td>${esc(CM.short(r.day))}</td><td>${r.zone == null ? '' : r.zone}</td><td class="n">${r.feed_ph ?? ''}</td><td class="n">${r.feed_ec ?? ''}</td><td class="n">${r.runoff_ph ?? ''}</td><td class="n">${r.runoff_ec ?? ''}</td><td class="n">${r.runoff_pct ?? ''}</td>
+      h += `<tr><td>${esc(CM.short(r.day))}</td><td>${r.zone == null ? '' : r.zone}</td>${RO_F.map(f => `<td class="n">${r[f[0]] ?? ''}</td>`).join('')}<td class="n">${r.runoff_pct ?? ''}</td>
         <td class="muted">${esc(String(r.created_by || '').split('@')[0])}${r.note ? ` · ${esc(r.note)}` : ''}</td><td>${canEdit || mine ? `<button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove this row">×</button>` : ''}</td></tr>`;
     }
     h += '</tbody></table></div>';
   } else if (!S.runoffForm) h += '<p class="muted" style="margin:0">No runoff logged here yet.</p>';
   return h;
 }
+// open the runoff form on a day (the daily task, Log runoff, Needs attention, the Overview's link), in view; without
+// check-off permission, the log (read only)
+function roOpen(room, day) {
+  if (!(S.me && (S.me.work || S.me.edit))) { openPanel('runoff'); return; }
+  if (S.runoffForm && S.runoffForm.day === day) { const p = openPanel('runoff'); if (p) p.scrollIntoView({ block: 'start' }); return; }
+  if (roTyped() && !confirm(`Leave the numbers typed for ${CM.wday(S.runoffForm.day)}?`)) return;
+  S.runoffForm = { day, draft: {} }; S.peek.runoff = 1; renderRoom(room);
+  const p = document.querySelector('#view-room .panel[data-p="runoff"]'); if (p) p.scrollIntoView({ block: 'start' });
+  const f = document.querySelector('#view-room .rg-r:not(.done) input'); if (f) f.focus({ preventScroll: true });
+}
+let roDayT = null;
 function wireRunoff(V) {
-  const add = $('ro-add'); if (add) add.addEventListener('click', () => { S.runoffForm = true; S.peek.runoff = 1; renderRoom(V.room); });
-  for (const b of document.querySelectorAll('#view-room [data-rodel]')) b.addEventListener('click', async () => {
+  const add = $('ro-add'); if (add) add.addEventListener('click', () => roOpen(V.room, CM.todayLA()));
+  for (const b of document.querySelectorAll('#view-room [data-roday]')) b.addEventListener('click', e => { e.stopPropagation(); roOpen(V.room, b.dataset.roday); });
+  // no runoff that day (a harvest, no feed): the task's skip, under the room's cycle; Undo opens it again
+  for (const b of document.querySelectorAll('#view-room [data-roskip], #view-room [data-rounskip]')) b.addEventListener('click', async e => {
+    e.stopPropagation();
+    const skip = !!b.dataset.roskip, day = b.dataset.roskip || b.dataset.rounskip, sk = roSkips(V)[day];
+    if (skip && !confirm(`No runoff in ${V.room.name} on ${CM.wday(day)}?`)) return;
+    b.disabled = true;
+    const { error } = await sb.rpc('cult_task_set', { p_room: V.room.id, p_cycle: skip ? V.C.flip : (sk && sk.cycle) || V.C.flip, p_task: 'RUNOFF|' + day, p_set: { status: skip ? 'skipped' : 'open' } });
+    if (error) { b.disabled = false; alert("Couldn't save: " + error.message); return; }
+    await loadAll(true, ['done']); render();
+  });
+  for (const b of document.querySelectorAll('#view-room [data-rodel]')) b.addEventListener('click', async e => {
+    e.stopPropagation();
     if (!confirm('Remove this runoff row?')) return;
     const { error } = await sb.rpc('cult_runoff_delete', { p_id: +b.dataset.rodel });
     if (error) { alert("Couldn't remove it: " + error.message); return; }
     await loadAll(true, ['runoff']); render();
   });
-  if (!S.runoffForm) return;
-  const msg = $('ro-msg'), zone = $('ro-zone'), zones = [...CM.tableNs(V.room.layout)].map(String);
-  const resolveZone = () => { const t = zone.value.trim(); if (!t) { zone.dataset.ok = ''; return true; } if (zones.includes(String(+t)) && /^\d+$/.test(t)) { zone.value = String(+t); zone.dataset.ok = zone.value; msg.textContent = ''; return true; } msg.textContent = `"${t}" isn't a zone on the map (${zones.join(', ')}).`; zone.value = zone.dataset.ok; return false; };
-  zone.addEventListener('change', resolveZone);
-  zone.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); resolveZone(); } });
+  const F = S.runoffForm;
+  if (!F || !$('ro-cancel')) return;
+  const msg = $('ro-msg'), box = document.querySelector('#view-room .rg'), dayIn = $('ro-day');
+  // what is typed is kept per zone (a redraw, a change of day); the line's % follows the two amounts
+  box.addEventListener('input', e => {
+    const i = e.target, r = i.closest('[data-rz]');
+    if (!r || !i.dataset.rf) return;
+    const z = r.dataset.rz, d = (F.draft[z] = F.draft[z] || {});
+    d[i.dataset.rf] = i.value;
+    const a = roNum(d.cup_ml), t = roNum(d.tray_ml), pct = CM.runoffPct({ cup_ml: Number.isNaN(a) ? null : a, tray_ml: Number.isNaN(t) ? null : t });
+    const o = r.querySelector('[data-rp]'); if (o) o.textContent = pct != null ? pct + '%' : '';
+  });
+  // a new day applies when the box is left, on Enter, or after a pause in the picker, never on each key typed in it
+  const applyDay = keep => {
+    clearTimeout(roDayT);
+    const v = dayIn.value, today = CM.todayLA();
+    if (v === F.day || S.runoffForm !== F) return;
+    if (!CM.isDay(v) || v > today) { msg.textContent = 'Pick a day, today or before.'; dayIn.value = F.day; return; }
+    F.day = v; renderRoom(V.room);
+    if (keep) { const d2 = $('ro-day'); if (d2) d2.focus({ preventScroll: true }); }
+  };
+  dayIn.addEventListener('change', () => { clearTimeout(roDayT); roDayT = setTimeout(() => applyDay(document.activeElement === dayIn), 900); });
+  dayIn.addEventListener('blur', () => { if (dayIn.isConnected) applyDay(false); });
+  dayIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyDay(true); } });
   $('ro-cancel').addEventListener('click', () => { S.runoffForm = false; renderRoom(V.room); });
-  $('ro-save').addEventListener('click', async () => {
-    if (!resolveZone()) return;
-    const day = $('ro-day').value, today = CM.todayLA();
+  const save = $('ro-save');
+  if (!save) return;
+  save.addEventListener('click', async () => {
+    const day = F.day, today = CM.todayLA();
     if (!CM.isDay(day) || day > today) { msg.textContent = 'Pick a day, today or before.'; return; }
-    const num_ = id => { const v = $(id).value; return v === '' ? null : +v; };
-    const row = { day, zone: zone.value ? +zone.value : null, cup_ml: num_('ro-cup'), tray_ml: num_('ro-tray'), feed_ph: num_('ro-fph'), feed_ec: num_('ro-fec'),
-      runoff_ph: num_('ro-rph'), runoff_ec: num_('ro-rec'), note: $('ro-note').value.trim() || null };
-    const bad = [['feed_ph', 0, 14], ['runoff_ph', 0, 14], ['feed_ec', 0, 30], ['runoff_ec', 0, 30], ['cup_ml', 0.0001, 100000], ['tray_ml', 0, 100000]].find(([k, lo, hi]) => row[k] != null && !(row[k] >= lo && row[k] <= hi));
-    if (bad) { msg.textContent = `${bad[0].replace('_', ' ')} is out of range.`; return; }
-    if (['cup_ml', 'tray_ml', 'feed_ph', 'feed_ec', 'runoff_ph', 'runoff_ec'].every(k => row[k] == null)) { msg.textContent = 'Log at least one reading.'; return; }
-    $('ro-save').disabled = true;
-    const { error } = await sb.rpc('cult_runoff_add', { p_room: V.room.id, p_row: row });
-    if (error) { $('ro-save').disabled = false; msg.textContent = "Couldn't save: " + error.message; return; }
-    S.runoffForm = false;
-    await loadAll(true, ['runoff']); render();
+    const todo = [];
+    for (const r of document.querySelectorAll('#view-room .rg-r[data-rz]')) {
+      const z = +r.dataset.rz, who = z ? `Zone ${z}` : 'The room', row = { day, zone: z || null, note: null };
+      for (const i of r.querySelectorAll('input[data-rf]')) {
+        if (i.dataset.rf === 'note') { row.note = i.value.trim() || null; continue; }
+        const v = roNum(i.value), f = RO_F.find(x => x[0] === i.dataset.rf);
+        if (Number.isNaN(v)) { msg.textContent = `${who}: ${f[1]} "${i.value.trim()}" isn't a number (use a point, like 6.2).`; i.focus(); return; }
+        row[i.dataset.rf] = v;
+      }
+      if (RO_F.every(([k]) => row[k] == null)) { if (row.note) { msg.textContent = `${who}: a note needs at least one number.`; return; } continue; }
+      const bad = RO_F.find(([k, l, lo, hi]) => row[k] != null && !(row[k] >= lo && row[k] <= hi));
+      if (bad) { msg.textContent = `${who}: ${bad[1]} is out of range.`; return; }
+      todo.push(row);
+    }
+    if (!todo.length) { msg.textContent = 'Type at least one zone’s numbers.'; return; }
+    save.disabled = true; msg.textContent = 'Saving…';
+    const failed = [];
+    for (const row of todo) {
+      const { error } = await sb.rpc('cult_runoff_add', { p_room: V.room.id, p_row: row });
+      if (error) failed.push([row.zone, error.message]);
+      else delete F.draft[row.zone || 0];   // saved: its line now shows what was logged
+    }
+    await loadAll(true, ['runoff']);
+    if (!failed.length && S.runoffForm === F) S.runoffForm = false;   // only its own form: another day's may have opened meanwhile
+    render();
+    if (failed.length) { const m = $('ro-msg'); if (m) m.textContent = `Couldn't save ${failed.map(([z]) => (z ? `zone ${z}` : 'the room')).join(', ')}: ${failed[0][1]}`; }
   });
 }
 function wireNotes(V) {
@@ -6734,7 +6913,7 @@ function buildPrint(V, o, today) {
       const d0 = CM.addDays(C.flip, (w - 1) * 7), last = CM.addDays(C.flip, Math.min(w * 7, C.H) - 1);
       let rows = '';
       for (let d = d0; d <= last; d = CM.addDays(d, 1)) zones.forEach((z, i) => { rows += `<tr class="${i === 0 ? 'day' : ''}"><td>${i === 0 ? esc(CM.wday(d)) : ''}</td><td>${z}</td>${'<td></td>'.repeat(8)}</tr>`; });
-      h += `<section class="pg">${head(`Runoff log · week ${w} (${CM.short(d0)} - ${CM.short(last)})`)}<table class="pt run"><thead><tr><th>Date</th><th>Zone</th><th>Feed ml</th><th>Feed pH</th><th>Feed EC</th><th>Runoff ml</th><th>Runoff pH</th><th>Runoff EC</th><th>Runoff %</th><th>Initials</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+      h += `<section class="pg">${head(`Runoff log · week ${w} (${CM.short(d0)} - ${CM.short(last)})`)}<table class="pt run"><thead><tr><th>Date</th><th>Zone</th>${RO_F.map(f => `<th>${f[1]}</th>`).join('')}<th>Runoff %</th><th>Initials</th></tr></thead><tbody>${rows}</tbody></table></section>`;
     }
   }
   return h;
@@ -7062,7 +7241,14 @@ function roomAttn(V, RN, today, warns) {
   const planned = nx && nx.flip && nx.flip.src !== 'lined' && nx.flip.d >= today;
   return CM.attention(V.C, V.T, today, CM.capacity(V.room.layout, V.placed), (warns || roomWarns(V, RN)).map(w => w[0]))
     .filter(x => !(planned && x.k === 'empty'))
-    .concat(HV.R ? CM.trimWait(HV.R.crops, today) : []);
+    .concat(HV.R ? CM.trimWait(HV.R.crops, today) : [], roMissed(V, today));
+}
+// the daily runoff not done on a day before today (late, the last 3 days): one Needs attention line, a task reminder
+function roMissed(V, today) {
+  const late = roDays(V, today).filter(r => r.status === 'late').reverse();   // newest first
+  if (!late.length) return [];
+  return [{ k: 'runoff', key: 'runoff|' + late[0].date, date: late[0].date, task: 'Runoff', go: `room=${V.room.id}&runoff=${late[0].date}`,   // Alerts: a link to that day's form
+    text: `Runoff not logged: ${late.map(r => `${CM.wday(r.date)} ${r.got.length ? `zone${r.left.length === 1 ? '' : 's'} ${r.left.join(', ')}` : 'all zones'}`).join('; ')}` }];
 }
 // the room page's folds, the lines inside a panel, and Needs attention's items: one listener, bound once (renderRoom
 // rebuilds the page; a listener there would add one more each time)

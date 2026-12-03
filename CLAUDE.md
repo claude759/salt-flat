@@ -1351,6 +1351,28 @@ launch. The check fails if one of the three pieces is missing.
   third of the crop's, show no plants. Olympic's trim sheets number the trims, not the rooms: there a tab goes to the room
   whose harvest 3 to 30 days before shares the most of its strain numbers. A line that names a room ("Phenos (Room C)",
   15th's 6 Lighter) goes to that room when it had a harvest then. Pounds only, never dollars.
+- **The daily runoff task** (Gianni, 2026-12-02, with a photo of the growers' paper RUN OFF & FEED LOG, a line per bench per day:
+  "We need to add a runoff task, looks like it's daily, for each room each day where the growers can enter these numbers";
+  the rules below had two independent reviews). Every day a room has plants in flower it has one Runoff task, "Feed and
+  runoff, each zone" (`CM.runoffDays`), from 12/3 (`RUNOFF_FROM`: it shipped late on 12/2, which the growers logged on
+  paper; on 12/2 only that day showed). It is done once every zone holding plants this run has a `cult_runoff` row that day
+  (`roNeed`: the zones Metrc's plants are placed on; the map's, else the zones saved, when none are known or Metrc has
+  strains on no zone, so 15th Room B's empty back table is never asked for), and says "Logged by <name> · <when>"; part
+  logged says which zones. Skip ("No runoff", for a harvest or a no-feed day) is the task's `RUNOFF|<day>` row through
+  `cult_task_set` under the room's cycle, with Undo. It sits in the room's Tasks on its day (every range, the whole cycle
+  too), and the Overview's task list shows each room's runoff still to log (Enter numbers opens that room's form for that
+  day: `#room=<id>&runoff`, which then leaves the address). Days before today not logged (late, 3 days) are listed, and make
+  one Needs attention line ("Runoff not logged: Tue 12/8 zones 3, 4; Mon 12/7 all zones", its own kind `runoff`), only at a
+  facility that has logged runoff in the app in the last 30 days (`runoffInUse`): runoff reminders follow runoff use, the way
+  task reminders follow task use; growers who can check off tasks see it, veg-only people don't. Enter numbers (and Log
+  runoff) opens one form for the whole day in the Runoff log (`roFormHTML`): a line per zone in the sheet's order, Feed
+  amount (ml), EC and pH, then Runoff amount (ml), EC and pH (`RO_F`, the log table and the printed runoff pages too), the %
+  worked out as it is typed, a note, and a day box (today or before) that changes the day when it is left or after a pause,
+  never on each key; zones already logged show what was logged, who and when, with × to remove, and a day fully logged has
+  only Close. Numbers are typed as text and read strictly: a comma or a second point is refused, never rewritten. Phones get
+  a card per zone with each box named, at 16px. Save logs each typed zone (`cult_runoff_add`, unchanged) and closes only its
+  own form; what fails stays typed. Without check-off permission the task opens the log, read only. The runoff read is the
+  last 40 days. The form holds the page's redraws only while something is typed in it.
 - **Tasks.** A tick belongs to the cycle it was made in and still counts after the flip is corrected by up to 3 weeks;
   an untick clears it under every date it is stored under. A past task not ticked shows as not ticked for 3 days, then
   just past.
