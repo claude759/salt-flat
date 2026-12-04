@@ -1,6 +1,6 @@
--- crew-hours-pay.sql: pay on the Crew hours page (crew-hours.html), for the people who approve crew hours only (Gianni
--- 2026-12-04: "We should probably add pay to this page and an ability to sort by location"). Until he says otherwise, pay goes
--- to the accounts that may approve (crew_hours_access.can_approve); the people who only enter still see hours only.
+-- crew-hours-pay.sql: pay on the Crew hours page (crew-hours.html) (Gianni 2026-12-04: "We should probably add pay to this page
+-- and an ability to sort by location"; then "yes" to Diana and Norma seeing it too). Pay goes to every account on the crew hours
+-- access list that may enter or approve (crew_hours_access, active, through crew_me's Google sign-in).
 --
 -- A line's pay is the CA tracker's own figure for the row: distro_shifts.total, which the table's trigger (distro_shift_calc)
 -- works out on every save as hours x rate x people, to the cent, with the row's own rate. It is the number the tracker's
@@ -8,9 +8,8 @@
 -- a pay period's crew lines by crew-hours.sql's rule (crew_row_is_crew, crew_row_period, never WTNY): the rows the page
 -- lists and crew_period_summary() counts.
 --
--- The page asks crew_hours_pay() only for an approver, and the function answers nobody else (crew_me: an active row on the
--- access list with can_approve, through a Google sign-in). Never in an email to the people who enter: the reminders carry
--- people and hours only.
+-- The page asks crew_hours_pay() for those accounts, and the function answers nobody else (crew_me: an active row on the
+-- access list with can_enter or can_approve, through a Google sign-in). The reminder emails still carry people and hours only.
 --
 -- Applied from Gianni's Mac: node ~/claude-sql/run-sql-ca.mjs supabase/crew-hours-pay.sql (never by the Pipeline deploy).
 -- Then supabase/crew-hours-pay-verify.sql, which rolls back: every row must say pass. Safe to run again.
@@ -20,8 +19,8 @@ language plpgsql stable security definer set search_path = public as $$
 declare
   me jsonb := public.crew_me();
 begin
-  if not coalesce((me ->> 'can_approve')::boolean, false) then
-    raise exception 'not_allowed: only the people who approve crew hours see their pay';
+  if not (coalesce((me ->> 'can_approve')::boolean, false) or coalesce((me ->> 'can_enter')::boolean, false)) then
+    raise exception 'not_allowed: only the people on the crew hours list see their pay';
   end if;
   if p_period is null or p_period is distinct from public.ca_period_start(p_period) then
     raise exception 'bad_period: % does not start a pay period', p_period;

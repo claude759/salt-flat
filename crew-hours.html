@@ -10,9 +10,8 @@
   The lines are rows of distro_shifts, the CA labor tracker's table (labor-calculator.html), so they show there
   at once. Database: supabase/crew-hours.sql. Emails: supabase/functions/crew-hours-notify. Check:
   node tests/crew-hours-check.mjs. Pay shows only to the people who approve (Gianni 2026-12-04: "We should probably add pay to
-  this page"): each line's pay is the tracker's own figure for the row, read from crew_hours_pay() (supabase/crew-hours-pay.sql),
-  which answers only an approver. The people who only enter (Diana, Norma) get no pay figures in the status box or the
-  list (the add form still names a new person's default rate, and the tracker's own tables stay readable to staff).
+  this page"; then "yes" to Diana and Norma seeing it too): each line's pay is the tracker's own figure for the row, read from
+  crew_hours_pay() (supabase/crew-hours-pay.sql), which answers every account on the crew hours access list (enter or approve).
 -->
 <style>
 :root{--bg:#f4f6f4;--card:#ffffff;--ink:#17201b;--muted:#5b6862;--line:#dbe2dd;--acc:#2f6b45;--acc-ink:#ffffff;--acc-soft:#e3efe7;
@@ -359,7 +358,7 @@ const CM = (() => {
   }
   // the period's lines in groups for the list (Gianni 2026-12-04: "an ability to sort by location"): by day, each day in order
   // with its lines by company and time in (as the list always was), or by location ('site'), each site in the page's order with
-  // its lines by day, time in and name. Each group carries its lines, hours and, given payOf (the approver's page), pay.
+  // its lines by day, time in and name. Each group carries its lines, hours and, given payOf (anyone on the access list), pay.
   function groupLines(rows, by, siteFn, payOf){
     const site = by === 'site', groups = new Map(), lt = (a, b) => a < b ? -1 : a > b ? 1 : 0;
     const sorted = rows.slice().sort(site
@@ -473,10 +472,10 @@ async function loadDayRows(day){
   if (error) throw new Error(error.message);
   return data || [];
 }
-// the period's pay, for an approver only (crew_hours_pay refuses anyone else): each line's figure as the CA tracker has it.
+// the period's pay, for anyone on the crew hours access list (crew_hours_pay refuses anyone else): each line's figure as the CA tracker has it.
 // Anyone else, or a read that fails, leaves the page on hours alone; a failed read says so in the status box.
 async function loadPay(period){
-  if (!S.me || !S.me.can_approve){ S.pay = null; S.payErr = ''; return; }
+  if (!S.me || !(S.me.can_approve || S.me.can_enter)){ S.pay = null; S.payErr = ''; return; }
   try {
     const d = await rpc('crew_hours_pay', { p_period: period });
     if (period !== S.period) return;   // another period was opened meanwhile: its own read fills it
@@ -488,8 +487,8 @@ async function loadPay(period){
     S.payErr = /schema cache|PGRST202|could not find the function/i.test(m) ? 'the server isn’t set up for it yet' : m;
   }
 }
-// pay shows only to an approver, once their read for the period shown has come back
-const payOn = () => !!(S.me && S.me.can_approve && S.pay && S.pay.period === S.period);
+// pay shows to everyone on the access list (enter or approve), once their read for the period shown has come back
+const payOn = () => !!(S.me && (S.me.can_approve || S.me.can_enter) && S.pay && S.pay.period === S.period);
 function payOf(r){
   const x = payOn() ? S.pay.rows.get(String(r.id)) : null;
   return x && x.total != null && !isNaN(x.total) ? Number(x.total) : null;
@@ -606,7 +605,7 @@ function renderList(){
     `<button type="button" data-by="${k}" aria-pressed="${S.listBy === k ? 'true' : 'false'}">${l}</button>`).join('')}</div>`;
   let html = `<div class="status" style="margin-bottom:8px"><h2 style="margin:0">Lines this pay period</h2>${seg}</div><div class="day">`;
   for (const g of groups){
-    // each group's lines, hours and, for the approver, pay
+    // each group's lines, hours and, with pay read, pay
     const tot = [g.lines + (g.lines === 1 ? ' line' : ' lines'), CM.fmtHours(g.hours) + ' h'].concat(pay ? [g.unpriced ? 'pay not known for ' + g.unpriced + (g.unpriced === 1 ? ' line' : ' lines') : CM.fmtPay(g.pay)] : []);
     html += `<h3>${esc(g.label)} <span class="muted small">· ${esc(tot.join(' · '))}</span></h3>
       <div class="wrap"><table class="tbl"><thead><tr>${bySite ? '<th class="hm">Day</th>' : ''}<th>Name</th>${bySite ? '' : '<th class="hm">Site</th>'}<th class="num hm">In</th><th class="num hm">Out</th><th class="num hm">Lunch</th><th class="num">Hours</th>${pay ? '<th class="num hm">Pay</th>' : ''}<th class="hm">Sheet</th><th></th></tr></thead><tbody>`;
@@ -635,7 +634,7 @@ function renderList(){
   $('listCard').querySelectorAll('[data-del]').forEach(b => b.onclick = () => removeRow(b.dataset.del));
   $('listCard').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editRow(b.dataset.edit));
 }
-// a line's pay (the approver's page only): the server's figure, with its hours at the line's rate in the tooltip. Phones show it
+// a line's pay (once read): the server's figure, with its hours at the line's rate in the tooltip. Phones show it
 // under the hours instead (payText), so the row still fits beside Change and Remove.
 function payText(r){ const v = payOf(r); return v == null ? '–' : CM.fmtPay(v); }
 function payCell(r){

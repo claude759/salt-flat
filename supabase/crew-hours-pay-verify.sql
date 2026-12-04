@@ -157,9 +157,9 @@ begin
   perform pg_temp.cp_v('B4 the approver''s account in a password session is refused (crew_me takes a Google sign-in only)', 'authenticated', adm, raw, 'ERROR P0001: not!_allowed%', 'password');
   perform pg_temp.cp_v('B5 ... and in an OTP session', 'authenticated', adm, raw, 'ERROR P0001: not!_allowed%', 'otp');
   perform pg_temp.cp_access(false, true);
-  perform pg_temp.cp_v('B6 an account that may only enter is refused', 'authenticated', adm, raw, 'ERROR P0001: not!_allowed%');
+  perform pg_temp.cp_v('B6 an account that may only enter (Diana, Norma) gets the pay too (Gianni 2026-12-04: yes)', 'authenticated', adm, got, 'L1,L2,L3,L4,L7');
   perform pg_temp.cp_access(true, false);
-  perform pg_temp.cp_v('B7 an approver turned off is refused', 'authenticated', adm, raw, 'ERROR P0001: not!_allowed%');
+  perform pg_temp.cp_v('B7 an account turned off is refused', 'authenticated', adm, raw, 'ERROR P0001: not!_allowed%');
   perform pg_temp.cp_access(null, null);
   perform pg_temp.cp_v('B8 a Google sign-in with no access row is refused', 'authenticated', adm, raw, 'ERROR P0001: not!_allowed%');
   perform pg_temp.cp_access(true, true);
@@ -202,7 +202,7 @@ begin
                   || ' / ' || ((public.crew_hours_pay(%L))->>'total')::numeric$q$, p, p),
     '176.00 / 748.34');
   perform pg_temp.cp_access(false, true);
-  perform pg_temp.cp_v('D2 the account that may only enter is still refused after the change', 'authenticated', adm, raw, 'ERROR P0001: not!_allowed%');
+  perform pg_temp.cp_v('D2 the account that may only enter sees the new figure too', 'authenticated', adm, format($q$select ((public.crew_hours_pay(%L))->>'total')::numeric::text$q$, p), '748.34');
   perform pg_temp.cp_access(true, true);
   perform pg_temp.cp_v('D3 the approver again at the end: the same lines', 'authenticated', adm, got, 'L1,L2,L3,L4,L7');
 end $v$;

@@ -37,15 +37,15 @@ const pagePiece = (re, what) => { const m = page.match(re); if (!m) throw new Er
 const pageFn = name => pagePiece(new RegExp('^(?:async )?function ' + name + '\\([^)]*\\)\\{(?:[^\\n]*\\}$|[\\s\\S]*?\\n\\})', 'm'), name + '()');
 const pageConst = name => pagePiece(new RegExp('^const ' + name + ' = [\\s\\S]*?;$', 'm'), name);
 const live = page.slice(0, page.indexOf('/* ---------------- local preview only'));   // the page without its ?demo stand-ins
-check('pay is the approver\'s only (Gianni 2026-12-04: "add pay to this page"): read from crew_hours_pay(), never from the board, never worked out on the page', () => {
-  ok(/^async function loadPay\(period\)\{\n  if \(!S\.me \|\| !S\.me\.can_approve\)\{ S\.pay = null; S\.payErr = ''; return; \}/m.test(page), 'loadPay must stop for anyone who may not approve, before it asks');
+check('pay is for the crew hours list only (Gianni 2026-12-04: "add pay to this page", then yes to Diana and Norma): read from crew_hours_pay(), never from the board, never worked out on the page', () => {
+  ok(/^async function loadPay\(period\)\{\n  if \(!S\.me \|\| !\(S\.me\.can_approve \|\| S\.me\.can_enter\)\)\{ S\.pay = null; S\.payErr = ''; return; \}/m.test(page), 'loadPay must stop for anyone not on the crew hours list, before it asks');
   eq((live.match(/rpc\('crew_hours_pay'/g) || []).length, 1, 'crew_hours_pay is asked in one place (loadPay)');
   ok(/rpc\('crew_hours_pay'/.test(pageFn('loadPay')), 'loadPay asks crew_hours_pay');
   ok(!/\brate\b|\btotal\b/.test(pageConst('ROW_COLS')), 'the board read carries no rate or total');
   ok(!/from\('crew_submissions'\)\.select\('\*'\)/.test(page) && /from\('crew_submissions'\)\.select\('pay_period,status,submitted_by,submitted_at,approved_by,approved_at'\)/.test(page), 'the submissions read leaves out the summary (it carries the period\'s pay)');
   ok(!/\.total\b/.test(live.replace(pageFn('payOf'), '')), 'no total is read on the page except the server\'s, in payOf');
   ok(!/\* *\(?(?:Number\()?(?:r|x|l|p|s)\.rate|\.rate *\*|hours *\* *[a-z(]/i.test(live), 'nothing on the page multiplies hours by a rate');
-  ok(/const payOn = \(\) => !!\(S\.me && S\.me\.can_approve && S\.pay && S\.pay\.period === S\.period\);/.test(page), 'pay shows only to an approver, for the period it was read for');
+  ok(/const payOn = \(\) => !!\(S\.me && \(S\.me\.can_approve \|\| S\.me\.can_enter\) && S\.pay && S\.pay\.period === S\.period\);/.test(page), 'pay shows to everyone on the access list, for the period it was read for');
   ok(/\$\{pay \? payCell\(r\) : ''\}/.test(pageFn('renderList')) && /\$\{pay \? '<th class="num hm">Pay<\/th>' : ''\}/.test(pageFn('renderList'))
      && /\$\{pay \? `<div class="mob muted small">\$\{esc\(payText\(r\)\)\}<\/div>` : ''\}/.test(pageFn('renderList')), 'the Pay column (on phones, under the hours) only on the approver\'s page');
   ok(!/localStorage|sessionStorage|indexedDB/.test(src), 'nothing about pay (or anything) is kept in the browser');
@@ -239,15 +239,16 @@ const paid = new Map([['r1', { id: 'r1', rate: 20, people: 1, total: 90 }], ['r2
 const ENTER = { can_enter: true, can_approve: false }, APPROVE = { can_enter: true, can_approve: true };
 const view = o => drawPage(Object.assign({ period: P, rows: shown, subs: {}, listBy: 'day', pay: null, payErr: '' }, o), '2026-12-04');
 const heads = html => [...html.matchAll(/<h3>([^<]+) <span class="muted small">· ([^<]+)<\/span><\/h3>/g)].map(m => m[1] + ' · ' + m[2]);
-check('the people who only enter (Diana, Norma) see hours and no pay, both ways, even if pay were somehow in the page', () => {
+check('the people who only enter (Diana, Norma) see the pay too (Gianni 2026-12-04: yes), both ways; with no pay read, hours alone', () => {
   for (const listBy of ['day', 'site']){
     const v = view({ me: ENTER, listBy });
-    ok(!/\$/.test(v.status + v.list) && !/Pay</.test(v.list) && !/>pay</.test(v.status), 'pay shows to the people who enter (' + listBy + ')');
-    ok(/<b>20\.67<\/b>hours/.test(v.status), 'their hours are there (' + listBy + ')');
+    ok(!/\$/.test(v.status + v.list) && /<b>20\.67<\/b>hours/.test(v.status), 'before their pay read comes back: hours only (' + listBy + ')');
+    const w = view({ me: ENTER, listBy, pay: { period: P, rows: paid } });
+    ok(/<b>\$462\.34<\/b>pay/.test(w.status) && /\$212\.34/.test(w.list), 'with it: the period\'s pay and each line\'s (' + listBy + ')');
   }
-  eq(heads(view({ me: ENTER, listBy: 'site' }).list), ['23rd St (Slane) · 1 line · 4.5 h', '15th St (Imperial) · 1 line · 8.17 h', '25th St distro (packing) · 1 line · 8 h'], 'by location for them: lines and hours');
-  const leaked = view({ me: ENTER, pay: { period: P, rows: paid } });
-  ok(!/\$/.test(leaked.status + leaked.list), 'pay in the page for an account that may only enter still never shows');
+  eq(heads(view({ me: ENTER, listBy: 'site', pay: { period: P, rows: paid } }).list), ['23rd St (Slane) · 1 line · 4.5 h · $90.00', '15th St (Imperial) · 1 line · 8.17 h · $212.34', '25th St distro (packing) · 1 line · 8 h · $160.00'], 'by location for them: lines, hours and pay');
+  const none = view({ me: { can_enter: false, can_approve: false }, pay: { period: P, rows: paid } });
+  ok(!/\$/.test(none.status + none.list), 'an account not on the list never shows pay, even if it were in the page');
 });
 check('the approver sees each line\'s pay, each group\'s pay and the period\'s, by day and by location', () => {
   const v = view({ me: APPROVE, pay: { period: P, rows: paid } });
@@ -287,7 +288,7 @@ const lp = {
   moved: await runLoadPay(APPROVE, { rows: [{ id: 'r1', total: 90 }] }, '2026-12-05'),
 };
 check('loadPay asks the server only for an approver, and keeps what came back only for the period it asked about', () => {
-  eq([lp.enter.calls, lp.enter.pay, lp.enter.err], [[], null, ''], 'an account that may only enter never asks');
+  eq([lp.enter.calls, lp.enter.pay.period, lp.enter.err], [['crew_hours_pay ' + P], P, ''], 'an account that may only enter asks too, once for the period');
   eq([lp.approve.calls, lp.approve.pay.period, [...lp.approve.pay.rows.keys()], lp.approve.err], [['crew_hours_pay ' + P], P, ['r1'], ''], 'the approver asks once for the period');
   eq([lp.missingFn.pay, lp.missingFn.err], [null, 'the server isn’t set up for it yet'], 'no function yet: no pay, and why');
   eq([lp.refused.pay, lp.refused.err], [null, 'only the people who approve crew hours see their pay'], 'refused: no pay, and the server\'s words');
@@ -298,8 +299,7 @@ const payVerify = fs.readFileSync(path.join(ROOT, 'supabase/crew-hours-pay-verif
 check('crew-hours-pay.sql: one definer read for the approvers only, each crew line\'s stored total (the tracker\'s figure), signed-in only; its verify rolls back', () => {
   const body = paySql.replace(/--[^\n]*/g, '');
   ok(/create or replace function public\.crew_hours_pay\(p_period date\) returns jsonb\s+language plpgsql stable security definer set search_path = public as/.test(body), 'a stable definer with its search_path');
-  ok(/me jsonb := public\.crew_me\(\);/.test(body) && /if not coalesce\(\(me ->> 'can_approve'\)::boolean, false\) then\s+raise exception 'not_allowed: /.test(body), 'it refuses anyone crew_me doesn\'t let approve');
-  ok(!/can_enter/.test(body), 'entering is never enough');
+  ok(/me jsonb := public\.crew_me\(\);/.test(body) && /if not \(coalesce\(\(me ->> 'can_approve'\)::boolean, false\) or coalesce\(\(me ->> 'can_enter'\)::boolean, false\)\) then\s+raise exception 'not_allowed: /.test(body), 'it refuses anyone crew_me doesn\'t list (enter or approve)');
   ok(/where public\.crew_row_is_crew\(s\) and public\.crew_row_period\(s\) = p_period and s\.company <> 'WTNY'/.test(body), 'the crew lines of the period, as crew_period_summary counts them');
   ok(/'total', s\.total/.test(body) && /'rate', s\.rate/.test(body) && !/\b(?:s\.)?(?:rate|hours|people)\s*\*|\*\s*(?:s\.)?(?:rate|hours|people)\b/.test(body), 'each line\'s stored total, never worked out again here');
   ok(/revoke all on function public\.crew_hours_pay\(date\) from public, anon;/.test(body) && /grant execute on function public\.crew_hours_pay\(date\) to authenticated;/.test(body), 'signed-in only');
