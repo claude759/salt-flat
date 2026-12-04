@@ -3526,7 +3526,9 @@
     if (e.action === 'note') return ['Note: "' + (e.note || '') + '"'].concat(b.in ? ['Shift ' + spanLabel(b, tz)] : []);
     // (2026-11-16) a whole-shift delete, on either of its days (~/gusto-sync/ts-edit-mail.mjs describeChange says the same)
     const wi = wholeInfo(e);
-    if (wi) return ['Delete the whole shift from ' + fmtTime(wi.before.in, tz) + ' ' + fmtDay(wi.date) + ' to ' + fmtTime(wi.before.carried.out, tz) + ' ' + fmtDay(wi.before.carried.date) + ' (both days)'];
+    // (2026-12-04: a run-on shift's reads to the end of its last part, "(3 days)")
+    if (wi) { const rest = wholeParts(wi.before), last = rest[rest.length - 1];
+      return ['Delete the whole shift from ' + fmtTime(wi.before.in, tz) + ' ' + fmtDay(wi.date) + ' to ' + fmtTime(last.out, tz) + ' ' + fmtDay(last.date) + ' (' + (rest.length > 1 ? (rest.length + 1) + ' days' : 'both days') + ')']; }
     if (e.action === 'delete') return ['Delete the shift ' + spanLabel(b, tz)];
     if (e.action === 'add') return ['Add a shift ' + spanLabel(a, tz)].concat(snapBreaks(a.breaks).map(x => 'with ' + lowFirst(brkLabel(x, tz))), jobLine);
     const lines = [];
@@ -3729,6 +3731,13 @@
   // past midnight: ctx.next is the day after's row (and ctx.canView(row), when given, whether this sign-in can see it); every
   // rule the server has, in its words; before then carries the 12:00 AM part (before.carried). While one waits, no change of
   // that shift on the day after goes.
+  // (2026-12-04, supabase/ts-edit-run-on-shift.sql) A delete whose reason starts with DELETE_CHAIN_NOTE deletes a run-on shift as a
+  // whole: ctx.dayOf(id) is each later day's row (null: no row), input.after.days the days the page saw it on besides this one;
+  // before then carries every carried part (before.chain) too, and while one waits nothing else of that shift goes on its days.
+  // (review 2026-12-04) No overlap check here, as before: Save's editPlan checks overlaps on the page, from the board, where a
+  // whole delete waiting (or sent since that day's last sync) has already taken its parts off every day it takes. The server now
+  // leaves those parts out of its own overlap check too (ts_edit_submit, supabase/ts-edit-run-on-shift.sql), so an add of the real
+  // hours on those days goes on both, and this twin stores it as the server does.
   function submitEdit(list, row, input, ctx) {
     const c = ctx || {}, inp = input || {};
     const fail = msg => ({ ok: false, error: msg, edits: list || [] });
@@ -3745,9 +3754,14 @@
     // (2026-11-16) a whole-shift delete of this shift waiting on the day before (or sent there since this day's last sync): the
     // 12:00 AM part goes with it, so nothing else of it goes here meanwhile
     const prevId = row.company + ':' + row.employee_uuid + ':' + addDays(row.work_date, -1), syncedS = secOf(row.synced_at);
-    const wholeBefore = !!sid && (list || []).some(e => e && isWholeDelete(e) && !e.cancelled_at && e.day_id === prevId && String(e.shift_id) === sid &&
+    const wholeBefore0 = !!sid && (list || []).some(e => e && isWholeDelete(e) && !e.cancelled_at && e.day_id === prevId && String(e.shift_id) === sid &&
       (partWaits(e.breaks_status) || partWaits(e.times_status) || (e.breaks_status === 'applied' && !(secOf(e.breaks_applied_at) <= syncedS))));
-    const wholeBeforeMsg = 'This shift waits to be deleted as a whole from ' + sqlDay(addDays(row.work_date, -1)) + '. Cancel that change first, or reload after the next sync.';
+    // (2026-12-04) or a run-on shift's whole delete from an earlier day whose before.chain takes this day (the latest of them)
+    const chainFrom = wholeBefore0 || !sid ? null : (list || []).filter(e => e && isChainDelete(e) && !e.cancelled_at && e.company === row.company && e.employee_uuid === row.employee_uuid &&
+      String(e.shift_id) === sid && e.work_date < row.work_date && e.work_date >= addDays(row.work_date, -28) && e.before.chain.some(x => x.date === row.work_date) &&
+      (partWaits(e.breaks_status) || (e.breaks_status === 'applied' && !(secOf(e.breaks_applied_at) <= syncedS)))).sort((x, y) => y.work_date.localeCompare(x.work_date))[0] || null;
+    const wholeBefore = wholeBefore0 || !!chainFrom;
+    const wholeBeforeMsg = 'This shift waits to be deleted as a whole from ' + sqlDay(chainFrom ? chainFrom.work_date : addDays(row.work_date, -1)) + '. Cancel that change first, or reload after the next sync.';
     // (review 2026-11-21) or its end waits to be fixed from the day before across two pay periods (isCrossEnd; or was sent
     // there since this day's last sync): that fix takes this 12:00 AM part away, so nothing else changes it here meanwhile
     const crossBefore = !!sid && (list || []).some(e => e && isCrossEnd(e) && !e.cancelled_at && e.day_id === prevId && String(e.shift_id) === sid &&
@@ -3842,6 +3856,54 @@
           ['times', 'breaks'].some(p => partWaits(e[p + '_status']) || (e[p + '_status'] === 'applied' && !(secOf(e[p + '_applied_at']) <= nsync)))))
         return fail('A change of this shift on ' + nday + ' is waiting or was just sent to Gusto. Cancel it there, or reload after the next sync, then try again.');
       before = Object.assign({}, before, { carried: Object.assign(shiftSnap(ns), { date: nx.work_date }) });
+    }
+    // (2026-12-04, supabase/ts-edit-run-on-shift.sql) a run-on shift deleted as a whole from its first day (DELETE_CHAIN_NOTE): every
+    // later day, while the part before it ends 11:59:59 PM, through ctx.dayOf(id) (a day's row, or null; without it only ctx.next is
+    // known) and ctx.canView; every rule the server has, in its words. after.days must be the days found (the days Save's question
+    // named). before then carries every carried part (before.chain) and the next day's (before.carried), as the server stores it.
+    const chain = action === 'delete' && !!note && note.toLowerCase().startsWith(DELETE_CHAIN_NOTE.toLowerCase());
+    if (chain) {
+      const at = (t, hh, mm, ss) => !!t && (hmsIs(clockParts(t, tz, rowClock(row)), hh, mm, ss) || hmsIs(punchParts(t, tz), hh, mm, ss));
+      const flagged = r => (r.flags || []).some(f => f && f.code === 'midnight_split');
+      const FLAG = 'Only a shift the sync marked as a likely missed clock-out can be deleted as a whole here. Delete it in Gusto.';
+      const dayOf = typeof c.dayOf === 'function' ? c.dayOf : id => (c.next && c.next.id === id ? c.next : null);
+      if (!flagged(row)) return fail(FLAG);
+      if (!at(before.out, 23, 59, 59) || at(before.in, 0, 0, 0)) return fail("Only the first day's part of a shift Gusto ran past midnight can be deleted as a whole. Change it in Gusto.");
+      const rest = [];
+      for (let k = 1; ; k++) {
+        if (k > 27) return fail('Gusto keeps this shift on more days than can be changed here. Fix it in Gusto.');
+        const d = addDays(row.work_date, k), r = dayOf(row.company + ':' + row.employee_uuid + ':' + d) || null, dd = sqlDay(d);
+        if (r && typeof c.canView === 'function' && !c.canView(r)) return fail('The rest of this shift (on ' + dd + ') is not on a day you can change, so it cannot be deleted as a whole here. Delete it in Gusto.');
+        let p = r ? (r.shifts || []).find(x => x && String(x.id) === sid) || null : null;
+        if (p && (r.hours_only || p.hours_only || !at(p.in, 0, 0, 0))) p = null;
+        if (!p) {
+          if (k === 1 && !r) return fail('The rest of this shift (on ' + dd + ') is not on a day you can change, so it cannot be deleted as a whole here. Delete it in Gusto.');
+          if (k === 1) return fail('Gusto does not show the rest of this shift on ' + dd + '. Reload after the next sync.');
+          if (d > today) return fail('You cannot edit a day that has not happened yet.');
+          break;
+        }
+        if (d > today) return fail('You cannot edit a day that has not happened yet.');
+        if (!p.out) return fail('The rest of this shift (on ' + dd + ') is still clocked in, so it cannot be deleted here yet.');
+        if (!flagged(r)) return fail(FLAG);
+        const rs = secOf(r.synced_at);
+        if ((list || []).some(e => e && !isNoteEdit(e) && e.day_id === r.id && e.shift_id != null && String(e.shift_id) === sid &&
+            ['times', 'breaks'].some(q => partWaits(e[q + '_status']) || (e[q + '_status'] === 'applied' && !(secOf(e[q + '_applied_at']) <= rs)))))
+          return fail('A change of this shift on ' + dd + ' is waiting or was just sent to Gusto. Cancel it there, or reload after the next sync, then try again.');
+        rest.push(Object.assign(shiftSnap(p), { date: d }));
+        if (!at(p.out, 23, 59, 59)) break;
+      }
+      // two days: this shift must look like a missed clock-out itself, as a two-day whole delete checks it
+      if (rest.length === 1) {
+        const n1 = dayOf(row.company + ':' + row.employee_uuid + ':' + rest[0].date);
+        if (!wholeLooksForgotten({ id: sid, in: before.in }, { out: rest[0].out, date: rest[0].date }, ((n1 && n1.shifts) || []).filter(Boolean).map(y => Object.assign({ date: rest[0].date }, y)))) return fail(FLAG);
+      }
+      const pend = payPeriodFor(row.work_date, EDIT_ANCHOR_END).to, last = rest[rest.length - 1].date;
+      if (last > addDays(pend, 14)) return fail('This shift runs over more than two pay periods in Gusto, so it cannot be deleted as a whole here. Fix it in Gusto.');
+      if (last > pend && typeof c.closedOn === 'function' && c.closedOn({ company: row.company, region: row.region, work_date: addDays(pend, 1) }))
+        return fail('The rest of this shift (on ' + sqlDay(addDays(pend, 1)) + ') is in a pay period Gusto has closed, so it cannot be deleted as a whole here. Fix it in Gusto.');
+      const days = inp.after && Array.isArray(inp.after.days) ? inp.after.days.map(String) : null;
+      if (!days || J(days) !== J(rest.map(x => x.date))) return fail('Someone changed this shift since you opened it. Reload and try again.');
+      before = Object.assign({}, before, { carried: rest[0], chain: rest });
     }
     // (2026-11-21, supabase/ts-edit-cross-period-midnight.sql) the first day's part of a forgotten clock-out Gusto ran past
     // midnight into the next pay period, given its real end here: an update with an end, on the last day of a pay period, of a
@@ -3940,41 +4002,80 @@
   function nextDayId(raw) { return raw.company + ':' + raw.employee_uuid + ':' + addDays(raw.work_date, 1); }
   // "Mon Nov 16": a day as the server writes it in a refusal (to_char 'Dy Mon FMDD'), for the demo's twin of its words
   function sqlDay(iso) { return isIsoDate(iso) ? DOW[dow(iso)] + ' ' + MON[+iso.slice(5, 7) - 1] + ' ' + (+iso.slice(8, 10)) : String(iso || ''); }
+  /* A run-on shift (Gianni 2026-12-04: "yes" to "Delete the whole shift" for run-on shifts of any length): a forgotten clock-out
+     Gusto ran past midnight MORE than once keeps one id on every day it touched (from the clock-in to 11:59:59 PM, each middle
+     day 12:00 AM to 11:59:59 PM, its last day from 12:00 AM to its clock-out, or to 11:59:59 PM where Gusto closed it). Deleting
+     it as a whole travels as a delete of its first day's part with this reason first and the days it takes in after.days; the
+     server (supabase/ts-edit-run-on-shift.sql) checks them against what it finds and keeps every carried part in before.chain
+     (and the next day's in before.carried, so it is a whole delete everywhere), and the worker deletes one day's part per save
+     ('delete-chain'; 'delete-chain-cross' when its days are in two pay periods). So goes a two-day one whose second day is in
+     the next pay period. Twins: DELETE_CHAIN_NOTE in ~/gusto-sync/ts-edit-plan.mjs and c_chain in ts_edit_submit. */
+  const DELETE_CHAIN_NOTE = 'Delete the whole shift on every day';
+  const CHAIN_MAX_DAYS = 28;   // the editable window: a run-on shift longer than that is fixed in Gusto
+  // a stored whole delete over more days or pay periods: before.chain, every part with its day
+  function isChainDelete(e) { return isWholeDelete(e) && Array.isArray(e.before.chain) && e.before.chain.length > 0 && e.before.chain.every(c => !!c && typeof c === 'object' && isIsoDate(String(c.date))); }
+  // what a whole delete takes besides its first day, in day order: before.chain, else [before.carried]
+  function wholeParts(before) { return before && Array.isArray(before.chain) && before.chain.length ? before.chain : before && before.carried ? [before.carried] : []; }
   // A whole-shift delete waiting on the first day also goes on the day after: a copy under that day's id (the same edit id, so
   // Cancel and Clear reach the real one), whose before is the 12:00 AM part, so the board drops that part there too, that
   // day's changes list it, and its editor knows it waits. Only the board's index gets these (the page's editIndex).
+  // (2026-12-04) A run-on shift's has a copy on every later day it takes (before.chain).
   function wholeShadows(edits) {
     const list = edits && !Array.isArray(edits) && typeof edits.values === 'function' ? [...edits.values()] : (edits || []);
-    return list.filter(e => isWholeDelete(e) && !e.cancelled_at).map(e => {
-      const c = e.before.carried, before = { in: c.in || null, out: c.out || null, breaks: snapBreaks(c.breaks) };
+    return list.filter(e => isWholeDelete(e) && !e.cancelled_at).flatMap(e => wholeParts(e.before).filter(c => c && isIsoDate(String(c.date))).map(c => {
+      const before = { in: c.in || null, out: c.out || null, breaks: snapBreaks(c.breaks) };
       if (c.job && typeof c.job.id === 'string') before.job = c.job;
       return Object.assign({}, e, { day_id: e.company + ':' + e.employee_uuid + ':' + c.date, work_date: c.date, before, shadow_of: e.id, whole_before: e.before, whole_date: e.work_date });
-    });
+    }));
   }
   // the whole delete an edit is, or the copy of one on the day after: {before (with carried), date (the first day)} or null
   function wholeInfo(e) {
     if (isWholeDelete(e)) return { before: e.before, date: e.work_date };
     return e && e.shadow_of != null && e.action === 'delete' && isWholeDelete({ action: 'delete', before: e.whole_before }) ? { before: e.whole_before, date: e.whole_date } : null;
   }
+  // (2026-12-04) the run-on shift a whole delete (or its copy) takes, or null for a two-day one in one pay period: {days (every
+  // day, the first included), cross (its days are in two pay periods)}. The worker's kind, and so the page's switch, follows it.
+  function wholeChain(e) {
+    const wi = wholeInfo(e);
+    if (!wi || !Array.isArray(wi.before.chain) || !wi.before.chain.length) return null;
+    const days = [String(wi.date).slice(0, 10)].concat(wi.before.chain.map(c => String(c.date)));
+    return { days, cross: payPeriodFor(days[0], EDIT_ANCHOR_END).from !== payPeriodFor(days[days.length - 1], EDIT_ANCHOR_END).from };
+  }
+  // the carried parts of the first day's entry: its run-on shift's (en.split.chain.parts), else the one 12:00 AM part (en.split)
+  function wholeRest(en) {
+    const sp = (en && en.split) || {};
+    return sp.chain ? sp.chain.parts : [{ date: sp.date, in: sp.in, out: sp.out, breaks: sp.otherBreaks || [] }];
+  }
   // the minutes a whole delete takes off each day, on Gusto's minute arithmetic (its 11:59:59 PM counts as midnight), less the
-  // unpaid meals of each part: {first, carried, total}. en: the first day's entry (editorEntries, en.split.whole).
+  // unpaid meals of each part: {first, carried, total} (carried: every later day together, 2026-12-04). en: the first day's entry
+  // (editorEntries, en.split.whole).
   function wholeMinutes(en, tz) {
-    const sp = (en && en.split) || {}, o = (en && en.orig) || {};
+    const days = wholeDayMinutes(en, tz), first = days[0].min, carried = days.slice(1).reduce((a, p) => a + p.min, 0);
+    return { first, carried, total: first + carried };
+  }
+  // (2026-12-04) the same day by day: [{date, min}], the first day first
+  function wholeDayMinutes(en, tz) {
+    const o = (en && en.orig) || {};
     const meals = list => (list || []).reduce((a, b) => a + (b && b.kind === 'meal' && b.start && b.end ? Math.max(0, gustoMinute(b.end, tz) - gustoMinute(b.start, tz)) : 0), 0);
     const span = (a, b) => a && b ? Math.max(0, gustoMinute(b, tz) - gustoMinute(a, tz)) : 0;
     const mine = ((en && en.breaks) || []).filter(b => b.orig && b.orig.start && b.orig.end).map(b => ({ start: b.orig.start, end: b.orig.end, kind: b.kind }));
-    const first = Math.max(0, span(o.in, o.out) - meals(mine)), carried = Math.max(0, span(sp.in, sp.out) - meals(snapBreaks(sp.otherBreaks)));
-    return { first, carried, total: first + carried };
+    const rest = wholeRest(en).map(p => ({ date: p.date, min: Math.max(0, span(p.in, p.out) - meals(snapBreaks(p.breaks))) }));
+    return [{ date: addDays(rest[0].date, -1), min: Math.max(0, span(o.in, o.out) - meals(mine)) }].concat(rest);
   }
   // "from 4:35 PM Sun, Nov 15 to 7:03 AM Mon, Nov 16"
   function wholeSpan(en, tz) {
-    const sp = en.split || {}, first = addDays(sp.date, -1);
-    return 'from ' + fmtTime(en.orig && en.orig.in, tz) + ' ' + fmtDay(first) + ' to ' + fmtTime(sp.out, tz) + ' ' + fmtDay(sp.date);
+    const rest = wholeRest(en), last = rest[rest.length - 1], first = addDays(rest[0].date, -1);
+    return 'from ' + fmtTime(en.orig && en.orig.in, tz) + ' ' + fmtDay(first) + ' to ' + fmtTime(last.out, tz) + ' ' + fmtDay(last.date);
   }
   // under a whole delete in the editor: what goes from each day
   function wholeText(en, tz) {
-    const m = wholeMinutes(en, tz), sp = en.split || {};
-    return 'This deletes the whole shift ' + wholeSpan(en, tz) + ': ' + durWords(m.first) + ' on ' + fmtDay(addDays(sp.date, -1)) + ' and ' + durWords(m.carried) + ' on ' + fmtDay(sp.date) +
+    const m = wholeMinutes(en, tz), days = wholeDayMinutes(en, tz);
+    if (days.length > 2) {
+      const each = days.map(d => durWords(d.min) + ' on ' + fmtDay(d.date));
+      return 'This deletes the whole shift ' + wholeSpan(en, tz) + ': ' + each.slice(0, -1).join(', ') + ' and ' + each[each.length - 1] +
+        ' (' + durWords(m.total) + ' in all). Gusto kept it as one shift past midnight on every one of these days (likely a missed clock-out), so each of them loses these hours.';
+    }
+    return 'This deletes the whole shift ' + wholeSpan(en, tz) + ': ' + durWords(m.first) + ' on ' + fmtDay(days[0].date) + ' and ' + durWords(m.carried) + ' on ' + fmtDay(days[1].date) +
       ' (' + durWords(m.total) + ' in all). Gusto kept it as one shift past midnight (likely a missed clock-out), so both days lose these hours.';
   }
   // Save's last look before a whole delete goes (2026-11-16 review): the 12:00 AM part on the day after, as that day reads now
@@ -3987,10 +4088,36 @@
     const s = (row.shifts || []).find(x => x && String(x.id) === String(en.id));
     return !!s && !s.hours_only && sameMinute(s.in, sp.in) && sameMinute(s.out, sp.out) && sameBreaks(s.breaks, sp.otherBreaks);
   }
+  // (2026-12-04) the same last look for a run-on shift's (en.split.chain): every carried part, on its day as read now (rows: {date:
+  // row, or null when it has none}), is still the part the editor showed, to the minute with its breaks; and when the last one ends
+  // at Gusto's 11:59 PM (chain.cutoff), the day after (read too) shows no part of it, so the shift did not go on since
+  function chainRestSame(en, rows) {
+    const ch = en && en.split && en.split.chain;
+    if (!ch || !rows) return false;
+    const of = d => { const r = rows[d]; return r && r.work_date === d ? (r.shifts || []).find(x => x && String(x.id) === String(en.id)) || null : null; };
+    for (const p of ch.parts) {
+      const s = of(p.date);
+      if (!s || s.hours_only || !sameMinute(s.in, p.in) || !sameMinute(s.out, p.out) || !sameBreaks(s.breaks, p.breaks)) return false;
+    }
+    return !(ch.cutoff && of(addDays(ch.parts[ch.parts.length - 1].date, 1)));
+  }
+  // the days Save reads again for that last look: every carried part's, and the day after the last when it ends at 11:59 PM
+  function chainReadDays(en) {
+    const ch = en && en.split && en.split.chain;
+    if (!ch) return [];
+    const days = ch.parts.map(p => p.date);
+    return ch.cutoff ? days.concat([addDays(days[days.length - 1], 1)]) : days;
+  }
   // the question Save asks before sending one
-  function wholeConfirmText(en, tz) { return 'Delete the whole shift ' + wholeSpan(en, tz) + '? Both days lose its ' + durWords(wholeMinutes(en, tz).total) + '.'; }
+  function wholeConfirmText(en, tz) {
+    const n = wholeRest(en).length + 1;
+    return 'Delete the whole shift ' + wholeSpan(en, tz) + '? ' + (n > 2 ? 'All ' + n + ' days lose' : 'Both days lose') + ' its ' + durWords(wholeMinutes(en, tz).total) + '.';
+  }
+  // and its yes
+  function wholeYesText(en) { const n = wholeRest(en).length + 1; return n > 2 ? 'Delete all ' + n + ' days' : 'Delete both days'; }
   // the worker holds whole deletes ('delete-split') until a supervised run proves them (the page's EDIT_PROVEN.midnightDelete /
-  // .nyMidnightDelete, set by the page): one waiting then says so, and is never Late (like jobIsHeld)
+  // .nyMidnightDelete, set by the page): one waiting then says so, and is never Late (like jobIsHeld). (2026-12-04) A run-on
+  // shift's ('delete-chain', 'delete-chain-cross') the same way, by its own switches (wholeChain)
   let wholeHeld = null;
   function setWholeHeld(fn) { wholeHeld = typeof fn === 'function' ? fn : null; }
   function wholeIsHeld(e) { return !!wholeInfo(e) && e.breaks_status === 'pending' && !!wholeHeld && !!wholeHeld(e); }
@@ -4024,6 +4151,22 @@
     if (carried) return { role: 'carried', other: prev };
     return null;
   }
+  // (2026-12-04) The whole run-on shift a Gusto shift s on `date` is part of: from its first day's part (the real clock-in) to its
+  // last (a real clock-out, or Gusto's 11:59:59 PM cut-off), one id a day on days in a row, each part but the last ending 11:59:59
+  // PM and each but the first starting 12:00 AM (on the row's clock or the punch's own). around: the person's Gusto shifts on the
+  // days around it [{id, in, out, date, breaks, flag}] (flag: that day carries the sync's midnight_split). {parts: [{id, in, out,
+  // date, breaks, flag}] in day order, s's own included (flag: s's day's, from `flag`), at (s's place), cutoff (the last part ends
+  // 11:59:59 PM)} for two parts or more, else null.
+  function chainOf(s, date, around, tz, clock, flag) {
+    if (!s || s.id == null || s.hours_only || !s.in) return null;
+    const at = (t, h, m, sec) => !!t && (hmsIs(clockParts(t, tz, clock || 'tz'), h, m, sec) || hmsIs(punchParts(t, tz), h, m, sec));
+    const id = String(s.id), on = d => (around || []).find(n => n && n.id != null && String(n.id) === id && n.date === d && !n.hours_only && n.in) || null;
+    const me = { id, in: s.in, out: s.out || null, date, breaks: s.breaks || [], flag: !!flag };
+    const parts = [me];
+    for (let cur = me; parts.length < CHAIN_MAX_DAYS && at(cur.in, 0, 0, 0);) { const p = on(addDays(cur.date, -1)); if (!p || !at(p.out, 23, 59, 59)) break; parts.unshift(p); cur = p; }
+    for (let cur = me; parts.length < CHAIN_MAX_DAYS && at(cur.out, 23, 59, 59);) { const n = on(addDays(cur.date, 1)); if (!n || !at(n.in, 0, 0, 0)) break; parts.push(n); cur = n; }
+    return parts.length > 1 ? { parts, at: parts.indexOf(me), cutoff: at(parts[parts.length - 1].out, 23, 59, 59) } : null;
+  }
   // Why a part of a split shift the editor shows read-only ('split') cannot be changed here, in plain words (en.split)
   function splitWhy(en, tz) {
     const sp = en.split || {};
@@ -4032,6 +4175,16 @@
     if (!sp.forgotten) return 'This shift ran past midnight: Gusto keeps it on two days under one id (it goes on as ' + rest + '). Change it in Gusto.';
     if (!sp.samePeriod) return 'Gusto ran this shift past midnight (likely a missed clock-out), and its part on ' + fmtDay(sp.date) + ' is in another pay period. Fix its end time in Gusto.';
     return 'Gusto ran this shift past midnight: it goes on as ' + rest + ' (likely a missed clock-out). Fix its end time in Gusto.';
+  }
+  // (2026-12-04) What a part of a run-on shift (readonly 'chain', en.split.chain) says: on its first day, that the whole delete is the
+  // fix here (en.split.whole) or that it is fixed in Gusto; on a later day, that it goes from its first day (open: that day can be
+  // opened and deleted from by this sign-in) or is fixed in Gusto. No end time is fixed here: Gusto keeps one clock-out for all days.
+  function chainWhy(en, tz, open) {
+    const ch = en.split.chain, last = ch.parts[ch.parts.length - 1], n = ch.parts.length + 1;
+    const span = 'from ' + fmtTime(ch.firstIn, tz) + ' ' + fmtDay(ch.first) + ' to ' + fmtTime(last.out, tz) + ' ' + fmtDay(last.date);
+    const head = 'Gusto kept this shift running past midnight under one Gusto shift on ' + n + ' days, ' + span + ' (likely a missed clock-out).';
+    if (ch.at === 0) return head + (en.split.whole ? ' Its end time cannot be fixed here: to remove all of it, use Delete the whole shift.' : ' Change it in Gusto.');
+    return head + (open ? ' To remove all of it, open ' + fmtDay(ch.first) + ' and use Delete the whole shift.' : ' Change it in Gusto.');
   }
 
   /* ---------- a morning tap that closed the day before's open shift (Gianni 2026-11-09: clock-in tap fix) ----------
@@ -4242,6 +4395,10 @@
   // this shift is real overnight work. So the whole delete is offered only when this shift itself looks forgotten by the
   // sync's rule (the server's check 4b, to the minute as ts_edit_min counts): its start to the 12:00 AM part's end is over
   // LONG_DAY_MIN, or another punched shift on the next day clocks in within RECLOCK_MS after that end.
+  // (2026-12-04) ctx.chain: the person's Gusto shifts on every day around (chainNeighbors: {id, in, out, date, breaks, flag}),
+  // ctx.chainKnown(date): that day was read (no row there means no shift), and midnight.chain / .chainCross (the page's mayChain,
+  // mayChainCross): a run-on shift (chainOf) gets en.split.chain, and its parts readonly 'chain' (chainHtml) when it runs over three
+  // days or more or ends at Gusto's 11:59 PM cut-off. Without ctx.chain, as before.
   function wholeLooksForgotten(s, other, neighbors) {
     const inMs = Date.parse(s && s.in), outMs = Date.parse(other && other.out);
     if (!isFinite(inMs) || !isFinite(outMs)) return false;
@@ -4277,6 +4434,25 @@
           // has a clock-out, for a sign-in the page lets send one (ctx.midnight.whole; none passed: as before)
           whole: sp.role === 'first' && forgotten && samePeriod && !!sp.other.out && !!mid.whole && wholeLooksForgotten(s, sp.other, c.neighbors),
           otherBreaks: sp.other.breaks || [], unpaidMin: snapBreaks(sp.other.breaks).reduce((a, b) => a + (b.kind === 'meal' && b.start && b.end ? Math.max(0, gustoMinute(b.end, tz) - gustoMinute(b.start, tz)) : 0), 0) };
+        // (2026-12-04) a run-on shift (ctx.chain: the person's Gusto shifts on the days around it, chainOf): over three days or more,
+        // or ended by Gusto's 11:59 PM cut-off, it is one 'chain' here (read-only) that its first day deletes as a whole
+        // (DELETE_CHAIN_NOTE); a two-day one into another pay period keeps its parts' own fixes and is deleted the same way.
+        // chain.ok: the server's rules for it (supabase/ts-edit-run-on-shift.sql): every day flagged, the last part clocked out and
+        // over (after a cut-off, the day after over and read: ctx.chainKnown), at most two pay periods, and two days looking like a
+        // missed clock-out (wholeLooksForgotten); whole: ok, on its first day, for a sign-in the page lets send one
+        // (ctx.midnight.chain, or .chainCross when its days are in two pay periods)
+        const ch = c.chain ? chainOf(s, raw.work_date, c.chain, tz, rowClock(raw), forgotten) : null;
+        if (ch && (ch.parts.length > 2 || ch.cutoff || en.split.cross)) {
+          const p0 = ch.parts[0], last = ch.parts[ch.parts.length - 1], after = addDays(last.date, 1);
+          const cross = payPeriodFor(p0.date, EDIT_ANCHOR_END).from !== payPeriodFor(last.date, EDIT_ANCHOR_END).from;
+          const ok = ch.parts.length <= CHAIN_MAX_DAYS && ch.parts.every(p => p.flag) && !!last.out && last.date <= today
+            && (!ch.cutoff || (after <= today && typeof c.chainKnown === 'function' && !!c.chainKnown(after)))
+            && last.date <= addDays(payPeriodFor(p0.date, EDIT_ANCHOR_END).to, 14)
+            && (ch.parts.length > 2 || wholeLooksForgotten(p0, last, c.chain));
+          en.split.chain = { first: p0.date, firstIn: p0.in, at: ch.at, cross, cutoff: ch.cutoff, run: ch.parts.length > 2 || ch.cutoff, ok,
+            parts: ch.parts.slice(1).map(p => ({ date: p.date, in: p.in || null, out: p.out || null, breaks: p.breaks || [] })) };
+          en.split.whole = ch.at === 0 && ok && (cross ? !!mid.chainCross : !!mid.chain);
+        }
       }
       if (s.hours_only) { en.readonly = 'hours'; en.worked = +s.worked_min || 0; }
       else if (b && stillWorking(b, raw.work_date, today, nowMs)) {
@@ -4286,6 +4462,8 @@
       else if (sendingOn(s.id)) en.readonly = 'applying';
       else if (b && b.edited && (b.edited.times === 'sent' || b.edited.breaks === 'sent')) en.readonly = 'sent';
       else if (!b && live.some(e => e.action === 'delete' && String(e.shift_id) === String(s.id) && e.breaks_status === 'applied')) en.readonly = 'sent';
+      // (2026-12-04) a part of a run-on shift (en.split.chain.run): no change of its times here, only the whole delete
+      else if (en.split && en.split.chain && en.split.chain.run) en.readonly = 'chain';
       else if (en.split && en.split.role === 'carried') en.readonly = 'carried';
       else if (en.split && !en.split.fix && !en.split.whole) en.readonly = 'split';
       en.start = entryKey(en);
@@ -4302,6 +4480,11 @@
     }
     return out.sort((a, b) => ((secOf(a.orig.in) - secOf(b.orig.in)) || 0));
   }
+  // (2026-12-04) "Delete the whole shift" on a run-on shift's first day: a delete with the chain marker and after.days, the days it
+  // takes besides this one (the server checks them against what it finds); whole and chain, so Save asks first and reads them again
+  function chainOp(en) {
+    return { type: 'submit', key: en.key, shift_id: en.id, action: 'delete', after: { days: en.split.chain.parts.map(p => p.date) }, expect: (en.pendingIds || []).slice(), note: DELETE_CHAIN_NOTE, whole: true, chain: true };
+  }
   // What Save sends: {ops: [{type: 'submit', key, shift_id, action, after, expect?} | {type: 'cancel', key, id}],
   // errors: {entryKey: [{code, msg}]}}. Nothing is sent while any changed shift has a problem. A shift put
   // back to exactly what Gusto has sends an update only when a change of it still waits (the server keeps
@@ -4316,6 +4499,15 @@
         ops.push({ type: 'submit', key: en.key, shift_id: en.id, action: 'delete', after: null, expect: [], note: END_AT_MIDNIGHT_NOTE });
         continue;
       }
+      // (2026-12-04) a part of a run-on shift: only "Delete the whole shift" on its first day goes (chainOp), and Keep this shift on
+      // one waiting takes it back (the shift as Gusto has it, as for any shift); its times never change here
+      if (en.readonly === 'chain') {
+        const moved = entryKey(en) !== en.start;
+        if (moved && en.del && en.split && en.split.whole) ops.push(chainOp(en));
+        else if (moved && !en.del && (en.pendingIds || []).length) ops.push({ type: 'submit', key: en.key, shift_id: en.id, action: 'update', after: entryAfter(en, date, tz), expect: (en.pendingIds || []).slice() });
+        if (!en.del) finals.push({ key: en.key, after: entryAfter(en, date, tz), changed: false });
+        continue;
+      }
       const changed = !en.readonly && entryKey(en) !== en.start;
       if (en.readonly === 'hours') continue;                    // placeholder clock times: never an overlap
       if (!changed) { if (!en.del) finals.push({ key: en.key, after: entryAfter(en, date, tz), changed: false }); continue; }
@@ -4324,6 +4516,8 @@
         if (en.kind === 'add') ops.push({ type: 'cancel', key: en.key, id: en.addEditId });
         // (2026-11-16) "Delete the whole shift": the first day's part of a forgotten clock-out Gusto split at midnight goes as a
         // delete with the reason the server and the worker read (DELETE_WHOLE_NOTE); both days lose it
+        // (2026-12-04: a two-day one into another pay period goes as a run-on shift's, chainOp)
+        else if (en.kind === 'shift' && en.split && en.split.whole && en.split.chain) ops.push(chainOp(en));
         else if (en.kind === 'shift' && en.split && en.split.whole) ops.push({ type: 'submit', key: en.key, shift_id: en.id, action: 'delete', after: null, expect: (en.pendingIds || []).slice(), note: DELETE_WHOLE_NOTE, whole: true });
         else ops.push({ type: 'submit', key: en.key, shift_id: en.id, action: 'delete', after: null, expect: (en.pendingIds || []).slice() });
         continue;
@@ -5070,6 +5264,8 @@
     DELETE_WHOLE_NOTE, isWholeDelete, nextDayId, sqlDay, wholeShadows, wholeInfo, wholeMinutes, wholeText, wholeConfirmText, wholeRestSame, setWholeHeld, wholeIsHeld,
     // a forgotten clock-out run past midnight into the next pay period, fixed with its first day's end (2026-11-21)
     isCrossEnd, setCrossHeld, crossIsHeld,
+    // a run-on shift (more days, or into the next pay period) deleted as a whole (2026-12-04)
+    DELETE_CHAIN_NOTE, CHAIN_MAX_DAYS, isChainDelete, wholeParts, wholeChain, wholeRest, wholeDayMinutes, chainOf, chainWhy, chainRestSame, chainReadDays, wholeYesText, chainOp,
     planErrorSummary, blankDay, pendingBlankRows, addablePeople, pickFrom, durWords,
     // + Add time from a person's header, and the reload notice (2026-11-16)
     addPick, pageTag, loadedTag, reloadDecision, RELOAD_EVERY_MS, RELOAD_SHOWN_MS, reloadDue,
@@ -5908,6 +6104,13 @@
     // full viewers get it (theirs wait for that run). NY:midnight-split-cross proven 2026-11-21 1:11 PM (edit dbcdaec9, supervised),
     // so New York's go at the next run (still admins and full viewers only there, by mayMidnight, until NY:midnight-split is proven).
     midnightCross: false, nyMidnightCross: true,
+    // 2026-12-04 (Gianni: "yes" to "Delete the whole shift" for run-on shifts of any length; he watches the first real one): a
+    // run-on shift deleted as a whole from its first day (DELETE_CHAIN_NOTE: three days or more, or two ended by Gusto's 11:59 PM
+    // cut-off) is the worker's 'delete-chain', and one whose days are in two pay periods its 'delete-chain-cross', each held in
+    // California and New York until a supervised run proves it there. chainDelete waits for CA:delete-chain, nyChainDelete for
+    // NY:delete-chain, chainCross for CA:delete-chain-cross, nyChainCross for NY:delete-chain-cross; until then only admins and full
+    // viewers get them (theirs wait for that run).
+    chainDelete: false, nyChainDelete: false, chainCross: false, nyChainCross: false,
     // 2026-10-29: a note added here (ts_edits action 'note') is a kind of write of its own, held by the worker until a
     // supervised run proves it, in California (CA:note) and New York (NY:note) apart. Until then only admins and full
     // viewers get Add a note (theirs wait for that run). note once CA:note is proven, nyNote once NY:note is.
@@ -5936,8 +6139,11 @@
   C.setShiftOutOf(e => { const r = S.rows.get(e.day_id), s = r && (r.shifts || []).find(x => x && String(x.id) === String(e.shift_id)); return s ? s.out || null : undefined; });
   // and once Gusto shows the clock-out, it waits for the first supervised run while the worker holds that kind (C.startIsHeld)
   C.setStartHeld(e => { const r = S.rows.get(e.day_id), reg = e.region || (r ? rowRegion(r) : 'CA'); return !EDIT_PROVEN.startAfterClockout || (reg === 'NY' && !EDIT_PROVEN.nyStartAfterClockout); });
-  // and a whole-shift delete waits for the first supervised 'delete-split' run in its region (C.wholeIsHeld, 2026-11-16)
-  C.setWholeHeld(e => { const r = dayRaw(e.day_id), reg = e.region || (r ? rowRegion(r) : 'CA'); return !EDIT_PROVEN.midnightDelete || (reg === 'NY' && !EDIT_PROVEN.nyMidnightDelete); });
+  // and a whole-shift delete waits for the first supervised 'delete-split' run in its region (C.wholeIsHeld, 2026-11-16); a run-on
+  // shift's for the first 'delete-chain' (or, its days in two pay periods, 'delete-chain-cross') run there (C.wholeChain, 2026-12-04)
+  C.setWholeHeld(e => { const r = dayRaw(e.day_id), reg = e.region || (r ? rowRegion(r) : 'CA'), ch = C.wholeChain(e);
+    if (ch) return reg === 'NY' ? !EDIT_PROVEN[ch.cross ? 'nyChainCross' : 'nyChainDelete'] : !EDIT_PROVEN[ch.cross ? 'chainCross' : 'chainDelete'];
+    return !EDIT_PROVEN.midnightDelete || (reg === 'NY' && !EDIT_PROVEN.nyMidnightDelete); });
   // and a fix of a shift that ran into the next pay period waits for the first supervised 'midnight-split-cross' run in its
   // region (C.crossIsHeld, 2026-11-21), each region on its own switch (review 2026-11-21: the first such run is planned in New
   // York, and the worker never lets one region's run unlock the other)
@@ -5951,6 +6157,10 @@
   function mayMidnight(r) { return mayEdit('midnight') && (rowRegion(r) !== 'NY' || mayEdit('nyMidnight')); }
   // and "Delete the whole shift" ('delete-split'), the same way
   function mayWhole(r) { return mayEdit('midnightDelete') && (rowRegion(r) !== 'NY' || mayEdit('nyMidnightDelete')); }
+  // (2026-12-04) and on a run-on shift ('delete-chain'), and on one whose days are in two pay periods ('delete-chain-cross'), each by
+  // the day's region on its own switch (the worker proves each region apart)
+  function mayChain(r) { return mayEdit(rowRegion(r) === 'NY' ? 'nyChainDelete' : 'chainDelete'); }
+  function mayChainCross(r) { return mayEdit(rowRegion(r) === 'NY' ? 'nyChainCross' : 'chainCross'); }
   // (2026-11-21) and the first-day end fix (or the clock-in tap fix) of one whose first day ends a pay period: the first-day
   // fix's own rule, plus its own switch per region until a supervised 'midnight-split-cross' run proves it there (New York's
   // alone for a New York day: the worker proves each region apart)
@@ -7911,7 +8121,7 @@
     hideTip(); setPop('');
     const tok = ++edTok;
     E.pick = null;
-    E.rowId = dayId; E.note = ''; E.err = ''; E.errList = []; E.busy = false; E.confirm = ''; E.wholeKey = ''; E.entries = []; E.stamp = ''; E.stale = false; E.nbRows = [];
+    E.rowId = dayId; E.note = ''; E.err = ''; E.errList = []; E.busy = false; E.confirm = ''; E.wholeKey = ''; E.entries = []; E.stamp = ''; E.stale = false; E.nbRows = []; E.nbDays = [];
     E.pickJust = false; E.pickMsg = {}; resetNoteBox(); resetTap();
     E.back = back || document.activeElement;
     E.loading = !DEMO;
@@ -7922,14 +8132,16 @@
       // a failed read keeps what the board had: Save reads again and checks. The days around it, when not loaded, too.
       const [, nb] = await Promise.all([refreshDay(dayId), neighborDays(dayRaw(dayId))]);
       if (tok !== edTok) return;        // closed (or opened on another day) meanwhile
-      E.nbRows = nb;
+      E.nbRows = nb; E.nbDays = nb.days || [];
       E.loading = false;
       render();
     }
     const raw = dayRaw(dayId);
     if (!raw || !canEditRow(raw)) { closeEditor(); toast(noEditMsg(raw)); return; }
     E.entries = C.editorEntries(raw, boardRow(raw), editsFor(dayId), actor(), { today: rowToday(raw), now: Date.now(), neighbors: rawNeighbors(raw),
-      midnight: { fix: mayMidnight(raw), end: mayEdit('midnightEnd'), whole: mayWhole(raw), cross: mayCross(raw) } });
+      // (2026-12-04) the person's other days a run-on shift may run over, and which were read
+      chain: chainNeighbors(raw), chainKnown: dayKnown,
+      midnight: { fix: mayMidnight(raw), end: mayEdit('midnightEnd'), whole: mayWhole(raw), cross: mayCross(raw), chain: mayChain(raw), chainCross: mayChainCross(raw) } });
     E.stamp = C.dayStamp(raw, editsFor(dayId));
     E.seq = E.entries.length;
     const added = opts && opts.addShift && raw.blank && mayEdit('add') ? C.newEntry('e' + (++E.seq)) : null;
@@ -7950,7 +8162,7 @@
     const k = E.rowId;
     $('editPanel').hidden = true;
     if ($('adminPanel').hidden) document.body.classList.remove('modal');
-    E.rowId = ''; E.entries = []; E.note = ''; E.err = ''; E.errList = []; E.confirm = ''; E.wholeKey = ''; E.busy = false; E.loading = false; E.stamp = ''; E.stale = false; E.nbRows = [];
+    E.rowId = ''; E.entries = []; E.note = ''; E.err = ''; E.errList = []; E.confirm = ''; E.wholeKey = ''; E.busy = false; E.loading = false; E.stamp = ''; E.stale = false; E.nbRows = []; E.nbDays = [];
     E.blank = null; E.pick = null; E.pickJust = false; E.pickMsg = {}; resetNoteBox(); resetTap();
     const b = E.back; E.back = null;
     const to = b && b.isConnected ? b : addBackTarget(b) || rowEditTarget(k);   // a re-render (after Save) replaced the button
@@ -8020,7 +8232,7 @@
     const it = o.who ? C.addPick(addablePeople(), [{ company: o.who.company, employee_uuid: o.who.uuid }]) : null;
     hideTip(); setPop('');
     edTok++;
-    E.rowId = ''; E.entries = []; E.note = ''; E.err = ''; E.errList = []; E.confirm = ''; E.wholeKey = ''; E.busy = false; E.loading = false; E.stamp = ''; E.stale = false; E.nbRows = [];
+    E.rowId = ''; E.entries = []; E.note = ''; E.err = ''; E.errList = []; E.confirm = ''; E.wholeKey = ''; E.busy = false; E.loading = false; E.stamp = ''; E.stale = false; E.nbRows = []; E.nbDays = [];
     E.blank = null; E.pickJust = false; E.pickMsg = {}; resetNoteBox(); resetTap();
     E.pick = { label: it ? it.label : '', day: o.day != null ? (addDayOk(o.day) ? o.day : '') : it ? '' : today(), err: '' };
     E.back = back || document.activeElement;
@@ -8113,7 +8325,7 @@
     const foot = E.confirm === 'close'
       ? h`<span class="confirm">Discard what you typed?</span><button type="button" class="btn danger" data-act="ed-close-yes">Discard</button><button type="button" class="btn" data-act="ed-close-no">Keep editing</button>`
       // (2026-11-16) a whole-shift delete asks once more, naming both days and the hours they lose
-      : wen && wen.split ? h`<span class="confirm">${C.wholeConfirmText(wen, tz)}</span><button type="button" class="btn danger" data-act="ed-whole-yes">Delete both days</button><button type="button" class="btn" data-act="ed-whole-no">Go back</button>`
+      : wen && wen.split ? h`<span class="confirm">${C.wholeConfirmText(wen, tz)}</span><button type="button" class="btn danger" data-act="ed-whole-yes">${C.wholeYesText(wen)}</button><button type="button" class="btn" data-act="ed-whole-no">Go back</button>`
       : h`<button type="button" class="btn" data-act="ed-close"${E.busy ? ' disabled' : ''}>Cancel</button>${E.stale && !E.busy ? h`<button type="button" class="btn" data-act="ed-reload">Reload this day</button>` : ''}<button type="submit" class="btn primary"${E.busy ? ' disabled' : ''}>${E.busy ? 'Saving...' : 'Save changes'}</button>`;
     return h`<p class="ed-copy">${C.editTimingText(tz)} Times are ${C.regionDef(raw.region).tzName}.</p>
       ${periodHint(raw, tz)}
@@ -8144,6 +8356,7 @@
     const bad = !!en.err || !!(en.brkErr && Object.keys(en.brkErr).length);
     if (en.readonly === 'hours') return h`<div class="ed-shift ro"><div class="ed-sh-head"><b>${label}</b></div><p class="pd-fine">Hours entered in Gusto without clock times (${hrs(en.worked)} h). Change these in Gusto.</p></div>`;
     if (en.readonly === 'carried') return carriedHtml(en, label, pend, times);
+    if (en.readonly === 'chain') return chainHtml(en, label, pend, times);
     if (en.readonly === 'split') return h`<div class="ed-shift ro"><div class="ed-sh-head"><b>${label}</b>${pend}</div><p class="ed-ro">${en.del ? 'Deleted: ' : ''}${times}</p><p class="pd-fine">${C.splitWhy(en, tz)}</p></div>`;
     if (en.readonly) return h`<div class="ed-shift ro"><div class="ed-sh-head"><b>${label}</b>${pend}</div><p class="ed-ro">${en.del ? 'Deleted: ' : ''}${times}</p><p class="pd-fine">${en.readonly === 'sent'
       ? 'Just sent to Gusto. It can be changed here after the next sync.'
@@ -8249,8 +8462,9 @@
     // (2026-11-16) a whole-shift delete from the day before waits: this part goes with it, and nothing else is offered here
     if (en.del && (en.pendingIds || []).some(id => C.isWholeDelete(S.edits.get(id)))) return h`<div class="ed-shift ro del" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}</div><p class="ed-ro">Deleted: ${times}</p>
       <p class="pd-fine">Goes with the whole shift deleted from ${prevDay} (waiting to go to Gusto).</p></div>`;
-    // (Delete the whole shift is offered only within one pay period)
-    const wholeOk = canOpen && en.split.samePeriod && mayWhole(prevRow) && !!(en.orig && en.orig.out);
+    // (Delete the whole shift is offered only within one pay period; since 2026-12-04 into the next one too, as a run-on shift's, to a
+    // sign-in the page lets send one there: mayChainCross)
+    const wholeOk = canOpen && (en.split.samePeriod ? mayWhole(prevRow) : !!(en.split.chain && en.split.chain.ok) && mayChainCross(prevRow)) && !!(en.orig && en.orig.out);
     if (en.endAtMidnight) return h`<div class="ed-shift del" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}<span class="spacer"></span><button type="button" class="btn sm" data-act="ed-end-midnight-undo" data-ek="${en.key}">Keep this part</button></div>
       <p class="ed-ro"><s>${times}</s> goes, and the ${prevDay} shift ends at 11:59 PM.</p></div>`;
     // the clock-in tap (2026-11-09): this part ended at a morning tap that was likely the day's clock-in (tapHtml)
@@ -8258,6 +8472,28 @@
     return h`<div class="ed-shift ro" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}</div><p class="ed-ro">${en.del ? 'Deleted: ' : ''}${times}</p>
       <p class="pd-fine">${carriedText(en, prevDay, canOpen, wholeOk)}</p>
       ${canOpen || canEnd ? h`<div class="ed-more">${canOpen ? h`<button type="button" class="btn sm" data-act="ed-open-day" data-k="${prevKey}"${E.busy ? ' disabled' : ''}>Open ${prevDay}</button>` : ''}${canEnd ? h`<button type="button" class="linkbtn" data-act="ed-end-midnight" data-ek="${en.key}"${E.busy ? ' disabled' : ''}>It really ended at midnight: end it at 11:59 PM</button>` : ''}</div>` : ''}${tp}</div>`;
+  }
+  // (2026-12-04) A part of a run-on shift (en.split.chain, readonly 'chain'): its times never change here (Gusto keeps one clock-out
+  // for all its days). Its first day offers "Delete the whole shift" (en.split.whole: this sign-in may send one, mayChain or
+  // mayChainCross); pressed, every part is struck with what each day loses (C.wholeText) and Keep this shift takes it back. A later
+  // day says the shift goes from its first day, with Open <first day> when that day is on the board and this sign-in can delete it
+  // there; a part waiting to go with a whole delete says so.
+  function chainHtml(en, label, pend, times) {
+    const raw = dayRaw(E.rowId), tz = raw ? C.rowTz(raw) : C.TZ, ch = en.split.chain, firstDay = C.fmtDay(ch.first);
+    const err = en.err ? h`<div class="inline-err" role="alert">${en.err}</div>` : '';
+    if (ch.at === 0) {
+      const all = [times].concat(ch.parts.map(p => C.fmtTime(p.in, tz) + ' - ' + C.fmtTime(p.out, tz) + ' on ' + C.fmtDay(p.date)));
+      if (en.del) return h`<div class="ed-shift del${err ? ' bad' : ''}" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}<span class="spacer"></span><button type="button" class="btn sm" data-act="ed-undel" data-ek="${en.key}">Keep this shift</button></div>
+        <p class="ed-ro">${all.map((t, i) => h`${i ? (i === all.length - 1 ? ' and ' : ', ') : ''}<s>${t}</s>`)} will be deleted.</p><p class="pd-fine ed-whole">${C.wholeText(en, tz)}</p>${err}</div>`;
+      return h`<div class="ed-shift ro" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}<span class="spacer"></span>${en.split.whole && mayEdit('delete') ? h`<button type="button" class="linkbtn danger" data-act="ed-del" data-ek="${en.key}">Delete the whole shift</button>` : ''}</div>
+        <p class="ed-ro">${times}</p><p class="pd-fine">${C.chainWhy(en, tz)}</p>${err}</div>`;
+    }
+    if (en.del && (en.pendingIds || []).some(id => C.isWholeDelete(S.edits.get(id)))) return h`<div class="ed-shift ro del" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}</div><p class="ed-ro">Deleted: ${times}</p>
+      <p class="pd-fine">Goes with the whole shift deleted from ${firstDay} (waiting to go to Gusto).</p></div>`;
+    const key = raw ? raw.company + ':' + raw.employee_uuid + ':' + ch.first : '', firstRow = key ? S.rows.get(key) || null : null;
+    const open = !!firstRow && ch.ok && canEditRow(firstRow) && (ch.cross ? mayChainCross(firstRow) : mayChain(firstRow)) && mayEdit('delete');
+    return h`<div class="ed-shift ro" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}</div><p class="ed-ro">${en.del ? 'Deleted: ' : ''}${times}</p>
+      <p class="pd-fine">${C.chainWhy(en, tz, open)}</p>${open ? h`<div class="ed-more"><button type="button" class="btn sm" data-act="ed-open-day" data-k="${key}"${E.busy ? ' disabled' : ''}>Open ${firstDay}</button></div>` : ''}</div>`;
   }
   /* The clock-in tap's small form (Gianni 2026-11-09: clock-in tap fix), on the carried part of the day it ended: "7:46 AM was
      the clock-in for today" opens "Yesterday's real end" (from the person's own note when it gives one) and Save. Save sends
@@ -8645,7 +8881,9 @@
           // pay period on every one, and stores a put-back as a plain one): the day after, whether the sign-in being previewed can
           // see it (the server's ts_can_view), and whether its pay period is closed
           next: op.whole || op.action === 'update' ? dayRaw(C.nextDayId(raw)) : null, canView: r => { const v = filterViewer(); return !v || C.canView(v, r.company, C.deptOf(r), r.employee_uuid, r.region); },
-          closedOn: r => periodClosed(r) });
+          closedOn: r => periodClosed(r),
+          // (2026-12-04) a run-on shift's whole delete reads each of its later days
+          dayOf: op.chain ? (id => dayRaw(id)) : null });
       if (!res.ok) return { error: res.error };
       S.edits = new Map(res.edits.map(x => [x.id, x])); editsChanged();
       return { edit: res.edit };
@@ -8703,16 +8941,49 @@
   // The person's day before and day after when the board has not loaded them (the first or last day it shows), read once
   // as the editor opens, for the midnight check above. [] in demo or when the read fails (Save still works; Gusto refuses
   // an overlapping shift itself).
+  // (2026-12-04) On a day with a shift that ran past midnight, the person's other days a run-on shift may run over too
+  // (chainDates). The rows carry .days: the days asked, so that one with no row is known to have no shift (dayKnown).
   async function neighborDays(raw) {
-    if (DEMO || !raw) return [];
-    const want = [C.addDays(raw.work_date, -1), C.addDays(raw.work_date, 1)].filter(d => !(S.fetched || []).some(f => f.from <= d && d <= f.to));
-    if (!want.length) return [];
+    const none = Object.assign([], { days: [] });
+    if (DEMO || !raw) return none;
+    const want = chainDates(raw).filter(d => !(S.fetched || []).some(f => f.from <= d && d <= f.to));
+    if (!want.length) return none;
     try {
       const { data, error } = await sb.from('ts_days').select('*').eq('company', raw.company).eq('employee_uuid', raw.employee_uuid).in('work_date', want);
       if (error) throw error;
-      return (data || []).map(r => C.normRow(r));
-    } catch (e) { console.warn('days around this one not read', e); return []; }
+      return Object.assign((data || []).map(r => C.normRow(r)), { days: want });
+    } catch (e) { console.warn('days around this one not read', e); return none; }
   }
+  // the days neighborDays reads for a day: the day before and after it; and, when one of its shifts touches midnight (Gusto's
+  // 11:59:59 PM or 12:00:00 AM), every day of the editable window up to the row's today, up to CHAIN_MAX_DAYS - 1 either side
+  function chainDates(raw) {
+    const near = [C.addDays(raw.work_date, -1), C.addDays(raw.work_date, 1)];
+    const tz = C.rowTz(raw), cl = C.rowClock(raw), is = (q, h, m, sec) => !!q && q.h === h && q.m === m && q.s === sec;
+    const at = (t, h, m, sec) => !!t && (is(C.clockParts(t, tz, cl), h, m, sec) || is(C.punchParts(t, tz), h, m, sec));
+    if (!(raw.shifts || []).some(x => x && !x.hours_only && (at(x.out, 23, 59, 59) || at(x.in, 0, 0, 0)))) return near;
+    const today = rowToday(raw), out = [];
+    for (let k = 1 - C.CHAIN_MAX_DAYS; k < C.CHAIN_MAX_DAYS; k++) {
+      const d = C.addDays(raw.work_date, k);
+      if (k && (near.includes(d) || (C.canEditDate(d, today) && d <= today))) out.push(d);
+    }
+    return out;
+  }
+  // (2026-12-04) the person's Gusto shifts (as the last sync has them) on every loaded day around a row (the board's, or read as the
+  // editor opened: E.nbRows), with whether that day carries the sync's midnight_split flag: a run-on shift's days (C.chainOf)
+  function chainNeighbors(raw) {
+    const out = [], seen = new Set(), rows = [...S.rows.values()].concat(E.rowId === raw.id ? E.nbRows || [] : []);
+    const lo = C.addDays(raw.work_date, 1 - C.CHAIN_MAX_DAYS), hi = C.addDays(raw.work_date, C.CHAIN_MAX_DAYS - 1);
+    for (const r of rows) {
+      if (!r || r.company !== raw.company || r.employee_uuid !== raw.employee_uuid || r.work_date < lo || r.work_date > hi || seen.has(r.work_date)) continue;
+      seen.add(r.work_date);
+      const flag = (r.flags || []).some(f => f && f.code === 'midnight_split');
+      for (const x of r.shifts || []) if (x && !x.hours_only && x.in) out.push({ id: x.id != null ? String(x.id) : null, in: x.in, out: x.out || null, date: r.work_date, breaks: x.breaks || [], flag });
+    }
+    return out;
+  }
+  // (2026-12-04) was this day read for the open editor's person (a day the board loaded, or one the editor read as it opened), so
+  // that no row there means no shift
+  function dayKnown(d) { return (S.fetched || []).some(f => f.from <= d && d <= f.to) || (E.nbDays || []).includes(d); }
   // the day after a row's, read again for a whole-shift delete's last look (C.wholeRestSame): {ok, row (null: no such day now),
   // error}. A day in the loaded range through refreshDay (so the board and a Reload get it too); one outside it on its own, as
   // neighborDays reads it, since S.rows keeps only loaded days (a Reload reads it again there)
@@ -8727,12 +8998,36 @@
       return { ok: true, row: r ? C.normRow(r) : null };
     } catch (e) { console.warn('the day after not read again', e); return { ok: false, error: errText(e) }; }
   }
+  // (2026-12-04) the days a run-on shift's whole delete takes (and the day after its last, C.chainReadDays), read again for Save's
+  // last look (C.chainRestSame): {ok, rows: {date: row | null}, error}. A loaded day through refreshDay (the board gets it too), the
+  // others in one read of the person's days, as neighborDays reads them
+  async function readChainDays(raw, dates) {
+    const rows = {}, idOf = d => raw.company + ':' + raw.employee_uuid + ':' + d;
+    if (DEMO) { for (const d of dates) rows[d] = dayRaw(idOf(d)); return { ok: true, rows }; }
+    const rest = [];
+    for (const d of dates) {
+      if (!(S.fetched || []).some(f => f.from <= d && d <= f.to)) { rest.push(d); continue; }
+      const r = await refreshDay(idOf(d));
+      if (!r.ok) return r;
+      rows[d] = S.rows.get(idOf(d)) || null;
+    }
+    if (!rest.length) return { ok: true, rows };
+    try {
+      const { data, error } = await sb.from('ts_days').select('*').eq('company', raw.company).eq('employee_uuid', raw.employee_uuid).in('work_date', rest);
+      if (error) throw error;
+      for (const d of rest) rows[d] = null;
+      for (const r of data || []) rows[r.work_date] = C.normRow(r);
+      return { ok: true, rows };
+    } catch (e) { console.warn('the days of the shift not read again', e); return { ok: false, error: errText(e) }; }
+  }
   // Save: the day as one, all or nothing (a change sent while another shift of the day is refused could leave Gusto in a state
   // the manager never saw). opts.wholeOk: "Delete both days" was pressed, so a whole-shift delete may go (2026-11-16).
   const WHOLE_OFF = 'Deleting a whole shift is not switched on yet: delete it in Gusto.';
   // (2026-11-21) a fix of a shift that ran into the next pay period, which a server without
   // supabase/ts-edit-cross-period-midnight.sql stores without its 12:00 AM part (the worker would refuse it): taken back at once
   const CROSS_OFF = 'Fixing a shift that ran into the next pay period is not switched on yet: fix its end time in Gusto.';
+  // (2026-12-04) a run-on shift's whole delete, which a server without supabase/ts-edit-run-on-shift.sql stores as a plain delete
+  const CHAIN_OFF = 'Deleting a shift that ran on over several days is not switched on yet: delete it in Gusto, one day at a time.';
   const PLAN_ERR = 'Nothing was saved. Fix the shift named below, then save again.';   // with E.errList under it
   async function saveDayEdits(opts) {
     if (E.pick) return;
@@ -8801,7 +9096,18 @@
     // the shift only while Gusto still shows it so.
     const restOp = wholeOp || plan.ops.find(o => o.cross);
     const wen = restOp ? edEntry(restOp.key) : null;
-    if (wen) {
+    // (2026-12-04) a run-on shift's whole delete: every day it takes is read again, and the day after its last when that ends at
+    // Gusto's 11:59 PM (C.chainRestSame); nothing goes when any of them is not what the editor showed and the question named
+    if (wen && restOp.chain) {
+      const cr = await readChainDays(raw, C.chainReadDays(wen)), first = C.fmtDay(wen.split.chain.parts[0].date);
+      if (!cr.ok || !C.chainRestSame(wen, cr.rows)) {
+        E.busy = false; render();
+        E.stale = cr.ok;
+        E.err = cr.ok ? 'The rest of this shift from ' + first + ' on changed since you opened this day. Reload it and try again.'
+          : "Couldn't check the rest of this shift from " + first + ' for newer changes, so nothing was saved. Try again in a moment (' + cr.error + ').';
+        renderEditor(); return;
+      }
+    } else if (wen) {
       const nx = await readNextDay(raw), nd = C.fmtDay(wen.split.date);
       if (!nx.ok || !C.wholeRestSame(wen, nx.row)) {
         E.busy = false; render();
@@ -8820,6 +9126,13 @@
       if ((op.wait || []).some(w => failed.has(w))) { failed.add(op.key); if (en) en.err = "Not saved: it moves into another shift's time, and that shift's change did not save."; continue; }
       const res = await runEditOp(raw, op, op.note ? C.cutUnits(op.note + (note ? ': ' + note : ''), C.EDIT_RULES.noteMax) : note);
       if (res.error) { failed.add(op.key); if (en) en.err = (op.type === 'cancel' ? "Couldn't cancel the change that was waiting: " : "Couldn't save this shift: ") + res.error; continue; }
+      // (2026-12-04) a server older than supabase/ts-edit-run-on-shift.sql stores a run-on shift's whole delete as a plain delete
+      // (no carried part): taken back at once the same way, in its own words
+      if (op.chain && !(res.edit && res.edit.before && Array.isArray(res.edit.before.chain))) {
+        if (res.edit && res.edit.id) await runEditOp(raw, { type: 'cancel', key: op.key, id: res.edit.id }, '');
+        failed.add(op.key); undone = true; if (en) en.err = CHAIN_OFF;
+        continue;
+      }
       // (d) a server older than supabase/ts-edit-whole-shift-blank-day.sql stores a plain delete of the first day's part, which
       // the worker refuses: it is taken back at once, and the manager is told to delete it in Gusto
       if (op.whole && !(res.edit && res.edit.before && res.edit.before.carried)) {
