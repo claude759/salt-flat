@@ -968,10 +968,8 @@ launch. The check fails if one of the three pieces is missing.
   isn't offered on an admin's row. A universal BA-app admin can still set any password (the trade-off he chose). The real off
   switches: the Timesheet Admin page's Active (Google), or `app_signin` false from Gianni's Mac. Mark only a login that
   exists and whose password the person set. The button shows when `ts_me` answers active (not in Grower view; asked again on
-  Refresh and the poll if that failed). Marked: nobody yet. Gianni approved switching on Gianni, Raul and Victoria (2026-12-03),
-  which waits on `cult-account`'s new version going live: the auto-mode safety check refused the deploy twice (it wants
-  Gianni's own yes in the session that deploys). Run `~/claude-sql/pending/ts-app-signin-people-2026-12-03.sql` only after a
-  download of the deployed function matches the repo. Scott, Antonio, Liz and Nick have no Timesheet access yet. Not done (his call): People can still set the password of other non-admin logins (BAs, office
+  Refresh and the poll if that failed). Marked since 2026-12-03 (Gianni: "Yes, deploy it", once `cult-account` version 9 was
+  live and matched the repo): Gianni, Raul, Victoria. Scott, Antonio, Liz and Nick have no Timesheet access yet. Not done (his call): People can still set the password of other non-admin logins (BAs, office
   staff, people with other apps' access) and demote another Cultivation admin first; limiting its password actions to
   growers' logins would close that.
 - **Signing people out and Remove access** (Gianni, 2026-12-02: "I need to be able to log other users out. I don't want
