@@ -1282,7 +1282,8 @@ launch. The check fails if one of the three pieces is missing.
   (`cult_checklist_submit`, `supabase/cult-checklists.sql`, applied from Gianni's Mac): the facility's tasks left undone, which
   rolled over, and its every-day tasks not marked done, to its growers (`cult_notes_growers()`), copying
   `cult_checklist_recipients` (Gianni, and Raul copied); nothing undone, nothing sent; once a submit
-  (`cult_rollover_mail_log`). Send to team's lists include what rolled over. The meeting-doc sync doesn't add a line whose words
+  (`cult_rollover_mail_log`); from the closings of 12/4 (`ROLL_MAIL_FROM`; Gianni, of 12/3's, submitted before the
+  email existed: "No, start tomorrow"). Send to team's lists include what rolled over. The meeting-doc sync doesn't add a line whose words
   are already on the list from an earlier day (`~/claude-sql/pending/cult-notes-doc-sync.sql`, 'rolled'). Today and up to 2 weeks ahead can be changed, past days
   only read; the meeting can be edited for the week before too. The room calendars' tasks due today are offered to add
   (their own words; marking one done here marks the calendar's too, `ref` cal|room|cycle|key). A room page shows its room's

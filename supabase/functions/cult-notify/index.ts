@@ -308,6 +308,9 @@ async function runoff(id: number, dry: boolean, preview = false) {
 // and on while each day's closing is in; one in progress stays from the day it was started until it is done (never into a day
 // still to come). Nothing from before ROLL_FROM rolls over.
 const ROLL_FROM = "2026-12-03";
+// the rollover emails start with the closings of 12/4 (Gianni, 2026-12-03, asked whether to send them for that day's closings,
+// submitted before the email existed: "No, start tomorrow")
+const ROLL_MAIL_FROM = "2026-12-04";
 const laDay = (t: string | Date = new Date()) => new Date(t).toLocaleDateString("en-CA", { timeZone: TZ });
 const addDay = (d: string, n = 1) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 function rolled(t: any, day: string, closed: Set<string>) {
@@ -458,6 +461,7 @@ async function rollover(id: number, dry: boolean, preview = false) {
   if (error) throw new Error(error.message);
   if (!l || l.kind !== "close" || l.status !== "submitted") return { sent: 0, why: "not a submitted closing checklist" };
   if (l.day < ROLL_FROM) return { sent: 0, why: "before rollovers began" };
+  if (l.day < ROLL_MAIL_FROM && !dry && !preview) return { sent: 0, why: "the rollover emails start with the closings of 12/4" };
   const mark = !dry && !preview;
   if (mark) {
     const { data: was, error: wErr } = await db.from("cult_rollover_mail_log").select("list_id").eq("list_id", id).eq("submitted_at", l.submitted_at).maybeSingle();
