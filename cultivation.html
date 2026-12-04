@@ -728,7 +728,7 @@
   .ovg td.ov-none{color:var(--muted)}
   .ovg td.ov-lon{background:var(--ov-lon);color:var(--ov-lon-ink);font-weight:600}
   .ovg td.ov-loff{background:var(--ov-loff);color:var(--ov-loff-ink);font-weight:600}
-  .ovg tr.ov-vegrow td{background:var(--ov-band)} .ovg td.ov-vsum{text-align:left;color:var(--text)}
+  .ovg tr.ov-vegrow td:not(.ov-lon):not(.ov-loff),.ovg tr.ov-dryrow td:not(.ov-lon):not(.ov-loff){background:var(--ov-band)} .ovg td.ov-vsum{text-align:left;color:var(--text)}
   .veg-k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px}
   .veg-k div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
   .veg-k small{display:block;font-size:12px;color:var(--muted)} .veg-k b{font-size:20px}
@@ -3897,6 +3897,9 @@ function renderVeg0(site) {
   const meta = (G.meta || []).find(m => m.license === lic);
   const locs = [...new Set(V.map(L => L.location))];
   let h = `<div class="rhead"><div><h1>${esc(site.name)} Veg</h1><div class="sub">${esc(`${site.name} · ${site.sub}${locs.length ? ` · Metrc ${locs.map(x => `“${x}”`).join(', ')}` : ''}`)}</div></div></div>`;
+  // the veg room's sensors (Gianni, 2026-12-04: "yes" to Growlink's veg readings on the Veg rooms), read with the Overview's
+  if (S.places == null || (sitePlaces(site.id, 'veg').length && (!S.ovGl.rows || Date.now() - S.ovGl.at > 5 * 60e3))) ovGlLoad();
+  if (sitePlaces(site.id, 'veg').length) h += `<div class="panel ov"><h3>Sensors now</h3><div id="veg-gl">${vegGlHTML(site)}</div></div>`;
   const groups = ovRooms(today).filter(g => g.site.id === site.id);
   if (groups.length) h += `<div class="panel ov"><h3>Clone cuts</h3>${vegCutsHTML(groups, today, false)}</div>`
     + vegSchedPanel(groups, !!(S.me && (S.me.work || S.me.edit)), !!(S.me && S.me.edit), today);
@@ -6015,9 +6018,10 @@ async function ovLogLoad(roomId, m) {
   if (await (ovOwn(roomId, m) ? subSpanLoad : glSpanLoad)(roomId, S.glSpanDays)) ovGlPaint();
 }
 function ovGlPaint() {
+  if (S.room) return;
   const box = $('ov-gl');
-  if (!box || S.room) return;
-  const today = CM.todayLA(); box.innerHTML = ovRoomsHTML(ovShown(today), today); ovWire(box);
+  if (box) { const today = CM.todayLA(); box.innerHTML = ovRoomsHTML(ovShown(today), today); ovWire(box); }
+  vegGlPaint();
 }
 const LA_H = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric' });
 function ovChartHTML(room, gv, m, now) {
@@ -6037,7 +6041,8 @@ function offWords(m, D, unit) {
 // src: the system that logged it (Growlink, AROYA or Grodan)
 function dayGraphHTML(room, rows, lights, m, unit, now, days, src) {
   const n = days > 0 ? days : 1, word = glSpanWord(n), who = src || 'Growlink';
-  const D = CM.glDay(rows, m, lights, CM.envRows(room, roomView(room, CM.todayLA()).C), now, n);
+  // a place (a veg or dry room, cult_places) has no plan
+  const D = CM.glDay(rows, m, lights, room.place ? [] : CM.envRows(room, roomView(room, CM.todayLA()).C), now, n);
   if (D.pts.length < 2) return `<p class="muted">${esc(who)} logged no readings of this in the last ${esc(word)}.</p>`;
   return graphHTML(D, m, unit, { label: `${CM.GL.LABEL[m]} over the last ${word}`, gap: CM.GL.GAP * 6e4, days: n === 7, six: n === 3, src: who });
 }
@@ -6076,6 +6081,8 @@ function graphHTML(D, m, unit, o) {
     + `<span class="ovch-r">${D.offPct != null ? `<b class="${D.offPct > GL_OFF_WARN ? 'w' : ''}">${esc(offWords(m, D, unit))}</b> · ` : ''}Low ${esc(CM.glVal(m, D.min, unit))} · high ${esc(CM.glVal(m, D.max, unit))}${o.week ? '' : ` · now ${esc(CM.glVal(m, last[1], unit))}`}</span></div>`;
   return svg + key;
 }
+// the box a pressed reading or range button sits in (the Overview's, or a Veg page's), found again after the repaint
+const glBoxOf = el => ((el.closest && el.closest('#veg-gl')) ? 'veg-gl' : 'ov-gl');
 function ovWire(el) {
   for (const c of el.querySelectorAll('[data-ovm]')) if (!c.dataset.w) {
     c.dataset.w = '1';
@@ -6084,7 +6091,7 @@ function ovWire(el) {
       const same = S.ovOpen && S.ovOpen.room === c.dataset.ovr && S.ovOpen.m === c.dataset.ovm;
       S.ovOpen = same ? null : { room: c.dataset.ovr, m: c.dataset.ovm };
       ovGlPaint();
-      if (!same) { ovLogLoad(c.dataset.ovr, c.dataset.ovm); const b = $('ov-gl') && $('ov-gl').querySelector(`[data-ovr="${c.dataset.ovr}"][data-ovm="${c.dataset.ovm}"]`); if (b) b.focus(); }
+      if (!same) { ovLogLoad(c.dataset.ovr, c.dataset.ovm); const bx = $(glBoxOf(c)), b = bx && bx.querySelector(`[data-ovr="${c.dataset.ovr}"][data-ovm="${c.dataset.ovm}"]`); if (b) b.focus(); }
     };
     c.addEventListener('click', go_);
     c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go_(e); } });
@@ -6109,7 +6116,7 @@ function ovWire(el) {
       e.stopPropagation();
       S.glSpanDays = +x.dataset.glspan;
       ovGlPaint();
-      const nb = $('ov-gl') && $('ov-gl').querySelector(`[data-glspan="${x.dataset.glspan}"]`); if (nb) nb.focus();
+      const bx = $(glBoxOf(x)), nb = bx && bx.querySelector(`[data-glspan="${x.dataset.glspan}"]`); if (nb) nb.focus();
       if (S.ovOpen) ovLogLoad(S.ovOpen.room, S.ovOpen.m);
     });
   }
@@ -6186,15 +6193,84 @@ function ovTaskRow(t, room, canWork, today, band) {
     + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${taskProgLine(t, room, canWork)}</td>`
     + `<td class="tact"><span class="ov-ta">${act}${canWork && !t.old ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" data-room-id="${esc(room.id)}" aria-label="Edit ${esc(t.text)}">&#8943;</button>` : ''}</span></td></tr>`;
 }
+/* ----- places: Growlink's veg and dry rooms (cult_places; Gianni, 2026-12-04: "yes" to the veg rooms' readings on the
+   Overview's Veg rows and the Veg pages, and "yes" to Olympic's two dry rooms on the Overview). Not flower rooms: no page of
+   their own, no plan, alerts or hourly history; their live rows sit in the Sensors now columns and open the same graph. ----- */
+S.places = null;   // [{id, site, kind, name, sort}], read with the Overview's readings
+async function placesLoad() {
+  S.placesTry = Date.now();
+  try {
+    const { data, error } = await sb.from('cult_places').select('id,site,kind,name,sort');
+    if (!error) S.places = data || [];
+    else if (/does not exist|schema cache|relation/i.test(error.message)) S.places = [];
+  } catch (e) { /* asked again with the next read */ }
+}
+const sitePlaces = (site, kind) => (S.places || []).filter(p => p.site === site && (!kind || p.kind === kind)).sort((a, b) => (a.sort - b.sort) || String(a.id).localeCompare(String(b.id)));
+const placeName = p => `${facShort(p.site)} ${p.name}`;
+const placeRoom = p => ({ id: p.id, name: placeName(p), site: p.site, kind: p.kind, place: true });
+// a place's live row, shown as read and never judged (glView judges only a room in flower)
+const placeGv = (p, now) => { const row = S.ovGl.rows && S.ovGl.rows[p.id]; return row ? CM.glView(row, [], [], now, p.kind) : null; };
+// one room's or place's reading cells: each reading in the columns shown (ms), then its lights and when it was read
+function glCellsHTML(id, name, gv, ms, now) {
+  const GL = CM.GL;
+  let h = '';
+  ms.forEach((m, k) => {
+    const t = gv.tiles.find(x => x.m === m), gs = k ? '' : ' ov-gs';
+    if (!t) { h += `<td class="n faint${gs}">-</td>`; return; }
+    const off = !t.stale && (t.state === 'high' || t.state === 'low' || !!t.odd);
+    // CO2 is held to the plan only with the lights on (Gianni asked why Room 1 had no plan number with its lights off)
+    const sub = t.plan != null ? `plan ${CM.glVal(m, t.plan, t.unit)}` : m === 'co2' && gv.lights && !gv.lights.on ? 'lights off' : t.set != null ? `set ${CM.glVal(m, t.set, t.unit)}` : '';
+    const open = !!(S.ovOpen && S.ovOpen.room === id && S.ovOpen.m === m);
+    h += `<td class="n ovc${off ? ' off' : ''}${t.stale ? ' old' : ''}${open ? ' on' : ''}${gs}" data-ovr="${esc(id)}" data-ovm="${m}" role="button" tabindex="0" aria-expanded="${open}" aria-label="${esc(`${name} ${GL.LABEL[m]}: the last 24 hours`)}"><b>${esc(CM.glVal(m, t.v, t.unit))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</td>`;
+  });
+  // lights on green, off red (Gianni, 2026-11-25: "maybe on in green and off in red?")
+  const li = gv.lights && gv.schedule ? (gv.lights.on ? `On, off ${glHM(gv.schedule.off)}` : `Off, on ${glHM(gv.schedule.on)}`) : '-';
+  return h + `<td class="${gv.lights && gv.schedule ? (gv.lights.on ? 'ov-lon' : 'ov-loff') : ''}">${esc(li)}</td><td class="${gv.readAt == null || now - gv.readAt > GL.STALE * 6e4 ? 'warn' : 'faint'}">${gv.readAt != null ? esc(CM.glClock(gv.readAt, now)) : 'no reading'}</td>`;
+}
+// a place's cells on the Overview (x: {p, gv}, or none: the site has no such place), and its graph's row when open
+function ovPlaceCells(x, glCols, ms, now, none) {
+  const G = S.ovGl;
+  if (!G.rows) return `<td class="ov-gs faint" colspan="${glCols}">${G.err ? '' : 'Reading…'}</td>`;
+  if (!x && S.places == null) return `<td class="ov-gs faint" colspan="${glCols}"></td>`;   // the places aren't read yet
+  if (!x || !x.gv) return `<td class="ov-none ov-gs" colspan="${glCols}">${esc(x ? (G.err ? "Couldn't read the sensors just now" : 'No sensor readings for this room') : none)}</td>`;
+  return glCellsHTML(x.p.id, placeName(x.p), x.gv, ms, now);
+}
+const ovPlaceChart = (x, ms, glCols, now) => (x && x.gv && S.ovOpen && S.ovGl.rows && S.ovOpen.room === x.p.id && ms.includes(S.ovOpen.m)
+  ? `<tr class="ov-chart"><td colspan="${5 + glCols}">${ovChartHTML(placeRoom(x.p), x.gv, S.ovOpen.m, now)}</td></tr>` : '');
+// the Veg page's sensors: the site's veg room as one row of the Overview's cells, with the same graph under it
+function vegGlHTML(site) {
+  const G = S.ovGl, now = Date.now(), GL = CM.GL, ps = sitePlaces(site.id, 'veg').map(p => ({ p, gv: placeGv(p, now) }));
+  const say = t => `<div class="pbody"><p class="muted" style="margin:0">${esc(t)}</p></div>`;
+  if (!G.rows) return say(G.err === 'none' ? "Live readings aren't on the server yet." : G.err ? "Couldn't read the sensors. They are read again every 5 minutes." : 'Reading the sensors…');
+  if (G.err && !ps.some(x => x.gv)) return say("Couldn't read the sensors. They are read again every 5 minutes.");
+  const ms = GL.ORDER.filter(m => ps.some(x => x.gv && x.gv.tiles.some(t => t.m === m)));
+  if (!ms.length) return say('No sensor readings for the veg room.');
+  let h = `<div class="wrapx"><table class="ovt ovg"><thead><tr><th>Room</th>${ms.map((m, i) => `<th class="n${i ? '' : ' ov-gs'}">${esc(GL.LABEL[m])}</th>`).join('')}<th>Lights</th><th>Read</th></tr></thead><tbody>`;
+  for (const x of ps) {
+    h += `<tr><td class="ov-room">${esc(placeName(x.p))}</td>${x.gv ? glCellsHTML(x.p.id, placeName(x.p), x.gv, ms, now) : `<td class="ov-none ov-gs" colspan="${ms.length + 2}">No sensor readings for this room</td>`}</tr>`;
+    if (x.gv && S.ovOpen && S.ovOpen.room === x.p.id && ms.includes(S.ovOpen.m)) h += `<tr class="ov-chart"><td colspan="${ms.length + 3}">${ovChartHTML(placeRoom(x.p), x.gv, S.ovOpen.m, now)}</td></tr>`;
+  }
+  return h + '</tbody></table></div>';
+}
+// drawn again with each read of the Overview's readings while the Veg page is open
+function vegGlPaint() {
+  if (!S.veg || S.room) return;
+  const site = SITES.find(x => x.id === S.veg), vb = $('veg-gl');
+  if (!site) return;
+  if (vb) { vb.innerHTML = vegGlHTML(site); ovWire(vb); }
+  else if (sitePlaces(site.id, 'veg').length && !formOpen()) render();   // the places just read: the panel joins the page
+}
 /* Growlink on the Overview: every switched-on room's cult_growlink_now row (no log, no equipment), read when the Overview
    opens, every 5 minutes while it is shown, and on Refresh; judged like the room page's tiles (CM.glView). */
 S.ovGl = { rows: null, meta: null, err: null, at: 0, busy: false, gl: null, sub: null, subMeta: [], subErr: null };
 async function ovGlLoad(force) {
   const G = S.ovGl;
-  if (!sb || G.busy || (!force && G.rows && Date.now() - G.at < 5 * 60e3) || (!force && G.err && Date.now() - G.at < 60e3)) return;
-  const ids = (S.ovAll || S.rooms).map(r => r.id);
-  if (!ids.length) return;
+  const placesDue = S.places == null && Date.now() - (S.placesTry || 0) > 60e3;   // a failed places read, tried again
+  if (!sb || G.busy || (!force && !placesDue && G.rows && Date.now() - G.at < 5 * 60e3) || (!force && !placesDue && G.err && Date.now() - G.at < 60e3)) return;
+  if (!(S.ovAll || S.rooms).length) return;
   G.busy = true;
+  if (S.places == null || force) await placesLoad();   // the veg and dry rooms, read with the rooms' readings (force: Refresh, the timer)
+  const ids = (S.ovAll || S.rooms).map(r => r.id).concat((S.places || []).map(p => p.id));
   const fail = e => [{ error: { message: String(e && e.message || e) } }];
   const [res, sres] = await Promise.all([
     Promise.all([
@@ -6232,8 +6308,9 @@ function ovGlMerge() {
 }
 function ovRoomsHTML(groups, today) {
   const G = S.ovGl, now = Date.now(), GL = CM.GL;
-  const rows = groups.map(g => ({ g, rooms: g.rooms.map(x => { const row = G.rows && G.rows[x.room.id]; return { ...x, gv: row ? CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state) : null }; }) }));
-  const ms = GL.ORDER.filter(m => rows.some(r => r.rooms.some(x => x.gv && x.gv.tiles.some(t => t.m === m))));
+  const rows = groups.map(g => ({ g, rooms: g.rooms.map(x => { const row = G.rows && G.rows[x.room.id]; return { ...x, gv: row ? CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state) : null }; }),
+    places: sitePlaces(g.site.id).map(p => ({ p, gv: placeGv(p, now) })) }));
+  const ms = GL.ORDER.filter(m => rows.some(r => r.rooms.concat(r.places).some(x => x.gv && x.gv.tiles.some(t => t.m === m))));
   const jobOld = G.rows && G.meta && G.meta.synced_at && now - Date.parse(G.meta.synced_at) > GL.STALE * 6e4;
   const msgs = [!G.rows ? (G.err === 'none' ? "Live readings from Growlink aren't on the server yet." : G.err ? "Couldn't read Growlink's readings. They are read again every 5 minutes." : '')
     : G.err ? "Couldn't read Growlink just now: showing the last readings"
@@ -6251,9 +6328,11 @@ function ovRoomsHTML(groups, today) {
   h += `<div class="wrapx"><table class="ovt ovg"><thead><tr><th rowspan="2">Location</th><th rowspan="2">Room</th><th colspan="4" class="ov-grp">Next dates</th><th colspan="${glCols}" class="ov-grp ov-gs">Sensors now</th></tr>`
     + `<tr><th>Day of flower</th><th>Clone cut</th><th>Harvest</th><th>Trim</th>`
     + (G.rows ? `${ms.map((m, i) => `<th class="n${i ? '' : ' ov-gs'}">${esc(GL.LABEL[m])}</th>`).join('')}<th>Lights</th><th>Read</th>` : '<th class="ov-gs"></th>') + '</tr></thead>';
-  for (const { g, rooms } of rows) {
+  for (const { g, rooms, places } of rows) {
     h += '<tbody>';
-    const openHere = S.ovOpen && G.rows && rooms.some(x => x.room.id === S.ovOpen.room && x.gv && ms.includes(S.ovOpen.m));
+    const veg = places.find(x => x.p.kind === 'veg'), dry = places.filter(x => x.p.kind === 'dry');
+    const openHere = S.ovOpen && G.rows && rooms.map(x => ({ id: x.room.id, gv: x.gv })).concat(places.map(x => ({ id: x.p.id, gv: x.gv })))
+      .some(x => x.id === S.ovOpen.room && x.gv && ms.includes(S.ovOpen.m));
     const VG = S.ovVeg.rows ? CM.vegView(S.ovVeg.rows, S.plants, siteLicense(g.site.id), today) : null;
     rooms.forEach(({ room, V, RN, gv }, i) => {
       const C = V.C, nx = RN.next[0];
@@ -6261,28 +6340,19 @@ function ovRoomsHTML(groups, today) {
       const cut = nx && nx.cut ? ovDateTd(nx.cut.d, nx.cut.done ? 'done' : nx.cut.late ? 'late' : '', today) : ovDateTd(null);
       const hv = C.state === 'harvested' && C.lastHarvest ? ovDateTd(C.lastHarvest.day, 'done', today) : C.flip ? ovDateTd(C.harvestDate, C.harvestDate < today ? 'late' : '', today) : ovDateTd(null);
       const tr = ovTrim(V, RN);
-      const site = i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length + (openHere ? 1 : 0) + 1}">${esc(g.site.short || g.site.name)}</th>`;
+      const site = i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length + (openHere ? 1 : 0) + 1 + dry.length}">${esc(g.site.short || g.site.name)}</th>`;
       h += `<tr>${site}${ovRoomTd(room)}<td>${esc(dayTxt)}</td>${cut}${hv}${ovDateTd(tr.d, tr.st, today)}`;
       if (!G.rows) { h += `<td class="ov-gs faint">${G.err ? '' : 'Reading…'}</td></tr>`; return; }
       if (!gv) { h += `<td class="ov-none ov-gs" colspan="${glCols}">No sensor readings for this room</td></tr>`; return; }
-      ms.forEach((m, k) => {
-        const t = gv.tiles.find(x => x.m === m), gs = k ? '' : ' ov-gs';
-        if (!t) { h += `<td class="n faint${gs}">-</td>`; return; }
-        const off = !t.stale && (t.state === 'high' || t.state === 'low' || !!t.odd);
-        // CO2 is held to the plan only with the lights on (Gianni asked why Room 1 had no plan number with its lights off)
-        const sub = t.plan != null ? `plan ${CM.glVal(m, t.plan, t.unit)}` : m === 'co2' && gv.lights && !gv.lights.on ? 'lights off' : t.set != null ? `set ${CM.glVal(m, t.set, t.unit)}` : '';
-        const open = S.ovOpen && S.ovOpen.room === room.id && S.ovOpen.m === m;
-        h += `<td class="n ovc${off ? ' off' : ''}${t.stale ? ' old' : ''}${open ? ' on' : ''}${gs}" data-ovr="${esc(room.id)}" data-ovm="${m}" role="button" tabindex="0" aria-expanded="${open}" aria-label="${esc(`${room.name} ${GL.LABEL[m]}: the last 24 hours`)}"><b>${esc(CM.glVal(m, t.v, t.unit))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</td>`;
-      });
-      // lights on green, off red (Gianni, 2026-11-25: "maybe on in green and off in red?")
-      const li = gv.lights && gv.schedule ? (gv.lights.on ? `On, off ${glHM(gv.schedule.off)}` : `Off, on ${glHM(gv.schedule.on)}`) : '-';
-      h += `<td class="${gv.lights && gv.schedule ? (gv.lights.on ? 'ov-lon' : 'ov-loff') : ''}">${esc(li)}</td><td class="${gv.readAt == null || now - gv.readAt > GL.STALE * 6e4 ? 'warn' : 'faint'}">${gv.readAt != null ? esc(CM.glClock(gv.readAt, now)) : 'no reading'}</td></tr>`;
+      h += glCellsHTML(room.id, room.name, gv, ms, now) + '</tr>';
       if (S.ovOpen && S.ovOpen.room === room.id && ms.includes(S.ovOpen.m)) h += `<tr class="ov-chart"><td colspan="${5 + glCols}">${ovChartHTML(room, gv, S.ovOpen.m, now)}</td></tr>`;
     });
     // the site's Veg room: Metrc's clones, strains, moms and oldest batch; its own page on a press
     const vs = VG ? (VG.length ? vegSum(VG) : 'Nothing in veg in Metrc') : S.ovVeg.err ? "Couldn't read Metrc's veg" : 'Reading Metrc’s veg…';
     h += `<tr class="ov-vegrow"><td class="ov-room"><button class="lnk" type="button" data-veg="${esc(g.site.id)}">Veg</button></td><td colspan="4" class="ov-vsum">${esc(vs)}</td>`
-      + `<td class="ov-none ov-gs" colspan="${glCols}">${G.rows ? 'No Growlink in veg' : ''}</td></tr>`;
+      + ovPlaceCells(veg, glCols, ms, now, 'No veg sensors connected') + '</tr>' + ovPlaceChart(veg, ms, glCols, now);
+    // the site's dry rooms (Olympic's two): their sensors only
+    for (const x of dry) h += `<tr class="ov-dryrow"><td class="ov-room">${esc(x.p.name)}</td><td colspan="4"></td>` + ovPlaceCells(x, glCols, ms, now, '') + '</tr>' + ovPlaceChart(x, ms, glCols, now);
     h += '</tbody>';
   }
   return h + '</table></div>';
@@ -8721,7 +8791,7 @@ $('gate-out').addEventListener('click', signOut);
 function demoClient(D) {
   const T = { cult_rooms: D.rooms || [], cult_zones: D.zones || [], cult_strain_codes: D.codes || [], cult_metrc_plants: D.plants || [],
     cult_metrc_meta: D.meta || [], cult_task_done: D.done || [], cult_room_tasks: D.oneoffs || [], cult_runoff: D.runoff || [],
-    cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_substrate_now: D.sub_now || [], cult_substrate_log: D.sub_log || [], cult_substrate_meta: D.sub_meta || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [],
+    cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_places: D.places || [], cult_substrate_now: D.sub_now || [], cult_substrate_log: D.sub_log || [], cult_substrate_meta: D.sub_meta || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [],
     cult_notes_tasks: D.nt_tasks || [], cult_notes_daily: D.nt_daily || [], cult_notes_meetings: D.nt_meetings || [], cult_notes_people: D.nt_people || [], cult_notes_sends: D.nt_sends || [],
     cult_alert_responses: D.alert_responses || [], cult_alert_seen: D.alert_seen || [] };
   let seq = 1000;

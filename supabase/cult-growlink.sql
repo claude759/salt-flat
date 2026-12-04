@@ -1,6 +1,6 @@
 -- Cultivation app (cultivation.html): live readings from Growlink, the grows' climate controllers.
 -- Written every 5 minutes by ~/ar-automation/cult-growlink-sync.mjs (launchd com.wizardtrees.cult-growlink) through the
--- token-gated cult_growlink_save(); the page reads the three tables (any Wizard Trees login, cult_can_view()).
+-- token-gated cult_growlink_save(); the page reads them (cult_can_view(), for the caller's facilities' rooms and places).
 -- Needs supabase/cultivation.sql first (cult_rooms, cult_can_view(), cult_job_secret). Not pipeline_* tables, so it is
 -- applied from Gianni's Mac:  node ~/claude-sql/run-sql-ca.mjs supabase/cult-growlink.sql   Safe to run again.
 -- Growlink is only read (the job's allow-list): nothing here can switch equipment. No Growlink ids are stored.
@@ -11,7 +11,70 @@ returns numeric language sql immutable as $$
   select case when t ~ '^-?[0-9]{1,7}(\.[0-9]{1,8})?$' then t::numeric end
 $$;
 
--- the newest reading of each app room that Growlink has under the same name
+-- A place: a Growlink room that isn't a flower room, whose readings the page shows (Gianni, 2026-12-04: "yes" to Growlink's
+-- veg readings on the Veg rooms and the Overview's Veg rows, and "yes" to Olympic's two dry rooms on the Overview). It has
+-- no page of its own; its readings are saved under its id beside the flower rooms' (cult_growlink_now and _log), never an
+-- hourly history. growlink: the Growlink room's name, compared as cult_gl_room compares names. Growlink's "Olympic room 4"
+-- is a room still being built out (Gianni, same day): not a place; it joins as a flower room once it is one.
+create table if not exists public.cult_places (
+  id        text primary key check (id ~ '^[A-Z]-(veg|dry)[0-9]?$'),
+  site      text not null,
+  kind      text not null check (kind in ('veg', 'dry')),
+  name      text not null check (length(name) between 1 and 40),
+  growlink  text not null unique check (length(growlink) between 1 and 80),
+  sort      int not null default 0
+);
+alter table public.cult_places enable row level security;
+revoke all on table public.cult_places from anon, authenticated;
+grant select on table public.cult_places to authenticated;
+alter table public.cult_places drop constraint if exists cult_places_site_id;
+alter table public.cult_places add constraint cult_places_site_id check (site in ('S', 'F', 'I', 'O') and id like site || '-' || kind || '%');
+drop policy if exists cult_places_select on public.cult_places;
+create policy cult_places_select on public.cult_places for select to authenticated using (public.cult_can_view() and site = any((select public.cult_my_sites())::text[]));
+insert into public.cult_places (id, site, kind, name, growlink, sort) values
+  ('S-veg', 'S', 'veg', 'Veg', '23rd Veg', 0),
+  ('O-veg', 'O', 'veg', 'Veg', 'veg room olympic', 0),
+  ('O-dry1', 'O', 'dry', 'Dry room', 'Olympic dry room', 1),
+  ('O-dry2', 'O', 'dry', 'Big dry room', 'olympic big dryroom', 2)
+on conflict (id) do nothing;
+-- the places of the caller's facilities, as cult_my_rooms for flower rooms
+create or replace function public.cult_my_places() returns text[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(p.id), '{}') from public.cult_places p where p.site = any(public.cult_my_sites());
+$$;
+revoke all on function public.cult_my_places() from public, anon;
+grant execute on function public.cult_my_places() to authenticated;
+-- the place a Growlink room is filed under: the one cult_places row of that Growlink name (case and spaces aside), else null
+create or replace function public.cult_gl_place(p_name text)
+returns text language sql stable security definer set search_path = public as $$
+  select case when count(*) = 1 then min(p.id) end from public.cult_places p
+   where lower(regexp_replace(btrim(p.growlink), '\s+', ' ', 'g')) = lower(regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g'))
+$$;
+revoke all on function public.cult_gl_place(text) from public, anon, authenticated;
+-- a live reading or log row belongs to a flower room or a place (in place of a foreign key to cult_rooms alone)
+create or replace function public.cult_gl_target_check() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from public.cult_rooms r where r.id = new.room_id)
+     and not exists (select 1 from public.cult_places p where p.id = new.room_id) then
+    raise exception 'no room or place %', new.room_id;
+  end if;
+  return new;
+end $$;
+revoke all on function public.cult_gl_target_check() from public, anon, authenticated;
+-- a room or place taken away takes its live row and log with it (what the foreign key's on delete cascade did)
+create or replace function public.cult_gl_gone() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.cult_growlink_now where room_id = old.id;
+  delete from public.cult_growlink_log where room_id = old.id;
+  return old;
+end $$;
+revoke all on function public.cult_gl_gone() from public, anon, authenticated;
+drop trigger if exists cult_places_gl_gone on public.cult_places;
+create trigger cult_places_gl_gone after delete on public.cult_places for each row execute function public.cult_gl_gone();
+
+-- the newest reading of each app room (or place) that Growlink has under the same name
 create table if not exists public.cult_growlink_now (
   room_id     text primary key references public.cult_rooms(id) on delete cascade,
   growlink    text not null,                    -- the room's name in Growlink
@@ -28,8 +91,13 @@ alter table public.cult_growlink_now add column if not exists note text;   -- a 
 alter table public.cult_growlink_now add column if not exists equipment jsonb;   -- a table made before equipment
 alter table public.cult_growlink_now enable row level security;
 drop policy if exists cult_growlink_now_select on public.cult_growlink_now;
-create policy cult_growlink_now_select on public.cult_growlink_now for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+create policy cult_growlink_now_select on public.cult_growlink_now for select to authenticated using (public.cult_can_view() and (room_id = any((select public.cult_my_rooms())::text[]) or room_id = any((select public.cult_my_places())::text[])));
 revoke insert, update, delete on table public.cult_growlink_now from anon, authenticated;
+alter table public.cult_growlink_now drop constraint if exists cult_growlink_now_room_id_fkey;   -- a place's row too: the trigger checks
+drop trigger if exists cult_rooms_gl_gone on public.cult_rooms;
+create trigger cult_rooms_gl_gone after delete on public.cult_rooms for each row execute function public.cult_gl_gone();
+drop trigger if exists cult_growlink_now_target on public.cult_growlink_now;
+create trigger cult_growlink_now_target before insert or update of room_id on public.cult_growlink_now for each row execute function public.cult_gl_target_check();
 
 -- each room's averages at each run's newest reading (every 5 minutes), kept 35 days: how long a reading has been off
 -- its target, and the last day's line under each reading on the page
@@ -49,16 +117,19 @@ create table if not exists public.cult_growlink_log (
 create index if not exists cult_growlink_log_at on public.cult_growlink_log (at);   -- the 35-day prune
 alter table public.cult_growlink_log enable row level security;
 drop policy if exists cult_growlink_log_select on public.cult_growlink_log;
-create policy cult_growlink_log_select on public.cult_growlink_log for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+create policy cult_growlink_log_select on public.cult_growlink_log for select to authenticated using (public.cult_can_view() and (room_id = any((select public.cult_my_rooms())::text[]) or room_id = any((select public.cult_my_places())::text[])));
 revoke insert, update, delete on table public.cult_growlink_log from anon, authenticated;
+alter table public.cult_growlink_log drop constraint if exists cult_growlink_log_room_id_fkey;   -- a place's rows too: the trigger checks
+drop trigger if exists cult_growlink_log_target on public.cult_growlink_log;
+create trigger cult_growlink_log_target before insert or update of room_id on public.cult_growlink_log for each row execute function public.cult_gl_target_check();
 
 -- one row: when the job last ran, and what it could not do
 create table if not exists public.cult_growlink_meta (
   id          int primary key default 1 check (id = 1),
   synced_at   timestamptz,                -- the job's last run
   changed_at  timestamptz,                -- the last run that saved readings
-  rooms       int,                        -- app rooms saved on that run
-  unmatched   text[] not null default '{}',   -- Growlink rooms with no app room of the same name (veg and dry rooms)
+  rooms       int,                        -- app rooms and places saved on that run
+  unmatched   text[] not null default '{}',   -- Growlink rooms with no app room or place of the same name
   note        text                        -- what went wrong on the last run, if anything
 );
 alter table public.cult_growlink_meta enable row level security;
@@ -75,7 +146,8 @@ $$;
 revoke all on function public.cult_gl_room(text) from public, anon, authenticated;
 
 -- p_rooms: [{growlink, reading_at, lights, setpoints, sensors, alerts, log:{temp, hum, ...}, note, equipment}], one per Growlink room
--- read this run. A Growlink room is saved under the app room of the same name (case and spaces aside); the others are
+-- read this run. A Growlink room is saved under the app room of the same name (case and spaces aside), else under the place
+-- of that Growlink name (cult_places: a veg or dry room, listed in the answer's places); the others are
 -- listed in the meta's unmatched, and an app room no Growlink room matched on a run that sent rooms loses its row (the
 -- page then says Growlink has no room of that name). p_note: what went wrong this run. A run that could not read
 -- Growlink sends no rooms and a note, so each room keeps its last reading (the page says how old it is) and why.
@@ -83,7 +155,7 @@ revoke all on function public.cult_gl_room(text) from public, anon, authenticate
 -- lights, setpoints, alerts or equipment (they couldn't be read) keeps its last ones; equipment null: the room has none.
 create or replace function public.cult_growlink_save(p_token text, p_rooms jsonb, p_note text)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare r jsonb; lg jsonb; rid text; at_ timestamptz; n int := 0; um text[] := '{}'; seen text[] := '{}';
+declare r jsonb; lg jsonb; rid text; at_ timestamptz; n int := 0; um text[] := '{}'; seen text[] := '{}'; pl text[] := '{}'; isp boolean;
 begin
   if not exists (select 1 from public.cult_job_secret
                  where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'utf8')), 'hex')) then
@@ -113,9 +185,12 @@ begin
     at_ := nullif(r->>'reading_at', '')::timestamptz;
     if at_ > now() + interval '10 minutes' then raise exception 'reading_at is in the future'; end if;
     rid := public.cult_gl_room(r->>'growlink');
+    isp := rid is null;
+    if isp then rid := public.cult_gl_place(r->>'growlink'); end if;   -- a veg or dry room
     if rid is null then um := um || btrim(r->>'growlink'); continue; end if;
     if rid = any(seen) then um := um || (btrim(r->>'growlink') || ' (a second room of that name)'); continue; end if;
     seen := seen || rid;
+    if isp then pl := pl || btrim(r->>'growlink'); end if;
     insert into public.cult_growlink_now as g (room_id, growlink, read_at, reading_at, lights, setpoints, sensors, alerts, note, equipment)
     values (rid, btrim(r->>'growlink'), now(), at_, nullif(r->'lights', 'null'::jsonb), nullif(r->'setpoints', 'null'::jsonb),
             coalesce(r->'sensors', '[]'::jsonb), coalesce(r->'alerts', '[]'::jsonb),
@@ -146,7 +221,7 @@ begin
   values (1, now(), case when n > 0 then now() end, n, um, nullif(left(btrim(coalesce(p_note, '')), 500), ''))
   on conflict (id) do update set synced_at = now(), changed_at = coalesce(excluded.changed_at, m.changed_at),
     rooms = excluded.rooms, unmatched = excluded.unmatched, note = excluded.note;
-  return jsonb_build_object('ok', true, 'v', 1, 'rooms', n, 'unmatched', to_jsonb(um));
+  return jsonb_build_object('ok', true, 'v', 1, 'rooms', n, 'unmatched', to_jsonb(um), 'places', to_jsonb(pl));
 end $$;
 revoke all on function public.cult_growlink_save(text, jsonb, text) from public;
 grant execute on function public.cult_growlink_save(text, jsonb, text) to anon, authenticated;

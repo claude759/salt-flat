@@ -1311,8 +1311,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
 {
   const sql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');
   for (const t of ['cult_growlink_now', 'cult_growlink_log', 'cult_growlink_meta']) {
-    ok(new RegExp(`create policy ${t}_select on public\\.${t} for select to authenticated using \\(public\\.cult_can_view\\(\\)${t === 'cult_growlink_meta' ? '' : ' and room_id = any\\(\\(select public\\.cult_my_rooms\\(\\)\\)::text\\[\\]\\)'}\\)`).test(sql),
-      `${t}: read by whoever can open the page${t === 'cult_growlink_meta' ? '' : ', for their facilities\' rooms'}`);
+    ok(new RegExp(`create policy ${t}_select on public\\.${t} for select to authenticated using \\(public\\.cult_can_view\\(\\)${t === 'cult_growlink_meta' ? '' : ' and \\(room_id = any\\(\\(select public\\.cult_my_rooms\\(\\)\\)::text\\[\\]\\) or room_id = any\\(\\(select public\\.cult_my_places\\(\\)\\)::text\\[\\]\\)\\)'}\\)`).test(sql),
+      `${t}: read by whoever can open the page${t === 'cult_growlink_meta' ? '' : ', for their facilities\' rooms and places (veg, dry)'}`);
     ok(new RegExp(`revoke insert, update, delete on table public\\.${t} from anon, authenticated`).test(sql), `${t}: nobody writes it but the job`);
   }
   ok(/function public\.cult_growlink_save\(p_token text[\s\S]*?raise exception 'bad token'/.test(sql), 'the save checks the job token first');
@@ -1860,7 +1860,23 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/showPop\(trimDetailHTML\(M\), c, \{ wide: true \}\)/.test(html) && /p\.classList\.toggle\('wide', !!\(o && o\.wide\)\)/.test(html) && !/id="ty-detail"/.test(html), "a trim's strains open in a bubble beside it");
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
     ok(/k not in \('status', 'note', 'due', 'delete', 'kind', 'text'\)/.test(sql), "a one-off task's kind and words can be saved"); }
-  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /rowspan="\$\{rooms\.length \+ \(openHere \? 1 : 0\) \+ 1\}"/.test(html), "the Overview's Rooms list each site's Veg room under its rooms");
+  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /rowspan="\$\{rooms\.length \+ \(openHere \? 1 : 0\) \+ 1 \+ dry\.length\}"/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
+  // (2026-12-04, Gianni: "yes" to the veg rooms' Growlink readings on the Veg rows and pages, "yes" to Olympic's two dry rooms
+  // on the Overview) places: Growlink's veg and dry rooms, read with the rooms' readings, shown in the same cells and graph
+  { const gsql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');
+    ok(/create table if not exists public\.cult_places \(/.test(gsql) && /create policy cult_places_select on public\.cult_places for select to authenticated using \(public\.cult_can_view\(\) and site = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\)\)/.test(gsql)
+      && /rid := public\.cult_gl_room\(r->>'growlink'\);\s+isp := rid is null;\s+if isp then rid := public\.cult_gl_place\(r->>'growlink'\); end if;/.test(gsql) && /'places', to_jsonb\(pl\)\)/.test(gsql)
+      && /alter table public\.cult_growlink_now drop constraint if exists cult_growlink_now_room_id_fkey;/.test(gsql) && /create trigger cult_growlink_log_target before insert or update of room_id on public\.cult_growlink_log/.test(gsql)
+      && /function public\.cult_gl_target_check\(\)[\s\S]{0,300}not exists \(select 1 from public\.cult_places p where p\.id = new\.room_id\)/.test(gsql),
+      "places: a table read only for one's own facilities, filed by the save after the rooms (and named in its answer), and a live or log row must be a room's or a place's"); }
+  ok(/if \(S\.places == null \|\| force\) await placesLoad\(\);/.test(html) && /const ids = \(S\.ovAll \|\| S\.rooms\)\.map\(r => r\.id\)\.concat\(\(S\.places \|\| \[\]\)\.map\(p => p\.id\)\);/.test(html)
+    && /places: sitePlaces\(g\.site\.id\)\.map\(p => \(\{ p, gv: placeGv\(p, now\) \}\)\)/.test(html) && /ovPlaceCells\(veg, glCols, ms, now, 'No veg sensors connected'\)/.test(html) && /if \(!x && S\.places == null\) return `<td class="ov-gs faint" colspan="\$\{glCols\}"><\/td>`;/.test(html)
+    && /\.ovg tr\.ov-vegrow td:not\(\.ov-lon\):not\(\.ov-loff\),\.ovg tr\.ov-dryrow td:not\(\.ov-lon\):not\(\.ov-loff\)\{background:var\(--ov-band\)\}/.test(html)
+    && /if \(G\.err && !ps\.some\(x => x\.gv\)\) return say\("Couldn't read the sensors\./.test(html) && /const placesDue = S\.places == null && Date\.now\(\) - \(S\.placesTry \|\| 0\) > 60e3;/.test(html) && /for \(const x of dry\) h \+= `<tr class="ov-dryrow">/.test(html)
+    && /CM\.glView\(row, \[\], \[\], now, p\.kind\)/.test(html) && /room\.place \? \[\] : CM\.envRows\(room, roomView\(room, CM\.todayLA\(\)\)\.C\)/.test(html)
+    && /if \(sitePlaces\(site\.id, 'veg'\)\.length\) h \+= `<div class="panel ov"><h3>Sensors now<\/h3><div id="veg-gl">\$\{vegGlHTML\(site\)\}<\/div><\/div>`;/.test(html)
+    && (html.match(/h \+= glCellsHTML\(room\.id, room\.name, gv, ms, now\) \+ '<\/tr>';/g) || []).length === 1 && !/No Growlink in veg/.test(html),
+    "the Overview's Veg rows and Olympic's dry rows show their Growlink readings in the rooms' cells (never judged, no plan), and each Veg page has them under its title");
   ok(/from\('cult_metrc_veg'\)/.test(html) && /from\('cult_metrc_veg'\)\.select\('license,location,kind,strain,planted,count'\)/.test(html), "the Overview's Veg panel, from Metrc's veg");
   {   // a stored key wins, so a task moved or reworded keeps its ticks
     const room = { id: 'K1', harvest_day: 63, tasks: [{ day: 26, kind: 'ACTION', text: 'CUT CLONES NOW', key: '24|CUT CLONES' }] };

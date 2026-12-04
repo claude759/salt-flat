@@ -818,7 +818,8 @@ launch. The check fails if one of the three pieces is missing.
     every run, kept 35 days; when the job last ran and what went wrong. Written every 5 minutes by
     `~/ar-automation/cult-growlink-sync.mjs` (launchd `com.wizardtrees.cult-growlink`, tests `test-cult-growlink.mjs`)
     through the token-gated `cult_growlink_save()`, which files each Growlink room under the app room of the same name
-    ("25th Room 1"); Growlink's veg and dry rooms are listed as unmatched. No Growlink ids are stored.
+    ("25th Room 1"), else under the place of that Growlink name (`cult_places`: 23rd Veg, Olympic's veg room and its two dry
+    rooms; below); the rest ("Olympic room 4", being built) are listed as unmatched. No Growlink ids are stored.
   - `cult_substrate_now`, `cult_substrate_log` and `cult_substrate_meta` (`supabase/cult-substrate.sql`, applied the same
     way, 2026-12-03): each room's AROYA (25th St, Olympic) or Grodan GroSens (15th St) probes, the room's averages at every
     run (dead probes left out), kept 35 days, and each system's last run. Written only through the token-gated
@@ -1150,7 +1151,7 @@ launch. The check fails if one of the three pieces is missing.
   **Veg is a room** (Gianni, same day: "are the veg rooms tracked in METRC? We might as well include them on the overview
   too", then "Yes, add veg", then "actually veg should be a room" and "Yes, build it" to the mockup; it replaced a Veg
   panel). Each site in Rooms ends with a Veg row (a button, then clones, strains, moms and the oldest batch, `vegSum`;
-  "No Growlink in veg"). It opens the site's Veg room, `#veg=<site>` (`renderVeg`, not a `cult_rooms` row): totals, then
+  then the veg room's sensors, below, else "No veg sensors connected"). It opens the site's Veg room, `#veg=<site>` (`renderVeg`, not a `cult_rooms` row): totals, then
   a panel per Metrc veg location with a row per strain (clones, tagged, moms, cut days, the oldest batch's age) and Goes
   to, the flower rooms whose planned runs (not passed) name the strain (`CM.vegView`, the rooms' `cult_runs`). Read on
   open, after 10 minutes and on Refresh (`ovVegLoad`). Metrc's veg is read only, like every Metrc number.
@@ -1586,6 +1587,20 @@ launch. The check fails if one of the three pieces is missing.
   is in flower; over 20 minutes old they show as old and are never judged. Needs attention names what stopped: the
   page's own reads, the job on Gianni's Mac, or Growlink. The page reads the open room's row every 5 minutes (only the
   log rows since its last read), and again when a room is reopened with an older copy.
+- **Veg and dry rooms' sensors** (Gianni, 2026-12-04: "yes" to showing Growlink's veg readings on the Veg rooms instead of
+  "No Growlink in veg", "yes" to Olympic's two dry rooms on the Overview, and of Growlink's "Olympic room 4": "I think it's a
+  4th room that's being built out"). A place (`cult_places`, in `supabase/cult-growlink.sql`, applied from Gianni's Mac) is a
+  Growlink room that isn't a flower room: 23rd Veg (VWC, substrate EC and temp), Olympic's veg room (temp, humidity, CO2,
+  light, VPD) and its two dry rooms (temp, humidity, light, VPD). The job's save files a Growlink room under the flower room of
+  the same name, else under the place of that Growlink name (`cult_gl_place`), and answers `places`; a place's live row and
+  log are saved under its id (the foreign key of `cult_growlink_now` and `_log` to `cult_rooms` became a trigger: a room or a
+  place), read only for one's own facilities (`cult_my_places`). A place has no hourly history (the job's `historyRooms`
+  leaves it out, so it never takes the history's budget), no plan (never judged), no alerts and no page. The Overview's Veg
+  row shows its site's veg room in the Sensors now cells (else "No veg sensors connected"; blank while the places aren't read),
+  each dry room is a row of its own under the Veg row, and a press opens
+  the same graph (`ovPlaceCells`, `ovPlaceChart`, `glCellsHTML`, which the flower rooms' cells use too). Each Veg page has a
+  Sensors now panel under its title (`vegGlHTML`, drawn again with each read, `vegGlPaint`). "Olympic room 4" stays unmatched
+  until it is a flower room in the app.
 - **AROYA and Grodan probes in the same tiles** (Gianni, 2026-12-03: "we also need connect arroya for filifera/olympic",
   "grodan is for imperial"; "yes" to the design and to renaming the Overview's "Growlink now" to **Sensors now**). A room's
   AROYA or Grodan row (`cult_substrate_now`) joins its Growlink row (`CM.subMerge`): its probes take the place of Growlink's
