@@ -752,7 +752,14 @@ launch. The check fails if one of the three pieces is missing.
   Wed, Dec 9 · Show"). A day Gusto's time tracking also has says "check it isn't paid twice". Never turn these lines into
   crew lines (Norma's team, or a `source_id` without "gusto-"): they would join the crew pay totals, the submission and
   the lock. The payroll app (~/payroll, local) places the off-cycle check itself as a one-off line on its run.
-- **Rules:** hours only on the page, never pay (like the Timesheet app); a person Gusto pays that day (the roster's
+- **Pay for the approver, and By location** (Gianni, 2026-12-04: "We should probably add pay to this page and an ability to
+  sort by location"; who sees pay is Claude's default until he says otherwise): an approver (`crew_hours_access.can_approve`,
+  Google sign-in) sees each line's Pay, the pay of each day or site heading and the period's pay in the top box, read from
+  `crew_hours_pay()` (`supabase/crew-hours-pay.sql`, applied from Gianni's Mac, verify rolls back), the tracker's own
+  `distro_shifts.total`; a heading or total with a line whose pay isn't known says so, never a short figure. Diana and Norma
+  (enter only) get no pay figures on the page; the tracker's tables still let any staff sign-in read rate and total. "By day |
+  By location" on Lines this pay period (for the visit) groups by site in the page's own order, days inside.
+- **Rules:** hours only for those who enter, pay only for approvers (above); a person Gusto pays that day (the roster's
   Gusto date, or their Gusto name on the day) is never saved as crew; an unreadable lunch is never saved as 0; a day of
   a period already submitted pays with the open one ("missed, paid here"). Every pick-list is typable.
 
