@@ -1143,12 +1143,30 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
     assert.deepEqual([W.sub.per, CM.glView(CM.subMerge(G, { ...U, sensors: U.sensors.map(x => ({ ...x, per: 'zone' })) }), [], E, NOW, 'flower').sub.per], ['probe', 'zone'],
       "AROYA sends a zone's readings (per: 'zone'), so its rows are called zones"); n++;
     const O = CM.glView(CM.subMerge(null, { ...U, source: 'grodan' }), [], E, NOW, 'flower');
-    assert.deepEqual([O.gl, O.tiles.map(t => t.m), O.sub.label, O.readAt, O.lights, O.alerts.length], [false, ['vwc', 'ec', 'sub_temp'], 'Grodan', at(r1), null, 0], 'a room Growlink does not read: its probes alone'); n++;
+    assert.deepEqual([O.gl, O.tiles.map(t => [t.m, t.src]), O.sub.label, O.readAt, O.lights, O.alerts.length],
+      [false, [['temp', 'grodan'], ['vwc', 'grodan'], ['ec', 'grodan'], ['sub_temp', 'grodan']], 'Grodan', at(r1), null, 0],
+      "a room Growlink does not read: its own system's readings alone, climate included (2026-12-04)"); n++;
+    // (Gianni, 2026-12-04: "yes") AROYA's climate in Olympic Rooms 1-2, where Growlink reads none: only a kind Growlink doesn't read
+    { const C = CM.subMerge(G, { source: 'aroya', reading_at: r1, sensors: [{ m: 'temp', name: 'AROYA climate', v: 71, unit: '°F', at: r1, per: 'room' }, { m: 'vpd', name: 'AROYA climate', v: 1.1, unit: 'kPa', at: r1, per: 'room' }] });
+      const T = CM.glView(C, [], E, NOW, 'flower').tiles;
+      assert.deepEqual([T.find(t => t.m === 'temp').src, T.find(t => t.m === 'temp').v, T.find(t => t.m === 'vpd').src, T.find(t => t.m === 'vpd').v], ['growlink', 82.4, 'aroya', 1.1],
+        "Growlink's temperature stays; AROYA's VPD fills the kind Growlink lacks"); n++; }
+    // (Gianni, 2026-12-04: "yes") a zone under 2% VWC is out of the media: its VWC, EC and temperature are all left out
+    { const Z = (zone, vwc, ec, tt) => [{ m: 'vwc', name: zone, zone, v: vwc, unit: '%', at: r1, per: 'zone' }, { m: 'ec', name: zone, zone, v: ec, unit: 'mS/cm', at: r1, per: 'zone' }, { m: 'sub_temp', name: zone, zone, v: tt, unit: '°F', at: r1, per: 'zone' }];
+      const V3 = CM.glView(CM.subMerge(null, { source: 'aroya', reading_at: r1, sensors: [...Z('Zone 1', 52.3, 7.94, 80.1), ...Z('Zone 2', 0, 0, 69.3), ...Z('Zone 3', 50.2, 8.44, 78.1), ...Z('Zone 4', 0.7, 0, 69.3), ...Z('Zone 5', 2, 3, 70)] }), [], E, NOW, 'flower');
+      const g = m => V3.tiles.find(t => t.m === m);
+      const r3 = x => Math.round(x * 1000) / 1000;
+      assert.deepEqual([r3(g('vwc').v), g('vwc').n, r3(g('ec').v), r3(g('sub_temp').v), g('sub_temp').n, g('sub_temp').sensors.map(x => x.v)],
+        [34.833, 3, 6.46, 76.067, 3, [80.1, null, 78.1, null, 70]], "zones 2 and 4 are out (0 and 0.7%); zone 5's 2% is a reading"); n++;
+      const GW = CM.glView({ ...G, sensors: [{ m: 'vwc', name: 'Substrate Moisture 1', v: 45, unit: '%', at: r1 }, { m: 'vwc', name: 'Substrate Moisture 2', v: 1.5, unit: '%', at: r1 }] }, [], E, NOW, 'flower').tiles[0];
+      assert.deepEqual([GW.v, GW.n, GW.sensors[1].v], [45, 1, null], "a Growlink VWC probe under 2% isn't a reading either"); n++; }
     assert.equal(CM.subMerge(G, null), G, 'no probes: the Growlink row as it is'); assert.equal(CM.subMerge(null, null), null); assert.equal(CM.subMerge(G, { source: 'other', sensors: [] }), G, 'an unknown system is ignored'); n += 3;
     // the logs as one: Growlink's rows lose their substrate numbers, the probes' rows join in time order
     assert.deepEqual(CM.subLog([{ at: '2026-11-24T20:00:00Z', temp: 80, vwc: 30 }, { at: '2026-11-24T20:10:00Z', temp: 81 }], [{ at: '2026-11-24T20:05:00Z', vwc: 44, ec: 3 }], true),
       [{ at: '2026-11-24T20:00:00Z', temp: 80 }, { at: '2026-11-24T20:05:00Z', vwc: 44, ec: 3 }, { at: '2026-11-24T20:10:00Z', temp: 81 }], 'one log, in time order, substrate from the probes only'); n++;
     { const gl = [{ at: 'x', vwc: 1 }]; assert.equal(CM.subLog(gl, [{ at: 'y' }], false), gl, 'no probes: the Growlink log as it is'); n++; }
+    assert.deepEqual(CM.subLog([{ at: '2026-11-24T20:00:00Z', temp: 80 }], [{ at: '2026-11-24T20:05:00Z', vwc: 44, temp: 71, vpd: 1.1 }], true, ['temp', 'hum', 'vwc']),
+      [{ at: '2026-11-24T20:00:00Z', temp: 80 }, { at: '2026-11-24T20:05:00Z', vwc: 44, vpd: 1.1 }], "the system's climate is dropped where Growlink reads that kind"); n++;
     // Needs attention names the system that stopped (its readings, its job, this page's read); Growlink's lines only where Growlink reads the room
     const oldU = { ...U, source: 'grodan', reading_at: iso(NOW - 45 * 6e4), sensors: U.sensors.map(x => ({ ...x, at: iso(NOW - 45 * 6e4) })) };
     const OV = CM.glView(CM.subMerge(null, oldU), [], E, NOW, 'flower');
@@ -1600,7 +1618,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // 7 days read in pages past the server's 1,000 rows
   ok(/const GL_SPANS = \[\[1, '24 h'\], \[3, '3 days'\], \[7, '7 days'\]\];/.test(html) && /S\.glSpanDays = 3;/.test(html), 'the graph offers 24 h, 3 days (the default) and 7 days');
   ok(/async function spanLoad\(store, table, cols, roomId, days\)[\s\S]{0,1600}if \(rows\.length < 1000\) break;/.test(html)
-    && /function glSpanLoad\(roomId, days\) \{ return spanLoad\(S\.glSpan, 'cult_growlink_log'/.test(html) && /function subSpanLoad\(roomId, days\) \{ return spanLoad\(S\.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp'/.test(html),
+    && /function glSpanLoad\(roomId, days\) \{ return spanLoad\(S\.glSpan, 'cult_growlink_log'/.test(html) && /function subSpanLoad\(roomId, days\) \{ return spanLoad\(S\.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp,temp,hum,vpd,co2'/.test(html),
     "a range's log is read in pages of 1,000 rows, Growlink's and the AROYA or Grodan probes' each apart");
   ok((html.match(/\$\{glSpanSel\(\)\}/g) || []).length === 2, 'both graphs carry the range buttons');
   ok(/!H\.errAt && !\(W && Object\.values\(W\)\.some\(w => w && w\.hours\)\)\) h \+= '<p class="note">Growlink has no history for this crop yet\.<\/p>'/.test(html), '"no history yet" only when no week has any');

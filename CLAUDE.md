@@ -1572,7 +1572,10 @@ launch. The check fails if one of the three pieces is missing.
   has one, else the mean of the sensors still reading. **A substrate probe at exactly 0 is dead** (Growlink sends 0 for an
   unplugged one; Gianni, 2026-12-03: "can we show vwc", when 23rd Room 3's two dead probes pulled its VWC from 37% to 28%):
   listed with no reading and left out of the mean, on the page (`GL.DEAD0`) and in the job's log averages (`DEAD0`); a light
-  level of 0 is still a reading. Only 23rd Rooms 2 and 3 have Growlink substrate probes; 25th and Olympic use AROYA and 15th
+  level of 0 is still a reading. **A probe under 2% VWC is out of the media** (Gianni, 2026-12-04: "yes", after Olympic
+  Room 3's AROYA zone 4 read 0.6-0.8% all day with EC 0; `GL.VWC_MIN`, the jobs' `VWC_MIN`): never a reading. An AROYA or
+  Grodan zone under it has all its readings left out (VWC, EC, temperature); Growlink's probes aren't grouped by probe (one
+  controller holds them all), so there only the VWC probe is. Only 23rd Rooms 2 and 3 have Growlink substrate probes; 25th and Olympic use AROYA and 15th
   uses Grodan (their probes, below). Each shows the sheet's plan for the week (DAY/NIGHT TEMP and HUM:
   the day number while Growlink's schedule has the lights on, the night one while off; VPD; CO2 only with the lights on)
   and Growlink's set point; a click lists its sensors and the last day's range. A tile goes amber more than 2°F, 5%
@@ -1598,8 +1601,11 @@ launch. The check fails if one of the three pieces is missing.
   ISO start and end, two days at most a call) gives each zone's soil_moist (VWC), pore_ec (pore EC, what AROYA's screens
   show) and soil_temp every 3 minutes; the job reads the last 30 minutes each run and sends each zone as a row (`per:
   'zone'`, so the page says "AROYA zones"), and on its first runs fills each room's last 7 days as 5-minute averages.
-  Olympic's AROYA rooms carry 5 zones as the app's carry 5 tables; Olympic Rooms 1-2 also have AROYA climate sensors (not
-  shown: the tiles' climate is Growlink's). **25th St isn't mapped**: on 2026-12-04 AROYA served no readings for any
+  Olympic's AROYA rooms carry 5 zones as the app's carry 5 tables. **Olympic Rooms 1-2 take their climate from AROYA too**
+  (Gianni, 2026-12-04: "yes"; they have no Growlink): air temperature, humidity, VPD and CO2 from AROYA's room series
+  (`CLIMATE_ROOMS` in the job; `cult_substrate_log` has temp, hum, vpd and co2 for them), in the same tiles, graphs and
+  Overview columns. The page adds a system's climate only for a kind Growlink doesn't read in the room (`GL.CLIMATE`,
+  `subMerge`, `subLog`); with no light hours typed for those rooms, their climate is shown, not judged. **25th St isn't mapped**: on 2026-12-04 AROYA served no readings for any
   Filifera room or probe in any window back a year (Olympic's came through); a note asking AROYA support why went into
   Gianni's Drafts. Once it does, check which AROYA room is which app room (AROYA's Filifera has Rooms 1-5; AROYA's air
   temperature against Growlink's 25th readings) before adding them to `ROOM_MAP`.

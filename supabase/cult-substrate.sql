@@ -16,7 +16,7 @@ create table if not exists public.cult_substrate_now (
   ext_room    text,                              -- the room's name in that system
   read_at     timestamptz not null,              -- when the job read it
   reading_at  timestamptz,                       -- the newest probe reading in it
-  sensors     jsonb not null default '[]',       -- [{"m":"vwc"|"ec"|"sub_temp","name","zone","v","unit","at"}]
+  sensors     jsonb not null default '[]',       -- [{"m":"vwc"|"ec"|"sub_temp"|"temp"|"hum"|"vpd"|"co2","name","zone","v","unit","at","per","out"}]
   note        text                               -- what the job couldn't read or use for this room on its last run
 );
 alter table public.cult_substrate_now enable row level security;
@@ -24,7 +24,9 @@ drop policy if exists cult_substrate_now_select on public.cult_substrate_now;
 create policy cult_substrate_now_select on public.cult_substrate_now for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_substrate_now from anon, authenticated;
 
--- each room's averages at each run's newest reading (dead probes left out), kept 35 days: the tiles' line and the graphs
+-- each room's averages at each run's newest reading (dead probes and zones out of the media left out), kept 35 days: the
+-- tiles' line and the graphs. temp, hum, vpd and co2 only for a room whose climate comes from that system (Olympic Rooms
+-- 1-2, which have no Growlink; 2026-12-04).
 create table if not exists public.cult_substrate_log (
   room_id   text not null references public.cult_rooms(id) on delete cascade,
   at        timestamptz not null,
@@ -33,6 +35,10 @@ create table if not exists public.cult_substrate_log (
   sub_temp  numeric,      -- substrate °F
   primary key (room_id, at)
 );
+alter table public.cult_substrate_log add column if not exists temp numeric;   -- air °F
+alter table public.cult_substrate_log add column if not exists hum numeric;    -- %
+alter table public.cult_substrate_log add column if not exists vpd numeric;    -- kPa
+alter table public.cult_substrate_log add column if not exists co2 numeric;    -- ppm
 create index if not exists cult_substrate_log_at on public.cult_substrate_log (at);   -- the 35-day prune
 alter table public.cult_substrate_log enable row level security;
 drop policy if exists cult_substrate_log_select on public.cult_substrate_log;
@@ -96,8 +102,9 @@ begin
       note = excluded.note;
     lg := r->'log';
     if at_ is not null and jsonb_typeof(lg) = 'object' then
-      insert into public.cult_substrate_log (room_id, at, vwc, ec, sub_temp)
-      values (rid, at_, cult_gl_num(lg->>'vwc'), cult_gl_num(lg->>'ec'), cult_gl_num(lg->>'sub_temp'))
+      insert into public.cult_substrate_log (room_id, at, vwc, ec, sub_temp, temp, hum, vpd, co2)
+      values (rid, at_, cult_gl_num(lg->>'vwc'), cult_gl_num(lg->>'ec'), cult_gl_num(lg->>'sub_temp'),
+              cult_gl_num(lg->>'temp'), cult_gl_num(lg->>'hum'), cult_gl_num(lg->>'vpd'), cult_gl_num(lg->>'co2'))
       on conflict (room_id, at) do nothing;
     end if;
     n := n + 1;
@@ -115,9 +122,11 @@ end $$;
 revoke all on function public.cult_substrate_save(text, text, jsonb, text) from public;
 grant execute on function public.cult_substrate_save(text, text, jsonb, text) to anon, authenticated;
 
--- the past, so the graphs have days to show from the first run: p_rows [{room_id, at, vwc, ec, sub_temp}] (at most 5000),
--- each a room's average over a few minutes of the system's history (dead probes left out). Only rooms this system's live
--- save files (cult_substrate_now.source = p_source); the others are counted as skipped. A row already there is kept.
+-- the past, so the graphs have days to show from the first run: p_rows [{room_id, at, vwc, ec, sub_temp, temp, hum, vpd,
+-- co2}] (at most 5000), each a room's average over a few minutes of the system's history (dead probes and zones out of the
+-- media left out). Only rooms this system's live save files (cult_substrate_now.source = p_source); the others are counted
+-- as skipped. A row already there at that time takes the history's numbers (both come from the same system; the history
+-- is worked out by the newest rule).
 create or replace function public.cult_substrate_log_save(p_token text, p_source text, p_rows jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare x jsonb; t timestamptz; n int := 0; skipped int := 0;
@@ -138,9 +147,11 @@ begin
     if t < now() - interval '35 days' or not exists (select 1 from public.cult_substrate_now s where s.room_id = x->>'room_id' and s.source = p_source) then
       skipped := skipped + 1; continue;
     end if;
-    insert into public.cult_substrate_log (room_id, at, vwc, ec, sub_temp)
-    values (x->>'room_id', t, cult_gl_num(x->>'vwc'), cult_gl_num(x->>'ec'), cult_gl_num(x->>'sub_temp'))
-    on conflict (room_id, at) do nothing;
+    insert into public.cult_substrate_log as l (room_id, at, vwc, ec, sub_temp, temp, hum, vpd, co2)
+    values (x->>'room_id', t, cult_gl_num(x->>'vwc'), cult_gl_num(x->>'ec'), cult_gl_num(x->>'sub_temp'),
+            cult_gl_num(x->>'temp'), cult_gl_num(x->>'hum'), cult_gl_num(x->>'vpd'), cult_gl_num(x->>'co2'))
+    on conflict (room_id, at) do update set vwc = excluded.vwc, ec = excluded.ec, sub_temp = excluded.sub_temp,
+      temp = excluded.temp, hum = excluded.hum, vpd = excluded.vpd, co2 = excluded.co2;
     n := n + 1;
   end loop;
   return jsonb_build_object('ok', true, 'v', 1, 'rows', n, 'skipped', skipped);

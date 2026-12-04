@@ -1442,6 +1442,12 @@ const CM = (() => {
     // a substrate probe that reads exactly 0 is unplugged or dead (Growlink sends 0 for it, as 23rd Room 3's "No Sensor" and
     // "Substrate Moisture 4" on 2026-12-03): not a reading, so it is shown as none and left out of the room's average
     DEAD0: ['vwc', 'ec', 'sub_temp'],
+    // a probe reading under 2% VWC is out of the media (a probe in the air reads 0-1%; Gianni, 2026-12-04: "yes", after
+    // Olympic Room 3's zone 4 read 0.6-0.8% all day with EC 0): never a reading. An AROYA or Grodan zone under it has all
+    // its readings left out (VWC, EC, temperature); Growlink's probes aren't grouped by probe, so there only the VWC one.
+    VWC_MIN: 2,
+    // the climate kinds a room's own system may give where Growlink has none (AROYA's in Olympic Rooms 1-2, 2026-12-04)
+    CLIMATE: ['temp', 'hum', 'vpd', 'co2'],
     // who read a reading: Growlink, or the room's own root-zone system (cult_substrate_now, Gianni 2026-12-03: AROYA at 25th
     // St and Olympic, Grodan GroSens at 15th St), whose probes stand in for Growlink's substrate sensors
     SRC: { growlink: 'Growlink', aroya: 'AROYA', grodan: 'Grodan' },
@@ -1519,19 +1525,28 @@ const CM = (() => {
     if (!U || typeof U !== 'object' || !GL.SRC[U.source] || U.source === 'growlink') return G || null;
     const base = G || { reading_at: null, lights: null, setpoints: null, sensors: [], alerts: [], note: null, none: true };
     const own = (Array.isArray(base.sensors) ? base.sensors : []).filter(s => !(s && GL.DEAD0.includes(s.m)));
-    const probes = (Array.isArray(U.sensors) ? U.sensors : []).filter(s => s && GL.DEAD0.includes(s.m)).map(s => ({
+    const glKinds = new Set(own.filter(s => s && GL.LABEL[s.m]).map(s => s.m));
+    const raw = Array.isArray(U.sensors) ? U.sensors : [];
+    // a zone whose VWC reads under GL.VWC_MIN is out of the media: all its substrate readings are out
+    const outZ = new Set(raw.filter(s => s && s.m === 'vwc' && s.zone && typeof s.v === 'number' && s.v < GL.VWC_MIN).map(s => String(s.zone)));
+    // the substrate always; climate only for a kind Growlink doesn't read in the room
+    const probes = raw.filter(s => s && (GL.DEAD0.includes(s.m) || (GL.CLIMATE.includes(s.m) && !glKinds.has(s.m)))).map(s => ({
       m: s.m, name: String(s.zone || s.name || ''), module: s.zone && s.name && s.zone !== s.name ? String(s.name) : '',   // its zone first
-      v: s.v, unit: s.unit || null, at: s.at || null, src: U.source }));
-    // per: what each row is, a zone's reading (AROYA sends a zone's) or a probe's
-    const per = (Array.isArray(U.sensors) ? U.sensors : []).some(s => s && s.per === 'zone') ? 'zone' : 'probe';
+      v: s.v, unit: s.unit || null, at: s.at || null, src: U.source,
+      ...(s.out === true || (GL.DEAD0.includes(s.m) && s.zone && outZ.has(String(s.zone))) ? { out: true } : {}) }));
+    // per: what each substrate row is, a zone's reading (AROYA sends a zone's) or a probe's
+    const per = raw.some(s => s && GL.DEAD0.includes(s.m) && s.per === 'zone') ? 'zone' : 'probe';
     return { ...base, sensors: own.concat(probes), sub: { source: U.source, at: U.reading_at || null, note: U.note || null, per } };
   }
   // the two logs as one (sorted by time): Growlink's rows without their substrate numbers once the room's own system reads
   // them, and that system's rows (cult_substrate_log: at, vwc, ec, sub_temp)
-  function subLog(gl, sl, has) {
+  // glKinds: the kinds Growlink reads in the room, whose numbers stay Growlink's (the system's climate is dropped there)
+  function subLog(gl, sl, has, glKinds) {
     if (!has) return Array.isArray(gl) ? gl : [];
     const strip = r => { const x = { ...r }; for (const m of GL.DEAD0) delete x[m]; return x; };
-    return (Array.isArray(gl) ? gl.map(strip) : []).concat(Array.isArray(sl) ? sl : [])
+    const keep = new Set((glKinds || []).filter(m => GL.CLIMATE.includes(m)));
+    const mine = r => { if (!keep.size) return r; const x = { ...r }; for (const m of keep) delete x[m]; return x; };
+    return (Array.isArray(gl) ? gl.map(strip) : []).concat(Array.isArray(sl) ? sl.map(mine) : [])
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   }
   function glView(G, log, E, now, state) {
@@ -1549,16 +1564,17 @@ const CM = (() => {
       const agg = of.filter(s => Array.isArray(s.parts) && s.parts.length);
       const use = agg.length ? agg : of;
       // the sensors reading: those within GL.STALE minutes of the newest (a probe that stopped stays listed, not averaged); a
-      // substrate probe at exactly 0 is dead (GL.DEAD0)
-      const live = x => typeof x === 'number' && isFinite(x) && !(x === 0 && GL.DEAD0.includes(m));
-      const withV = use.filter(s => live(s.v) && isFinite(Date.parse(s.at)));
+      // substrate probe at exactly 0 is dead (GL.DEAD0), a VWC one under GL.VWC_MIN or a zone marked out is out of the media
+      const liveV = x => typeof x === 'number' && isFinite(x) && !(x === 0 && GL.DEAD0.includes(m)) && !(m === 'vwc' && x < GL.VWC_MIN);
+      const live = s => !!s && !s.out && liveV(s.v);
+      const withV = use.filter(s => live(s) && isFinite(Date.parse(s.at)));
       const vat = withV.length ? Math.max(...withV.map(s => Date.parse(s.at))) : null;
       const vals = withV.filter(s => vat - Date.parse(s.at) <= GL.STALE * 6e4);
       const v = vals.length ? vals.reduce((a, s) => a + s.v, 0) / vals.length : null;
       const unit = String((vals[0] || use[0]).unit || GL.UNIT[m]);
       const stale = vat == null || now - vat > GL.STALE * 6e4;
       const sensors = use.flatMap(s => Array.isArray(s.parts) && s.parts.length ? s.parts : [s])
-        .map(s => ({ name: s.name || '', module: s.module || '', v: live(s.v) ? s.v : null, at: s.at && isFinite(Date.parse(s.at)) ? Date.parse(s.at) : null }));
+        .map(s => ({ name: s.name || '', module: s.module || '', v: live(s) ? s.v : null, at: s.at && isFinite(Date.parse(s.at)) ? Date.parse(s.at) : null }));
       const reading = sensors.filter(x => x.v != null && x.at != null && vat != null && vat - x.at <= GL.STALE * 6e4).length;
       const j = stale || !flower ? null : glJudge(m, v, plan, li ? li.on : null);
       const sp = li && G.setpoints && G.setpoints[m] && typeof G.setpoints[m] === 'object' ? G.setpoints[m][li.on ? 'day' : 'night'] : null;
@@ -2772,7 +2788,7 @@ async function loadGrowlink(roomId, full) {
     // the room's AROYA or Grodan probes (cult_substrate_*), read beside Growlink's: a failure here never hides Growlink's
     Promise.all([
       sb.from('cult_substrate_now').select('room_id,source,ext_room,read_at,reading_at,sensors,note').eq('room_id', roomId),
-      sb.from('cult_substrate_log').select('at,vwc,ec,sub_temp').eq('room_id', roomId)
+      sb.from('cult_substrate_log').select('at,vwc,ec,sub_temp,temp,hum,vpd,co2').eq('room_id', roomId)
         .gt('at', slast && Date.parse(slast) > Date.parse(from) ? slast : from).order('at').limit(1000),
       sb.from('cult_substrate_meta').select('source,synced_at,changed_at,rooms,unmatched,note'),
     ]).catch(fail),
@@ -2808,10 +2824,13 @@ function glNowOf(room) {
   const U = S.gl.sub && S.gl.sub.now;
   return U ? glRow(room, CM.subMerge(S.gl.now, U)) : S.gl.now;
 }
-let glLogMemo = { a: null, b: null, has: false, out: [] };
+let glLogMemo = { a: null, b: null, g: null, has: false, out: [] };
 function glLogOf() {
-  const has = !!(S.gl.sub && S.gl.sub.now), a = S.gl.log, b = S.gl.sub ? S.gl.sub.log : null;
-  if (glLogMemo.a !== a || glLogMemo.b !== b || glLogMemo.has !== has) glLogMemo = { a, b, has, out: CM.subLog(a, b, has) };
+  const has = !!(S.gl.sub && S.gl.sub.now), a = S.gl.log, b = S.gl.sub ? S.gl.sub.log : null, g = S.gl.now;
+  if (glLogMemo.a !== a || glLogMemo.b !== b || glLogMemo.g !== g || glLogMemo.has !== has) {
+    const kinds = g && Array.isArray(g.sensors) ? [...new Set(g.sensors.map(s => s && s.m))] : [];
+    glLogMemo = { a, b, g, has, out: CM.subLog(a, b, has, kinds) };
+  }
   return glLogMemo.out;
 }
 // the open room's view, worked out once per redraw (null until its readings are read)
@@ -2997,7 +3016,7 @@ function glHTML(room, V) {
     if (t.plan != null) sub.push(`plan ${CM.glVal(t.m, t.plan, t.unit)} ${t.when}`);
     else if (t.m === 'co2' && V.lights && !V.lights.on) sub.push('lights off');
     if (t.set != null) sub.push(`set point ${CM.glVal(t.m, t.set, t.unit)}`);
-    const D24 = CM.GL.TOL[t.m] ? CM.glDay(S.gl.log, t.m, S.gl.now && S.gl.now.lights, S.envE, now) : null;
+    const D24 = CM.GL.TOL[t.m] ? CM.glDay(glLogOf(), t.m, M.lights, S.envE, now) : null;
     if (D24 && D24.offPct != null && D24.judged >= 12) sub.push(`off plan ${D24.offPct}% of 24 h`);
     const since = t.since != null ? ` ${t.open ? 'since at least' : 'since'} ${CM.glClock(t.since, now)}` : '';
     const em = t.stale ? (t.at ? `at ${CM.glClock(t.at, now)}` : 'no reading')
@@ -3019,7 +3038,7 @@ function glHTML(room, V) {
   const o = V.tiles.find(t => t.m === S.glOpen);
   if (o) {
     const own = o.src && o.src !== 'growlink', src = G.SRC[o.src] || 'Growlink';   // AROYA's or Grodan's probes
-    h += `<div class="gl-d"><b>${esc(o.label)}</b>: ${o.n} of ${o.sensors.length} ${own ? `${esc(src)} ${V.sub && V.sub.per === 'zone' ? 'zone' : 'probe'}` : 'sensor'}${o.sensors.length === 1 ? '' : 's'} reading${o.n > 1 ? ', averaged' : ''}`;
+    h += `<div class="gl-d"><b>${esc(o.label)}</b>: ${o.n} of ${o.sensors.length} ${own ? `${esc(src)} ${!G.DEAD0.includes(o.m) ? 'sensor' : V.sub && V.sub.per === 'zone' ? 'zone' : 'probe'}` : 'sensor'}${o.sensors.length === 1 ? '' : 's'} reading${o.n > 1 ? ', averaged' : ''}`;
     { // over the range chosen: 24 hours from the room's own copy of the log; 3 or 7 days read for it (each system's log apart)
       const days = S.glSpanDays, L = (own ? S.subSpan : S.glSpan)[room.id];
       const rows = days === 1 ? (own ? (S.gl.sub ? S.gl.sub.log : []) : S.gl.log) : L && L.rows && L.days >= days ? L.rows : null;
@@ -5942,7 +5961,7 @@ S.glSpanDays = 3; S.glSpan = {}; S.subSpan = {};
 const glSpanWord = d => (d === 1 ? '24 hours' : `${d} days`);
 function glSpanLoad(roomId, days) { return spanLoad(S.glSpan, 'cult_growlink_log', 'at,temp,hum,vpd,co2,light,vwc,ec,sub_temp', roomId, days); }
 // the room's AROYA or Grodan probes' log (cult_substrate_log), kept apart (S.subSpan), since its rows come at their own times
-function subSpanLoad(roomId, days) { return spanLoad(S.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp', roomId, days); }
+function subSpanLoad(roomId, days) { return spanLoad(S.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp,temp,hum,vpd,co2', roomId, days); }
 async function spanLoad(store, table, cols, roomId, days) {
   if (!sb || !roomId) return false;
   const L = store[roomId], now = Date.now();
@@ -5982,7 +6001,7 @@ function glSpanSel() {
    it), over the range chosen. */
 S.ovOpen = null;
 // m: the reading opened; the room's AROYA or Grodan probes have their own log
-const ovOwn = (roomId, m) => { const row = S.ovGl.rows && S.ovGl.rows[roomId]; return !!(row && row.sub && CM.GL.DEAD0.includes(m)); };
+const ovOwn = (roomId, m) => { const row = S.ovGl.rows && S.ovGl.rows[roomId]; return !!(row && row.sub && Array.isArray(row.sensors) && row.sensors.some(s => s && s.m === m && s.src && s.src !== 'growlink')); };
 async function ovLogLoad(roomId, m) {
   if (await (ovOwn(roomId, m) ? subSpanLoad : glSpanLoad)(roomId, S.glSpanDays)) ovGlPaint();
 }
