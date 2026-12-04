@@ -1482,7 +1482,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     'the top bar has buttons for Overview, Notes, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
-  ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /data-atrep="every"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
+  ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /\[\['once', 'Once'\], \['every', 'Every cycle'\]\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
   ok(/<h3>Rooms<\/h3><div id="ov-gl">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /class="ov-grp ov-gs">Growlink now<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
     && /CM\.glView\(row, \[\], CM\.envRows\(x\.room, x\.V\.C\), now, x\.V\.C\.state\)/.test(html) && /if \(!S\.room\) \{ ovGlLoad\(true\); return; \}/.test(html), "the Overview: Growlink's live readings for every room switched on, judged like the room page, read every 5 minutes");
@@ -1511,7 +1511,14 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/m === 'co2' && gv\.lights && !gv\.lights\.on \? 'lights off'/.test(html) && /data-ovm="\$\{m\}" role="button" tabindex="0"/.test(html), "the Overview's Growlink readings open their 24-hour graph; CO2 says lights off in the dark");
   ok(/V\.placed\.slots\.filter\(z => z\.name && z\.plants > 0\)[\s\S]{0,200}V\.placed\.unplaced\.filter\(x => x\.plants > 0\)/.test(html), "the Overview's next trims list the strains Metrc has in flower in the room, with their plants");
   ok(/data-tmenu="\$\{esc\(t\.key\)\}" data-room-id="\$\{esc\(room\.id\)\}"/.test(html) && /taskMenu\(roomView\(room, CM\.todayLA\(\)\), b\.dataset\.tmenu, b\)/.test(html)
-    && /addTaskPop\(null, ta, ovRooms\(CM\.todayLA\(\)\)/.test(html) && /id="at-room" list="room-list"/.test(html), "the Overview's tasks can be edited (note, move, skip) and added, the room picked in a typable box");
+    && /addTaskPop\(null, ta, \{ sites: ntSites\(\), site: S\.ovf \}\)/.test(html) && /id="at-room" list="room-list"/.test(html), "the Overview's tasks can be edited (note, move, skip) and added, the room picked in a typable box");
+  // Add a task from the Overview (Gianni, 2026-12-03): a typable Facility box (fixed when the person has one facility), then
+  // Room from the Notes page's choices; the whole facility, its veg or its dry room adds a task to the facility's Notes list
+  ok(/fixed = sites\.length === 1/.test(html) && /id="at-site" class="fixed" value="\$\{esc\(sName\(site\)\)\}" readonly/.test(html)
+    && /id="at-site" list="site-list"/.test(html) && /ntPlaces\(site\)\.map\(n => `<option value=/.test(html) && /const w = ntWhereVal\(site, rb\.value\)/.test(html)
+    && /sb\.rpc\('cult_note_add', \{ p_site: site, p_day: due, p_section: NT_SECT\.find/.test(html) && /p_daily: repeat === 'day'/.test(html)
+    && /sb\.rpc\('cult_room_task_add', \{ p_room: room\.id/.test(html),
+    "Add a task on the Overview picks the facility (fixed for one facility) and then the whole facility or a room; a facility task goes on its Notes list");
   ok(/sb\.rpc\('cult_room_set', \{ p_room: room\.id, p_set: \{ env: out \} \}\)/.test(html) && /\(k === 'env' && !!S\.editEnv\)/.test(html) && /if \(pb && !S\.editEnv\) pb\.innerHTML = envBody/.test(html),
     'Environment targets can be edited, the form kept through redraws');
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');

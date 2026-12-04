@@ -1316,6 +1316,15 @@ launch. The check fails if one of the three pieces is missing.
   calendar at the day of flower its date falls on this cycle, 1 to 150); a task's ⋯ has Skip (this cycle), Delete (a
   one-off) and Remove from calendar (every cycle from now on; never the FLIP or HARVEST task, `CAL_KEEP`), through
   `calSave` and `cult_room_set`'s `tasks`.
+  **A facility first** (Gianni, 2026-12-03: "as an admin, I should be able to add a task for any facility from here, with a
+  facility drop down, for growers, the dropdown would be fixed to their facility"): Add a task on the Overview opens with
+  Facility, a typable box of the facilities the person sees (`ntSites()`; the one the Overview is filtered to is picked; fixed,
+  shown as words, when there is only one, a grower's own), then Room with the Notes page's choices there (`ntPlaces`: Whole
+  facility first and picked, each room, Veg, Dry room). A room adds a room task as before (Once, or Every cycle for who may set
+  up rooms). Whole facility, Veg or Dry room adds a task to that facility's Notes list for the due day (today to 2 weeks
+  ahead, `cult_note_add`), so it is one of the Overview's "Whole facility" rows: its Kind box becomes Section (Flower tasks,
+  Veg tasks for the veg, To fix / build) and Repeat is Once or Every day. Adding one turns the Daily tasks switch on for the
+  visit. A room page's Add a task still adds to its own room.
 - **Almost everything on the page is editable** (Gianni, 2026-11-25: "This should also be editable. Almost everything will
   need to be editable"). Build each new panel with an edit path, and give an existing one that has none an Edit button
   when it is touched. Environment targets: Edit targets (each week's day / night temperature and humidity, VPD, CO2 with

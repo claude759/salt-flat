@@ -62,6 +62,7 @@
   .brand b{font-size:15px;display:block;white-space:nowrap}
   .brand span{font-size:11.5px;color:var(--muted);display:block}
   .at-rep{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}
+  .pform input.fixed{background:transparent;border-color:transparent;padding-left:0;color:var(--text);font-weight:600;cursor:default}
   .vgt tr.vg-h th{background:var(--ov-site);color:var(--ov-ink);text-align:left;font-size:12.5px;text-transform:none;letter-spacing:0}
   .vgt tr.vg-h th .btn{float:right;font-size:12px;padding:3px 10px}
   .vg-hl{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -5958,7 +5959,7 @@ function ovWire(el) {
   const ns = el.querySelector('#ov-ntsw');
   if (ns && !ns.dataset.w) { ns.dataset.w = '1'; ns.addEventListener('change', () => { S.ovNtOn = ns.checked; try { localStorage.setItem('cult.ovNotes', ns.checked ? '1' : '0'); } catch (e) { /* this visit only */ } render(); }); }
   const ta = el.querySelector('#ov-task-add');
-  if (ta && !ta.dataset.w) { ta.dataset.w = '1'; ta.addEventListener('click', e => { e.stopPropagation(); addTaskPop(null, ta, ovRooms(CM.todayLA()).flatMap(g => g.rooms.map(x => x.room))); }); }
+  if (ta && !ta.dataset.w) { ta.dataset.w = '1'; ta.addEventListener('click', e => { e.stopPropagation(); addTaskPop(null, ta, { sites: ntSites(), site: S.ovf }); }); }
   for (const b of el.querySelectorAll('[data-veg]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', e => { e.stopPropagation(); goVeg(b.dataset.veg); }); }
   for (const x of el.querySelectorAll('[data-ovclose]')) if (!x.dataset.w) { x.dataset.w = '1'; x.addEventListener('click', e => { e.stopPropagation(); S.ovOpen = null; ovGlPaint(); }); }
   for (const x of el.querySelectorAll('[data-glspan]')) if (!x.dataset.w) {
@@ -7509,62 +7510,137 @@ async function calSave(room, fn, msgEl) {
   for (const L of [S.rooms, S.ovAll || []]) { const x = L.find(y => y.id === room.id); if (x) x.tasks = out; }   // kept if the re-read fails
   return true;
 }
-// rooms: from the Overview, the rooms a task can go to (picked in a typable box, Gianni's rule); else V's room
-function addTaskPop(V, anchor, rooms) {
-  const today = CM.todayLA();
-  const names = rooms ? rooms.map(r => r.name) : [];
-  let h = `<h4><span>Add a task</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
+// Add a task. From the Overview (Gianni, 2026-12-03: "as an admin, I should be able to add a task for any facility from here,
+// with a facility drop down, for growers, the dropdown would be fixed to their facility"): Facility, a typable box of the
+// facilities this person sees (fixed when there is one, a grower's own), then Room, the Notes page's choices there (the whole
+// facility, each room, its veg, its dry room; empty is the whole facility). A room takes a room task as before: once, or every
+// cycle onto its calendar. The whole facility, its veg or its dry room takes a task on the facility's Notes list for the due day
+// (today to 2 weeks ahead) in a section, once or every day: the Overview's "Whole facility" rows. A room page (V) adds to its room.
+function addTaskPop(V, anchor, ov) {
+  const today = CM.todayLA(), sites = ov ? ov.sites : [], fixed = sites.length === 1, sName = id => facShort(id);
+  let site = ov ? (fixed ? sites[0] : sites.includes(ov.site) ? ov.site : null) : V.room.site;
+  let where = ov ? null : { room_id: V.room.id, place: null, words: V.room.name }, repeat = 'once', kindSet = false;
+  const siteBox = !ov ? '' : fixed
+    ? `<label>Facility<input type="text" id="at-site" class="fixed" value="${esc(sName(site))}" readonly aria-readonly="true" tabindex="-1"></label>`
+    : `<label>Facility<input type="text" id="at-site" list="site-list" value="${esc(site ? sName(site) : '')}" data-ok="${esc(site ? sName(site) : '')}" autocomplete="off" placeholder="Type a facility"></label>`;
+  const h = `<h4><span>Add a task</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
     <datalist id="kind-list">${KINDS.map(k => `<option value="${k}"></option>`).join('')}</datalist>
-    ${rooms ? `<datalist id="room-list">${names.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>` : ''}
-    <div class="pform">${rooms ? `<label>Room<input type="text" id="at-room" list="room-list" value="${esc(names.length === 1 ? names[0] : '')}" data-ok="${esc(names.length === 1 ? names[0] : '')}" autocomplete="off" placeholder="Type a room"></label>` : ''}<label>Due<input type="date" id="at-due" value="${today}"></label>
-    <label>Kind<input type="text" id="at-kind" list="kind-list" value="Action" data-ok="Action" autocomplete="off"></label>
+    <datalist id="sect-list">${NT_SECT.map(([, l]) => `<option value="${esc(l)}"></option>`).join('')}</datalist>
+    ${ov ? `<datalist id="site-list">${sites.map(id => `<option value="${esc(sName(id))}"></option>`).join('')}</datalist><datalist id="room-list"></datalist>` : ''}
+    <div class="pform">${siteBox}${ov ? '<label>Room<input type="text" id="at-room" list="room-list" value="" data-ok="" autocomplete="off"></label>' : ''}<label>Due<input type="date" id="at-due" value="${today}"></label>
+    <label><span id="at-kl">Kind</span><input type="text" id="at-kind" list="kind-list" value="Action" data-ok="Action" autocomplete="off"></label>
     <label>Task<input type="text" id="at-text" maxlength="300" placeholder="What needs doing"></label>
-    ${S.me && S.me.edit ? '<div class="at-rep"><span>Repeat</span><span class="seg" role="group" aria-label="Repeat"><button type="button" data-atrep="once" aria-pressed="true">Once</button><button type="button" data-atrep="every" aria-pressed="false">Every cycle</button></span></div>' : ''}</div>
+    <div class="at-rep" id="at-rep"></div></div>
     <div class="pickmsg" id="at-msg"></div><div class="ed act"><span class="grow"></span><button class="btn primary" type="button" id="at-save">Add</button></div>`;
   showPop(h, anchor);
-  // Every cycle: the task goes on the room's calendar at the day of flower its date falls on this cycle
-  let every = false;
-  for (const b of document.querySelectorAll('[data-atrep]')) b.addEventListener('click', () => {
-    every = b.dataset.atrep === 'every';
-    for (const x of document.querySelectorAll('[data-atrep]')) x.setAttribute('aria-pressed', String(x === b));
-  });
-  const kind = $('at-kind'), msg = $('at-msg');
-  const resolveKind = () => { const p = pickFrom(KINDS, kind.value); if (p) { kind.value = p; kind.dataset.ok = p; msg.textContent = ''; return true; } msg.textContent = `"${kind.value.trim()}" isn't a kind on the list. Kept ${kind.dataset.ok}.`; kind.value = kind.dataset.ok; return false; };
-  kind.addEventListener('change', resolveKind);
-  kind.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); resolveKind(); } });
-  const rb = $('at-room');
-  const resolveRoom = () => {   // the room typed: the exact name in any case, else the one name that holds the text
-    if (!rb) return V ? V.room : null;
-    const p = pickFrom(names, rb.value);
-    if (p) { rb.value = p; rb.dataset.ok = p; return rooms.find(r => r.name === p); }
-    msg.textContent = rb.value.trim() ? `"${rb.value.trim()}" isn't a room on the list.${rb.dataset.ok ? ` Kept ${rb.dataset.ok}.` : ''}` : 'Pick a room.';
-    rb.value = rb.dataset.ok;
-    return rb.dataset.ok ? rooms.find(r => r.name === rb.dataset.ok) : null;
-  };
-  if (rb) {
-    rb.addEventListener('change', () => { msg.textContent = ''; resolveRoom(); });
-    rb.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); resolveRoom(); } });
+  const kind = $('at-kind'), kl = $('at-kl'), rep = $('at-rep'), msg = $('at-msg'), fb = $('at-site'), rb = $('at-room');
+  const notes = () => !!(ov && where && !where.room_id);   // the whole facility, its veg or its dry room: a Notes task
+  const kinds = () => (notes() ? NT_SECT.map(([, l]) => l) : KINDS);
+  // a Notes task's Kind is its section (Veg tasks for the veg, else Flower tasks, till one is picked) and it repeats every day;
+  // a room task's kind is the calendar's and it repeats every cycle (for who may set up rooms)
+  function paint() {
+    const n = notes();
+    kl.textContent = n ? 'Section' : 'Kind';
+    kind.setAttribute('list', n ? 'sect-list' : 'kind-list');
+    if (!kindSet || !kinds().includes(kind.dataset.ok)) kind.value = kind.dataset.ok = n ? (where.place === 'veg' ? 'Veg tasks' : 'Flower tasks') : 'Action';
+    const opts = n ? [['once', 'Once'], ['day', 'Every day']] : S.me && S.me.edit ? [['once', 'Once'], ['every', 'Every cycle']] : [];
+    if (!opts.some(([k]) => k === repeat)) repeat = 'once';
+    rep.hidden = !opts.length;
+    rep.innerHTML = opts.length ? `<span>Repeat</span><span class="seg" role="group" aria-label="Repeat">${opts.map(([k, l]) => `<button type="button" data-atrep="${k}" aria-pressed="${repeat === k}">${l}</button>`).join('')}</span>` : '';
+    for (const b of rep.querySelectorAll('[data-atrep]')) b.addEventListener('click', () => {
+      repeat = b.dataset.atrep;
+      for (const x of rep.querySelectorAll('[data-atrep]')) x.setAttribute('aria-pressed', String(x === b));
+    });
   }
+  // the facility's choices in the Room box, the whole facility first (picked)
+  function setRooms() {
+    $('room-list').innerHTML = site ? ntPlaces(site).map(n => `<option value="${esc(n)}"></option>`).join('') : '';
+    rb.disabled = !site;
+    rb.placeholder = site ? 'Whole facility or a room' : 'Pick a facility first';
+    rb.value = rb.dataset.ok = site ? NT_WHOLE : '';
+    where = site ? { room_id: null, place: null, words: NT_WHOLE } : null;
+  }
+  // the facility typed: 25th, 25th St or Filifera in any case, else the one facility whose names hold the words
+  const siteOf = typed => {
+    const k = CM.key(typed);
+    if (!k) return null;
+    const names = id => { const x = SITES.find(y => y.id === id) || {}; return [sName(id), x.name, x.sub].filter(Boolean).map(CM.key); };
+    const exact = sites.filter(id => names(id).includes(k));
+    if (exact.length === 1) return exact[0];
+    const part = sites.filter(id => names(id).some(n => n.includes(k)));
+    return part.length === 1 ? part[0] : null;
+  };
+  // each box keeps its last good choice when the words aren't one of its choices, and says so (false)
+  const resolveSite = () => {
+    if (!ov || fixed) return !!site;
+    const id = siteOf(fb.value);
+    if (id) { fb.value = fb.dataset.ok = sName(id); if (id !== site) { site = id; setRooms(); paint(); } return true; }
+    msg.textContent = fb.value.trim() ? `"${fb.value.trim()}" isn't a facility on the list.${fb.dataset.ok ? ` Kept ${fb.dataset.ok}.` : ''}` : 'Pick a facility.';
+    fb.value = fb.dataset.ok;
+    return false;
+  };
+  const resolveWhere = () => {
+    if (!rb) return true;
+    if (!site) { msg.textContent = 'Pick a facility first.'; return false; }
+    const w = ntWhereVal(site, rb.value);
+    if (w) { rb.value = rb.dataset.ok = w.words; if (!where || w.room_id !== where.room_id || w.place !== where.place) { where = w; paint(); } return true; }
+    msg.textContent = `"${rb.value.trim()}" isn't a room at ${sName(site)}. Kept ${rb.dataset.ok || NT_WHOLE}.`;
+    rb.value = rb.dataset.ok || NT_WHOLE;
+    return false;
+  };
+  const resolveKind = () => {
+    const p = pickFrom(kinds(), kind.value);
+    if (p) { kind.value = kind.dataset.ok = p; kindSet = true; msg.textContent = ''; return true; }
+    msg.textContent = `"${kind.value.trim()}" isn't ${notes() ? 'a section' : 'a kind'} on the list. Kept ${kind.dataset.ok}.`;
+    kind.value = kind.dataset.ok;
+    return false;
+  };
+  for (const [box, fn] of [[fb && !fixed ? fb : null, resolveSite], [rb, resolveWhere], [kind, resolveKind]]) {
+    if (!box) continue;
+    box.addEventListener('change', () => { msg.textContent = ''; fn(); });
+    box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fn(); } });
+  }
+  if (ov) setRooms();
+  paint();
   $('at-save').addEventListener('click', async () => {
-    const due = $('at-due').value, text = $('at-text').value.trim();
+    msg.textContent = '';
+    if (!resolveSite()) { if (!msg.textContent) msg.textContent = 'Pick a facility.'; if (fb && !fixed) fb.focus(); return; }
+    if (!resolveWhere() || !resolveKind()) return;
+    const due = $('at-due').value, text = $('at-text').value.trim(), save = $('at-save');
     if (!CM.isDay(due)) { msg.textContent = 'Pick a due date.'; return; }
     if (!text) { msg.textContent = 'Say what the task is.'; $('at-text').focus(); return; }
-    if (!resolveKind()) return;
-    const room = resolveRoom();
-    if (!room || (rb && rb.value !== room.name)) { if (!room) { msg.textContent = 'Pick a room.'; if (rb) rb.focus(); } return; }
-    if (every) {
+    if (notes()) {
+      const last = CM.addDays(today, 14);
+      if (due < today || due > last) { msg.textContent = `A task for ${where.place === 'veg' ? 'the veg room' : where.place === 'dry' ? 'the dry room' : 'the whole facility'} goes on ${sName(site)}'s Notes list for its day: pick today or a day up to ${CM.short(last)}.`; return; }
+      save.disabled = true;
+      if (!S.nt.people.length) {   // the crew list, so an @name in the words says who it is for
+        try { const p = await sb.from('cult_notes_people').select('name,active').eq('active', true).order('name'); if (!p.error) S.nt.people = (p.data || []).map(x => x.name); } catch (e) { /* the words keep the names */ }
+      }
+      let r;
+      try { r = await sb.rpc('cult_note_add', { p_site: site, p_day: due, p_section: NT_SECT.find(([, l]) => l === kind.value)[0], p_text: text, p_room: null, p_who: ntNames(text).who, p_daily: repeat === 'day', p_ref: null, p_place: where.place }); }
+      catch (e) { r = { error: { message: String(e && e.message || e) } }; }
+      save.disabled = false;
+      if (r.error) { msg.textContent = "Couldn't add it: " + r.error.message; return; }
+      closePop();
+      S.ovNtOn = true;   // the Daily tasks switch on for this visit, so the task just added shows (the device's choice is kept)
+      for (let i = 0; i < 40 && S.ovNt.busy; i++) await new Promise(res => setTimeout(res, 150));
+      await ovNtLoad(true); render(); return;
+    }
+    const room = ov ? ntRooms(site).find(r => r.id === where.room_id) : V.room;
+    if (!room) { msg.textContent = 'Pick a room.'; return; }
+    if (repeat === 'every') {   // the task goes on the room's calendar at the day of flower its date falls on this cycle
       const RV = V && V.room.id === room.id ? V : roomView(room, today), flip = RV.C && RV.C.flip;
       if (!flip) { msg.textContent = `${room.name} has no flip date, so a task can't go on its calendar yet. Add it once.`; return; }
       const day = CM.diff(flip, due) + 1;
       if (!(day >= 1 && day <= 150)) { msg.textContent = `Every cycle needs a day of flower from 1 to 150: pick a date from ${CM.short(flip)} to ${CM.short(CM.addDays(flip, 149))}.`; return; }
-      $('at-save').disabled = true;
+      save.disabled = true;
       const ok = await calSave(room, cal => {
         const nt = { day, kind: kind.value.toUpperCase(), text };
         if (cal.some(x => x && CM.taskKey(x) === CM.taskKey(nt))) return `${room.name}'s calendar already has that task on day ${day}.`;
         if (cal.length >= 80) return `${room.name}'s calendar is full (80 tasks).`;
         return cal.concat([nt]).sort((a, b) => a.day - b.day);
       }, msg);
-      $('at-save').disabled = false;
+      save.disabled = false;
       if (!ok) return;
       closePop(); await loadAll(true, ['rooms']); render(); return;
     }
