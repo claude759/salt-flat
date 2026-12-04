@@ -1463,8 +1463,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
   ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
+  // between the opening and closing lists, a day's tasks are grouped by facility (2026-12-04), a line where it changes
+  ok(/\|\| ntSiteN\(siteOf\(a\)\) - ntSiteN\(siteOf\(b\)\) \|\| \(a\.t\.nt \? 1 : 0\) - \(b\.t\.nt \? 1 : 0\)/.test(html)
+    && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:2px solid/.test(html),
+    "the Overview's tasks: opening lists first, closing lists last, everything else grouped by facility with a line between");
   ok(/const ckOrd = y => \(y\.t\.ck \? \(y\.t\.ck\.kind === 'open' \? -1 : 1\) : 0\);/.test(html) && /a\.t\.date > b\.t\.date \? 1 : ckOrd\(a\) - ckOrd\(b\)/.test(html)
-    && /if \(ckT \|\| S\.ovCk\.err\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /status: ckT \? 'none' : 'unread'/.test(html) && /const row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
+    && /if \(ckT \|\| S\.ovCk\.err\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /status: ckT \? 'none' : 'unread'/.test(html) && /let row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
     && /\.lt\('day', today\)\.gte\('day', CM\.addDays\(today, -200\)\)/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     "the Overview's tasks: each facility's opening checklist first in its day and its closing checklist last, today's always, earlier days' when started");
   ok(/<td class="ov-k">\$\{c\.kind === 'open' \? 'OPENING' : 'CLOSING'\}<\/td>/.test(html) && !/ovck-k/.test(html), "a checklist row's task reads OPENING or CLOSING, with no fill of its own");

@@ -711,6 +711,7 @@
   .ovk tr.ovnt td.ovnt-loc{text-align:left;padding-left:30px;font-weight:500;position:relative}
   .ovk tr.ovnt td.ovnt-loc::before{content:'\21B3';position:absolute;left:12px;top:50%;transform:translateY(-55%);color:var(--muted)}
   .ovk tr.ovnt td.ovnt-n{text-align:left}
+  .ovk tr.facgap td{border-top:2px solid var(--line2)}
   .ovk td.ov-n .ov-roll{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:9px;background:var(--amber-soft);color:var(--amber);font-size:11.5px;font-weight:600;white-space:nowrap;vertical-align:1px}
   .ovk td.ovnt-k{background:var(--blue-soft)!important;color:var(--blue);font-weight:700;font-size:11.5px;letter-spacing:.03em}
   .ovt-scroll{max-height:min(70vh,640px);overflow:auto}
@@ -3612,10 +3613,14 @@ function renderRooms() {
   }
   const ntSec = k => NT_SECT.findIndex(([s]) => s === k), ntSiteN = id => SITES.findIndex(s => s.id === id);
   const ckOrd = y => (y.t.ck ? (y.t.ck.kind === 'open' ? -1 : 1) : 0);   // opening lists first in the day, closing last
+  // between them, the day's tasks grouped by facility (Gianni, 2026-12-04: "can we group these by facility? not the opening
+  // closing checklist those should always be the first and last tasks each day, but everything else?"): its rooms' tasks,
+  // then its Notes tasks
+  const siteOf = y => (y.t.ck ? y.t.ck.site : y.t.nt ? y.t.nt.site : y.x.room.site);
   list.sort((a, b) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : ckOrd(a) - ckOrd(b)
-    || (a.t.ck && b.t.ck ? ntSiteN(a.t.ck.site) - ntSiteN(b.t.ck.site) : 0) || (a.t.nt ? 1 : 0) - (b.t.nt ? 1 : 0)
-    || (a.t.nt ? ntSiteN(a.t.nt.site) - ntSiteN(b.t.nt.site) || ntSec(a.t.nt.section) - ntSec(b.t.nt.section) || a.t.nt.sort - b.t.nt.sort || a.t.nt.id - b.t.nt.id
-      : views.indexOf(a.x) - views.indexOf(b.x) || (a.t.ro ? -1 : 0) - (b.t.ro ? -1 : 0))));
+    || ntSiteN(siteOf(a)) - ntSiteN(siteOf(b)) || (a.t.nt ? 1 : 0) - (b.t.nt ? 1 : 0)
+    || (a.t.nt ? ntSec(a.t.nt.section) - ntSec(b.t.nt.section) || a.t.nt.sort - b.t.nt.sort || a.t.nt.id - b.t.nt.id
+      : a.t.ck ? 0 : views.indexOf(a.x) - views.indexOf(b.x) || (a.t.ro ? -1 : 0) - (b.t.ro ? -1 : 0))));
   const open = S.taskShow !== 'all', carry = tsCarry('ov');
   const shown = open ? list.filter(y => ovRowOpen(y.t, today) || (carry && !y.t.old && carry.has(ovRowKey(y.t, y.x)))) : list;
   S.tsKeep = open ? { view: 'ov', keys: new Set(shown.map(y => ovRowKey(y.t, y.x))) } : null;
@@ -3626,11 +3631,15 @@ function renderRooms() {
     let band = 0, last = null, now = false;
     const nowRow = has => `<tr class="ovt-now" id="ov-now"><td colspan="6">${esc(`Today · ${CM.wday(today)}${has ? '' : open ? ' · nothing left to do' : ' · nothing on the calendars'}`)}</td></tr>`;
     h += `<div class="wrapx ovt-scroll" id="ov-tasks"><table class="ovt ovk"><thead><tr><th>Date</th><th>Location</th><th>Day</th><th>Task</th><th>Notes</th><th></th></tr></thead><tbody>`;
+    let lastFac = null;
     for (const { t, x } of shown) {
       if (!now && t.date >= today) { now = true; h += nowRow(t.date === today); }
       const first = t.date !== last;
-      if (first) { band = (band + 1) % 2; last = t.date; }
-      const row = t.ck ? ovCkRow(t.ck, canWork, today, band) : t.nt ? ovNtRow(t.nt, canWork, today, band, first) : t.ro ? ovRunoffRow(t.ro, x.room, canWork, today, band) : ovTaskRow(t, x.room, canWork, today, band);
+      if (first) { band = (band + 1) % 2; last = t.date; lastFac = null; }
+      const fac = t.ck ? null : siteOf({ t, x }), gap = !!(fac && lastFac && fac !== lastFac);   // a line where the facility changes
+      if (fac) lastFac = fac;
+      let row = t.ck ? ovCkRow(t.ck, canWork, today, band) : t.nt ? ovNtRow(t.nt, canWork, today, band, first) : t.ro ? ovRunoffRow(t.ro, x.room, canWork, today, band) : ovTaskRow(t, x.room, canWork, today, band);
+      if (gap) row = row.replace('<tr class="', '<tr class="facgap ');
       h += t.date === today ? row.replace('<tr class="', '<tr class="now ') : row;   // today's rows stand out
     }
     if (!now) h += nowRow(false);
