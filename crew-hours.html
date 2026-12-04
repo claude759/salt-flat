@@ -9,7 +9,10 @@
   approved by Gianni (Gianni 2026-11-28). Opened from the Timesheet app (timesheets.html), same sign-in.
   The lines are rows of distro_shifts, the CA labor tracker's table (labor-calculator.html), so they show there
   at once. Database: supabase/crew-hours.sql. Emails: supabase/functions/crew-hours-notify. Check:
-  node tests/crew-hours-check.mjs. Hours only on this page, never pay (like the Timesheet app).
+  node tests/crew-hours-check.mjs. Pay shows only to the people who approve (Gianni 2026-12-04: "We should probably add pay to
+  this page"): each line's pay is the tracker's own figure for the row, read from crew_hours_pay() (supabase/crew-hours-pay.sql),
+  which answers only an approver. The people who only enter (Diana, Norma) get no pay figures in the status box or the
+  list (the add form still names a new person's default rate, and the tracker's own tables stay readable to staff).
 -->
 <style>
 :root{--bg:#f4f6f4;--card:#ffffff;--ink:#17201b;--muted:#5b6862;--line:#dbe2dd;--acc:#2f6b45;--acc-ink:#ffffff;--acc-soft:#e3efe7;
@@ -77,6 +80,11 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
 .hide{display:none!important}
 .gl{font-size:.85rem;color:var(--muted)}
 .tbl tr.off input:not([type=checkbox]){opacity:.45}
+.tbl tr.d1:not(:first-child) td{border-top:2px solid var(--line)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--card);padding:6px 12px;cursor:pointer;font-size:.9rem}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink);font-weight:600}
 .tbl .mob{display:none}
 @media (max-width:640px){
   .tbl .hm{display:none}
@@ -334,9 +342,43 @@ const CM = (() => {
     }
     return out.sort((a, b) => b.sc - a.sc || key(full(a.p.first, a.p.last)).localeCompare(key(full(b.p.first, b.p.last)))).slice(0, n || 3).map(x => x.p);
   }
+  // money the way the CA tracker writes it (labor-calculator.html tsMoney): "$1,234.50"
+  const fmtPay = n => (n == null || n === '' || isNaN(n)) ? '' : '$' + (Math.round(Number(n) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // the site a line is at, as the page names it (a distro line at Filifera is the 25th St distro, any other line its company's
+  // site): its key, its label and its place in the page's own order (sites); a company the page doesn't list comes after them
+  function siteOf(r, sites, ofCompany){
+    const k = r.category === 'distro' && r.company === 'Filifera' ? '25th-distro' : ofCompany[r.company];
+    const i = sites.findIndex(s => s.key === k);
+    return i >= 0 ? { key: k, label: sites[i].label, rank: i } : { key: 'co:' + (r.company || ''), label: r.company || '', rank: sites.length };
+  }
+  // pay over lines: payOf(r) is the line's pay from the server, or null while it has none; added in cents so it never drifts
+  function paySum(rows, payOf){
+    let cents = 0, unpriced = 0;
+    for (const r of rows){ const v = payOf(r); if (v == null || isNaN(v)) unpriced++; else cents += Math.round(Number(v) * 100); }
+    return { pay: cents / 100, unpriced };
+  }
+  // the period's lines in groups for the list (Gianni 2026-12-04: "an ability to sort by location"): by day, each day in order
+  // with its lines by company and time in (as the list always was), or by location ('site'), each site in the page's order with
+  // its lines by day, time in and name. Each group carries its lines, hours and, given payOf (the approver's page), pay.
+  function groupLines(rows, by, siteFn, payOf){
+    const site = by === 'site', groups = new Map(), lt = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    const sorted = rows.slice().sort(site
+      ? (a, b) => (siteFn(a).rank - siteFn(b).rank) || siteFn(a).label.localeCompare(siteFn(b).label) || lt(a.work_date, b.work_date)
+          || lt(a.clock_in || '', b.clock_in || '') || key(full(a.last, a.first)).localeCompare(key(full(b.last, b.first)))
+      : (a, b) => (a.work_date + a.company + (a.clock_in || '')).localeCompare(b.work_date + b.company + (b.clock_in || '')));
+    for (const r of sorted){
+      const k = site ? siteFn(r).key : r.work_date;
+      if (!groups.has(k)) groups.set(k, { key: k, label: site ? siteFn(r).label : dayLabel(r.work_date), rows: [] });
+      groups.get(k).rows.push(r);
+    }
+    return [...groups.values()].map(g => Object.assign(g, {
+      lines: g.rows.length,
+      hours: g.rows.reduce((t, r) => t + (Number(r.hours) || 0), 0),
+    }, payOf ? paySum(g.rows, payOf) : { pay: null, unpriced: 0 }));
+  }
   return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
-    overlap, lineIssues, summary, pickFrom, key };
+    overlap, lineIssues, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines };
 })();
 /* END CREW MODEL */
 
@@ -355,7 +397,9 @@ const SITE_OF_COMPANY = { Filifera: '25th', Slane: '23rd', Imperial: '15th', Oly
 const DEMO = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).has('demo');
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { me: null, email: '', roster: [], period: null, rows: [], subs: {}, sheet: null, site: null, busy: false };
+// pay: the approver's pay for the period shown, from crew_hours_pay() (null for everyone else); listBy: the list's grouping,
+// 'day' or 'site', kept for the visit only
+const S = { me: null, email: '', roster: [], period: null, rows: [], subs: {}, sheet: null, site: null, busy: false, pay: null, payErr: '', listBy: 'day' };
 let sb = null;
 
 function todayLA(){ return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
@@ -401,11 +445,13 @@ async function loadRoster(){
 }
 async function loadSubs(){
   if (DEMO){ S.subs = DEMO_DATA.subs; return; }
-  const { data, error } = await sb.from('crew_submissions').select('*');
+  // never the submission's summary: it carries the period's pay
+  const { data, error } = await sb.from('crew_submissions').select('pay_period,status,submitted_by,submitted_at,approved_by,approved_at');
   if (error) throw new Error(error.message);
   S.subs = Object.fromEntries((data || []).map(s => [s.pay_period, s]));
 }
-const ROW_COLS = 'id,work_date,company,category,team,roster_id,last,first,clock_in,clock_out,break_minutes,hours,rate,source,source_id,photo_path,note,pay_period,entered_by,entered_via,created_at';
+// a line's pay comes only from crew_hours_pay() (loadPay), so the page reads no rate or total here
+const ROW_COLS = 'id,work_date,company,category,team,roster_id,last,first,clock_in,clock_out,break_minutes,hours,source,source_id,photo_path,note,pay_period,entered_by,entered_via,created_at';
 async function loadRows(period){
   const end = CM.periodEnd(period);
   if (DEMO){ S.rows = DEMO_DATA.rows.filter(r => CM.rowPeriod(r) === period && CM.isCrewRow(r, S.roster)); return; }
@@ -426,6 +472,27 @@ async function loadDayRows(day){
   const { data, error } = await sb.from('distro_shifts').select(ROW_COLS).eq('work_date', day).neq('company', 'WTNY');
   if (error) throw new Error(error.message);
   return data || [];
+}
+// the period's pay, for an approver only (crew_hours_pay refuses anyone else): each line's figure as the CA tracker has it.
+// Anyone else, or a read that fails, leaves the page on hours alone; a failed read says so in the status box.
+async function loadPay(period){
+  if (!S.me || !S.me.can_approve){ S.pay = null; S.payErr = ''; return; }
+  try {
+    const d = await rpc('crew_hours_pay', { p_period: period });
+    if (period !== S.period) return;   // another period was opened meanwhile: its own read fills it
+    S.pay = { period, rows: new Map(((d && d.rows) || []).map(x => [String(x.id), x])) }; S.payErr = '';
+  } catch (e) {
+    if (period !== S.period) return;
+    const m = String(e && e.message || e);
+    S.pay = null;
+    S.payErr = /schema cache|PGRST202|could not find the function/i.test(m) ? 'the server isn’t set up for it yet' : m;
+  }
+}
+// pay shows only to an approver, once their read for the period shown has come back
+const payOn = () => !!(S.me && S.me.can_approve && S.pay && S.pay.period === S.period);
+function payOf(r){
+  const x = payOn() ? S.pay.rows.get(String(r.id)) : null;
+  return x && x.total != null && !isNaN(x.total) ? Number(x.total) : null;
 }
 
 /* ---------------- boot ---------------- */
@@ -459,7 +526,9 @@ async function boot(){
 }
 async function openPeriod(p){
   S.period = p;
-  try { await Promise.all([loadRows(p), loadSubs()]); } catch (e) { toast('Couldn’t load the period: ' + e.message, 8000); }
+  try { await Promise.all([loadRows(p), loadSubs(), loadPay(p)]); } catch (e) { toast('Couldn’t load the period: ' + e.message, 8000); }
+  // a line saved between the two reads has no pay yet: read the pay once more
+  if (payOn() && CM.paySum(S.rows, payOf).unpriced) await loadPay(p);
   const u = new URL(location.href); u.searchParams.set('period', p); history.replaceState(null, '', u);
   // the picker's labels carry each period's state, which a submit or approve just changed
   const today = todayLA(), choices = CM.periodChoices(today, 8);
@@ -490,10 +559,16 @@ function renderStatus(){
     line = `${esc(firstName(sub.approved_by))} approved it ${esc(fmtWhen(sub.approved_at))}. Its lines are locked.`;
     if (S.me.can_approve) btns += `<button class="btn" id="reopenBtn" type="button">Reopen</button>`;
   }
+  // the approver's pay for the period beside its hours (nobody else gets it: crew_hours_pay answers only an approver)
+  const ps = payOn() ? CM.paySum(S.rows, payOf) : null;
+  const payNum = ps ? `<span><b>${esc(CM.fmtPay(ps.pay))}</b>pay</span>` : '';
+  const payNote = ps && ps.unpriced ? `<div class="msg warn">Pay is missing for ${ps.unpriced} line${ps.unpriced === 1 ? '' : 's'}, so the pay shown is short. Reload the page.</div>`
+    : S.payErr && S.me.can_approve ? `<div class="msg warn">Pay isn’t shown: ${esc(S.payErr)}.</div>` : '';
   $('statusCard').innerHTML = `<div style="display:grid;gap:6px;flex:1 1 320px">
       <div class="row">${pill}<b>${esc(CM.periodLabel(p))}</b></div>
       <div class="muted small">${line}</div>
-      <div class="nums"><span><b>${sm.people}</b>people</span><span><b>${CM.fmtHours(sm.hours)}</b>hours</span><span><b>${sm.lines}</b>lines</span></div>
+      <div class="nums"><span><b>${sm.people}</b>people</span><span><b>${CM.fmtHours(sm.hours)}</b>hours</span>${payNum}<span><b>${sm.lines}</b>lines</span></div>
+      ${payNote}
     </div><div class="row">${btns}</div>`;
   const sb1 = $('submitBtn'); if (sb1) sb1.onclick = doSubmit;
   const ab = $('approveBtn'); if (ab) ab.onclick = doApprove;
@@ -507,8 +582,9 @@ async function doSubmit(){
   await openPeriod(S.period);
 }
 async function doApprove(){
-  const sm = CM.summary(S.rows);
-  if (!confirm(`Approve ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours?\n\nIts lines lock for everyone but you.`)) return;
+  const sm = CM.summary(S.rows), ps = payOn() ? CM.paySum(S.rows, payOf) : null;
+  const pay = ps && !ps.unpriced ? ', ' + CM.fmtPay(ps.pay) : '';
+  if (!confirm(`Approve ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours${pay}?\n\nIts lines lock for everyone but you.`)) return;
   try { await rpc('crew_approve', { p_period: S.period }); toast('Approved.'); } catch (e) { toast(e.message, 8000); }
   await openPeriod(S.period);
 }
@@ -519,26 +595,34 @@ async function doReopen(){
 }
 
 /* ---------------- the period's lines ---------------- */
+// By day | By location (Gianni 2026-12-04: "an ability to sort by location"): buttons, not a dropdown; the choice is kept for
+// the visit only (S.listBy). By location lists each site in the page's own order (SITES), with its days in order inside it.
+const LIST_BY = [['day', 'By day'], ['site', 'By location']];
 function renderList(){
-  const rows = S.rows.slice().sort((a, b) => (a.work_date + a.company + (a.clock_in || '')).localeCompare(b.work_date + b.company + (b.clock_in || '')));
-  if (!rows.length){ $('listCard').innerHTML = `<h2>Lines this pay period</h2><p class="muted">Nothing yet. Add a sign-in sheet above.</p>`; return; }
-  const byDay = new Map();
-  rows.forEach(r => { if (!byDay.has(r.work_date)) byDay.set(r.work_date, []); byDay.get(r.work_date).push(r); });
-  const canEdit = !locked();
-  let html = '<h2>Lines this pay period</h2><div class="day">';
-  for (const [day, list] of byDay){
-    const dh = list.reduce((t, r) => t + (Number(r.hours) || 0), 0);
-    html += `<h3>${esc(CM.dayLabel(day))} <span class="muted small">· ${list.length} lines · ${CM.fmtHours(dh)} h</span></h3>
-      <div class="wrap"><table class="tbl"><thead><tr><th>Name</th><th class="hm">Site</th><th class="num hm">In</th><th class="num hm">Out</th><th class="num hm">Lunch</th><th class="num">Hours</th><th class="hm">Sheet</th><th></th></tr></thead><tbody>`;
-    for (const r of list){
+  if (!S.rows.length){ $('listCard').innerHTML = `<h2>Lines this pay period</h2><p class="muted">Nothing yet. Add a sign-in sheet above.</p>`; return; }
+  const bySite = S.listBy === 'site', pay = payOn(), canEdit = !locked();
+  const groups = CM.groupLines(S.rows, bySite ? 'site' : 'day', siteInfo, pay ? payOf : null);
+  const seg = `<div class="seg" role="group" aria-label="Show the lines">${LIST_BY.map(([k, l]) =>
+    `<button type="button" data-by="${k}" aria-pressed="${S.listBy === k ? 'true' : 'false'}">${l}</button>`).join('')}</div>`;
+  let html = `<div class="status" style="margin-bottom:8px"><h2 style="margin:0">Lines this pay period</h2>${seg}</div><div class="day">`;
+  for (const g of groups){
+    // each group's lines, hours and, for the approver, pay
+    const tot = [g.lines + (g.lines === 1 ? ' line' : ' lines'), CM.fmtHours(g.hours) + ' h'].concat(pay ? [g.unpriced ? 'pay not known for ' + g.unpriced + (g.unpriced === 1 ? ' line' : ' lines') : CM.fmtPay(g.pay)] : []);
+    html += `<h3>${esc(g.label)} <span class="muted small">· ${esc(tot.join(' · '))}</span></h3>
+      <div class="wrap"><table class="tbl"><thead><tr>${bySite ? '<th class="hm">Day</th>' : ''}<th>Name</th>${bySite ? '' : '<th class="hm">Site</th>'}<th class="num hm">In</th><th class="num hm">Out</th><th class="num hm">Lunch</th><th class="num">Hours</th>${pay ? '<th class="num hm">Pay</th>' : ''}<th class="hm">Sheet</th><th></th></tr></thead><tbody>`;
+    let lastDay = '';
+    for (const r of g.rows){
       const late = r.pay_period && r.pay_period !== CM.periodStart(r.work_date) ? '<span class="tag">missed, paid here</span>' : '';
       const issues = [];
       if (!r.clock_out) issues.push('<span class="s">No time out.</span>');
       const lunch = r.break_minutes ? r.break_minutes + ' min lunch' : 'no lunch';
-      html += `<tr data-id="${esc(r.id)}"><td>${esc(CM.full(r.first, r.last))}${late}
-          <div class="mob muted small">${esc(siteLabel(r))} · ${esc(CM.fmtTime(r.clock_in))} to ${esc(CM.fmtTime(r.clock_out))} · ${esc(lunch)}</div>${issues.length ? '<div class="iss">' + issues.join(' ') + '</div>' : ''}</td>
-        <td class="hm">${esc(siteLabel(r))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_in))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_out))}</td>
-        <td class="num hm">${r.break_minutes ? esc(r.break_minutes) + ' min' : '–'}</td><td class="num">${CM.fmtHours(Number(r.hours) || 0)}</td>
+      // by location a day's name sits on its first line only, and the phone's line under the name gives the day, not the site
+      const d1 = bySite && r.work_date !== lastDay; lastDay = r.work_date;
+      const where = bySite ? CM.dayLabel(r.work_date) : siteLabel(r);
+      html += `<tr data-id="${esc(r.id)}"${d1 ? ' class="d1"' : ''}>${bySite ? `<td class="hm">${d1 ? esc(CM.dayLabel(r.work_date)) : ''}</td>` : ''}<td>${esc(CM.full(r.first, r.last))}${late}
+          <div class="mob muted small">${esc(where)} · ${esc(CM.fmtTime(r.clock_in))} to ${esc(CM.fmtTime(r.clock_out))} · ${esc(lunch)}</div>${issues.length ? '<div class="iss">' + issues.join(' ') + '</div>' : ''}</td>
+        ${bySite ? '' : `<td class="hm">${esc(siteLabel(r))}</td>`}<td class="num hm">${esc(CM.fmtTime(r.clock_in))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_out))}</td>
+        <td class="num hm">${r.break_minutes ? esc(r.break_minutes) + ' min' : '–'}</td><td class="num">${CM.fmtHours(Number(r.hours) || 0)}${pay ? `<div class="mob muted small">${esc(payText(r))}</div>` : ''}</td>${pay ? payCell(r) : ''}
         <td class="hm">${r.photo_path ? `<button class="btn sm" type="button" data-photo="${esc(r.photo_path)}">Photo</button>` : '<span class="muted small">typed</span>'}</td>
         <td class="num">${canEdit ? `<button class="btn sm" type="button" data-edit="${esc(r.id)}">Change</button> <button class="btn sm danger" type="button" data-del="${esc(r.id)}">Remove</button>` : ''}</td></tr>`;
     }
@@ -546,15 +630,22 @@ function renderList(){
   }
   html += '</div>';
   $('listCard').innerHTML = html;
+  $('listCard').querySelectorAll('[data-by]').forEach(b => b.onclick = () => { if (S.listBy !== b.dataset.by){ S.listBy = b.dataset.by; renderList(); } });
   $('listCard').querySelectorAll('[data-photo]').forEach(b => b.onclick = () => openPhoto(b.dataset.photo));
   $('listCard').querySelectorAll('[data-del]').forEach(b => b.onclick = () => removeRow(b.dataset.del));
   $('listCard').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editRow(b.dataset.edit));
 }
-function siteLabel(r){
-  const k = r.category === 'distro' ? (r.company === 'Filifera' ? '25th-distro' : SITE_OF_COMPANY[r.company]) : SITE_OF_COMPANY[r.company];
-  const s = SITES.find(x => x.key === k);
-  return s ? s.label : (r.company || '');
+// a line's pay (the approver's page only): the server's figure, with its hours at the line's rate in the tooltip. Phones show it
+// under the hours instead (payText), so the row still fits beside Change and Remove.
+function payText(r){ const v = payOf(r); return v == null ? '–' : CM.fmtPay(v); }
+function payCell(r){
+  const x = S.pay.rows.get(String(r.id)), v = payOf(r);
+  if (v == null) return '<td class="num hm" title="Not read yet: reload the page">–</td>';
+  const crew = Number(x.people) > 1 ? ' x ' + x.people + ' people' : '';
+  return `<td class="num hm" title="${esc(CM.fmtHours(Number(r.hours) || 0) + ' h at ' + CM.fmtPay(x.rate) + ' an hour' + crew)}">${esc(payText(r))}</td>`;
 }
+function siteInfo(r){ return CM.siteOf(r, SITES, SITE_OF_COMPANY); }
+function siteLabel(r){ return siteInfo(r).label; }
 async function openPhoto(path){
   if (DEMO){ toast('Photos open from the real page.'); return; }
   const w = window.open('', '_blank');
@@ -805,6 +896,10 @@ async function saveSheet(){
 let DEMO_DATA = null, DEMO_RPC = null;
 if (DEMO){
   const t = todayLA(), cur = CM.periodStart(t), prev = CM.addDays(cur, -14);
+  const on = k => { const d = CM.addDays(cur, k); return d <= t ? d : t; };   // the period's k-th day, never past today
+  const line = (id, k, company, category, rid, last, first, ci, co, br, rate) =>
+    ({ id, work_date: on(k), company, category, team: "Norma's Team", roster_id: rid, last, first, clock_in: ci, clock_out: co, break_minutes: br,
+       hours: CM.hours({ clock_in: ci, clock_out: co, break_minutes: br }), rate, people: 1, photo_path: 'x.jpg' });
   DEMO_DATA = {
     roster: [
       { id: 'r1', last: 'Mossbottom', first: 'Thimble', team: "Norma's Team", aliases: null, active: true },
@@ -814,9 +909,16 @@ if (DEMO){
       { id: 'r5', last: 'Fiddlesticks', first: 'Clover', team: "Norma's Team", aliases: null, active: true },
     ],
     subs: { [prev]: { pay_period: prev, status: 'approved', approved_by: 'demo.approver@wizardtrees.com', approved_at: new Date().toISOString() } },
+    // made-up lines over a few days and sites, so By location has something to group (rate: the stand-in server's, below)
     rows: [
-      { id: 'a1', work_date: cur, company: 'Slane', category: 'harvest', team: "Norma's Team", roster_id: 'r1', last: 'Mossbottom', first: 'Thimble', clock_in: '08:00:00', clock_out: '12:30:00', break_minutes: 0, hours: 4.5, photo_path: 'x.jpg' },
-      { id: 'a2', work_date: cur, company: 'Slane', category: 'harvest', team: "Norma's Team", roster_id: 'r3', last: 'Puddlefoot', first: 'Bramble', clock_in: '08:00:00', clock_out: '12:30:00', break_minutes: 0, hours: 4.5, photo_path: 'x.jpg' },
+      line('a1', 0, 'Slane', 'harvest', 'r1', 'Mossbottom', 'Thimble', '08:00:00', '12:30:00', 0, 20),
+      line('a2', 0, 'Slane', 'harvest', 'r3', 'Puddlefoot', 'Bramble', '08:00:00', '12:30:00', 0, 20),
+      line('a3', 1, 'Imperial', 'harvest', 'r1', 'Mossbottom', 'Thimble', '07:00:00', '15:30:00', 30, 20),
+      line('a4', 1, 'Imperial', 'harvest', 'r5', 'Fiddlesticks', 'Clover', '07:00:00', '15:30:00', 30, 20),
+      line('a5', 2, 'Filifera', 'distro', 'r2', 'Nettlewhim', 'Marigold', '08:00:00', '16:30:00', 30, 20),
+      line('a6', 2, 'Filifera', 'harvest', 'r3', 'Puddlefoot', 'Bramble', '12:00:00', '17:00:00', 0, 20),
+      line('a7', 3, 'Olympic', 'harvest', 'r5', 'Fiddlesticks', 'Clover', '08:00:00', '14:15:00', 15, 20),
+      line('a8', 3, 'Slane', 'harvest', 'r2', 'Nettlewhim', 'Marigold', '06:00:00', '10:20:00', 0, 26),
     ],
     ocr: { ok: true, company: 'Imperial', sheet_date: t, rows: [
       { last: 'Mossbottom', first: 'Thimble', date: t, time_in: '08:00', time_out: '12:00', break_minutes: 0 },
@@ -831,6 +933,15 @@ if (DEMO){
     if (name === 'crew_submit'){ DEMO_DATA.subs[args.p_period] = { pay_period: args.p_period, status: 'submitted', submitted_by: 'demo.lead@wizardtrees.com', submitted_at: new Date().toISOString() }; return {}; }
     if (name === 'crew_approve'){ DEMO_DATA.subs[args.p_period] = { pay_period: args.p_period, status: 'approved', approved_by: 'demo.approver@wizardtrees.com', approved_at: new Date().toISOString() }; return {}; }
     if (name === 'crew_reopen'){ delete DEMO_DATA.subs[args.p_period]; return null; }
+    // the server's crew_hours_pay (supabase/crew-hours-pay.sql) stood in for: it answers only an approver, each line's total
+    // as the table's trigger works it out (hours x rate x people, to the cent)
+    if (name === 'crew_hours_pay'){
+      if (!/approver/.test(location.search)) throw new Error('only the people who approve crew hours see their pay');
+      const rows = DEMO_DATA.rows.filter(r => CM.rowPeriod(r) === args.p_period && CM.isCrewRow(r, DEMO_DATA.roster))
+        .map(r => ({ id: r.id, rate: r.rate == null ? 0 : r.rate, people: r.people || 1,
+                     total: Math.round(CM.hours(r) * (r.rate || 0) * (r.people || 1) * 100) / 100 }));
+      return { pay_period: args.p_period, lines: rows.length, total: CM.paySum(rows, x => x.total).pay, rows };
+    }
     return null;
   };
 }
