@@ -971,7 +971,7 @@ launch. The check fails if one of the three pieces is missing.
   Refresh and the poll if that failed). Marked since 2026-12-03 (Gianni: "Yes, deploy it", once `cult-account` version 9 was
   live and matched the repo): Gianni, Raul, Victoria. Scott, Antonio, Liz and Nick have no Timesheet access yet. Not done (his call): People can still set the password of other non-admin logins (BAs, office
   staff, people with other apps' access) and demote another Cultivation admin first; limiting its password actions to
-  growers' logins would close that.
+  growers' logins would close that (offered 2026-12-03; Gianni: "Not now").
 - **Signing people out and Remove access** (Gianni, 2026-12-02: "I need to be able to log other users out. I don't want
   them to have to sign in over and over again on the same device, but I also need to be able to log them out", then "Yes,
   plus Remove access"). A sign-in lasts until it is signed out (the project sets no session time limit). People lists the
