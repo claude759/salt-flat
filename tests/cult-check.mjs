@@ -1140,6 +1140,8 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
     assert.deepEqual([w.v, w.n, w.sensors.length, w.sensors[1].v, w.sensors[0].name, w.sensors[0].module, W.tiles.find(t => t.m === 'ec').unit], [44, 1, 2, null, 'Zone 1', 'Probe 1', 'mS/cm'],
       'a dead AROYA probe at 0 is listed with no reading and not averaged; each probe names its zone'); n++;
     assert.deepEqual([W.gl, W.sub.label, W.sub.at, W.readAt], [true, 'AROYA', at(r1), at(r1)], 'the view says AROYA reads the substrate'); n++;
+    assert.deepEqual([W.sub.per, CM.glView(CM.subMerge(G, { ...U, sensors: U.sensors.map(x => ({ ...x, per: 'zone' })) }), [], E, NOW, 'flower').sub.per], ['probe', 'zone'],
+      "AROYA sends a zone's readings (per: 'zone'), so its rows are called zones"); n++;
     const O = CM.glView(CM.subMerge(null, { ...U, source: 'grodan' }), [], E, NOW, 'flower');
     assert.deepEqual([O.gl, O.tiles.map(t => t.m), O.sub.label, O.readAt, O.lights, O.alerts.length], [false, ['vwc', 'ec', 'sub_temp'], 'Grodan', at(r1), null, 0], 'a room Growlink does not read: its probes alone'); n++;
     assert.equal(CM.subMerge(G, null), G, 'no probes: the Growlink row as it is'); assert.equal(CM.subMerge(null, null), null); assert.equal(CM.subMerge(G, { source: 'other', sensors: [] }), G, 'an unknown system is ignored'); n += 3;

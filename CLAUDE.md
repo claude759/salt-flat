@@ -822,9 +822,12 @@ launch. The check fails if one of the three pieces is missing.
   - `cult_substrate_now`, `cult_substrate_log` and `cult_substrate_meta` (`supabase/cult-substrate.sql`, applied the same
     way, 2026-12-03): each room's AROYA (25th St, Olympic) or Grodan GroSens (15th St) probes, the room's averages at every
     run (dead probes left out), kept 35 days, and each system's last run. Written only through the token-gated
-    `cult_substrate_save(p_token, p_source, p_rooms, p_note)` by `~/ar-automation/cult-substrate-sync.mjs` (not built yet:
-    waiting on AROYA's API key and Grodan's API access). The job files each system's room under an app room by a map kept on
-    the Mac, so no AROYA or Grodan ids are stored; a run never touches the other system's rooms.
+    `cult_substrate_save(p_token, p_source, p_rooms, p_note)` and, for the past, `cult_substrate_log_save(p_token,
+    p_source, p_rows)` (only into rooms that system's live save files) by `~/ar-automation/cult-substrate-sync.mjs`
+    (launchd `com.wizardtrees.cult-substrate`, every 5 minutes, tests `test-cult-substrate.mjs`, read-only client
+    `lib/aroya.mjs`; live since 2026-12-04 for Olympic Rooms 1-3). The job files each system's room under an app room by
+    facility and room name (`ROOM_MAP` in the job), so no AROYA or Grodan ids are stored; a run never touches the other
+    system's rooms.
   - The seed (rooms, targets, tasks and zones from the sheet's room tabs, strain names from its GENETICS 3.0 tab) and the
     traced maps live in `~/claude-sql/pending/cult-seed.sql` and `cult-layouts.sql`, never in this repo: no floor plans,
     emails or tokens in the public repo or page.
@@ -1587,10 +1590,23 @@ launch. The check fails if one of the three pieces is missing.
   graphs (each system's log read apart, `subSpanLoad`; the graph's key names the system) and Alerts; a room Growlink doesn't
   read (Olympic Rooms 1-2, 15th St) gets a row of its probes alone. A probe at exactly 0 is dead there too (`GL.DEAD0`).
   Probes are listed zone first. The head says "AROYA · read 4:53 PM" beside Growlink's line; Needs attention names the
-  system that stopped (its readings, its job on Gianni's Mac, or this page's read; `sub:` keys). Read only, like Growlink:
-  AROYA's Public API (GET only; key from AROYA support for a view-only claude@ user; drafts to AROYA support and to
-  Grodan's account manager went into Gianni's Drafts 2026-12-03 for him to send). Substrate readings are shown, never judged
-  against a plan.
+  system that stopped (its readings, its job on Gianni's Mac, or this page's read; `sub:` keys). Substrate readings are
+  shown, never judged against a plan.
+  **AROYA** (live 2026-12-04 for Olympic Rooms 1-3): AROYA's Public API, GET only, key `AROYA_API_KEY` in
+  `~/ar-automation/.env` (from AROYA support, saved from the email unseen; it reads the "Wizard Trees Olympic" and "Filifera
+  LLC DBA Wizard Trees" facilities; AROYA gives the API as-is, no support). A room's chart (`/public_api/rooms/<id>/chart/`,
+  ISO start and end, two days at most a call) gives each zone's soil_moist (VWC), pore_ec (pore EC, what AROYA's screens
+  show) and soil_temp every 3 minutes; the job reads the last 30 minutes each run and sends each zone as a row (`per:
+  'zone'`, so the page says "AROYA zones"), and on its first runs fills each room's last 7 days as 5-minute averages.
+  Olympic's AROYA rooms carry 5 zones as the app's carry 5 tables; Olympic Rooms 1-2 also have AROYA climate sensors (not
+  shown: the tiles' climate is Growlink's). **25th St isn't mapped**: on 2026-12-04 AROYA served no readings for any
+  Filifera room or probe in any window back a year (Olympic's came through); a note asking AROYA support why went into
+  Gianni's Drafts. Once it does, check which AROYA room is which app room (AROYA's Filifera has Rooms 1-5; AROYA's air
+  temperature against Growlink's 25th readings) before adding them to `ROOM_MAP`.
+  **Grodan** (15th St): the GroSens API comes with Imperial's subscription at no cost (Nicholas Ray Flores, Grodan, 2026-12-03),
+  but works only on Grodan's bridgeless setup: Imperial still has the old bridge (the new LTE gateway was shipped to Raul in
+  September), and Akram Krayem is updating the agreement for the data sharing. A reply putting Raul and Misty on the
+  migration day went into Gianni's Drafts 2026-12-04. Not built until then.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and

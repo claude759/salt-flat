@@ -1522,7 +1522,9 @@ const CM = (() => {
     const probes = (Array.isArray(U.sensors) ? U.sensors : []).filter(s => s && GL.DEAD0.includes(s.m)).map(s => ({
       m: s.m, name: String(s.zone || s.name || ''), module: s.zone && s.name && s.zone !== s.name ? String(s.name) : '',   // its zone first
       v: s.v, unit: s.unit || null, at: s.at || null, src: U.source }));
-    return { ...base, sensors: own.concat(probes), sub: { source: U.source, at: U.reading_at || null, note: U.note || null } };
+    // per: what each row is, a zone's reading (AROYA sends a zone's) or a probe's
+    const per = (Array.isArray(U.sensors) ? U.sensors : []).some(s => s && s.per === 'zone') ? 'zone' : 'probe';
+    return { ...base, sensors: own.concat(probes), sub: { source: U.source, at: U.reading_at || null, note: U.note || null, per } };
   }
   // the two logs as one (sorted by time): Growlink's rows without their substrate numbers once the room's own system reads
   // them, and that system's rows (cult_substrate_log: at, vwc, ec, sub_temp)
@@ -1576,7 +1578,7 @@ const CM = (() => {
     }
     const alerts = Array.isArray(G.alerts) ? G.alerts.filter(a => a && a.sensor) : [];
     const sat = G.sub && G.sub.at ? Date.parse(G.sub.at) : NaN;
-    const sub = G.sub ? { source: G.sub.source, label: GL.SRC[G.sub.source] || G.sub.source, at: isFinite(sat) ? sat : null, note: G.sub.note || null } : null;
+    const sub = G.sub ? { source: G.sub.source, label: GL.SRC[G.sub.source] || G.sub.source, at: isFinite(sat) ? sat : null, note: G.sub.note || null, per: G.sub.per === 'zone' ? 'zone' : 'probe' } : null;
     if (sub) sub.stale = sub.at == null || now - sub.at > GL.STALE * 6e4;
     // gl: Growlink reads this room (false: only its root-zone system does); readAt: the newest reading time to show for it
     return { at, stale: at == null || now - at > GL.STALE * 6e4, gl: !G.none, sub, readAt: !G.none ? at : sub ? sub.at : null,
@@ -3017,7 +3019,7 @@ function glHTML(room, V) {
   const o = V.tiles.find(t => t.m === S.glOpen);
   if (o) {
     const own = o.src && o.src !== 'growlink', src = G.SRC[o.src] || 'Growlink';   // AROYA's or Grodan's probes
-    h += `<div class="gl-d"><b>${esc(o.label)}</b>: ${o.n} of ${o.sensors.length} ${own ? `${esc(src)} probe` : 'sensor'}${o.sensors.length === 1 ? '' : 's'} reading${o.n > 1 ? ', averaged' : ''}`;
+    h += `<div class="gl-d"><b>${esc(o.label)}</b>: ${o.n} of ${o.sensors.length} ${own ? `${esc(src)} ${V.sub && V.sub.per === 'zone' ? 'zone' : 'probe'}` : 'sensor'}${o.sensors.length === 1 ? '' : 's'} reading${o.n > 1 ? ', averaged' : ''}`;
     { // over the range chosen: 24 hours from the room's own copy of the log; 3 or 7 days read for it (each system's log apart)
       const days = S.glSpanDays, L = (own ? S.subSpan : S.glSpan)[room.id];
       const rows = days === 1 ? (own ? (S.gl.sub ? S.gl.sub.log : []) : S.gl.log) : L && L.rows && L.days >= days ? L.rows : null;

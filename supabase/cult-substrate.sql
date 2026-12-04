@@ -114,3 +114,36 @@ begin
 end $$;
 revoke all on function public.cult_substrate_save(text, text, jsonb, text) from public;
 grant execute on function public.cult_substrate_save(text, text, jsonb, text) to anon, authenticated;
+
+-- the past, so the graphs have days to show from the first run: p_rows [{room_id, at, vwc, ec, sub_temp}] (at most 5000),
+-- each a room's average over a few minutes of the system's history (dead probes left out). Only rooms this system's live
+-- save files (cult_substrate_now.source = p_source); the others are counted as skipped. A row already there is kept.
+create or replace function public.cult_substrate_log_save(p_token text, p_source text, p_rows jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare x jsonb; t timestamptz; n int := 0; skipped int := 0;
+begin
+  if not exists (select 1 from public.cult_job_secret
+                 where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'utf8')), 'hex')) then
+    raise exception 'bad token';
+  end if;
+  if p_source is null or p_source not in ('aroya', 'grodan') then raise exception 'p_source must be aroya or grodan'; end if;
+  if jsonb_typeof(p_rows) is distinct from 'array' then raise exception 'p_rows must be a list'; end if;
+  if jsonb_array_length(p_rows) > 5000 then raise exception 'p_rows lists more than 5000 rows'; end if;
+  for x in select v from jsonb_array_elements(p_rows) v loop
+    if jsonb_typeof(x) <> 'object' or coalesce(x->>'at', '') !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$' then
+      raise exception 'every row needs a time with its zone';
+    end if;
+    t := (x->>'at')::timestamptz;
+    if t > now() + interval '10 minutes' then raise exception 'a row is in the future'; end if;
+    if t < now() - interval '35 days' or not exists (select 1 from public.cult_substrate_now s where s.room_id = x->>'room_id' and s.source = p_source) then
+      skipped := skipped + 1; continue;
+    end if;
+    insert into public.cult_substrate_log (room_id, at, vwc, ec, sub_temp)
+    values (x->>'room_id', t, cult_gl_num(x->>'vwc'), cult_gl_num(x->>'ec'), cult_gl_num(x->>'sub_temp'))
+    on conflict (room_id, at) do nothing;
+    n := n + 1;
+  end loop;
+  return jsonb_build_object('ok', true, 'v', 1, 'rows', n, 'skipped', skipped);
+end $$;
+revoke all on function public.cult_substrate_log_save(text, text, jsonb) from public;
+grant execute on function public.cult_substrate_log_save(text, text, jsonb) to anon, authenticated;
