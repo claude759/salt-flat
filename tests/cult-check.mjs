@@ -1114,6 +1114,13 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
   assert.deepEqual([tH.state, tH.plan, tC.state, tC.plan, tC.set], ['ok', 68, null, null, null], 'humidity on plan; CO2 not judged or set at night'); n++;
   assert.deepEqual([tL.odd, tL.since], ['lit', at('2026-11-24T19:50:00Z')], 'light in the dark period since 11:50 AM'); n++;
   assert.deepEqual([tW.v, tW.n, tW.sensors.length, tW.stale], [20, 1, 2, false], 'a probe that stopped is listed but not averaged'); n++;
+  // (2026-12-03, Gianni: "can we show vwc") the tile reads VWC; a substrate probe at exactly 0 is dead (Growlink sends 0 for an
+  // unplugged one): listed with no reading and left out of the average, while a light level of 0 is still a reading
+  { const G0 = { ...G, sensors: [...G.sensors, { m: 'vwc', name: 'No Sensor', module: 'PIC', v: 0, unit: '%', at: r1 }, { m: 'ec', name: 'Substrate EC 1', v: 0, unit: 'EC', at: r1 },
+      { m: 'ec', name: 'Substrate EC 2', v: 2.4, unit: 'EC', at: r1 }] };
+    const W = CM.glView(G0, [], E, NOW, 'flower').tiles, w = W.find(t => t.m === 'vwc'), e = W.find(t => t.m === 'ec');
+    assert.deepEqual([w.label, w.v, w.n, w.sensors.length, w.sensors[2].v, e.v, e.n], ['VWC', 20, 1, 3, null, 2.4, 1], 'VWC: a dead probe at 0 is listed with no reading, not averaged'); n++;
+    assert.equal(CM.glView({ ...G, sensors: [{ m: 'light', name: 'Room Light Level', v: 0, unit: 'lux', at: r1 }] }, [], E, NOW, 'flower').tiles[0].v, 0, 'a light level of 0 is a reading'); n++; }
   assert.deepEqual([V.stale, V.lights.on, V.hasPlan, V.alerts.length], [false, false, true, 1], 'fresh, lights off, a plan, the one named Growlink alert'); n++;
   assert.deepEqual([tT.lo, tT.hi], [77, 82], "the last day's range"); n++;
   const A = CM.glAttention(V, NOW);

@@ -1546,8 +1546,12 @@ launch. The check fails if one of the three pieces is missing.
 - **Live readings beside the plan** (2026-11-24; at the top of the room page under the status line since Gianni asked the
   same day: "can we put this real time growlink stuff up at the top of the page?"; the Environment targets panel keeps
   only the weekly table; each tile's line covers the readings it has, up to a day): a tile per kind of reading (temp, humidity, VPD, CO2,
-  light, and substrate water content, EC and temperature where a room has probes), Growlink's own average sensor where it
-  has one, else the mean of the sensors still reading. Each shows the sheet's plan for the week (DAY/NIGHT TEMP and HUM:
+  light, and substrate VWC, EC and temperature where a room has probes), Growlink's own average sensor where it
+  has one, else the mean of the sensors still reading. **A substrate probe at exactly 0 is dead** (Growlink sends 0 for an
+  unplugged one; Gianni, 2026-12-03: "can we show vwc", when 23rd Room 3's two dead probes pulled its VWC from 37% to 28%):
+  listed with no reading and left out of the mean, on the page (`GL.DEAD0`) and in the job's log averages (`DEAD0`); a light
+  level of 0 is still a reading. Only 23rd Rooms 2 and 3 have Growlink substrate probes; 25th and Olympic use AROYA and 15th
+  uses Grodan, which aren't connected yet. Each shows the sheet's plan for the week (DAY/NIGHT TEMP and HUM:
   the day number while Growlink's schedule has the lights on, the night one while off; VPD; CO2 only with the lights on)
   and Growlink's set point; a click lists its sensors and the last day's range. A tile goes amber more than 2°F, 5%
   humidity, 0.2 kPa or 200 ppm CO2 off the plan, or when the light level is at odds with the schedule 30 minutes after a

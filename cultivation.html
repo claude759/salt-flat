@@ -1437,7 +1437,10 @@ const CM = (() => {
   // only reads Growlink) beside the sheet's plan for the week. Times are milliseconds; clocks are the room's (Los Angeles).
   const GL = {
     ORDER: ['temp', 'hum', 'vpd', 'co2', 'light', 'vwc', 'ec', 'sub_temp'],
-    LABEL: { temp: 'Temp', hum: 'Humidity', vpd: 'VPD', co2: 'CO2', light: 'Light', vwc: 'Water content', ec: 'Substrate EC', sub_temp: 'Substrate temp' },
+    LABEL: { temp: 'Temp', hum: 'Humidity', vpd: 'VPD', co2: 'CO2', light: 'Light', vwc: 'VWC', ec: 'Substrate EC', sub_temp: 'Substrate temp' },
+    // a substrate probe that reads exactly 0 is unplugged or dead (Growlink sends 0 for it, as 23rd Room 3's "No Sensor" and
+    // "Substrate Moisture 4" on 2026-12-03): not a reading, so it is shown as none and left out of the room's average
+    DEAD0: ['vwc', 'ec', 'sub_temp'],
     UNIT: { temp: '°F', hum: '%', vpd: 'kPa', co2: 'ppm', light: 'lux', vwc: '%', ec: 'EC', sub_temp: '°F' },
     DEC: { temp: 1, hum: 1, vpd: 2, co2: 0, light: 0, vwc: 1, ec: 2, sub_temp: 1 },
     TOL: { temp: 2, hum: 5, vpd: 0.2, co2: 200 },   // this far from the plan still counts as on it (Claude's assumption)
@@ -1519,15 +1522,17 @@ const CM = (() => {
       if (!of.length) continue;
       const agg = of.filter(s => Array.isArray(s.parts) && s.parts.length);
       const use = agg.length ? agg : of;
-      // the sensors reading: those within GL.STALE minutes of the newest (a probe that stopped stays listed, not averaged)
-      const withV = use.filter(s => typeof s.v === 'number' && isFinite(s.v) && isFinite(Date.parse(s.at)));
+      // the sensors reading: those within GL.STALE minutes of the newest (a probe that stopped stays listed, not averaged); a
+      // substrate probe at exactly 0 is dead (GL.DEAD0)
+      const live = x => typeof x === 'number' && isFinite(x) && !(x === 0 && GL.DEAD0.includes(m));
+      const withV = use.filter(s => live(s.v) && isFinite(Date.parse(s.at)));
       const vat = withV.length ? Math.max(...withV.map(s => Date.parse(s.at))) : null;
       const vals = withV.filter(s => vat - Date.parse(s.at) <= GL.STALE * 6e4);
       const v = vals.length ? vals.reduce((a, s) => a + s.v, 0) / vals.length : null;
       const unit = String((vals[0] || use[0]).unit || GL.UNIT[m]);
       const stale = vat == null || now - vat > GL.STALE * 6e4;
       const sensors = use.flatMap(s => Array.isArray(s.parts) && s.parts.length ? s.parts : [s])
-        .map(s => ({ name: s.name || '', module: s.module || '', v: typeof s.v === 'number' && isFinite(s.v) ? s.v : null, at: s.at && isFinite(Date.parse(s.at)) ? Date.parse(s.at) : null }));
+        .map(s => ({ name: s.name || '', module: s.module || '', v: live(s.v) ? s.v : null, at: s.at && isFinite(Date.parse(s.at)) ? Date.parse(s.at) : null }));
       const reading = sensors.filter(x => x.v != null && x.at != null && vat != null && vat - x.at <= GL.STALE * 6e4).length;
       const j = stale || !flower ? null : glJudge(m, v, plan, li ? li.on : null);
       const sp = li && G.setpoints && G.setpoints[m] && typeof G.setpoints[m] === 'object' ? G.setpoints[m][li.on ? 'day' : 'night'] : null;
