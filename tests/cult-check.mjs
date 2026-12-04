@@ -713,7 +713,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /alter table public\.cult_questions add column if not exists veg boolean not null default false;/.test(sql) && /p_veg_alerts: acc\.veg_alerts === true/.test(fn),
     'veg alerts only: set per person (never for an admin), on Add a person and Change access; it reloads their page; questions can be marked veg');
   ok(/const vegAlerts = \(\) => !!\(S\.me && S\.me\.veg_alerts\);/.test(html) && /const glAttMine = \(V, cycle\) => \(vegAlerts\(\) \? \[\] : glAtt\(V, cycle\)\);/.test(html)
-    && (html.match(/concat\(glAttMine\(/g) || []).length === 3 && !/concat\(glAtt\(/.test(html) && /if \(row && !vegAlerts\(\)\) out\.push/.test(html)
+    && (html.match(/concat\(glAttMine\(/g) || []).length === 3 && !/concat\(glAtt\(/.test(html) && /if \(row && !vegAlerts\(\)\) \{\s+const GV = CM\.glView\(row/.test(html)
     && /let n = \(qMine\(S\.qs\.rows\) \|\| \[\]\)\.filter\(q => !q\.answer\)\.length;/.test(html) && /const QR = qMine\(Q\.rows\) \|\| \[\];/.test(html)
     && /select\('id,room_id,site,kind,veg,question,why,answer,answered_by,answered_at,created_at'\)/.test(html)
     && /data-ppal="1" aria-pressed="\$\{!!a\.veg_alerts\}">Veg only<\/button>/.test(html) && /p_yields: a\.yields, p_veg_alerts: a\.veg_alerts \}/.test(html),
@@ -1126,6 +1126,47 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
   const A = CM.glAttention(V, NOW);
   assert.deepEqual(A, ["Temp 82.4°F is above this week's night plan of 78°F since 11:40 AM", "Light reads 52,000 lux but Growlink's schedule has the lights off since 11:50 AM"],
     'Needs attention: 30 minutes or more off the plan or at odds with the schedule'); n++;
+  // AROYA and Grodan (2026-12-03, Gianni: "we also need connect arroya for filifera/olympic", "grodan is for imperial"): a
+  // room's own root-zone probes fill the same VWC, Substrate EC and Substrate temp tiles in place of Growlink's substrate
+  // sensors; a probe at exactly 0 is dead there too; a room Growlink doesn't read gets a row of its probes alone
+  { const U = { room_id: 'F1', source: 'aroya', reading_at: r1, note: null, sensors: [
+      { m: 'vwc', name: 'Probe 1', zone: 'Zone 1', v: 44, unit: '%', at: r1 }, { m: 'vwc', name: 'Probe 2', zone: 'Zone 2', v: 0, unit: '%', at: r1 },
+      { m: 'ec', name: 'Probe 1', zone: 'Zone 1', v: 3.2, unit: 'mS/cm', at: r1 }, { m: 'sub_temp', name: 'Probe 1', zone: 'Zone 1', v: 71.5, unit: '°F', at: r1 },
+      { m: 'temp', name: 'not a probe', v: 1, at: r1 }] };
+    const M = CM.subMerge(G, U), W = CM.glView(M, [], E, NOW, 'flower');
+    assert.deepEqual(W.tiles.map(t => [t.m, t.src]), [['temp', 'growlink'], ['hum', 'growlink'], ['co2', 'growlink'], ['light', 'growlink'], ['vwc', 'aroya'], ['ec', 'aroya'], ['sub_temp', 'aroya']],
+      "AROYA's probes replace Growlink's substrate sensors; Growlink keeps the climate"); n++;
+    const w = W.tiles.find(t => t.m === 'vwc');
+    assert.deepEqual([w.v, w.n, w.sensors.length, w.sensors[1].v, w.sensors[0].name, w.sensors[0].module, W.tiles.find(t => t.m === 'ec').unit], [44, 1, 2, null, 'Zone 1', 'Probe 1', 'mS/cm'],
+      'a dead AROYA probe at 0 is listed with no reading and not averaged; each probe names its zone'); n++;
+    assert.deepEqual([W.gl, W.sub.label, W.sub.at, W.readAt], [true, 'AROYA', at(r1), at(r1)], 'the view says AROYA reads the substrate'); n++;
+    const O = CM.glView(CM.subMerge(null, { ...U, source: 'grodan' }), [], E, NOW, 'flower');
+    assert.deepEqual([O.gl, O.tiles.map(t => t.m), O.sub.label, O.readAt, O.lights, O.alerts.length], [false, ['vwc', 'ec', 'sub_temp'], 'Grodan', at(r1), null, 0], 'a room Growlink does not read: its probes alone'); n++;
+    assert.equal(CM.subMerge(G, null), G, 'no probes: the Growlink row as it is'); assert.equal(CM.subMerge(null, null), null); assert.equal(CM.subMerge(G, { source: 'other', sensors: [] }), G, 'an unknown system is ignored'); n += 3;
+    // the logs as one: Growlink's rows lose their substrate numbers, the probes' rows join in time order
+    assert.deepEqual(CM.subLog([{ at: '2026-11-24T20:00:00Z', temp: 80, vwc: 30 }, { at: '2026-11-24T20:10:00Z', temp: 81 }], [{ at: '2026-11-24T20:05:00Z', vwc: 44, ec: 3 }], true),
+      [{ at: '2026-11-24T20:00:00Z', temp: 80 }, { at: '2026-11-24T20:05:00Z', vwc: 44, ec: 3 }, { at: '2026-11-24T20:10:00Z', temp: 81 }], 'one log, in time order, substrate from the probes only'); n++;
+    { const gl = [{ at: 'x', vwc: 1 }]; assert.equal(CM.subLog(gl, [{ at: 'y' }], false), gl, 'no probes: the Growlink log as it is'); n++; }
+    // Needs attention names the system that stopped (its readings, its job, this page's read); Growlink's lines only where Growlink reads the room
+    const oldU = { ...U, source: 'grodan', reading_at: iso(NOW - 45 * 6e4), sensors: U.sensors.map(x => ({ ...x, at: iso(NOW - 45 * 6e4) })) };
+    const OV = CM.glView(CM.subMerge(null, oldU), [], E, NOW, 'flower');
+    assert.deepEqual(CM.glAttention(OV, NOW), ["Grodan hasn't sent a reading for this room since 11:45 AM"], 'probes that stopped, named by their system'); n++;
+    assert.deepEqual(CM.glAttention(OV, NOW, { subJobAt: NOW - 40 * 6e4 }), ["The Grodan job on Gianni's Mac last ran 11:50 AM"], 'its job that stopped'); n++;
+    assert.deepEqual(CM.glAttention(OV, NOW, { subReadErr: true, subReadAt: NOW - 40 * 6e4 }), ["This page hasn't been able to read the room's Grodan readings since 11:50 AM"], "this page's read"); n++;
+    assert.deepEqual(CM.glAttention(CM.glView(CM.subMerge(null, { ...U, reading_at: null, sensors: [] }), [], E, NOW, 'flower'), NOW, { keyed: true, cycle: '2026-11-14' }),
+      [{ k: 'glnone', rk: 'sub:none:aroya:2026-11-14', text: 'AROYA has no recent readings for this room' }], 'no readings yet: answered for this crop'); n++;
+    assert.deepEqual(CM.glAttention(CM.glView(M, CM.subLog(log, [], true), E, NOW, 'flower'), NOW), A, "fresh probes add nothing to Growlink's items"); n++;
+  }
+  { const sql = readFileSync(new URL('../supabase/cult-substrate.sql', import.meta.url), 'utf8');
+    ok(/create or replace function public\.cult_substrate_save\(p_token text, p_source text, p_rooms jsonb, p_note text\)/.test(sql)
+      && /token_hash = encode\(sha256\(convert_to\(coalesce\(p_token, ''\), 'utf8'\)\), 'hex'\)\) then\s+raise exception 'bad token';/.test(sql)
+      && /p_source not in \('aroya', 'grodan'\)/.test(sql) && /revoke insert, update, delete on table public\.cult_substrate_now from anon, authenticated;/.test(sql)
+      && /revoke insert, update, delete on table public\.cult_substrate_log from anon, authenticated;/.test(sql)
+      && /cult_substrate_now_select on public\.cult_substrate_now for select to authenticated using \(public\.cult_can_view\(\) and room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\)\)/.test(sql)
+      && /delete from public\.cult_substrate_now s where s\.source = p_source and not \(s\.room_id = any\(seen\)\);/.test(sql)
+      && /from\('cult_substrate_now'\)\.select\('room_id,source,ext_room,read_at,reading_at,sensors,note'\)\.eq\('room_id', roomId\)/.test(html),
+      "AROYA's and Grodan's probes: written only through the token-gated save, read only by people whose facility it is; a run never clears another system's rooms");
+  }
   assert.equal(CM.glAttention(CM.glView(G, log, E, at('2026-11-24T20:05:00Z'), 'flower'), at('2026-11-24T20:05:00Z')).length, 0, 'not yet at 25 minutes (and the reading counts as current)'); n++;
   const gap = log.filter(r => at(r.at) < at('2026-11-24T19:50:00Z') || at(r.at) >= at('2026-11-24T20:15:00Z'));
   assert.deepEqual([CM.glView(G, gap, E, NOW, 'flower').tiles[0].since, CM.glView(G, gap, E, NOW, 'flower').tiles[0].open], [at('2026-11-24T20:15:00Z'), true],
@@ -1491,8 +1532,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /\[\['once', 'Once'\], \['every', 'Every cycle'\]\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
-  ok(/<h3>Rooms<\/h3><div id="ov-gl">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /class="ov-grp ov-gs">Growlink now<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
-    && /CM\.glView\(row, \[\], CM\.envRows\(x\.room, x\.V\.C\), now, x\.V\.C\.state\)/.test(html) && /if \(!S\.room\) \{ ovGlLoad\(true\); return; \}/.test(html), "the Overview: Growlink's live readings for every room switched on, judged like the room page, read every 5 minutes");
+  ok(/<h3>Rooms<\/h3><div id="ov-gl">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /class="ov-grp ov-gs">Sensors now<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
+    && /from\('cult_substrate_now'\)\.select\('room_id,source,reading_at,sensors,note'\)\.in\('room_id', ids\)/.test(html) && /function ovGlMerge\(\)/.test(html)
+    && /CM\.glView\(row, \[\], CM\.envRows\(x\.room, x\.V\.C\), now, x\.V\.C\.state\)/.test(html) && /if \(!S\.room\) \{ ovGlLoad\(true\); return; \}/.test(html), "the Overview: Sensors now, Growlink's live readings and each room's AROYA or Grodan probes for every room switched on, judged like the room page, read every 5 minutes");
   ok(/rowspan="\$\{g\.rooms\.length\}"/.test(html) && /--ov-up:#fff2cc/.test(html) && /--ov-dn:#d9ead3/.test(html) && /td\.ov-k\.act\{background:var\(--ov-act\)/.test(html), "the Overview: each site beside its rooms, in the sheet's colours");
   ok(/S\.rooms = all\.filter\(r => r\.active !== false\); S\.ovAll = all\.filter\(r => S\.rooms\.some\(x => x\.site === r\.site\)\)/.test(html) && /S\.rooms\.some\(r => r\.id === room\.id\) \? `<button/.test(html),
     "the Overview lists every room of a site with a room switched on; only rooms switched on open a page");
@@ -1551,11 +1593,13 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/gv\.lights\.on \? 'ov-lon' : 'ov-loff'/.test(html) && /td\.ov-lon\{background:var\(--ov-lon\)/.test(html) && /td\.ov-loff\{background:var\(--ov-loff\)/.test(html), "the Overview's lights: on green, off red");
   ok(/id="tm-kind" list="tm-kinds"/.test(html) && /id="tm-text" maxlength="200"/.test(html) && /pickFrom\(KINDS, kd\.value\)/.test(html) && /cal\[i\] = \{ \.\.\.cal\[i\], kind, text, key: t\.key \}/.test(html),
     "a task's editor changes its kind (typable) and words too; a calendar task keeps its key");
-  ok(/<div class="gl-graph"><div class="gl-gh">/.test(html) && /dayGraphHTML\(room, rows, S\.gl\.now && S\.gl\.now\.lights, o\.m, o\.unit, now, days\)/.test(html) && /return head \+ dayGraphHTML\(room, L\.rows, row \? row\.lights : null, m, unit, now, days\)/.test(html), "the room page's tiles open the same graph as the Overview, over the range chosen");
+  ok(/<div class="gl-graph"><div class="gl-gh">/.test(html) && /dayGraphHTML\(room, rows, M\.lights, o\.m, o\.unit, now, days, src\)/.test(html) && /return head \+ dayGraphHTML\(room, L\.rows, row \? row\.lights : null, m, unit, now, days, src\)/.test(html), "the room page's tiles open the same graph as the Overview, over the range chosen, naming the system that logged it");
   // the graph's range (Gianni, 2026-12-02: "24hr, 3days (default), 7days"): one choice for both graphs, 3 days at first,
   // 7 days read in pages past the server's 1,000 rows
   ok(/const GL_SPANS = \[\[1, '24 h'\], \[3, '3 days'\], \[7, '7 days'\]\];/.test(html) && /S\.glSpanDays = 3;/.test(html), 'the graph offers 24 h, 3 days (the default) and 7 days');
-  ok(/async function glSpanLoad\(roomId, days\)[\s\S]{0,1600}if \(rows\.length < 1000\) break;/.test(html), "a range's log is read in pages of 1,000 rows");
+  ok(/async function spanLoad\(store, table, cols, roomId, days\)[\s\S]{0,1600}if \(rows\.length < 1000\) break;/.test(html)
+    && /function glSpanLoad\(roomId, days\) \{ return spanLoad\(S\.glSpan, 'cult_growlink_log'/.test(html) && /function subSpanLoad\(roomId, days\) \{ return spanLoad\(S\.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp'/.test(html),
+    "a range's log is read in pages of 1,000 rows, Growlink's and the AROYA or Grodan probes' each apart");
   ok((html.match(/\$\{glSpanSel\(\)\}/g) || []).length === 2, 'both graphs carry the range buttons');
   ok(/!H\.errAt && !\(W && Object\.values\(W\)\.some\(w => w && w\.hours\)\)\) h \+= '<p class="note">Growlink has no history for this crop yet\.<\/p>'/.test(html), '"no history yet" only when no week has any');
   ok(/function offCell\(a, wk, m\)/.test(html) && (html.match(/<th class="n off-c">Off plan<\/th>/g) || []).length === 4 && /\$\{O\(e\.week, 'co2'\)\}<\/tr>/.test(html), 'Environment targets: each reading has its own Off plan column');
@@ -1647,7 +1691,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
     ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed' \|\| a\.flush\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\);/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
-    ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /\[r\.room_id, glRow\(\(S\.ovAll \|\| S\.rooms\)\.find\(x => x\.id === r\.room_id\), r\)\]/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
+    ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /if \(row\) out\[id\] = glRow\(all\.find\(x => x\.id === id\), row\);/.test(html) && /return U \? glRow\(room, CM\.subMerge\(S\.gl\.now, U\)\) : S\.gl\.now;/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
     const L = { on: '06:00', off: '18:00' }, at = h => Date.parse(`2026-11-27T${h}:00-08:00`);
     assert.deepEqual([CM.glLights(L, at('05:30')).on, CM.glLights(L, at('06:30')).on, CM.glLights(L, at('17:59')).on, CM.glLights(L, at('18:00')).on, CM.glLights({ on: '20:00', off: '08:00' }, at('02:00')).on],

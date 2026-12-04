@@ -1,0 +1,116 @@
+-- Cultivation app (cultivation.html): substrate readings (VWC, EC, substrate temperature) from the grows' root-zone
+-- sensor systems other than Growlink: AROYA at 25th St and Olympic, Grodan GroSens at 15th St (Gianni, 2026-12-03: "we also
+-- need connect arroya for filifera/olympic", "grodan is for imperial"). Written every 5 minutes by
+-- ~/ar-automation/cult-substrate-sync.mjs through the token-gated cult_substrate_save(); the page reads the three tables
+-- beside Growlink's (any Wizard Trees login, its own facilities only) and shows them in the same tiles.
+-- Needs supabase/cultivation.sql first (cult_rooms, cult_can_view(), cult_my_rooms(), cult_job_secret) and
+-- supabase/cult-growlink.sql (cult_gl_num). Not pipeline_* tables, so it is applied from Gianni's Mac:
+--   node ~/claude-sql/run-sql-ca.mjs supabase/cult-substrate.sql   Safe to run again.
+-- Both systems are only read (the job's allow-lists). The job maps each system's room to the app room on the Mac, so no
+-- AROYA or Grodan ids are stored here.
+
+-- the newest probe readings of each app room, from the one system that measures its substrate
+create table if not exists public.cult_substrate_now (
+  room_id     text primary key references public.cult_rooms(id) on delete cascade,
+  source      text not null check (source in ('aroya', 'grodan')),
+  ext_room    text,                              -- the room's name in that system
+  read_at     timestamptz not null,              -- when the job read it
+  reading_at  timestamptz,                       -- the newest probe reading in it
+  sensors     jsonb not null default '[]',       -- [{"m":"vwc"|"ec"|"sub_temp","name","zone","v","unit","at"}]
+  note        text                               -- what the job couldn't read or use for this room on its last run
+);
+alter table public.cult_substrate_now enable row level security;
+drop policy if exists cult_substrate_now_select on public.cult_substrate_now;
+create policy cult_substrate_now_select on public.cult_substrate_now for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+revoke insert, update, delete on table public.cult_substrate_now from anon, authenticated;
+
+-- each room's averages at each run's newest reading (dead probes left out), kept 35 days: the tiles' line and the graphs
+create table if not exists public.cult_substrate_log (
+  room_id   text not null references public.cult_rooms(id) on delete cascade,
+  at        timestamptz not null,
+  vwc       numeric,      -- substrate water content %
+  ec        numeric,      -- substrate EC
+  sub_temp  numeric,      -- substrate °F
+  primary key (room_id, at)
+);
+create index if not exists cult_substrate_log_at on public.cult_substrate_log (at);   -- the 35-day prune
+alter table public.cult_substrate_log enable row level security;
+drop policy if exists cult_substrate_log_select on public.cult_substrate_log;
+create policy cult_substrate_log_select on public.cult_substrate_log for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+revoke insert, update, delete on table public.cult_substrate_log from anon, authenticated;
+
+-- one row per system: when the job last read it, and what it could not do
+create table if not exists public.cult_substrate_meta (
+  source      text primary key check (source in ('aroya', 'grodan')),
+  synced_at   timestamptz,                    -- the job's last run for this system
+  changed_at  timestamptz,                    -- the last run that saved readings
+  rooms       int,                            -- app rooms saved on that run
+  unmatched   text[] not null default '{}',   -- the system's rooms the job has no app room for
+  note        text                            -- what went wrong on the last run, if anything
+);
+alter table public.cult_substrate_meta enable row level security;
+drop policy if exists cult_substrate_meta_select on public.cult_substrate_meta;
+create policy cult_substrate_meta_select on public.cult_substrate_meta for select to authenticated using (public.cult_can_view());
+revoke insert, update, delete on table public.cult_substrate_meta from anon, authenticated;
+
+-- p_source: 'aroya' or 'grodan'. p_rooms: [{room_id, ext_room, reading_at, sensors, log:{vwc, ec, sub_temp}, note}], one
+-- per room of that system read this run; room_id is the app room the job's map files it under (null, or a room the app
+-- doesn't have: listed in the meta's unmatched). p_note: what went wrong this run. A run that could not read the system
+-- sends no rooms and a note, so each room keeps its last reading (the page says how old it is). A room sent with no
+-- reading keeps its last reading and probes; on a run that sent rooms, a room of this system the run didn't send loses
+-- its row (the job no longer files anything there).
+create or replace function public.cult_substrate_save(p_token text, p_source text, p_rooms jsonb, p_note text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r jsonb; lg jsonb; rid text; at_ timestamptz; n int := 0; um text[] := '{}'; seen text[] := '{}'; ext text;
+begin
+  if not exists (select 1 from public.cult_job_secret
+                 where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'utf8')), 'hex')) then
+    raise exception 'bad token';
+  end if;
+  if p_source is null or p_source not in ('aroya', 'grodan') then raise exception 'p_source must be aroya or grodan'; end if;
+  if jsonb_typeof(p_rooms) is distinct from 'array' then raise exception 'p_rooms must be a list'; end if;
+  if jsonb_array_length(p_rooms) > 60 then raise exception 'p_rooms lists more than 60 rooms'; end if;
+  if length(p_rooms::text) > 800000 then raise exception 'p_rooms is too big'; end if;
+  for r in select x from jsonb_array_elements(p_rooms) x loop
+    if jsonb_typeof(r) <> 'object' then raise exception 'every room must be an object'; end if;
+    ext := nullif(left(btrim(coalesce(case when jsonb_typeof(r->'ext_room') = 'string' then r->>'ext_room' end, '')), 80), '');
+    if jsonb_typeof(coalesce(r->'sensors', '[]')) <> 'array' or jsonb_array_length(coalesce(r->'sensors', '[]')) > 300 then
+      raise exception 'sensors must be a list of at most 300';
+    end if;
+    if coalesce(jsonb_typeof(r->'log'), 'null') not in ('object', 'null') then raise exception 'log must be an object'; end if;
+    if coalesce(r->>'reading_at', '') <> '' and r->>'reading_at' !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$' then
+      raise exception 'reading_at must be a time with its zone';
+    end if;
+    at_ := nullif(r->>'reading_at', '')::timestamptz;
+    if at_ > now() + interval '10 minutes' then raise exception 'reading_at is in the future'; end if;
+    rid := case when jsonb_typeof(r->'room_id') = 'string' then (select c.id from public.cult_rooms c where c.id = r->>'room_id') end;
+    if rid is null then um := um || coalesce(ext, '(no name)'); continue; end if;
+    if rid = any(seen) then um := um || (coalesce(ext, '(no name)') || ' (a second room filed under ' || rid || ')'); continue; end if;
+    seen := seen || rid;
+    insert into public.cult_substrate_now as s (room_id, source, ext_room, read_at, reading_at, sensors, note)
+    values (rid, p_source, ext, now(), at_, coalesce(r->'sensors', '[]'::jsonb),
+            nullif(left(btrim(coalesce(case when jsonb_typeof(r->'note') = 'string' then r->>'note' end, '')), 300), ''))
+    on conflict (room_id) do update set source = excluded.source, ext_room = excluded.ext_room, read_at = excluded.read_at,
+      reading_at = case when s.source = excluded.source then coalesce(excluded.reading_at, s.reading_at) else excluded.reading_at end,
+      sensors = case when excluded.reading_at is null and s.reading_at is not null and s.source = excluded.source then s.sensors else excluded.sensors end,
+      note = excluded.note;
+    lg := r->'log';
+    if at_ is not null and jsonb_typeof(lg) = 'object' then
+      insert into public.cult_substrate_log (room_id, at, vwc, ec, sub_temp)
+      values (rid, at_, cult_gl_num(lg->>'vwc'), cult_gl_num(lg->>'ec'), cult_gl_num(lg->>'sub_temp'))
+      on conflict (room_id, at) do nothing;
+    end if;
+    n := n + 1;
+  end loop;
+  if jsonb_array_length(p_rooms) > 0 then
+    delete from public.cult_substrate_now s where s.source = p_source and not (s.room_id = any(seen));   -- no longer filed here
+  end if;
+  delete from public.cult_substrate_log l where l.at < now() - interval '35 days';
+  insert into public.cult_substrate_meta as m (source, synced_at, changed_at, rooms, unmatched, note)
+  values (p_source, now(), case when n > 0 then now() end, n, um, nullif(left(btrim(coalesce(p_note, '')), 500), ''))
+  on conflict (source) do update set synced_at = now(), changed_at = coalesce(excluded.changed_at, m.changed_at),
+    rooms = excluded.rooms, unmatched = excluded.unmatched, note = excluded.note;
+  return jsonb_build_object('ok', true, 'v', 1, 'rooms', n, 'unmatched', to_jsonb(um));
+end $$;
+revoke all on function public.cult_substrate_save(text, text, jsonb, text) from public;
+grant execute on function public.cult_substrate_save(text, text, jsonb, text) to anon, authenticated;

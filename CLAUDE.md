@@ -812,6 +812,12 @@ launch. The check fails if one of the three pieces is missing.
     `~/ar-automation/cult-growlink-sync.mjs` (launchd `com.wizardtrees.cult-growlink`, tests `test-cult-growlink.mjs`)
     through the token-gated `cult_growlink_save()`, which files each Growlink room under the app room of the same name
     ("25th Room 1"); Growlink's veg and dry rooms are listed as unmatched. No Growlink ids are stored.
+  - `cult_substrate_now`, `cult_substrate_log` and `cult_substrate_meta` (`supabase/cult-substrate.sql`, applied the same
+    way, 2026-12-03): each room's AROYA (25th St, Olympic) or Grodan GroSens (15th St) probes, the room's averages at every
+    run (dead probes left out), kept 35 days, and each system's last run. Written only through the token-gated
+    `cult_substrate_save(p_token, p_source, p_rooms, p_note)` by `~/ar-automation/cult-substrate-sync.mjs` (not built yet:
+    waiting on AROYA's API key and Grodan's API access). The job files each system's room under an app room by a map kept on
+    the Mac, so no AROYA or Grodan ids are stored; a run never touches the other system's rooms.
   - The seed (rooms, targets, tasks and zones from the sheet's room tabs, strain names from its GENETICS 3.0 tab) and the
     traced maps live in `~/claude-sql/pending/cult-seed.sql` and `cult-layouts.sql`, never in this repo: no floor plans,
     emails or tokens in the public repo or page.
@@ -1556,7 +1562,7 @@ launch. The check fails if one of the three pieces is missing.
   unplugged one; Gianni, 2026-12-03: "can we show vwc", when 23rd Room 3's two dead probes pulled its VWC from 37% to 28%):
   listed with no reading and left out of the mean, on the page (`GL.DEAD0`) and in the job's log averages (`DEAD0`); a light
   level of 0 is still a reading. Only 23rd Rooms 2 and 3 have Growlink substrate probes; 25th and Olympic use AROYA and 15th
-  uses Grodan, which aren't connected yet. Each shows the sheet's plan for the week (DAY/NIGHT TEMP and HUM:
+  uses Grodan (their probes, below). Each shows the sheet's plan for the week (DAY/NIGHT TEMP and HUM:
   the day number while Growlink's schedule has the lights on, the night one while off; VPD; CO2 only with the lights on)
   and Growlink's set point; a click lists its sensors and the last day's range. A tile goes amber more than 2°F, 5%
   humidity, 0.2 kPa or 200 ppm CO2 off the plan, or when the light level is at odds with the schedule 30 minutes after a
@@ -1566,6 +1572,17 @@ launch. The check fails if one of the three pieces is missing.
   is in flower; over 20 minutes old they show as old and are never judged. Needs attention names what stopped: the
   page's own reads, the job on Gianni's Mac, or Growlink. The page reads the open room's row every 5 minutes (only the
   log rows since its last read), and again when a room is reopened with an older copy.
+- **AROYA and Grodan probes in the same tiles** (Gianni, 2026-12-03: "we also need connect arroya for filifera/olympic",
+  "grodan is for imperial"; "yes" to the design and to renaming the Overview's "Growlink now" to **Sensors now**). A room's
+  AROYA or Grodan row (`cult_substrate_now`) joins its Growlink row (`CM.subMerge`): its probes take the place of Growlink's
+  substrate sensors in the VWC, Substrate EC and Substrate temp tiles, the Overview's columns, the 24-hour, 3-day and 7-day
+  graphs (each system's log read apart, `subSpanLoad`; the graph's key names the system) and Alerts; a room Growlink doesn't
+  read (Olympic Rooms 1-2, 15th St) gets a row of its probes alone. A probe at exactly 0 is dead there too (`GL.DEAD0`).
+  Probes are listed zone first. The head says "AROYA · read 4:53 PM" beside Growlink's line; Needs attention names the
+  system that stopped (its readings, its job on Gianni's Mac, or this page's read; `sub:` keys). Read only, like Growlink:
+  AROYA's Public API (GET only; key from AROYA support for a view-only claude@ user; drafts to AROYA support and to
+  Grodan's account manager went into Gianni's Drafts 2026-12-03 for him to send). Substrate readings are shown, never judged
+  against a plan.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and

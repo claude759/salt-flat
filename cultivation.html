@@ -1441,6 +1441,9 @@ const CM = (() => {
     // a substrate probe that reads exactly 0 is unplugged or dead (Growlink sends 0 for it, as 23rd Room 3's "No Sensor" and
     // "Substrate Moisture 4" on 2026-12-03): not a reading, so it is shown as none and left out of the room's average
     DEAD0: ['vwc', 'ec', 'sub_temp'],
+    // who read a reading: Growlink, or the room's own root-zone system (cult_substrate_now, Gianni 2026-12-03: AROYA at 25th
+    // St and Olympic, Grodan GroSens at 15th St), whose probes stand in for Growlink's substrate sensors
+    SRC: { growlink: 'Growlink', aroya: 'AROYA', grodan: 'Grodan' },
     UNIT: { temp: '°F', hum: '%', vpd: 'kPa', co2: 'ppm', light: 'lux', vwc: '%', ec: 'EC', sub_temp: '°F' },
     DEC: { temp: 1, hum: 1, vpd: 2, co2: 0, light: 0, vwc: 1, ec: 2, sub_temp: 1 },
     TOL: { temp: 2, hum: 5, vpd: 0.2, co2: 200 },   // this far from the plan still counts as on it (Claude's assumption)
@@ -1508,6 +1511,26 @@ const CM = (() => {
   // sensors, as the substrate probes), with the plan for now, Growlink's set point, the last day's values and how long
   // it has been off the plan. G: the room's cult_growlink_now row; log: its cult_growlink_log rows; E: envRows; state:
   // the room's cycle state (readings are judged only while it is 'flower': an empty room keeps Growlink's schedule).
+  // a room's AROYA or Grodan row (U: cult_substrate_now) joined to its Growlink row (G, or none): the system's probes take
+  // the place of Growlink's substrate sensors, so they fill the same VWC, Substrate EC and Substrate temp tiles; a room with
+  // no Growlink row gets one of its own (no light schedule, set points or alerts: `none`). `sub` says which system it is.
+  function subMerge(G, U) {
+    if (!U || typeof U !== 'object' || !GL.SRC[U.source] || U.source === 'growlink') return G || null;
+    const base = G || { reading_at: null, lights: null, setpoints: null, sensors: [], alerts: [], note: null, none: true };
+    const own = (Array.isArray(base.sensors) ? base.sensors : []).filter(s => !(s && GL.DEAD0.includes(s.m)));
+    const probes = (Array.isArray(U.sensors) ? U.sensors : []).filter(s => s && GL.DEAD0.includes(s.m)).map(s => ({
+      m: s.m, name: String(s.zone || s.name || ''), module: s.zone && s.name && s.zone !== s.name ? String(s.name) : '',   // its zone first
+      v: s.v, unit: s.unit || null, at: s.at || null, src: U.source }));
+    return { ...base, sensors: own.concat(probes), sub: { source: U.source, at: U.reading_at || null, note: U.note || null } };
+  }
+  // the two logs as one (sorted by time): Growlink's rows without their substrate numbers once the room's own system reads
+  // them, and that system's rows (cult_substrate_log: at, vwc, ec, sub_temp)
+  function subLog(gl, sl, has) {
+    if (!has) return Array.isArray(gl) ? gl : [];
+    const strip = r => { const x = { ...r }; for (const m of GL.DEAD0) delete x[m]; return x; };
+    return (Array.isArray(gl) ? gl.map(strip) : []).concat(Array.isArray(sl) ? sl : [])
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  }
   function glView(G, log, E, now, state) {
     if (!G) return null;
     const flower = state === 'flower';
@@ -1546,12 +1569,17 @@ const CM = (() => {
         run = glRun(rm, vat, r => glLightOdd(r[m] == null ? null : +r[m], unit, glLights(G.lights, r.t)) === odd);
       }
       const spark = rm.filter(r => r.t > now - DAY && r.t <= now).map(r => [r.t, +r[m]]);
-      tiles.push({ m, label: GL.LABEL[m], v, unit, at: vat, stale, sensors, n: reading, plan: j ? j.target : null, when: li ? (li.on ? 'day' : 'night') : null,
+      tiles.push({ m, src: (use[0] && use[0].src) || 'growlink', label: GL.LABEL[m], v, unit, at: vat, stale, sensors, n: reading, plan: j ? j.target : null, when: li ? (li.on ? 'day' : 'night') : null,
         set: typeof sp === 'number' && isFinite(sp) ? sp : null, state: j ? j.state : null, odd, since: run ? run.since : null, open: run ? run.open : false,
         spark, lo: spark.length ? Math.min(...spark.map(p => p[1])) : null, hi: spark.length ? Math.max(...spark.map(p => p[1])) : null });
     }
     const alerts = Array.isArray(G.alerts) ? G.alerts.filter(a => a && a.sensor) : [];
-    return { at, stale: at == null || now - at > GL.STALE * 6e4, lights: li, schedule: G.lights || null, hasPlan: !!plan, flower, tiles, alerts, note: G.note || null };
+    const sat = G.sub && G.sub.at ? Date.parse(G.sub.at) : NaN;
+    const sub = G.sub ? { source: G.sub.source, label: GL.SRC[G.sub.source] || G.sub.source, at: isFinite(sat) ? sat : null, note: G.sub.note || null } : null;
+    if (sub) sub.stale = sub.at == null || now - sub.at > GL.STALE * 6e4;
+    // gl: Growlink reads this room (false: only its root-zone system does); readAt: the newest reading time to show for it
+    return { at, stale: at == null || now - at > GL.STALE * 6e4, gl: !G.none, sub, readAt: !G.none ? at : sub ? sub.at : null,
+      lights: li, schedule: G.lights || null, hasPlan: !!plan, flower, tiles, alerts, note: G.note || null };
   }
   const glNum = (m, v) => v == null || !isFinite(v) ? '--' : Number(v).toLocaleString('en-US', { maximumFractionDigits: GL.DEC[m] == null ? 1 : GL.DEC[m], minimumFractionDigits: 0 });
   const glVal = (m, v, unit) => v == null ? '--' : `${glNum(m, v)}${unit === '%' || unit === '°F' ? '' : ' '}${unit}`;
@@ -1571,10 +1599,19 @@ const CM = (() => {
     const out = [];
     if (!V) return out;
     const s = src || {}, old = t => t != null && t > 0 && now - t > GL.ATTN * 6e4, day = t => todayLA(new Date(t));
-    if (s.readErr && old(s.readAt)) out.push({ k: 'glsys', since: s.readAt, text: `This page hasn't been able to read the room's Growlink readings since ${glClock(s.readAt, now)}` });
+    if (V.gl === false) { /* only the room's root-zone system reads it (below) */ }
+    else if (s.readErr && old(s.readAt)) out.push({ k: 'glsys', since: s.readAt, text: `This page hasn't been able to read the room's Growlink readings since ${glClock(s.readAt, now)}` });
     else if (old(s.jobAt)) out.push({ k: 'glsys', since: s.jobAt, text: `The Growlink job on Gianni's Mac last ran ${glClock(s.jobAt, now)}` });
-    else if (V.at == null) { if (V.tiles.length) out.push({ k: 'glnone', rk: 'gl:none:' + (s.cycle || ''), text: 'Growlink has no recent readings for this room' }); }   // since: the page looks up the last reading
+    else if (V.at == null) { if (V.tiles.some(t => !t.src || t.src === 'growlink')) out.push({ k: 'glnone', rk: 'gl:none:' + (s.cycle || ''), text: 'Growlink has no recent readings for this room' }); }   // since: the page looks up the last reading
     else if (old(V.at)) out.push({ k: 'glnone', rk: 'gl:stop:' + V.at, since: V.at, text: `Growlink hasn't sent a reading for this room since ${glClock(V.at, now)}` });
+    // the room's AROYA or Grodan probes, the same way: this page's read, the job on Gianni's Mac, or the system itself
+    const U = V.sub;
+    if (U) {
+      if (s.subReadErr && old(s.subReadAt)) out.push({ k: 'glsys', since: s.subReadAt, text: `This page hasn't been able to read the room's ${U.label} readings since ${glClock(s.subReadAt, now)}` });
+      else if (old(s.subJobAt)) out.push({ k: 'glsys', since: s.subJobAt, text: `The ${U.label} job on Gianni's Mac last ran ${glClock(s.subJobAt, now)}` });
+      else if (U.at == null) out.push({ k: 'glnone', rk: `sub:none:${U.source}:${s.cycle || ''}`, text: `${U.label} has no recent readings for this room` });
+      else if (old(U.at)) out.push({ k: 'glnone', rk: `sub:stop:${U.source}:${U.at}`, since: U.at, text: `${U.label} hasn't sent a reading for this room since ${glClock(U.at, now)}` });
+    }
     for (const t of V.tiles) {
       if (t.since == null || now - t.since < GL.ATTN * 6e4 || t.stale) continue;
       const from = `${t.open ? 'since at least' : 'since'} ${glClock(t.since, now)}`;
@@ -2599,7 +2636,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
@@ -2720,31 +2757,69 @@ async function loadGrowlink(roomId, full) {
   const same = !full && base.room === roomId;
   const from = new Date(Date.now() - GL_BACK).toISOString();
   const last = same && S.gl.log.length ? S.gl.log[S.gl.log.length - 1].at : null;
-  const res = await Promise.all([
-    sb.from('cult_growlink_now').select('room_id,growlink,read_at,reading_at,lights,setpoints,sensors,alerts,note,equipment').eq('room_id', roomId),
-    sb.from('cult_growlink_log').select('at,temp,hum,vpd,co2,light,vwc,ec,sub_temp').eq('room_id', roomId)
-      .gt('at', last && Date.parse(last) > Date.parse(from) ? last : from).order('at').limit(1000),
-    sb.from('cult_growlink_meta').select('synced_at,changed_at,rooms,unmatched,note'),
-  ]).catch(e => [{ error: { message: String(e && e.message || e) } }]);
+  const bs = same && base.sub ? base.sub : null, slast = bs && bs.log.length ? bs.log[bs.log.length - 1].at : null;
+  const fail = e => [{ error: { message: String(e && e.message || e) } }];
+  const [res, sres] = await Promise.all([
+    Promise.all([
+      sb.from('cult_growlink_now').select('room_id,growlink,read_at,reading_at,lights,setpoints,sensors,alerts,note,equipment').eq('room_id', roomId),
+      sb.from('cult_growlink_log').select('at,temp,hum,vpd,co2,light,vwc,ec,sub_temp').eq('room_id', roomId)
+        .gt('at', last && Date.parse(last) > Date.parse(from) ? last : from).order('at').limit(1000),
+      sb.from('cult_growlink_meta').select('synced_at,changed_at,rooms,unmatched,note'),
+    ]).catch(fail),
+    // the room's AROYA or Grodan probes (cult_substrate_*), read beside Growlink's: a failure here never hides Growlink's
+    Promise.all([
+      sb.from('cult_substrate_now').select('room_id,source,ext_room,read_at,reading_at,sensors,note').eq('room_id', roomId),
+      sb.from('cult_substrate_log').select('at,vwc,ec,sub_temp').eq('room_id', roomId)
+        .gt('at', slast && Date.parse(slast) > Date.parse(from) ? slast : from).order('at').limit(1000),
+      sb.from('cult_substrate_meta').select('source,synced_at,changed_at,rooms,unmatched,note'),
+    ]).catch(fail),
+  ]);
   if (S.room !== roomId || seq < glDone) return false;   // another room was opened, or a later read already landed
   if (same && S.gl !== base) return false;               // the copy this read adds to was replaced meanwhile
   glDone = seq;
+  const none = m => (/does not exist|schema cache|relation/i.test(m || '') ? 'none' : 'read');
+  const sbad = sres.find(x => !x || x.error);
+  let sub;
+  if (sbad) sub = { ...(bs || { now: null, log: [], meta: [], at: 0 }), err: none(sbad && sbad.error ? sbad.error.message : '') };
+  else {
+    const skeep = bs ? bs.log.filter(r => Date.parse(r.at) > Date.now() - GL_BACK) : [];
+    const sseen = new Set(skeep.map(r => Date.parse(r.at)));
+    sub = { now: (sres[0].data || [])[0] || null, log: skeep.concat((sres[1].data || []).filter(r => !sseen.has(Date.parse(r.at)))), meta: sres[2].data || [], err: null, at: Date.now() };
+  }
   const bad = res.find(x => !x || x.error);
   if (bad) {   // keep the room's last readings (the tiles say how old they are) and say the read failed
     const msg = bad && bad.error ? bad.error.message : '';
-    S.gl = { ...(S.gl.room === roomId ? S.gl : { now: null, log: [], meta: null, at: 0 }), room: roomId, err: /does not exist|schema cache|relation/i.test(msg) ? 'none' : 'read' };
+    S.gl = { ...(S.gl.room === roomId ? S.gl : { now: null, log: [], meta: null, at: 0 }), room: roomId, err: none(msg), sub };
     return true;
   }
   const keep = same ? S.gl.log.filter(r => Date.parse(r.at) > Date.now() - GL_BACK) : [];
   const seen = new Set(keep.map(r => Date.parse(r.at)));
   S.gl = { room: roomId, now: glRow(S.rooms.find(r => r.id === roomId), (res[0].data || [])[0] || null), log: keep.concat((res[1].data || []).filter(r => !seen.has(Date.parse(r.at)))),
-    meta: (res[2].data || [])[0] || null, err: null, at: Date.now() };
+    meta: (res[2].data || [])[0] || null, err: null, at: Date.now(), sub };
   return true;
 }
 const glHM = s => { const m = /^(\d{2}):(\d{2})$/.exec(s || ''); if (!m) return ''; const h = +m[1] % 12 || 12; return `${h}${m[2] === '00' ? '' : ':' + m[2]} ${+m[1] < 12 ? 'AM' : 'PM'}`; };
-// the open room's Growlink view, worked out once per redraw (null until its readings are read)
+// the open room's readings: Growlink's row with the room's AROYA or Grodan probes in it (CM.subMerge; a row of the probes
+// alone where Growlink has none), and Growlink's log and the probes' log as one
+function glNowOf(room) {
+  const U = S.gl.sub && S.gl.sub.now;
+  return U ? glRow(room, CM.subMerge(S.gl.now, U)) : S.gl.now;
+}
+let glLogMemo = { a: null, b: null, has: false, out: [] };
+function glLogOf() {
+  const has = !!(S.gl.sub && S.gl.sub.now), a = S.gl.log, b = S.gl.sub ? S.gl.sub.log : null;
+  if (glLogMemo.a !== a || glLogMemo.b !== b || glLogMemo.has !== has) glLogMemo = { a, b, has, out: CM.subLog(a, b, has) };
+  return glLogMemo.out;
+}
+// the open room's view, worked out once per redraw (null until its readings are read)
 function glCompute(room) {
-  return room && S.gl.room === room.id && S.gl.now ? CM.glView(S.gl.now, S.gl.log, S.envE, Date.now(), S.envState) : null;
+  const G = room && S.gl.room === room.id ? glNowOf(room) : null;
+  return G ? CM.glView(G, glLogOf(), S.envE, Date.now(), S.envState) : null;
+}
+// the job's last run for the room's AROYA or Grodan (cult_substrate_meta), as the attention items want it
+function subSrc(V, metaRows, err, at) {
+  const sm = V && V.sub ? (metaRows || []).find(x => x && x.source === V.sub.source) : null;
+  return { subReadErr: !!err, subReadAt: at || null, subJobAt: sm && sm.synced_at ? Date.parse(sm.synced_at) : null };
 }
 // this crop's Growlink history (cult_growlink_hourly): from the crop's flip while Environment targets is open, else from
 // this week's start (for its folded line); new hours again at most every 30 minutes
@@ -2825,7 +2900,9 @@ function glAtt(V, cycle) {
   if (!V) return [];
   const m = S.gl.meta;
   const now = Date.now(), EQ = CM.glEquip(S.gl.now && S.gl.now.equipment, V, now);
-  const items = CM.glAttention(V, now, { readErr: !!S.gl.err, readAt: S.gl.at || null, jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null, keyed: true, cycle: cycle === undefined ? S.envFlip : cycle });
+  const U = S.gl.sub;
+  const items = CM.glAttention(V, now, { readErr: !!S.gl.err, readAt: S.gl.at || null, jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null, keyed: true, cycle: cycle === undefined ? S.envFlip : cycle,
+    ...subSrc(V, U && U.meta, U && U.err, U && U.at) });
   for (const f of EQ ? EQ.flags : []) {   // one line per reading: its equipment joins its own item, which names the plan
     const i = items.findIndex(t => t.text.startsWith(f.label + ' '));
     if (i >= 0) items[i] = { ...items[i], text: items[i].text + `, and ${f.clause}` }; else items.push({ k: 'gloff', rk: 'gl:eq:' + CM.hkey(f.text), text: f.text });
@@ -2881,23 +2958,35 @@ function glHTML(room, V) {
   const jobOld = !S.gl.err && meta && meta.synced_at && now - Date.parse(meta.synced_at) > G.STALE * 6e4;
   const jobLine = jobOld ? `<span class="warn">The Growlink job last ran ${esc(CM.glClock(Date.parse(meta.synced_at), now))}${meta.note ? `: ${esc(meta.note)}` : ''}</span>`
     : meta && meta.note ? `<span class="warn">Growlink: ${esc(meta.note)}</span>` : '';
-  if (!S.gl.now) {
+  const M = glNowOf(room);
+  if (!M || !V) {
     const why = S.gl.err === 'none' ? "Live readings from Growlink aren't on the server yet."
       : S.gl.err ? "Couldn't read Growlink's readings. They are read again every 5 minutes."
       : meta ? `Growlink has no room named “${esc(room.name)}”, so there are no live readings here.` : 'No readings from Growlink yet.';
     return `<p class="muted gl-msg">${why}</p>${jobLine ? `<div class="gl-head">${jobLine}</div>` : ''}`;
   }
   const head = [];
-  const EQ = CM.glEquip(S.gl.now.equipment, V, now);
-  if (V.at == null) head.push(`<span class="warn">Growlink hasn't sent readings for this room</span>`);
+  const EQ = CM.glEquip(S.gl.now ? S.gl.now.equipment : null, V, now);
+  if (!V.gl) { /* Growlink doesn't read this room: only its AROYA or Grodan probes (below) */ }
+  else if (V.at == null) head.push(`<span class="warn">Growlink hasn't sent readings for this room</span>`);
   else if (V.stale) head.push(`<span class="warn">Growlink's last reading was ${esc(CM.glClock(V.at, now))}</span>`);
   else head.push(`<span>Growlink · read ${esc(CM.glClock(V.at, now))}</span>`);
+  if (V.sub) {   // the room's AROYA or Grodan probes, said the same way, with what the job or this page couldn't do
+    const U = V.sub, SU = S.gl.sub || {}, sm = (SU.meta || []).find(x => x && x.source === U.source);
+    if (U.at == null) head.push(`<span class="warn">${esc(U.label)} hasn't sent readings for this room</span>`);
+    else if (U.stale) head.push(`<span class="warn">${esc(U.label)}'s last reading was ${esc(CM.glClock(U.at, now))}</span>`);
+    else head.push(`<span>${esc(U.label)} · read ${esc(CM.glClock(U.at, now))}</span>`);
+    if (U.note) head.push(`<span class="warn">${esc(U.label)}: ${esc(U.note)}</span>`);
+    if (SU.err) head.push(`<span class="warn">Couldn't read ${esc(U.label)} just now: showing the last readings</span>`);
+    else if (sm && sm.synced_at && now - Date.parse(sm.synced_at) > G.STALE * 6e4) head.push(`<span class="warn">The ${esc(U.label)} job last ran ${esc(CM.glClock(Date.parse(sm.synced_at), now))}${sm.note ? `: ${esc(sm.note)}` : ''}</span>`);
+    else if (sm && sm.note) head.push(`<span class="warn">${esc(U.label)}: ${esc(sm.note)}</span>`);
+  }
   if (V.lights && V.schedule) head.push(`<span>Lights ${V.lights.on ? `on, off at ${esc(glHM(V.schedule.off))}` : `off, on at ${esc(glHM(V.schedule.on))}`}</span>`);
   if (!V.flower) head.push("<span>Not in flower: readings are shown, not held to a plan</span>");
   else if (!V.hasPlan) head.push('<span>No plan for this week</span>');
   if (V.note) head.push(`<span class="warn">${esc(V.note)}${V.schedule && V.schedule.typed ? esc(` The room's own light hours are used instead: on ${glHM(V.schedule.on)}, off ${glHM(V.schedule.off)}.`) : ''}</span>`);
-  if (S.gl.err) head.push("<span class=\"warn\">Couldn't read Growlink just now: showing the last readings</span>");
-  if (jobLine) head.push(jobLine);
+  if (V.gl && S.gl.err) head.push("<span class=\"warn\">Couldn't read Growlink just now: showing the last readings</span>");
+  if (V.gl && jobLine) head.push(jobLine);
   const t0 = now - 864e5;
   const tile = t => {
     const off = !t.stale && (t.state === 'high' || t.state === 'low' || !!t.odd);
@@ -2921,17 +3010,20 @@ function glHTML(room, V) {
       + '</button>';
   };
   let h = `<div class="gl-head">${head.join('')}</div>`;
-  h += V.tiles.length ? `<div class="gl-tiles">${V.tiles.map(tile).join('')}</div>` : '<p class="muted gl-msg">Growlink lists no temperature, humidity, CO2, light or substrate sensors in this room.</p>';
+  h += V.tiles.length ? `<div class="gl-tiles">${V.tiles.map(tile).join('')}</div>`
+    : V.gl ? '<p class="muted gl-msg">Growlink lists no temperature, humidity, CO2, light or substrate sensors in this room.</p>'
+    : `<p class="muted gl-msg">${esc(V.sub ? V.sub.label : 'This system')} lists no substrate probes in this room.</p>`;
   const o = V.tiles.find(t => t.m === S.glOpen);
   if (o) {
-    h += `<div class="gl-d"><b>${esc(o.label)}</b>: ${o.n} of ${o.sensors.length} sensor${o.sensors.length === 1 ? '' : 's'} reading${o.n > 1 ? ', averaged' : ''}`;
-    { // over the range chosen: 24 hours from the room's own copy of the log; 3 or 7 days read for it
-      const days = S.glSpanDays, L = S.glSpan[room.id];
-      const rows = days === 1 ? S.gl.log : L && L.rows && L.days >= days ? L.rows : null;
+    const own = o.src && o.src !== 'growlink', src = G.SRC[o.src] || 'Growlink';   // AROYA's or Grodan's probes
+    h += `<div class="gl-d"><b>${esc(o.label)}</b>: ${o.n} of ${o.sensors.length} ${own ? `${esc(src)} probe` : 'sensor'}${o.sensors.length === 1 ? '' : 's'} reading${o.n > 1 ? ', averaged' : ''}`;
+    { // over the range chosen: 24 hours from the room's own copy of the log; 3 or 7 days read for it (each system's log apart)
+      const days = S.glSpanDays, L = (own ? S.subSpan : S.glSpan)[room.id];
+      const rows = days === 1 ? (own ? (S.gl.sub ? S.gl.sub.log : []) : S.gl.log) : L && L.rows && L.days >= days ? L.rows : null;
       h += `<div class="gl-graph"><div class="gl-gh"><span>Last ${esc(glSpanWord(days))}</span>${glSpanSel()}</div>`
-        + (rows ? dayGraphHTML(room, rows, S.gl.now && S.gl.now.lights, o.m, o.unit, now, days)
-          : `<p class="muted">${L && L.err && !L.busy ? "Couldn't read Growlink's log just now. Choose the range again to retry." : `Reading the last ${esc(glSpanWord(days))}…`}</p>`) + '</div>';
-      if (!rows) glSpanLoad(room.id, days).then(ok => { if (ok) glRefresh(); });
+        + (rows ? dayGraphHTML(room, rows, M.lights, o.m, o.unit, now, days, src)
+          : `<p class="muted">${L && L.err && !L.busy ? `Couldn't read ${esc(src)}'s log just now. Choose the range again to retry.` : `Reading the last ${esc(glSpanWord(days))}…`}</p>`) + '</div>';
+      if (!rows) (own ? subSpanLoad : glSpanLoad)(room.id, days).then(ok => { if (ok) glRefresh(); });
     }
     h += `<ul>${o.sensors.map(x => `<li>${esc(x.name)}${x.module ? ` <span class="faint">${esc(x.module)}</span>` : ''}: ${esc(CM.glVal(o.m, x.v, o.unit))}${x.at && now - x.at > G.STALE * 6e4 ? ` <span class="faint">at ${esc(CM.glClock(x.at, now))}</span>` : ''}</li>`).join('')}</ul>`;
     if (o.plan != null) h += `<p>This week's ${o.when} plan is ${esc(CM.glVal(o.m, o.plan, o.unit))}; within ${esc(CM.glVal(o.m, G.TOL[o.m], o.unit))} of it counts as on plan.${o.state === 'high' || o.state === 'low' ? ` ${o.state === 'high' ? 'Above' : 'Below'} it${o.since != null ? ` ${o.open ? 'since at least' : 'since'} ${esc(CM.glClock(o.since, now))}` : ''}.` : ''}</p>`;
@@ -5519,7 +5611,10 @@ function alertItems(x, today, now) {
   out.unshift(...mc);
   if (nr) out.unshift(nr);
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
-  if (row && !vegAlerts()) out.push(...CM.glAttention(CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state), now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null, keyed: true, cycle: x.V.C.flip || null }));
+  if (row && !vegAlerts()) {
+    const GV = CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state);
+    out.push(...CM.glAttention(GV, now, { jobAt: m && m.synced_at ? Date.parse(m.synced_at) : null, keyed: true, cycle: x.V.C.flip || null, ...subSrc(GV, S.ovGl.subMeta) }));
+  }
   const late = use ? vegOf(x, today).rows.filter(t => t.late && CM.diff(t.date, today) <= 7) : [];
   if (late.length) out.push({ k: 'veg', since: late.map(t => t.date).sort()[0], text: `Veg: ${late.length} task${late.length === 1 ? '' : 's'} not marked complete (${[...new Set(late.map(t => CM.short(t.date)))].join(', ')})` });
   return out;
@@ -5840,21 +5935,24 @@ function allVegHTML(today, groups) {
    over 5 minutes old (only the rows since), and for a longer range from its start; 1,000 rows a request (the server's
    cap), so 7 days (about 2,000 five-minute rows) comes in pages. S.glSpan[room]: { days, rows, at, busy, err }. */
 const GL_SPANS = [[1, '24 h'], [3, '3 days'], [7, '7 days']];
-S.glSpanDays = 3; S.glSpan = {};
+S.glSpanDays = 3; S.glSpan = {}; S.subSpan = {};
 const glSpanWord = d => (d === 1 ? '24 hours' : `${d} days`);
-async function glSpanLoad(roomId, days) {
+function glSpanLoad(roomId, days) { return spanLoad(S.glSpan, 'cult_growlink_log', 'at,temp,hum,vpd,co2,light,vwc,ec,sub_temp', roomId, days); }
+// the room's AROYA or Grodan probes' log (cult_substrate_log), kept apart (S.subSpan), since its rows come at their own times
+function subSpanLoad(roomId, days) { return spanLoad(S.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp', roomId, days); }
+async function spanLoad(store, table, cols, roomId, days) {
   if (!sb || !roomId) return false;
-  const L = S.glSpan[roomId], now = Date.now();
+  const L = store[roomId], now = Date.now();
   const covers = L && L.rows && L.days >= days;
   if (L && L.busy && L.busy >= days) return false;                       // a read in flight covers it
   if (covers && now - L.at < 5 * 60e3) return false;                     // fresh enough
   if (L && L.err && now - L.err < 60e3 && covers) return false;
   const start = covers && L.rows.length ? L.rows[L.rows.length - 1].at : new Date(now - days * 864e5).toISOString();
-  S.glSpan[roomId] = { ...(L || { rows: null, days: 0, at: 0 }), busy: days };
+  store[roomId] = { ...(L || { rows: null, days: 0, at: 0 }), busy: days };
   const got = [];
   let after = start, err = null, first = true;
   for (let page = 0; page < 12; page++) {
-    let q = sb.from('cult_growlink_log').select('at,temp,hum,vpd,co2,light,vwc,ec,sub_temp').eq('room_id', roomId).order('at').limit(1000);
+    let q = sb.from(table).select(cols).eq('room_id', roomId).order('at').limit(1000);
     q = first && !covers ? q.gte('at', after) : q.gt('at', after);
     first = false;
     const r = await q.then(x => x, e => ({ error: { message: String(e && e.message || e) } }));
@@ -5864,13 +5962,13 @@ async function glSpanLoad(roomId, days) {
     if (rows.length < 1000) break;
     after = rows[rows.length - 1].at;
   }
-  const cur = S.glSpan[roomId];
-  if (err) { S.glSpan[roomId] = { ...cur, busy: 0, err: Date.now() }; return true; }
+  const cur = store[roomId];
+  if (err) { store[roomId] = { ...cur, busy: 0, err: Date.now() }; return true; }
   const keepFrom = now - 7 * 864e5 - 3600e3;   // nothing older than the longest range
   const seen = new Set(), rows = [];
   for (const x of (covers ? cur.rows || [] : []).concat(got)) { const t = Date.parse(x.at); if (t >= keepFrom && !seen.has(x.at)) { seen.add(x.at); rows.push(x); } }
   rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  S.glSpan[roomId] = { days: Math.max(days, covers ? cur.days : 0), rows, at: now, busy: 0, err: 0 };
+  store[roomId] = { days: Math.max(days, covers ? cur.days : 0), rows, at: now, busy: 0, err: 0 };
   return true;
 }
 // the range buttons (24 h, 3 days, 7 days); data-glspan carries the days
@@ -5880,8 +5978,10 @@ function glSpanSel() {
 /* The Overview's graph: a press on a Growlink cell opens it under that room's row (one at a time; the same cell closes
    it), over the range chosen. */
 S.ovOpen = null;
-async function ovLogLoad(roomId) {
-  if (await glSpanLoad(roomId, S.glSpanDays)) ovGlPaint();
+// m: the reading opened; the room's AROYA or Grodan probes have their own log
+const ovOwn = (roomId, m) => { const row = S.ovGl.rows && S.ovGl.rows[roomId]; return !!(row && row.sub && CM.GL.DEAD0.includes(m)); };
+async function ovLogLoad(roomId, m) {
+  if (await (ovOwn(roomId, m) ? subSpanLoad : glSpanLoad)(roomId, S.glSpanDays)) ovGlPaint();
 }
 function ovGlPaint() {
   const box = $('ov-gl');
@@ -5890,11 +5990,11 @@ function ovGlPaint() {
 }
 const LA_H = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric' });
 function ovChartHTML(room, gv, m, now) {
-  const GL = CM.GL, L = S.glSpan[room.id], row = S.ovGl.rows && S.ovGl.rows[room.id], days = S.glSpanDays;
-  const t = gv.tiles.find(x => x.m === m), unit = t ? t.unit : GL.UNIT[m];
+  const GL = CM.GL, own = ovOwn(room.id, m), L = (own ? S.subSpan : S.glSpan)[room.id], row = S.ovGl.rows && S.ovGl.rows[room.id], days = S.glSpanDays;
+  const t = gv.tiles.find(x => x.m === m), unit = t ? t.unit : GL.UNIT[m], src = own && row.sub ? GL.SRC[row.sub.source] : 'Growlink';
   const head = `<div class="ovch-h"><b>${esc(room.name)} · ${esc(GL.LABEL[m])}, last ${esc(glSpanWord(days))}</b>${glSpanSel()}<button class="btn ghost" type="button" data-ovclose aria-label="Close">×</button></div>`;
-  if (!L || !L.rows || L.days < days) return head + `<p class="muted">${L && L.err && !L.busy ? "Couldn't read Growlink's log. Press the reading again to retry." : `Reading the last ${esc(glSpanWord(days))}…`}</p>`;
-  return head + dayGraphHTML(room, L.rows, row ? row.lights : null, m, unit, now, days);
+  if (!L || !L.rows || L.days < days) return head + `<p class="muted">${L && L.err && !L.busy ? `Couldn't read ${esc(src)}'s log. Press the reading again to retry.` : `Reading the last ${esc(glSpanWord(days))}…`}</p>`;
+  return head + dayGraphHTML(room, L.rows, row ? row.lights : null, m, unit, now, days, src);
 }
 // one reading's last 24 hours as a graph, with the plan and the lights-off hours: the Overview's cells and the room page's
 // tiles both open it (Gianni, 2026-11-25: "these should show the same 24 hour view when clicked")
@@ -5903,11 +6003,12 @@ function offWords(m, D, unit) {
   const g = D.avgGap, dir = g > 1e-9 ? 'above' : g < -1e-9 ? 'below' : null;
   return `Off plan ${D.offPct}% of the time${dir ? ` · ${CM.glVal(m, Math.abs(g), unit)} ${dir} it on average` : ''}`;
 }
-function dayGraphHTML(room, rows, lights, m, unit, now, days) {
-  const n = days > 0 ? days : 1, word = glSpanWord(n);
+// src: the system that logged it (Growlink, AROYA or Grodan)
+function dayGraphHTML(room, rows, lights, m, unit, now, days, src) {
+  const n = days > 0 ? days : 1, word = glSpanWord(n), who = src || 'Growlink';
   const D = CM.glDay(rows, m, lights, CM.envRows(room, roomView(room, CM.todayLA()).C), now, n);
-  if (D.pts.length < 2) return `<p class="muted">Growlink logged no readings of this in the last ${esc(word)}.</p>`;
-  return graphHTML(D, m, unit, { label: `${CM.GL.LABEL[m]} over the last ${word}`, gap: CM.GL.GAP * 6e4, days: n === 7, six: n === 3 });
+  if (D.pts.length < 2) return `<p class="muted">${esc(who)} logged no readings of this in the last ${esc(word)}.</p>`;
+  return graphHTML(D, m, unit, { label: `${CM.GL.LABEL[m]} over the last ${word}`, gap: CM.GL.GAP * 6e4, days: n === 7, six: n === 3, src: who });
 }
 // a reading against its plan as a graph: D in glDay's shape; o: { label, gap (ms between points that breaks the line),
 // days (a tick a day, not every 3 hours), week (no "now"; the hours above and below) }
@@ -5940,7 +6041,7 @@ function graphHTML(D, m, unit, o) {
   if (pd) svg += `<path class="pl-c" d="${pd}"/><path class="pl" d="${pd}"/>`;
   const last = D.pts[D.pts.length - 1];
   svg += `<circle class="vl-d" cx="${f(X(last[0]))}" cy="${f(Y(last[1]))}" r="3.5"/></svg>`;
-  const key = `<div class="ovch-k"><span><i class="kv"></i>Growlink</span>${pd ? '<span><i class="kp"></i>Plan</span>' : ''}${D.dark.length ? '<span><i class="kd"></i>Lights off</span>' : ''}`
+  const key = `<div class="ovch-k"><span><i class="kv"></i>${esc(o.src || 'Growlink')}</span>${pd ? '<span><i class="kp"></i>Plan</span>' : ''}${D.dark.length ? '<span><i class="kd"></i>Lights off</span>' : ''}`
     + `<span class="ovch-r">${D.offPct != null ? `<b class="${D.offPct > GL_OFF_WARN ? 'w' : ''}">${esc(offWords(m, D, unit))}</b> · ` : ''}Low ${esc(CM.glVal(m, D.min, unit))} · high ${esc(CM.glVal(m, D.max, unit))}${o.week ? '' : ` · now ${esc(CM.glVal(m, last[1], unit))}`}</span></div>`;
   return svg + key;
 }
@@ -5952,7 +6053,7 @@ function ovWire(el) {
       const same = S.ovOpen && S.ovOpen.room === c.dataset.ovr && S.ovOpen.m === c.dataset.ovm;
       S.ovOpen = same ? null : { room: c.dataset.ovr, m: c.dataset.ovm };
       ovGlPaint();
-      if (!same) { ovLogLoad(c.dataset.ovr); const b = $('ov-gl') && $('ov-gl').querySelector(`[data-ovr="${c.dataset.ovr}"][data-ovm="${c.dataset.ovm}"]`); if (b) b.focus(); }
+      if (!same) { ovLogLoad(c.dataset.ovr, c.dataset.ovm); const b = $('ov-gl') && $('ov-gl').querySelector(`[data-ovr="${c.dataset.ovr}"][data-ovm="${c.dataset.ovm}"]`); if (b) b.focus(); }
     };
     c.addEventListener('click', go_);
     c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go_(e); } });
@@ -5978,7 +6079,7 @@ function ovWire(el) {
       S.glSpanDays = +x.dataset.glspan;
       ovGlPaint();
       const nb = $('ov-gl') && $('ov-gl').querySelector(`[data-glspan="${x.dataset.glspan}"]`); if (nb) nb.focus();
-      if (S.ovOpen) ovLogLoad(S.ovOpen.room);
+      if (S.ovOpen) ovLogLoad(S.ovOpen.room, S.ovOpen.m);
     });
   }
   for (const b of el.querySelectorAll('[data-room]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', () => go(b.dataset.room)); }
@@ -6056,36 +6157,67 @@ function ovTaskRow(t, room, canWork, today, band) {
 }
 /* Growlink on the Overview: every switched-on room's cult_growlink_now row (no log, no equipment), read when the Overview
    opens, every 5 minutes while it is shown, and on Refresh; judged like the room page's tiles (CM.glView). */
-S.ovGl = { rows: null, meta: null, err: null, at: 0, busy: false };
+S.ovGl = { rows: null, meta: null, err: null, at: 0, busy: false, gl: null, sub: null, subMeta: [], subErr: null };
 async function ovGlLoad(force) {
   const G = S.ovGl;
   if (!sb || G.busy || (!force && G.rows && Date.now() - G.at < 5 * 60e3) || (!force && G.err && Date.now() - G.at < 60e3)) return;
   const ids = (S.ovAll || S.rooms).map(r => r.id);
   if (!ids.length) return;
   G.busy = true;
-  const res = await Promise.all([
-    sb.from('cult_growlink_now').select('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note').in('room_id', ids),
-    sb.from('cult_growlink_meta').select('synced_at,note'),
-  ]).catch(e => [{ error: { message: String(e && e.message || e) } }]);
+  const fail = e => [{ error: { message: String(e && e.message || e) } }];
+  const [res, sres] = await Promise.all([
+    Promise.all([
+      sb.from('cult_growlink_now').select('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note').in('room_id', ids),
+      sb.from('cult_growlink_meta').select('synced_at,note'),
+    ]).catch(fail),
+    // the rooms' AROYA or Grodan probes, read beside Growlink's (a failure here keeps the last copy and hides nothing)
+    Promise.all([
+      sb.from('cult_substrate_now').select('room_id,source,reading_at,sensors,note').in('room_id', ids),
+      sb.from('cult_substrate_meta').select('source,synced_at,note'),
+    ]).catch(fail),
+  ]);
   G.busy = false; G.at = Date.now();
-  const bad = res.find(x => !x || x.error);
-  if (bad) G.err = /does not exist|schema cache|relation/i.test(bad.error ? bad.error.message : '') ? 'none' : 'read';
-  else { G.err = null; G.rows = Object.fromEntries((res[0].data || []).map(r => [r.room_id, glRow((S.ovAll || S.rooms).find(x => x.id === r.room_id), r)])); G.meta = (res[1].data || [])[0] || null; }
+  const none = x => (/does not exist|schema cache|relation/i.test(x && x.error ? x.error.message : '') ? 'none' : 'read');
+  const bad = res.find(x => !x || x.error), sbad = sres.find(x => !x || x.error);
+  if (bad) G.err = none(bad);
+  else { G.err = null; G.gl = Object.fromEntries((res[0].data || []).map(r => [r.room_id, r])); G.meta = (res[1].data || [])[0] || null; }
+  if (sbad) G.subErr = none(sbad);
+  else { G.subErr = null; G.sub = Object.fromEntries((sres[0].data || []).map(r => [r.room_id, r])); G.subMeta = sres[1].data || []; }
+  ovGlMerge();
   ovGlPaint();
   if (S.alerts && !S.room) alertsSoon();
-  if (S.ovOpen) ovLogLoad(S.ovOpen.room);
+  if (S.ovOpen) ovLogLoad(S.ovOpen.room, S.ovOpen.m);
+}
+// each room's Growlink row with its AROYA or Grodan probes in it (a row of the probes alone where Growlink has none)
+function ovGlMerge() {
+  const G = S.ovGl;
+  if (!G.gl && !G.sub) return;   // nothing read yet
+  const all = S.ovAll || S.rooms, out = {};
+  for (const id of new Set(Object.keys(G.gl || {}).concat(Object.keys(G.sub || {})))) {
+    const row = CM.subMerge((G.gl || {})[id] || null, (G.sub || {})[id] || null);
+    if (row) out[id] = glRow(all.find(x => x.id === id), row);
+  }
+  G.rows = out;
 }
 function ovRoomsHTML(groups, today) {
   const G = S.ovGl, now = Date.now(), GL = CM.GL;
   const rows = groups.map(g => ({ g, rooms: g.rooms.map(x => { const row = G.rows && G.rows[x.room.id]; return { ...x, gv: row ? CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state) : null }; }) }));
   const ms = GL.ORDER.filter(m => rows.some(r => r.rooms.some(x => x.gv && x.gv.tiles.some(t => t.m === m))));
   const jobOld = G.rows && G.meta && G.meta.synced_at && now - Date.parse(G.meta.synced_at) > GL.STALE * 6e4;
-  const msg = !G.rows ? (G.err === 'none' ? "Live readings from Growlink aren't on the server yet." : G.err ? "Couldn't read Growlink's readings. They are read again every 5 minutes." : '')
+  const msgs = [!G.rows ? (G.err === 'none' ? "Live readings from Growlink aren't on the server yet." : G.err ? "Couldn't read Growlink's readings. They are read again every 5 minutes." : '')
     : G.err ? "Couldn't read Growlink just now: showing the last readings"
-    : jobOld ? `The Growlink job last ran ${CM.glClock(Date.parse(G.meta.synced_at), now)}${G.meta.note ? `: ${G.meta.note}` : ''}` : '';
+    : jobOld ? `The Growlink job last ran ${CM.glClock(Date.parse(G.meta.synced_at), now)}${G.meta.note ? `: ${G.meta.note}` : ''}` : ''];
+  // AROYA's and Grodan's jobs, for the systems that read a room shown here
+  const srcs = [...new Set(Object.values(G.sub || {}).map(r => r && r.source).filter(x => GL.SRC[x]))];
+  if (G.sub && G.subErr && srcs.length) msgs.push(`Couldn't read ${srcs.map(x => GL.SRC[x]).join(' or ')} just now: showing the last readings`);
+  else for (const x of srcs) {
+    const sm = (G.subMeta || []).find(q => q && q.source === x);
+    if (sm && sm.synced_at && now - Date.parse(sm.synced_at) > GL.STALE * 6e4) msgs.push(`The ${GL.SRC[x]} job last ran ${CM.glClock(Date.parse(sm.synced_at), now)}${sm.note ? `: ${sm.note}` : ''}`);
+  }
+  const msg = msgs.filter(Boolean).join(' · ');
   let h = msg ? `<div class="pbody"><p class="warn" style="margin:0">${esc(msg)}</p></div>` : '';
   const glCols = G.rows ? ms.length + 2 : 1;
-  h += `<div class="wrapx"><table class="ovt ovg"><thead><tr><th rowspan="2">Location</th><th rowspan="2">Room</th><th colspan="4" class="ov-grp">Next dates</th><th colspan="${glCols}" class="ov-grp ov-gs">Growlink now</th></tr>`
+  h += `<div class="wrapx"><table class="ovt ovg"><thead><tr><th rowspan="2">Location</th><th rowspan="2">Room</th><th colspan="4" class="ov-grp">Next dates</th><th colspan="${glCols}" class="ov-grp ov-gs">Sensors now</th></tr>`
     + `<tr><th>Day of flower</th><th>Clone cut</th><th>Harvest</th><th>Trim</th>`
     + (G.rows ? `${ms.map((m, i) => `<th class="n${i ? '' : ' ov-gs'}">${esc(GL.LABEL[m])}</th>`).join('')}<th>Lights</th><th>Read</th>` : '<th class="ov-gs"></th>') + '</tr></thead>';
   for (const { g, rooms } of rows) {
@@ -6101,7 +6233,7 @@ function ovRoomsHTML(groups, today) {
       const site = i ? '' : `<th class="ov-site" scope="rowgroup" rowspan="${rooms.length + (openHere ? 1 : 0) + 1}">${esc(g.site.short || g.site.name)}</th>`;
       h += `<tr>${site}${ovRoomTd(room)}<td>${esc(dayTxt)}</td>${cut}${hv}${ovDateTd(tr.d, tr.st, today)}`;
       if (!G.rows) { h += `<td class="ov-gs faint">${G.err ? '' : 'Reading…'}</td></tr>`; return; }
-      if (!gv) { h += `<td class="ov-none ov-gs" colspan="${glCols}">No Growlink readings for this room</td></tr>`; return; }
+      if (!gv) { h += `<td class="ov-none ov-gs" colspan="${glCols}">No sensor readings for this room</td></tr>`; return; }
       ms.forEach((m, k) => {
         const t = gv.tiles.find(x => x.m === m), gs = k ? '' : ' ov-gs';
         if (!t) { h += `<td class="n faint${gs}">-</td>`; return; }
@@ -6113,7 +6245,7 @@ function ovRoomsHTML(groups, today) {
       });
       // lights on green, off red (Gianni, 2026-11-25: "maybe on in green and off in red?")
       const li = gv.lights && gv.schedule ? (gv.lights.on ? `On, off ${glHM(gv.schedule.off)}` : `Off, on ${glHM(gv.schedule.on)}`) : '-';
-      h += `<td class="${gv.lights && gv.schedule ? (gv.lights.on ? 'ov-lon' : 'ov-loff') : ''}">${esc(li)}</td><td class="${gv.stale ? 'warn' : 'faint'}">${gv.at ? esc(CM.glClock(gv.at, now)) : 'no reading'}</td></tr>`;
+      h += `<td class="${gv.lights && gv.schedule ? (gv.lights.on ? 'ov-lon' : 'ov-loff') : ''}">${esc(li)}</td><td class="${gv.readAt == null || now - gv.readAt > GL.STALE * 6e4 ? 'warn' : 'faint'}">${gv.readAt != null ? esc(CM.glClock(gv.readAt, now)) : 'no reading'}</td></tr>`;
       if (S.ovOpen && S.ovOpen.room === room.id && ms.includes(S.ovOpen.m)) h += `<tr class="ov-chart"><td colspan="${5 + glCols}">${ovChartHTML(room, gv, S.ovOpen.m, now)}</td></tr>`;
     });
     // the site's Veg room: Metrc's clones, strains, moms and oldest batch; its own page on a press
@@ -8558,7 +8690,7 @@ $('gate-out').addEventListener('click', signOut);
 function demoClient(D) {
   const T = { cult_rooms: D.rooms || [], cult_zones: D.zones || [], cult_strain_codes: D.codes || [], cult_metrc_plants: D.plants || [],
     cult_metrc_meta: D.meta || [], cult_task_done: D.done || [], cult_room_tasks: D.oneoffs || [], cult_runoff: D.runoff || [],
-    cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [],
+    cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_substrate_now: D.sub_now || [], cult_substrate_log: D.sub_log || [], cult_substrate_meta: D.sub_meta || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [],
     cult_notes_tasks: D.nt_tasks || [], cult_notes_daily: D.nt_daily || [], cult_notes_meetings: D.nt_meetings || [], cult_notes_people: D.nt_people || [], cult_notes_sends: D.nt_sends || [],
     cult_alert_responses: D.alert_responses || [], cult_alert_seen: D.alert_seen || [] };
   let seq = 1000;
