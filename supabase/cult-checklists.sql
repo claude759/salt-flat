@@ -55,6 +55,18 @@ create table if not exists public.cult_checklist_mail_log (
   sent_at timestamptz not null default now(),
   sent_to text[]
 );
+-- one rollover email a submit of a closing checklist (a list reopened and submitted again sends again); the email function's own
+create table if not exists public.cult_rollover_mail_log (
+  list_id bigint not null references public.cult_checklists(id) on delete cascade,
+  submitted_at timestamptz not null,
+  sent_at timestamptz not null default now(),
+  sent_to text[] not null default '{}',
+  tasks int not null default 0,
+  note text,
+  primary key (list_id, submitted_at)
+);
+alter table public.cult_rollover_mail_log enable row level security;
+revoke all on table public.cult_rollover_mail_log from anon, authenticated;
 
 alter table public.cult_checklist_templates enable row level security;
 alter table public.cult_checklists enable row level security;
@@ -191,7 +203,10 @@ end $$;
 revoke all on function public.cult_checklist_tick(bigint, text, jsonb) from public, anon;
 grant execute on function public.cult_checklist_tick(bigint, text, jsonb) to authenticated;
 
--- submitted: locked, and emailed (cult-notify)
+-- submitted: locked, and emailed (cult-notify 'checklist'). A closing checklist also emails what its facility's Notes list leaves
+-- undone that day, which rolls over to the next day (cult-notify 'rollover'; Gianni, 2026-12-03: "if a room closeout checklist is
+-- submitted and there are still unfinished tasks, they should automatically roll over to the next day ... and me, raul, and the
+-- facilities growers should get an email notification of the list of incomplete tasks")
 create or replace function public.cult_checklist_submit(p_list bigint, p_note text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare l public.cult_checklists;
@@ -203,6 +218,7 @@ begin
    where id = p_list and status = 'open' returning * into l;
   if l.id is null then raise exception 'this checklist was already submitted'; end if;
   perform public.cult_notify('checklist', l.id);
+  if l.kind = 'close' then perform public.cult_notify('rollover', l.id); end if;
   return jsonb_build_object('ok', true, 'submitted_at', l.submitted_at);
 end $$;
 revoke all on function public.cult_checklist_submit(bigint, text) from public, anon;

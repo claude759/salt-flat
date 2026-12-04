@@ -1262,17 +1262,22 @@ launch. The check fails if one of the three pieces is missing.
   somthing"): Begin, then Mark done, and Undo steps back one (done to in progress, in progress to not started); on the Notes page a
   task in progress has its Undo in the line under it. Undo of a done task from a room calendar unmarks the calendar's task too.
   Every task has a ⋯ for a note (Gianni, same day: "every task should have the little dots on the right so the employee can add
-  notes if needed"): on the Overview and a room page a Notes task's ⋯ opens its note (`ntNoteMenu`), like the room tasks' ⋯. **What isn't done carries over only from a day the list
-  was used** (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for the closing checklist today"): a task still to do moves to the next day
-  only when something on its facility's list was marked done that day, and on from there while each day holds ("from
-  yesterday", "from Mon 11/30"; `CM.noteShows`, the days from `cult_notes_done_days()`); one in progress stays until it is
-  done; an every-day task shows each day with that day's own status (`cult_notes_daily`). **Carry-over is off for now**
-  (Gianni, 2026-12-02: "Don't carry over any unfinished tasks for tomorrow, not enough people are using it yet"): a day shows
-  only its own tasks, the every-day ones and any done that day (`CM.NOTES_CARRY` false); the rules here apply once he switches
-  it back on. **Nothing carries over until its
-  day has ended** (Gianni, 2026-12-02, of 23rd's open tasks showing on tomorrow's list after a grower marked two done: "They
-  shouldn't be carried over until the day has ended and no one marked off the tasks"): a day still to come shows only its own
-  tasks and the every-day ones, never today's still to do or in progress (`noteShows`'s `today`). Today and up to 2 weeks ahead can be changed, past days
+  notes if needed"): on the Overview and a room page a Notes task's ⋯ opens its note (`ntNoteMenu`), like the room tasks' ⋯. **What isn't done rolls over at the closing checklist** (Gianni,
+  2026-12-03: "if a room closeout checklist is submitted and there are still unfinished tasks, they should automatically roll
+  over to the next day (and it should be apparent that they rolled over), and me, raul, and the facilities growers should get
+  an email notification of the list of incomplete tasks"; it replaced "carries over only from a day the list was used" and
+  "carry-over is off for now" of 12/2 and 12/3): a task not done moves to the next day when its facility's closing checklist
+  for the day is submitted, and on from there while each day's closing is in (`CM.noteRolled`, `CM.noteShows`, read from the
+  submitted closings in `cult_checklists`). The closing ends the day, so tomorrow's list has them as soon as today's closing is
+  submitted; without it a day still to come shows only its own tasks and the every-day ones. One in progress stays from the day
+  it was started until it is done. Only tasks from 12/3 (`CM.ROLL_FROM`) roll: nothing older comes back. A task on a day after
+  its own says "Rolled over from Thu 12/3" in amber (Notes, a room's Notes, the Overview; `ntRollWord`); an every-day task
+  shows each day with that day's own status (`cult_notes_daily`). The closing submit also sends cult-notify's 'rollover' email
+  (`cult_checklist_submit`, `supabase/cult-checklists.sql`, applied from Gianni's Mac): the facility's tasks left undone, which
+  rolled over, and its every-day tasks not marked done, to its growers (`cult_notes_growers()`), copying
+  `cult_checklist_recipients` (Gianni, and Raul copied); nothing undone, nothing sent; once a submit
+  (`cult_rollover_mail_log`). Send to team's lists include what rolled over. The meeting-doc sync doesn't add a line whose words
+  are already on the list from an earlier day (`~/claude-sql/pending/cult-notes-doc-sync.sql`, 'rolled'). Today and up to 2 weeks ahead can be changed, past days
   only read; the meeting can be edited for the week before too. The room calendars' tasks due today are offered to add
   (their own words; marking one done here marks the calendar's too, `ref` cal|room|cycle|key). A room page shows its room's
   tasks of the day in a Notes panel just before Tasks (`ntRoomHTML`, status buttons only). Live like Checklists (Realtime,

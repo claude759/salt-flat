@@ -29,6 +29,14 @@
 //                     the room, where each is a task to mark complete. To the room's facility's growers (when to_growers) and
 //                     cult_runoff_recipients, copying its rows marked cc. dry: true answers with the email; preview: true sends
 //                     it as "Draft:" to cult_invite_cc (Gianni) and marks nothing.
+//   job:'rollover'  - from cult_checklist_submit() on a closing checklist (supabase/cult-checklists.sql; Gianni, 2026-12-03: "if a
+//                     room closeout checklist is submitted and there are still unfinished tasks, they should automatically roll
+//                     over to the next day ... and me, raul, and the facilities growers should get an email notification of the
+//                     list of incomplete tasks"): the tasks the facility's Notes list leaves undone that day, which roll over to
+//                     the next day (the page's CM.noteShows; ROLL_FROM), and its every-day tasks not marked done. To the
+//                     facility's growers (cult_notes_growers()), copying cult_checklist_recipients (Gianni, and Raul copied);
+//                     no growers: to those. Once a submit (cult_rollover_mail_log); nothing undone, nothing sent. dry: true
+//                     answers with the email; preview: true sends it as "Draft:" to cult_invite_cc (Gianni) and marks nothing.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
 // a leaf (Gianni, 2026-12-02: "a little weedleaf symbol in the Subject line for alerts from this app"), written as an RFC 2047
 // encoded word (LEAF) so the subject stays plain ASCII: denomailer's own encoding of a non-ASCII subject breaks long ones. Callers prove
@@ -295,6 +303,34 @@ async function runoff(id: number, dry: boolean, preview = false) {
   return { sent: to.length, cc: cc.length, flags: ids.length, ...(uErr ? { logged: false } : {}) };
 }
 
+// ---- Notes: rollover at a closing checklist (the page's CM.noteRolled and CM.noteShows, the same rule) ----
+// A task not done rolls into the next day when its facility's closing checklist for the day was submitted (closed: 'site|day'),
+// and on while each day's closing is in; one in progress stays from the day it was started until it is done (never into a day
+// still to come). Nothing from before ROLL_FROM rolls over.
+const ROLL_FROM = "2026-12-03";
+const laDay = (t: string | Date = new Date()) => new Date(t).toLocaleDateString("en-CA", { timeZone: TZ });
+const addDay = (d: string, n = 1) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+function rolled(t: any, day: string, closed: Set<string>) {
+  if (t.daily || !t.day || t.day >= day || t.day < ROLL_FROM) return false;
+  for (let d = t.day; d < day; d = addDay(d)) if (!closed.has(`${t.site}|${d}`)) return false;
+  return true;
+}
+function shows(t: any, day: string, closed: Set<string>, today: string) {
+  if (!t.day || t.day > day) return false;
+  if (t.daily || t.day === day) return true;
+  if (t.status === "done" && t.done_day) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
+  if (t.day < ROLL_FROM) return false;
+  if (rolled(t, day, closed)) return true;
+  return day <= today && t.status === "progress" && !!t.status_at && laDay(t.status_at) <= day;
+}
+async function closedDays(sites: string[], from: string, to: string) {
+  if (!(from < to)) return new Set<string>();
+  const { data, error } = await db.from("cult_checklists").select("site,day").in("site", sites).eq("kind", "close").eq("status", "submitted")
+    .gte("day", from).lt("day", to);
+  if (error) throw new Error(error.message);
+  return new Set((data || []).map((x: any) => `${x.site}|${x.day}`));
+}
+
 // ---- Notes: Send to team ----
 const SECT: [string, string][] = [["flower", "Flower"], ["veg", "Veg"], ["fix", "To fix / build"]];
 const PLACE: Record<string, string> = { veg: "Veg", dry: "Dry room" };
@@ -307,7 +343,8 @@ function taskWords(t: any) {
 }
 async function notesLists(day: string, sites: string[]) {
   const [tq, dq, rq] = await Promise.all([
-    db.from("cult_notes_tasks").select("id,site,section,text,room_id,place,who,daily,day,status,sort").in("site", sites).is("deleted_at", null).lte("day", day),
+    db.from("cult_notes_tasks").select("id,site,section,text,room_id,place,who,daily,day,status,status_at,done_day,sort").in("site", sites).is("deleted_at", null).lte("day", day)
+      .or(`done_day.is.null,done_day.gte.${day}`),
     db.from("cult_notes_daily").select("task_id,status").eq("day", day),
     db.from("cult_rooms").select("id,name"),
   ]);
@@ -316,14 +353,15 @@ async function notesLists(day: string, sites: string[]) {
   const dailyProg = new Set((dq.data || []).filter((d: any) => d.status === "progress").map((d: any) => d.task_id));
   const room = new Map((rq.data || []).map((r: any) => [r.id, String(r.name || "").replace(/^\S+\s+(?=Room\b)/, "")]));
   const order = (t: any) => SECT.findIndex(([k]) => k === t.section);
-  const lists: Record<string, any[]> = {};
-  for (const t of (tq.data || []) as any[]) {
-    const on = t.daily ? t.day <= day : t.day === day;
-    if (!on) continue;
+  const lists: Record<string, any[]> = {}, tasks = (tq.data || []) as any[];
+  const lo = tasks.reduce((a: string | null, t: any) => (!t.daily && t.day < day && t.day >= ROLL_FROM && t.status !== "done" && (!a || t.day < a) ? t.day : a), null);
+  const closed = lo ? await closedDays(sites, lo, day) : new Set<string>(), today = laDay();
+  for (const t of tasks) {
+    if (!shows(t, day, closed, today)) continue;
     const done = t.daily ? dailyDone.has(t.id) : t.status === "done";
     if (done) continue;
     const prog = t.daily ? dailyProg.has(t.id) : t.status === "progress";
-    (lists[t.site] ||= []).push({ ...t, prog, where: t.room_id ? room.get(t.room_id) || "" : t.place ? PLACE[t.place] || "" : "" });
+    (lists[t.site] ||= []).push({ ...t, prog, from: !t.daily && t.day < day ? t.day : null, where: t.room_id ? room.get(t.room_id) || "" : t.place ? PLACE[t.place] || "" : "" });
   }
   for (const k of Object.keys(lists)) lists[k].sort((a, b) => order(a) - order(b) || a.sort - b.sort || a.id - b.id);
   return lists;
@@ -341,8 +379,9 @@ function listHTML(rows: any[], fresh: Set<number> | null) {
         + `${names.length ? ` <span style="color:#555">(${esc(names.join(", "))})</span>` : ""}`
         + `${t.daily ? ` <span style="color:#777;font-size:12px">every day</span>` : ""}`
         + `${t.prog ? ` <span style="color:#1d5fa8;font-size:12px;font-weight:600">In progress</span>` : ""}`
+        + `${t.from ? ` <span style="color:#9c5d09;font-size:12px;font-weight:600">rolled over from ${esc(dayLabel(t.from))}</span>` : ""}`
         + `${isNew ? ` <span style="background:#e6f1fb;color:#0c447c;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px">NEW</span>` : ""}</li>`;
-      text += `${i + 1}. ${t.where ? `${t.where}: ` : ""}${words}${names.length ? ` (${names.join(", ")})` : ""}${t.daily ? " (every day)" : ""}${t.prog ? " (in progress)" : ""}${isNew ? " NEW" : ""}\n`;
+      text += `${i + 1}. ${t.where ? `${t.where}: ` : ""}${words}${names.length ? ` (${names.join(", ")})` : ""}${t.daily ? " (every day)" : ""}${t.prog ? " (in progress)" : ""}${t.from ? ` (rolled over from ${dayLabel(t.from)})` : ""}${isNew ? " NEW" : ""}\n`;
     });
     h += "</ol>";
   }
@@ -412,6 +451,59 @@ async function notes(body: any) {
   return { sent: names.length, facilities: out.length, ...(errs.length ? { errors: errs } : {}), ...(uErr ? { logged: false } : {}) };
 }
 
+// ---- Notes: what a closing checklist leaves undone ----
+async function rollover(id: number, dry: boolean, preview = false) {
+  if (!Number.isFinite(id)) return { sent: 0, why: "no checklist id" };
+  const { data: l, error } = await db.from("cult_checklists").select("id,site,day,kind,status,submitted_by,submitted_at").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!l || l.kind !== "close" || l.status !== "submitted") return { sent: 0, why: "not a submitted closing checklist" };
+  if (l.day < ROLL_FROM) return { sent: 0, why: "before rollovers began" };
+  const mark = !dry && !preview;
+  if (mark) {
+    const { data: was, error: wErr } = await db.from("cult_rollover_mail_log").select("list_id").eq("list_id", id).eq("submitted_at", l.submitted_at).maybeSingle();
+    if (wErr) throw new Error(wErr.message);
+    if (was) return { sent: 0, why: "already sent" };
+  }
+  const rows = (await notesLists(l.day, [l.site]))[l.site] || [];
+  const rolls = rows.filter((t: any) => !t.daily), daily = rows.filter((t: any) => t.daily);
+  const log = async (sentTo: string[], note: string | null) => {
+    const { error: e } = await db.from("cult_rollover_mail_log").upsert({ list_id: id, submitted_at: l.submitted_at, sent_to: sentTo, tasks: rolls.length, note });
+    return !e;
+  };
+  if (!rows.length) { if (mark) await log([], "nothing left undone"); return { sent: 0, why: "nothing left undone" }; }
+  const site = SITES[l.site] || l.site, day = dayLabel(l.day), next = addDay(l.day), nextL = dayLabel(next), n = rolls.length;
+  const R = listHTML(rolls, null), D = listHTML(daily, null);
+  const lead = `${esc(who(l.submitted_by))} submitted the <b>${esc(site)} closing checklist</b> for <b>${esc(day)}</b> at ${esc(clock(l.submitted_at))}.`
+    + (n ? ` ${n === 1 ? "This task wasn't" : `These ${n} tasks weren't`} marked done, so ${n === 1 ? "it rolls" : "they roll"} over to <b>${esc(nextL)}</b>:` : "");
+  const link = `${PAGE_URL}#notes&site=${l.site}&day=${next}`;
+  const html = shell(`${site}: ${n ? `${n} task${n === 1 ? "" : "s"} rolled over` : "every-day tasks not done"}`,
+    `<p style="margin:0 0 4px">${lead}</p>${R.h}`
+    + (daily.length ? `<p style="margin:16px 0 0">Every-day tasks not marked done ${esc(day)} (they're on every day's list):</p>${D.h}` : "")
+    + button(link, `Open ${nextL}'s tasks`)
+    + `<p style="margin:12px 0 0;font-size:13px;color:#777">Open it in Safari or Chrome, not the preview inside your email app.</p>`);
+  const subject = `${preview ? "Draft: " : ""}${site}: ` + (n ? `${n} task${n === 1 ? "" : "s"} not done, rolled over to ${nextL}` : `every-day tasks not marked done (${day})`);
+  const plain = `${who(l.submitted_by)} submitted the ${site} closing checklist for ${day} at ${clock(l.submitted_at)}.`
+    + (n ? ` Not marked done, rolled over to ${nextL}:\n${R.text}` : "\n") + (daily.length ? `\nEvery-day tasks not marked done ${day}:\n${D.text}` : "") + `\nOpen ${nextL}'s tasks: ${link}\n`;
+  // to the facility's growers, copying the checklists' people (Gianni, and Raul copied); no growers: to those
+  const { data: gs, error: gErr } = await db.rpc("cult_notes_growers", { p_sites: [l.site] });
+  if (gErr) throw new Error(gErr.message);
+  const growers = [...new Set((gs || []).map((g: any) => String(g.email || "").toLowerCase()).filter((e: string) => e.includes("@")))];
+  const r = await recipients();
+  let to = growers, cc = [...new Set([...r.to, ...r.cc])].filter((e) => !to.includes(e));
+  if (!to.length) { to = r.to; cc = r.cc.filter((e) => !to.includes(e)); }
+  if (dry) return { dry: true, to: to.length, cc: cc.length, tasks: n, daily: daily.length, subject, html };
+  if (preview) {
+    const me = await harvestCc([]);
+    if (!me.length) return { sent: 0, why: "no one to send a draft to" };
+    await sendMail(me, subject, html, plain);
+    return { sent: me.length, preview: true, tasks: n };
+  }
+  if (!to.length) { await log([], "no recipients"); return { sent: 0, why: "no recipients" }; }
+  await sendMail(to, subject, html, plain, cc);
+  const logged = await log([...to, ...cc], null);
+  return { sent: to.length, cc: cc.length, tasks: n, ...(logged ? {} : { logged: false }) };
+}
+
 Deno.serve(async (req) => {
   try {
     if (req.method !== "POST") return json({ error: "POST only" }, 405);
@@ -424,6 +516,7 @@ Deno.serve(async (req) => {
     if (body.job === "notes") return json(await notes(body));
     if (body.job === "remind") return json(await remind(Number(body.id), body.dry === true));
     if (body.job === "runoff") return json(await runoff(Number(body.id), body.dry === true, body.preview === true));
+    if (body.job === "rollover") return json(await rollover(Number(body.id), body.dry === true, body.preview === true));
     return json({ error: "unknown job" }, 400);
   } catch (e) {
     dropMail();

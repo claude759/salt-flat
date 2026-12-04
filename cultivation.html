@@ -122,7 +122,7 @@
   span.nt-st{cursor:default} .nt-todo{background:var(--panel2);color:var(--muted)} .nt-progress{background:var(--blue-soft);color:var(--blue)} .nt-done{background:var(--accent-soft);color:var(--accent)}
   .nt-t{min-width:0} .nt-row.done .nt-t>span:first-child{color:var(--muted);text-decoration:line-through} .nt-t small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
   .nt-chip,.nt-who{display:inline-block;margin-left:6px;padding:0 7px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:18px;vertical-align:1px}
-  .nt-chip{background:var(--panel2);color:var(--muted)} .nt-who{background:none;box-shadow:inset 0 0 0 1px var(--line2);color:var(--text)}
+  .nt-chip{background:var(--panel2);color:var(--muted)} .nt-chip.nt-roll{background:var(--amber-soft);color:var(--amber)} small.nt-roll{color:var(--amber)} .nt-who{background:none;box-shadow:inset 0 0 0 1px var(--line2);color:var(--text)}
   .nt-age{font-size:12px;color:var(--muted);white-space:nowrap}
   .nt-add{display:flex;gap:8px;margin:8px 0 4px} .nt-add input{flex:1;min-width:0}
   .nt-sugs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 0} .nt-sug{border:1px dashed var(--line2);background:none;color:var(--text);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer}
@@ -1370,27 +1370,27 @@ const CM = (() => {
     return { rows: R.length, entered: E.length, strains: new Set(E.map(z => key(z.strain))).size, plants: E.reduce((a, z) => a + +z.plants, 0), unsent,
       started, done: started && E.length === R.length && !unsent };
   }
-  // Notes: whether a facility's list shows a task on a day (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be
-  // auto carried over unless it was marked completed the previous day and no one is marking anything completed accept for
-  // the closing checklist today"). An every-day task, and a task on its own day, always; a task done, on the day it was done;
-  // one in progress, from the day it was started until it is done; a task still to do carries to the next day only when
-  // something on its facility's list was marked done that day (used: a Set of 'site|day'), and on from there while that holds.
-  // Nothing carries into a day until the day before it has ended (Gianni, 2026-12-02: "They shouldn't be carried over until
-  // the day has ended and no one marked off the tasks"): a day still to come shows only its own tasks and the every-day ones,
-  // never today's still to do or in progress (today: the Los Angeles day, now when not given).
-  // Carry-over is off for now (Gianni, 2026-12-02: "Don't carry over any unfinished tasks for tomorrow, not enough people are
-  // using it yet"): a day shows only its own tasks, the every-day ones and any done that day. NOTES_CARRY (or carry = true)
-  // brings back the rules above.
-  const NOTES_CARRY = false;
-  function noteShows(t, day, used, today, carry = NOTES_CARRY) {
+  // Notes: whether a facility's list shows a task on a day. An every-day task, and a task on its own day, always; a task done,
+  // on the day it was done. A task not done rolls over (Gianni, 2026-12-03: "if a room closeout checklist is submitted and there
+  // are still unfinished tasks, they should automatically roll over to the next day (and it should be apparent that they rolled
+  // over)"): into the next day when its facility's closing checklist for the day was submitted (closed: a Set of 'site|day'), and
+  // on from there while each day's closing is in. The closing ends the day, so tomorrow's list has them as soon as today's is
+  // submitted. One in progress also stays from the day it was started until it is done (never into a day still to come). Only
+  // tasks from ROLL_FROM (12/3, the first day closings rolled tasks over) roll: nothing older comes back. Carry-over had been off
+  // since 2026-12-02 ("not enough people are using it yet"); carry = false still shows only a day's own tasks.
+  const NOTES_CARRY = true, ROLL_FROM = '2026-12-03';
+  function noteRolled(t, day, closed) {
+    if (!t || t.daily || !isDay(t.day) || !isDay(day) || t.day >= day || t.day < ROLL_FROM || !closed) return false;
+    for (let d = t.day; d < day; d = addDays(d, 1)) if (!closed.has(`${t.site}|${d}`)) return false;
+    return true;
+  }
+  function noteShows(t, day, closed, today, carry = NOTES_CARRY) {
     if (!t || !isDay(t.day) || !isDay(day) || t.day > day) return false;
     if (t.daily || t.day === day) return true;
-    if (day > (isDay(today) ? today : todayLA())) return false;
     if (t.status === 'done' && isDay(t.done_day)) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
-    if (!carry) return false;
-    if (t.status === 'progress' && t.status_at && todayLA(new Date(t.status_at)) <= day) return true;
-    for (let d = t.day; d < day; d = addDays(d, 1)) if (!(used && used.has(`${t.site}|${d}`))) return false;
-    return true;
+    if (!carry || t.day < ROLL_FROM) return false;
+    if (noteRolled(t, day, closed)) return true;
+    return day <= (isDay(today) ? today : todayLA()) && t.status === 'progress' && !!t.status_at && todayLA(new Date(t.status_at)) <= day;
   }
   // a block pasted into a Notes line (Gianni, 2026-12-02: "seemlessly plug stuff in like their docs"): a task a line, without
   // the doc's "TASK 3 -", bullets or numbers; a heading on its own line ("VEG TASKS", "FLOWER TAKS", "TO FIX/ BUILD") puts the
@@ -2599,7 +2599,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, NOTES_CARRY, notePaste, mergeLines, hkey, planState,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
@@ -4384,14 +4384,16 @@ async function ntRead(site, day) {
   if (t.error || d.error) throw (t.error || d.error);
   // a task still to do carries over only from the days its facility's list had something marked done, and nothing carries
   // into a day still to come (CM.noteShows)
-  const rows = t.data || [], today = CM.todayLA(), lo = rows.reduce((a, x) => (!x.daily && x.day < day && (!a || x.day < a) ? x.day : a), null);
-  let used = new Set();
-  if (lo && day <= today && CM.NOTES_CARRY) {
-    const u = await sb.rpc('cult_notes_done_days', { p_from: lo, p_to: day });
-    if (u.error) throw u.error;
-    used = new Set((u.data || []).map(x => `${x.site}|${x.day}`));
+  const rows = t.data || [], today = CM.todayLA(), lo = rows.reduce((a, x) => (!x.daily && x.day < day && x.day >= CM.ROLL_FROM && (!a || x.day < a) ? x.day : a), null);
+  let closed = new Set();
+  if (lo && CM.NOTES_CARRY) {   // the days each facility's closing checklist was submitted: what wasn't done then rolled over
+    let cq = sb.from('cult_checklists').select('site,day').eq('kind', 'close').eq('status', 'submitted').gte('day', lo).lt('day', day);
+    if (site !== 'all') cq = cq.eq('site', site);
+    const c = await cq;
+    if (c.error) throw c.error;
+    closed = new Set((c.data || []).map(x => `${x.site}|${x.day}`));
   }
-  return { rows: rows.filter(x => CM.noteShows(x, day, used, today)), daily: d.data || [] };
+  return { rows: rows.filter(x => CM.noteShows(x, day, closed, today)), daily: d.data || [] };
 }
 // what this page saved in the last 15 s stays over a read that started before the save reached the server
 function ntOverlay(rows) {
@@ -4455,11 +4457,13 @@ function ntState(t, day, daily) {
 }
 const ntWhen = (at, day) => (at ? (CM.todayLA(new Date(at)) === day ? new Date(at).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : whenSaid(at)) : '');
 // a task row on a room page's Notes panel
+// a task on a day after its own rolled over to it (Gianni, 2026-12-03: "it should be apparent that they rolled over")
+const ntRollWord = (t, day) => (t && !t.daily && CM.isDay(t.day) && CM.isDay(day) && t.day < day ? `Rolled over from ${CM.wday(t.day)}` : '');
 function ntRowHTML(t, st, day, can) {
   const by = st.s !== 'todo' && st.by ? ` · ${whoName(st.by)} ${ntWhen(st.at, day)}` : '';
   const word = `${esc(NT_WORD[st.s])}${by ? `<span class="nt-by">${esc(by)}</span>` : ''}`;   // on phones the who and when go under the words
   const btn = can ? `<span class="nt-acts">${ntActs(t, st.s, day)}</span>` : `<span class="nt-st nt-${st.s}">${word}</span>`;
-  const chips = t.daily ? '<span class="nt-chip">every day</span>' : '';
+  const chips = (t.daily ? '<span class="nt-chip">every day</span>' : '') + (ntRollWord(t, day) ? `<span class="nt-chip nt-roll">${esc(ntRollWord(t, day))}</span>` : '');
   const line = st.s !== 'todo' ? (can ? `<small class="nt-stl">${esc(NT_WORD[st.s] + by)}</small>` : by ? `<small class="nt-bym">${esc(NT_WORD[st.s] + by)}</small>` : '') : '';
   return `<div class="nt-row${st.s === 'done' ? ' done' : ''}">${btn}<div class="nt-t"><span>${esc(ntLineText(t))}</span>${chips}${line}${t.note ? `<small>${esc(t.note)}</small>` : ''}</div><span></span><span>${can ? ntNoteBtn(t) : ''}</span></div>`;
 }
@@ -4650,7 +4654,7 @@ function ntLineFill(el, it, n, can) {
   const ti = el.querySelector('.ntl-t');
   const by = st.s !== 'todo' && st.by ? `${NT_WORD[st.s]} · ${whoName(st.by)} ${ntWhen(st.at, N.day)}` : '';
   const undo = can && t && st.s === 'progress' ? `<button type="button" class="nt-undo" data-ntst="${t.id}" data-ntday="${esc(N.day)}" data-ntdo="todo" aria-label="${esc(`Undo: ${text}`)}">Undo</button>` : '';
-  const sub = (t && t.daily ? '<span class="nt-chip">every day</span>' : '') + (by ? `<span>${esc(by)}</span>` : '') + undo + (t && t.note ? `<i>${esc(t.note)}</i>` : '')
+  const roll = ntRollWord(t, N.day), sub = (t && t.daily ? '<span class="nt-chip">every day</span>' : '') + (roll ? `<span class="nt-chip nt-roll">${esc(roll)}</span>` : '') + (by ? `<span>${esc(by)}</span>` : '') + undo + (t && t.note ? `<i>${esc(t.note)}</i>` : '')
     + (can && ti !== act ? ntNames(text).unknown.map(w => `<button class="btn ntl-add" type="button" data-ntperson="${esc(w)}">Add ${esc(w)} to the crew list</button>`).join('') : '');
   if (can) {
     const ri = el.querySelector('.ntl-r'), sb2 = el.querySelector('.nt-st'), mb = el.querySelector('.ntl-m');
@@ -5154,7 +5158,7 @@ function ovNtRow(t, canWork, today, band, first) {
   const btn = canWork ? ntActs(t, st.s, day) : `<span class="nt-st nt-${st.s}">${esc(NT_WORD[st.s])}</span>`;
   return `<tr class="b${band} ovnt${st.s === 'done' ? ' closed' : ''}">${first ? ovDateTd(day, st.s === 'done' ? 'done' : '', today) : '<td class="ov-d ovnt-d"></td>'}`
     + `<td class="ov-room ovnt-loc"><button class="lnk" type="button" data-ntopen="${esc(t.site)}"${day !== today ? ` data-ntopenday="${day}"` : ''}>${esc(`${facShort(t.site)} · ${where}`)}</button></td>`
-    + `<td class="ov-day"></td><td class="ov-k ovnt-k">DAILY</td><td class="ov-n ovnt-n">${esc(ntLineText(t))}${t.daily ? '<small>every day</small>' : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}</td>`
+    + `<td class="ov-day"></td><td class="ov-k ovnt-k">DAILY</td><td class="ov-n ovnt-n">${esc(ntLineText(t))}${t.daily ? '<small>every day</small>' : ''}${ntRollWord(t, day) ? `<small class="nt-roll">${esc(ntRollWord(t, day))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}</td>`
     + `<td class="tact"><span class="ov-ta">${btn}${canWork ? ntNoteBtn(t) : ''}</span></td></tr>`;
 }
 /* ----- People (#people; admins only: the BA app's admins of every region): the people added here, everyone who has opened

@@ -1747,33 +1747,35 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         && /: t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
         && /localStorage\.setItem\('cult\.ovNotes', ns\.checked \? '1' : '0'\)/.test(html) && /data-ntst="\$\{t\.id\}" data-ntday="\$\{esc\(day\)\}" data-ntdo="\$\{to\}"/.test(html),
         "the Overview: each day's Notes tasks indented under its room tasks, tagged DAILY, with their own status; the Daily tasks box hides them");
-      // carry-over follows use (2026-12-03): a task still to do moves on only from a day its facility marked something done
-      const U = new Set(['S|2026-12-02', 'S|2026-12-03']), tk = o => ({ id: 1, site: 'S', day: '2026-12-02', status: 'todo', daily: false, ...o }), T9 = '2026-12-09';
-      assert.ok(CM.noteShows(tk({}), '2026-12-02', new Set(), T9, true) && !CM.noteShows(tk({ day: '2026-12-04' }), '2026-12-03', U, T9, true), 'a task shows from its own day, never before'); n++;
-      assert.ok(!CM.noteShows(tk({ site: 'F' }), '2026-12-03', U, T9, true), 'nothing marked done at its facility that day: it does not carry over'); n++;
-      assert.ok(CM.noteShows(tk({}), '2026-12-03', U, T9, true) && CM.noteShows(tk({}), '2026-12-04', U, T9, true) && !CM.noteShows(tk({}), '2026-12-05', U, T9, true),
-        'it carries on while each day had something marked done, and stops after a day with nothing'); n++;
-      assert.ok(CM.noteShows(tk({ daily: true }), '2026-12-09', new Set(), '2026-12-02', true), 'an every-day task shows every day, days to come too'); n++;
-      assert.ok(CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-09', new Set(), T9, true)
-        && !CM.noteShows(tk({ status: 'progress', status_at: '2026-12-04T18:00:00Z' }), '2026-12-03', new Set(), T9, true), 'in progress stays until it is done; before it was started it is to do'); n++;
-      assert.ok(CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-03', U, T9, true) && !CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-04', U, T9, true),
-        'a done task shows on the day it was done, not after'); n++;
-      // nothing carries over until its day has ended (2026-12-02): tomorrow's list has no "from yesterday" tasks while today is still going
-      assert.ok(!CM.noteShows(tk({}), '2026-12-03', U, '2026-12-02', true) && CM.noteShows(tk({}), '2026-12-03', U, '2026-12-03', true) && CM.noteShows(tk({}), '2026-12-03', U, '2026-12-04', true),
-        'a task still to do carries into a day only once the day before has ended'); n++;
-      assert.ok(!CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', new Set(), '2026-12-02', true)
-        && CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', new Set(), '2026-12-03', true)
-        && CM.noteShows(tk({ day: '2026-12-03' }), '2026-12-03', new Set(), '2026-12-02', true) && !CM.noteShows(tk({}), '2026-12-04', U, '2026-12-03', true),
-        'a day to come shows its own tasks, and nothing in progress or to do from before it yet'); n++;
-      // carry-over is off for now (2026-12-02): nothing still to do or in progress moves to another day, whatever was marked done
-      assert.ok(CM.NOTES_CARRY === false && !CM.noteShows(tk({}), '2026-12-03', U, T9) && !CM.noteShows(tk({ status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', U, T9)
-        && CM.noteShows(tk({}), '2026-12-02', U, T9) && CM.noteShows(tk({ daily: true }), '2026-12-03', U, T9) && CM.noteShows(tk({ status: 'done', done_day: '2026-12-03' }), '2026-12-03', U, T9),
-        'carry-over is off: a day shows its own tasks, the every-day ones and those done that day'); n++;
-      ok(/function public\.cult_notes_done_days\(p_from date, p_to date\)\s+returns table \(site text, day date\) language sql stable security invoker/.test(nt)
-        && nt.includes('grant execute on function public.cult_notes_done_days(date, date) to authenticated;')
-        && /const u = await sb\.rpc\('cult_notes_done_days', \{ p_from: lo, p_to: day \}\);/.test(html) && /return \{ rows: rows\.filter\(x => CM\.noteShows\(x, day, used, today\)\), daily: d\.data \|\| \[\] \};/.test(html)
-        && /if \(lo && day <= today && CM\.NOTES_CARRY\) \{\s+const u = await sb\.rpc\('cult_notes_done_days'/.test(html),
-        "Notes: the days each facility marked something done are read in the caller's facilities, and the list follows them");
+      // rollover (2026-12-03): a task not done rolls over to the next day when its facility's closing checklist for the day was
+      // submitted (closed: 'site|day'), and on while each day's closing is in; never a task from before 12/3
+      const C = new Set(['S|2026-12-03', 'S|2026-12-04']), tk = o => ({ id: 1, site: 'S', day: '2026-12-03', status: 'todo', daily: false, ...o }), T9 = '2026-12-09';
+      assert.ok(CM.NOTES_CARRY === true && CM.ROLL_FROM === '2026-12-03', 'rollover is on, from 12/3'); n++;
+      assert.ok(CM.noteShows(tk({}), '2026-12-03', new Set(), T9) && !CM.noteShows(tk({ day: '2026-12-05' }), '2026-12-04', C, T9), 'a task shows from its own day, never before'); n++;
+      assert.ok(!CM.noteShows(tk({ site: 'F' }), '2026-12-04', C, T9), 'no closing checklist submitted at its facility that day: it does not roll over'); n++;
+      assert.ok(CM.noteShows(tk({}), '2026-12-04', C, T9) && CM.noteShows(tk({}), '2026-12-05', C, T9) && !CM.noteShows(tk({}), '2026-12-06', C, T9),
+        "it rolls on while each day ended with the closing checklist submitted, and stops after a day without"); n++;
+      assert.ok(CM.noteRolled(tk({}), '2026-12-05', C) && !CM.noteRolled(tk({}), '2026-12-03', C) && !CM.noteRolled(tk({ daily: true }), '2026-12-04', C)
+        && !CM.noteRolled(tk({ site: 'F' }), '2026-12-04', C), 'noteRolled names what rolled over'); n++;
+      assert.ok(!CM.noteShows(tk({ day: '2026-12-02' }), '2026-12-03', new Set(['S|2026-12-02']), T9)
+        && !CM.noteShows(tk({ day: '2026-12-02', status: 'progress', status_at: '2026-12-02T18:00:00Z' }), '2026-12-03', new Set(['S|2026-12-02']), T9), 'nothing from before 12/3 rolls over'); n++;
+      assert.ok(CM.noteShows(tk({ daily: true }), '2026-12-09', new Set(), '2026-12-03'), 'an every-day task shows every day, days to come too'); n++;
+      assert.ok(CM.noteShows(tk({ status: 'progress', status_at: '2026-12-03T18:00:00Z' }), '2026-12-09', new Set(), T9)
+        && !CM.noteShows(tk({ status: 'progress', status_at: '2026-12-05T18:00:00Z' }), '2026-12-04', new Set(), T9), 'in progress stays until it is done; before it was started it is to do'); n++;
+      assert.ok(CM.noteShows(tk({ status: 'done', done_day: '2026-12-04' }), '2026-12-04', C, T9) && !CM.noteShows(tk({ status: 'done', done_day: '2026-12-04' }), '2026-12-05', C, T9)
+        && CM.noteShows(tk({ status: 'done', done_day: '2026-12-05' }), '2026-12-04', C, T9), 'a done task shows on the day it was done, not after; before it, where it rolled'); n++;
+      // the closing checklist ends the day: tomorrow's list has today's undone tasks as soon as today's closing is in
+      assert.ok(CM.noteShows(tk({}), '2026-12-04', C, '2026-12-03') && !CM.noteShows(tk({}), '2026-12-04', new Set(), '2026-12-03'),
+        "a task rolls into tomorrow once today's closing checklist is submitted, not before"); n++;
+      assert.ok(!CM.noteShows(tk({ status: 'progress', status_at: '2026-12-03T18:00:00Z' }), '2026-12-04', new Set(), '2026-12-03')
+        && CM.noteShows(tk({ status: 'progress', status_at: '2026-12-03T18:00:00Z' }), '2026-12-04', C, '2026-12-03')
+        && CM.noteShows(tk({ day: '2026-12-04' }), '2026-12-04', new Set(), '2026-12-03'), 'a day to come shows its own tasks, and from before it only what rolled over'); n++;
+      assert.ok(!CM.noteShows(tk({}), '2026-12-04', C, T9, false) && CM.noteShows(tk({}), '2026-12-03', C, T9, false), 'carry false: a day shows only its own tasks'); n++;
+      ok(/let cq = sb\.from\('cult_checklists'\)\.select\('site,day'\)\.eq\('kind', 'close'\)\.eq\('status', 'submitted'\)\.gte\('day', lo\)\.lt\('day', day\);/.test(html)
+        && /return \{ rows: rows\.filter\(x => CM\.noteShows\(x, day, closed, today\)\), daily: d\.data \|\| \[\] \};/.test(html)
+        && /const ntRollWord = \(t, day\) => \(t && !t\.daily && CM\.isDay\(t\.day\) && CM\.isDay\(day\) && t\.day < day \? `Rolled over from \$\{CM\.wday\(t\.day\)\}` : ''\);/.test(html)
+        && (html.match(/ntRollWord\(t, (?:day|N\.day)\)/g) || []).length >= 4,
+        "Notes: the days each facility's closing checklist was submitted are read, the lists follow them, and a task rolled over says from when (Notes, a room's Notes, the Overview)");
     }
     // the date opens a month calendar (2026-12-02): no days to come; the month's lists of the facility mark submitted and started days
     ok(/id="ck-cal" aria-haspopup="dialog"/.test(html) && /else ckCalOpen\(cb\)/.test(html) && /\.eq\('site', site\)\.gte\('day', `\$\{month\}-01`\)\.lt\('day', `\$\{ckNextMonth\(month\)\}-01`\)/.test(html)
