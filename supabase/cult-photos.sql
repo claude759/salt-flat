@@ -1,0 +1,155 @@
+-- Cultivation app: photos of the rooms, plants, zones and trim (Victoria, 2026-12-04: "Can we add photo upload somewhere so the
+-- techs can upload pics of the rooms or plants, nugs during trim, etc"; Gianni: "they should be able to tag the photo with the room
+-- number, grow run, what the pic is [trimmed nugs, plants(with name), whole rooms, room zone, ect]").
+-- Applied from Gianni's Mac (node ~/claude-sql/run-sql-ca.mjs supabase/cult-photos.sql), never by the Pipeline deploy. Safe to
+-- run again.
+--
+-- The files: a private bucket, cult-photos, one JPEG (shrunk on the phone to 2048 px) and its thumbnail (_t, 480 px) per photo, at
+-- <facility>/<room id, or veg or dry>/<uuid>.jpg. Who sees them is the facility folder: anyone who may open the app and has that
+-- facility reads them (signed links), anyone who may check off tasks there uploads them. Nothing overwrites or deletes a file.
+-- The tags: cult_photos, a row per photo, read like the app's other tables (the person's facilities, not removed), written only
+-- through cult_photo_add, cult_photo_set and cult_photo_delete (a removed photo is hidden, its file kept, and can be put back).
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('cult-photos', 'cult-photos', false, 6291456, array['image/jpeg'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists cult_photos_read on storage.objects;
+create policy cult_photos_read on storage.objects for select to authenticated
+  using (bucket_id = 'cult-photos' and public.cult_can_view() and (storage.foldername(name))[1] = any((select public.cult_my_sites())::text[]));
+drop policy if exists cult_photos_upload on storage.objects;
+create policy cult_photos_upload on storage.objects for insert to authenticated
+  with check (bucket_id = 'cult-photos' and public.cult_can_work() and (storage.foldername(name))[1] = any((select public.cult_my_sites())::text[]));
+
+create table if not exists public.cult_photos (
+  id bigint generated always as identity primary key,
+  site text not null,
+  room_id text references public.cult_rooms(id),   -- a flower room, or none for the facility's veg or dry room (place)
+  place text check (place in ('veg', 'dry')),
+  run_no int check (run_no between 1 and 999),     -- the grow run as the room page numbers it (Run 8)
+  run_flip date,                                   -- and its flip day, which keeps it if the numbers ever shift
+  kind text not null check (kind in ('room', 'zone', 'plant', 'nugs', 'dry', 'pest', 'other')),
+  zone int check (zone between 1 and 20),
+  strain text check (length(strain) <= 80),
+  note text check (length(note) <= 500),
+  taken_on date not null,
+  path text not null unique,
+  thumb text not null unique,
+  width int, height int, bytes int,
+  uploaded_by text not null,
+  uploaded_at timestamptz not null default now(),
+  updated_by text, updated_at timestamptz,
+  deleted_at timestamptz, deleted_by text,
+  check ((room_id is null) <> (place is null))
+);
+create index if not exists cult_photos_room on public.cult_photos (room_id, taken_on desc) where deleted_at is null;
+create index if not exists cult_photos_site on public.cult_photos (site, taken_on desc) where deleted_at is null;
+
+alter table public.cult_photos enable row level security;
+revoke all on table public.cult_photos from anon, authenticated;
+grant select on table public.cult_photos to authenticated;
+drop policy if exists cult_photos_select on public.cult_photos;
+create policy cult_photos_select on public.cult_photos for select to authenticated
+  using (public.cult_can_view() and deleted_at is null and site = any((select public.cult_my_sites())::text[]));
+create or replace trigger cult_scope_guard before insert or update or delete on public.cult_photos
+  for each row execute function public.cult_scope_guard();
+
+-- the tags a photo may carry, checked the same way when it is added and when they are changed; returns them cleaned
+create or replace function public.cult_photo_tags(p_site text, p jsonb) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  la date := (now() at time zone 'America/Los_Angeles')::date;
+  r text := nullif(btrim(coalesce(p->>'room_id', '')), ''); pl text := nullif(btrim(coalesce(p->>'place', '')), '');
+  k text := coalesce(p->>'kind', ''); z int; st text; nt text; d date; rn int; rf date;
+begin
+  if r is not null then
+    if not exists (select 1 from public.cult_rooms x where x.id = r and x.site = p_site) then raise exception 'That room isn''t at this facility'; end if;
+    pl := null;
+  elsif coalesce(pl, '') not in ('veg', 'dry') then raise exception 'A photo is of a room, the veg or the dry room';
+  end if;
+  if k not in ('room', 'zone', 'plant', 'nugs', 'dry', 'pest', 'other') then raise exception 'Say what the photo is of'; end if;
+  if p ? 'zone' and jsonb_typeof(p->'zone') not in ('number', 'null') then raise exception 'A zone is a number'; end if;
+  z := (p->>'zone')::int;
+  if z is not null and (z < 1 or z > 20 or r is null) then raise exception 'A zone is 1 to 20, in a room'; end if;
+  if k = 'zone' and z is null then raise exception 'Pick the zone'; end if;
+  st := nullif(btrim(coalesce(p->>'strain', '')), '');
+  if length(st) > 80 then raise exception 'A strain name is up to 80 characters'; end if;
+  if k = 'plant' and st is null then raise exception 'Pick the plant''s strain'; end if;
+  nt := nullif(btrim(coalesce(p->>'note', '')), '');
+  if length(nt) > 500 then raise exception 'A note is up to 500 characters'; end if;
+  if coalesce(p->>'taken_on', '') !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'Pick the day it was taken'; end if;
+  d := (p->>'taken_on')::date;
+  if d > la + 1 or d < la - 400 then raise exception 'The day it was taken is in the last year'; end if;
+  if p ? 'run_no' and jsonb_typeof(p->'run_no') not in ('number', 'null') then raise exception 'A run is a number'; end if;
+  rn := (p->>'run_no')::int;
+  if rn is not null and (rn < 1 or rn > 999 or r is null) then raise exception 'A run is a room''s'; end if;
+  if coalesce(p->>'run_flip', '') <> '' and p->>'run_flip' !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'Not a flip day'; end if;
+  rf := case when r is not null then nullif(p->>'run_flip', '')::date end;
+  return jsonb_build_object('room_id', r, 'place', pl, 'kind', k, 'zone', z, 'strain', st, 'note', nt, 'taken_on', d, 'run_no', rn, 'run_flip', rf);
+end $$;
+revoke all on function public.cult_photo_tags(text, jsonb) from public, anon, authenticated;
+
+-- a photo the caller just uploaded (both files, theirs), with its tags
+create or replace function public.cult_photo_add(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  who text := public.cult_jwt_email(); s text := coalesce(p->>'site', ''); t jsonb; pa text := coalesce(p->>'path', ''); th text;
+  saved public.cult_photos;
+begin
+  if not public.cult_can_work() then raise exception 'not allowed'; end if;
+  if not (s = any(public.cult_my_sites())) then raise exception 'That facility isn''t one of yours'; end if;
+  t := public.cult_photo_tags(s, p);
+  th := regexp_replace(pa, '\.jpg$', '_t.jpg');
+  if pa !~ ('^' || s || '/' || coalesce(t->>'room_id', t->>'place') || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$')
+     or coalesce(p->>'thumb', '') <> th then raise exception 'Not a photo of this room'; end if;
+  if (select count(*) from storage.objects o where o.bucket_id = 'cult-photos' and o.name in (pa, th)
+        and (o.owner = auth.uid() or o.owner_id = auth.uid()::text)) <> 2 then raise exception 'The photo isn''t uploaded yet'; end if;
+  insert into public.cult_photos (site, room_id, place, run_no, run_flip, kind, zone, strain, note, taken_on, path, thumb, width, height, bytes, uploaded_by)
+  values (s, t->>'room_id', t->>'place', (t->>'run_no')::int, (t->>'run_flip')::date, t->>'kind', (t->>'zone')::int, t->>'strain', t->>'note',
+    (t->>'taken_on')::date, pa, th,
+    case when jsonb_typeof(p->'width') = 'number' then least(greatest((p->>'width')::int, 1), 20000) end,
+    case when jsonb_typeof(p->'height') = 'number' then least(greatest((p->>'height')::int, 1), 20000) end,
+    case when jsonb_typeof(p->'bytes') = 'number' then least(greatest((p->>'bytes')::int, 0), 100000000) end, who)
+  returning * into saved;
+  return to_jsonb(saved);
+end $$;
+revoke all on function public.cult_photo_add(jsonb) from public, anon;
+grant execute on function public.cult_photo_add(jsonb) to authenticated;
+
+-- a photo's tags changed: by whoever uploaded it, or someone who may set up rooms (the facility stays: its files sit under it)
+create or replace function public.cult_photo_set(p_id bigint, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare who text := public.cult_jwt_email(); x public.cult_photos; t jsonb; saved public.cult_photos;
+begin
+  if not public.cult_can_work() then raise exception 'not allowed'; end if;
+  select * into x from public.cult_photos where id = p_id and deleted_at is null for update;
+  if x.id is null or not (x.site = any(public.cult_my_sites())) then raise exception 'No such photo'; end if;
+  if lower(x.uploaded_by) <> lower(coalesce(who, '')) and not public.cult_can_edit() then raise exception 'Only who added a photo, or someone who sets up rooms, changes it'; end if;
+  t := public.cult_photo_tags(x.site, p);   -- another room, the veg or the dry room of the same facility
+  update public.cult_photos set room_id = t->>'room_id', place = t->>'place', run_no = (t->>'run_no')::int, run_flip = (t->>'run_flip')::date,
+    kind = t->>'kind', zone = (t->>'zone')::int, strain = t->>'strain', note = t->>'note', taken_on = (t->>'taken_on')::date,
+    updated_by = who, updated_at = now()
+   where id = p_id returning * into saved;
+  return to_jsonb(saved);
+end $$;
+revoke all on function public.cult_photo_set(bigint, jsonb) from public, anon;
+grant execute on function public.cult_photo_set(bigint, jsonb) to authenticated;
+
+-- removed (hidden; its file kept) or put back, by the same people
+create or replace function public.cult_photo_delete(p_id bigint, p_restore boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare who text := public.cult_jwt_email(); x public.cult_photos;
+begin
+  if not public.cult_can_work() then raise exception 'not allowed'; end if;
+  select * into x from public.cult_photos where id = p_id for update;
+  if x.id is null or not (x.site = any(public.cult_my_sites())) then raise exception 'No such photo'; end if;
+  if lower(x.uploaded_by) <> lower(coalesce(who, '')) and not public.cult_can_edit() then raise exception 'Only who added a photo, or someone who sets up rooms, removes it'; end if;
+  if p_restore then
+    update public.cult_photos set deleted_at = null, deleted_by = null, updated_by = who, updated_at = now() where id = p_id;
+  else
+    update public.cult_photos set deleted_at = now(), deleted_by = who where id = p_id and deleted_at is null;
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke all on function public.cult_photo_delete(bigint, boolean) from public, anon;
+grant execute on function public.cult_photo_delete(bigint, boolean) to authenticated;

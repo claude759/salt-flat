@@ -588,8 +588,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /const ok = !r\.error && !!\(r\.data && r\.data\.active\);/.test(html) && /if \(!sb \|\| \(S\.me && S\.me\.preview\)\) return;/.test(html),
     'the Timesheets button shows only when ts_me lets this sign-in in, never in Grower view');
   ok(/const src = S\.demo \? 'timesheets\.html\?demo' : 'timesheets\.html\?app=cult';/.test(html) && /<iframe title="Timesheets" src="\$\{src\}"><\/iframe>/.test(html)
-    && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.ts;/.test(html)
-    && /@media \(max-width:640px\)\{ \.seg\.topnav\{max-width:100%;overflow-x:auto;/.test(html) && /S\.ts = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && \/\(\?:\^#\|&\)timesheets\\b\/\.test\(location\.hash\) && !!S\.tsOk;/.test(html)
+    && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.photos && !S\.ts;/.test(html)
+    && /@media \(max-width:640px\)\{ \.seg\.topnav\{max-width:100%;overflow-x:auto;/.test(html) && /S\.ts = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && !S\.photos && \/\(\?:\^#\|&\)timesheets\\b\/\.test\(location\.hash\) && !!S\.tsOk;/.test(html)
     && /tsShow\(ts\);/.test(html) && /else if \(!ts\) renderRooms\(\);/.test(html),
     'the page is the Timesheet app (?app=cult: this sign-in) in a frame kept for the visit, at #timesheets');
   const sql = readFileSync(new URL('../supabase/ts-app-signin.sql', import.meta.url), 'utf8');
@@ -1550,7 +1550,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       "task reminders start on the facility's first day of use (never before 12/3): Alerts, Needs attention, Tasks, the Overview and the clone cut");
   }
   ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
-  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
+  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="photos">Photos<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
     && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     'the top bar has buttons for Overview, Notes, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
@@ -1900,4 +1900,26 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
 
 ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-l" hidden><\/i><span class="hv-t" hidden><\/span>/.test(html) && /document\.addEventListener\('pointermove'/.test(html),
   "hovering this crop's charts shows a line on the day, with its date and values, in both charts");
+// Photos (2026-12-04): a room page's panel and the Photos page; shrunk on the device, kept in the private bucket under the facility,
+// tagged with the room (or veg or dry room), run, what it is of, zone, strain, day and note; typable pick-lists only
+{ const ph = readFileSync(new URL('../supabase/cult-photos.sql', import.meta.url), 'utf8');
+  ok(/values \('cult-photos', 'cult-photos', false,/.test(ph) && /on conflict \(id\) do update set public = false/.test(ph)
+    && /create policy cult_photos_read on storage\.objects for select to authenticated\s+using \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and \(storage\.foldername\(name\)\)\[1\] = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\)\);/.test(ph)
+    && /create policy cult_photos_upload on storage\.objects for insert to authenticated\s+with check \(bucket_id = 'cult-photos' and public\.cult_can_work\(\) and \(storage\.foldername\(name\)\)\[1\] = any/.test(ph)
+    && !/for (update|delete|all) to authenticated/.test(ph) && /using \(public\.cult_can_view\(\) and deleted_at is null and site = any/.test(ph)
+    && /o\.owner = auth\.uid\(\) or o\.owner_id = auth\.uid\(\)::text\)\) <> 2 then raise exception/.test(ph)
+    && /if k = 'plant' and st is null then raise exception/.test(ph) && /if k = 'zone' and z is null then raise exception/.test(ph),
+    "photos: a private bucket read by the person's facilities and written only by who may check off tasks there, never overwritten or deleted; a row only for files the caller uploaded");
+  ok(/<button type="button" data-pg="photos">Photos<\/button>/.test(html) && /S\.photos = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && \/\(\?:\^#\|&\)photos\\b\//.test(html)
+    && /else if \(photos\) renderPhotos\(\);/.test(html) && /h \+= photosPanel\(V, canWork\);/.test(html) && /'runs', 'photos'\];/.test(html),
+    'photos: a Photos button in the top bar opens #photos; each room page has a Photos panel after Tasks, folded at first');
+  ok(/const big = await phShrink\(x\.f, 2048, 0\.82\), small = big && await phShrink\(x\.f, 480, 0\.72\);/.test(html)
+    && /path = `\$\{site\}\/\$\{folder\}\/\$\{id\}\.jpg`, thumb = `\$\{site\}\/\$\{folder\}\/\$\{id\}_t\.jpg`/.test(html)
+    && /upsert: false/.test(html) && /createSignedUrls\(want\.slice\(i, i \+ 100\), 3600\)/.test(html)
+    && /if \(S\.me && S\.me\.preview\) \{ say\('Grower view: nothing is saved/.test(html),
+    'photos: each is shrunk to 2048 px with a 480 px thumbnail, uploaded under its facility without overwriting, shown through hour-long signed links; nothing in Grower view');
+  ok(/id="ph-spot" list="ph-spot-l"/.test(html) && /id="ph-kind" list="ph-kind-l"/.test(html) && /id="ph-run" list="ph-run-l"/.test(html) && /id="ph-zone" list="ph-zone-l"/.test(html)
+    && /id="ph-strain" list="ph-strain-l"/.test(html) && /const w = pickFrom\(list\.map\(x => x\.w\), typed\)/.test(html) && /data-phf="\$\{k\}"/.test(html),
+    "photos: the room, what it is, run, zone and strain, and the filters, are typable boxes resolved with pickFrom");
+}
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);

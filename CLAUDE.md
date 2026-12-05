@@ -1648,4 +1648,22 @@ launch. The check fails if one of the three pieces is missing.
   harvest. Read from this week's start while folded, from the flip once opened, 1,000 rows a request (the server's cap),
   the last good copy kept through a failed read. Growlink's history endpoint scrambles several sensors in one call, so it
   is asked for one sensor at a time; only the Growlink room the live save filed under an app room is read.
+- **Photos** (Victoria, 2026-12-04: "Can we add photo upload somewhere so the techs can upload pics of the rooms or plants, nugs
+  during trim, etc"; Gianni: "they should be able to tag the photo with the room number, grow run, what the pic is [trimmed nugs,
+  plants(with name), whole rooms, room zone, ect]"). Each room page has a Photos panel after Tasks (folded at first, Add photos in
+  its bar) and the top bar has Photos (`#photos`): every facility's photos by day, newest first, with typable Facility, Room, Run
+  and What filters. Add photos (on a phone: the camera or the library, several at once) takes the room (fixed on a room page;
+  else a room, or a facility's Veg or Dry room), the grow run (the room's runs as the room page numbers them: the one in the room
+  by default, the newest harvested for Trimmed nugs or Drying), what it is (Whole room, Room zone, Plant, Trimmed nugs, Drying,
+  Pests or problem, Other), the zone (needed for Room zone), the strain (needed for Plant), the day taken (each photo's own day
+  unless one is typed) and a note; every pick-list is typable and resolved with `pickFrom`. Each photo is shrunk on the device to
+  2048 px plus a 480 px thumbnail (JPEG, the phone's turn applied, `phShrink`), uploaded to the private `cult-photos` bucket at
+  `<facility>/<room or veg or dry>/<uuid>.jpg` (and `_t.jpg`) without overwriting, then recorded (`cult_photo_add`); one that
+  fails stays listed and Upload tries it again. A press opens the viewer (the photo, its tags, who added it; arrows step through
+  the list shown); whoever added it, or someone who sets up rooms, has Edit tags (`cult_photo_set`) and Remove (hidden, file
+  kept, Undo; `cult_photo_delete`). Shown through hour-long signed links. `supabase/cult-photos.sql` (applied from Gianni's Mac):
+  the bucket is read by anyone who may open the app and has that facility (its first folder) and written only by who may check off
+  tasks there; no update or delete rules on the files; `cult_photos` rows read like the other tables, a row only for files the
+  caller uploaded. Checked 2026-12-04 by a rolled-back run as an Olympic grower and an admin
+  (`~/claude-sql/pending/cult-photos-verify.sql`, 14 of 14). Nothing in Grower view.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
