@@ -758,7 +758,11 @@ launch. The check fails if one of the three pieces is missing.
   `crew_hours_pay()` (`supabase/crew-hours-pay.sql`, applied from Gianni's Mac, verify rolls back), the tracker's own
   `distro_shifts.total`; a heading or total with a line whose pay isn't known says so, never a short figure. The reminder
   emails carry people and hours only. "By day | By location" on Lines this pay period (for the visit) groups by site in the
-  page's own order, days inside.
+  page's own order, days inside. **Facility bubbles** (Gianni, same day: "can you give facility bubbles like the packaging
+  app so i can select all or multiple"): under that title, All and a bubble per facility the period's lines are at (the
+  tracker's Companies chips, By location's sites; shown at 2 or more, or while one is off), each on until pressed off, for the
+  visit only (`S.sitesOff`); the list, its headings and a "Showing N of M lines" line cover the facilities on, but the top
+  box, Submit and Approve stay the whole period, and saving a sheet turns its facility back on.
 - **Rules:** pay only for the crew hours list (above); a person Gusto pays that day (the roster's
   Gusto date, or their Gusto name on the day) is never saved as crew; an unreadable lunch is never saved as 0; a day of
   a period already submitted pays with the open one ("missed, paid here"). Every pick-list is typable.

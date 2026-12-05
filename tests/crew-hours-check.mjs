@@ -218,16 +218,57 @@ check('By day | By location (Gianni 2026-12-04: "an ability to sort by location"
   eq(tie[0].rows.map(r => r.id).join(''), 'yx', 'the same site, day and time in: by name');
   eq(CM.groupLines([], 'site', siteFn), [], 'no lines, no groups');
 });
-// the status box and the list as each account sees them, drawn by the page's own functions with a stand-in for the document
+check('facility bubbles (Gianni 2026-12-04: "facility bubbles like the packaging app so i can select all or multiple"): one per facility the lines are at, in the page\'s order with its lines, and the lines of the facilities still on', () => {
+  const more = lines.concat([L('h', '2026-11-22', 'Zed Farms', 'harvest', '09:00:00', 'Hen', 2), L('i', '2026-11-23', null, 'harvest', '10:00:00', 'Ibis', 1),
+    L('j', '2026-11-21', 'Acme', 'distro', '08:00:00', 'Jay', 3), L('k', '2026-11-23', 'Acme', 'harvest', '08:00:00', 'Kit', 1)]);
+  eq(CM.siteChoices(more, siteFn).map(c => [c.key, c.label, c.rank, c.lines]), [['25th', '25th St (Filifera)', 0, 3], ['23rd', '23rd St (Slane)', 1, 2],
+    ['25th-distro', '25th St distro (packing)', 4, 1], ['portal', 'Portal (packing)', 5, 1], ['co:', 'No site', 6, 1], ['co:Acme', 'Acme', 6, 2], ['co:Zed Farms', 'Zed Farms', 6, 1]],
+    'the page\'s sites in its order (SITES), each with its lines, then a company it doesn\'t list, by name; a line with no company is at No site');
+  eq(CM.siteChoices(more, siteFn).map(c => c.key), CM.groupLines(more, 'site', siteFn).map(g => g.key), 'the same facilities in the same order as By location (25th St and its distro are two)');
+  eq(CM.siteChoices([], siteFn), [], 'no lines, no facilities');
+  const ids = off => CM.onSites(lines, siteFn, new Set(off)).map(r => r.id).join('');
+  eq([ids([]), ids(['23rd']), ids(['23rd', '25th']), ids(['25th', '23rd', '25th-distro', 'portal']), ids(['olympic'])], ['abcdefg', 'bcdfg', 'bd', '', 'abcdefg'],
+    'none off: every line; one or two off: the others\' lines; every one off: none; a facility with no lines changes nothing');
+  eq([CM.payWords({ pay: 372.34, unpriced: 0 }), CM.payWords({ pay: 160, unpriced: 1 }), CM.payWords({ pay: 0, unpriced: 2 })],
+    ['$372.34', 'pay not known for 1 line', 'pay not known for 2 lines'], 'pay over lines in words: the figure, or how many have none (never a short figure)');
+});
+// the status box and the list as each account sees them, drawn by the page's own functions with a stand-in for the document.
+// As in a document, setting a stand-in's HTML makes new elements: querySelectorAll('[data-x]') gives the buttons in it (their
+// data- attributes as the dataset), the same ones until the next draw, so a check can press one the way the page wired it:
+// press('site', '23rd') runs its onclick as a click and gives the list after, press('site', '23rd', 'key') as Enter or Space
+// (detail 0). focused() is the dataset of the element last given the focus, while it is one of the list's as drawn now.
+const unEsc = s => s.replace(/&quot;|&#39;|&lt;|&gt;|&amp;/g, c => ({ '&quot;': '"', '&#39;': "'", '&lt;': '<', '&gt;': '>', '&amp;': '&' }[c]));
+const dataOf = tag => Object.fromEntries([...tag.matchAll(/\sdata-([a-z]+)(?:="([^"]*)")?/g)].map(m => [m[1], m[2] == null ? '' : unEsc(m[2])]));
 function drawPage(S, today){
-  const els = {}, el = () => ({ innerHTML: '', onclick: null, querySelectorAll: () => [] });
+  let focused = null;
+  const els = {}, el = () => {
+    let html = '';
+    const o = { onclick: null, found: {},
+      get innerHTML(){ return html; },
+      set innerHTML(v){ html = v; o.found = {}; },
+      querySelectorAll(sel){
+        const a = (/^\[data-([a-z]+)\]$/.exec(sel) || [])[1];
+        if (!a) return [];
+        if (!o.found[a]) o.found[a] = [...html.matchAll(new RegExp('<[a-z]+\\b[^>]*\\sdata-' + a + '(?=[=\\s>])[^>]*>', 'g'))]
+          .map(m => ({ dataset: dataOf(m[0]), onclick: null, focus(){ focused = this; } }));
+        return o.found[a];
+      } };
+    return o;
+  };
   const ctx = { $: id => els[id] || (els[id] = el()), todayLA: () => today, doSubmit(){}, doApprove(){}, doReopen(){}, S };
   vm.createContext(ctx);
   vm.runInContext(model[1], ctx);
   vm.runInContext(['SITES', 'SITE_OF_COMPANY', 'esc', 'LIST_BY', 'payOn', 'locked', 'fmtWhen', 'firstName'].map(pageConst)
-    .concat(['payOf', 'payText', 'payCell', 'siteInfo', 'siteLabel', 'renderList', 'renderStatus'].map(pageFn)).join('\n'), ctx);
+    .concat(['payOf', 'payText', 'payCell', 'siteInfo', 'siteLabel', 'facsHTML', 'renderList', 'renderStatus'].map(pageFn)).join('\n'), ctx);
   vm.runInContext('renderStatus(); renderList();', ctx);
-  return { status: els.statusCard.innerHTML, list: els.listCard.innerHTML };
+  const press = (a, v, key) => {
+    const b = (els.listCard.found[a] || []).find(x => v == null || x.dataset[a] === v);
+    if (!b || typeof b.onclick !== 'function') throw new Error('no ' + a + (v == null ? '' : ' ' + v) + ' button to press');
+    b.onclick({ detail: key ? 0 : 1 });
+    return els.listCard.innerHTML;
+  };
+  const focusedNow = () => focused && Object.values(els.listCard.found).some(f => f.includes(focused)) ? focused.dataset : null;
+  return { status: els.statusCard.innerHTML, list: els.listCard.innerHTML, S, press, focused: focusedNow };
 }
 const P = '2026-11-21';
 const shown = [
@@ -237,7 +278,7 @@ const shown = [
 ];
 const paid = new Map([['r1', { id: 'r1', rate: 20, people: 1, total: 90 }], ['r2', { id: 'r2', rate: 20, people: 1, total: 160 }], ['r3', { id: 'r3', rate: 26, people: 1, total: 212.34 }]]);
 const ENTER = { can_enter: true, can_approve: false }, APPROVE = { can_enter: true, can_approve: true };
-const view = o => drawPage(Object.assign({ period: P, rows: shown, subs: {}, listBy: 'day', pay: null, payErr: '' }, o), '2026-12-04');
+const view = o => drawPage(Object.assign({ period: P, rows: shown, subs: {}, listBy: 'day', sitesOff: new Set(), pay: null, payErr: '' }, o), '2026-12-04');
 const heads = html => [...html.matchAll(/<h3>([^<]+) <span class="muted small">· ([^<]+)<\/span><\/h3>/g)].map(m => m[1] + ' · ' + m[2]);
 check('the people who only enter (Diana, Norma) see the pay too (Gianni 2026-12-04: yes), both ways; with no pay read, hours alone', () => {
   for (const listBy of ['day', 'site']){
@@ -270,6 +311,113 @@ check('pay the page can\'t vouch for never shows as a figure: a line read after 
   const none = view({ me: APPROVE, payErr: 'the server isn’t set up for it yet' });
   ok(/Pay isn’t shown: the server isn’t set up for it yet\./.test(none.status) && !/\$/.test(none.list) && /<b>20\.67<\/b>hours/.test(none.status), 'before crew-hours-pay.sql is applied: hours as before, and why there is no pay');
   ok(!/Pay isn’t shown/.test(view({ me: ENTER, payErr: 'x' }).status), 'the people who enter are never told about pay');
+});
+// the facility bubbles as drawn: each one's words, on or off, and ✓ when it carries the check; the line under them; the lines listed
+const bubbles = html => [...html.matchAll(/<button type="button" (?:data-allsites|data-site="[^"]*") aria-pressed="(true|false)">(<span aria-hidden="true">✓ <\/span>)?([^<]+)<\/button>/g)]
+  .map(m => m[3] + (m[1] === 'true' ? ' on' : ' off') + (m[2] ? ' ✓' : ''));
+const showingOf = html => (html.match(/<div class="muted small facs-n">([^<]*)<\/div>/) || [])[1] || null;
+const idsIn = html => [...html.matchAll(/<tr data-id="([^"]+)"/g)].map(m => m[1]).join(' ');
+const withPay = o => view(Object.assign({ me: APPROVE, pay: { period: P, rows: paid } }, o));
+const noR3 = new Map([...paid].slice(0, 2));   // r3's pay not read yet
+check('the list\'s facility bubbles (Gianni 2026-12-04: "facility bubbles like the packaging app so i can select all or multiple"): under the title, All and each facility in the page\'s order, every one on at first', () => {
+  const v = withPay({});
+  ok(/<h2 style="margin:0">Lines this pay period<\/h2><div class="seg" role="group" aria-label="Show the lines">(?:(?!<\/div>)[\s\S])*<\/div><\/div><div class="facs" role="group" aria-label="Facilities"><span class="facs-l" aria-hidden="true">Facilities<\/span><div class="bubs"><button type="button" data-allsites aria-pressed="true">All<\/button>/.test(v.list),
+    'a Facilities row under the title row (By day | By location still beside the title), All first');
+  eq(bubbles(v.list), ['All on', '23rd St (Slane) on ✓', '15th St (Imperial) on ✓', '25th St distro (packing) on ✓'], 'All pressed, then every facility on with its check');
+  const row = (v.list.match(/<div class="bubs">([\s\S]*?)<\/div>/) || [])[1] || '';
+  eq([(row.match(/<button\b/g) || []).length, (row.match(/<button type="button" data-(?:allsites|site="[^"]*") aria-pressed="(?:true|false)">/g) || []).length], [4, 4],
+    'All and three facility bubbles, each a type="button" with aria-pressed');
+  eq([idsIn(v.list), showingOf(v.list), /No facility picked/.test(v.list)], ['r3 r1 r2', null, false], 'every line listed, with no Showing line and no "No facility picked." while nothing is off');
+});
+check('with one or two facilities off the list holds only the others\' lines, by day and by location, and each heading counts the lines shown', () => {
+  const day1 = withPay({ sitesOff: new Set(['23rd']) });
+  eq([idsIn(day1.list), heads(day1.list)], ['r3 r2', ['Sat Nov 21 · 1 line · 8.17 h · $212.34', 'Sun Nov 22 · 1 line · 8 h · $160.00']], 'by day, 23rd St off: its line is gone and Sat Nov 21 counts only the line left');
+  const site1 = withPay({ sitesOff: new Set(['23rd']), listBy: 'site' });
+  eq([idsIn(site1.list), heads(site1.list)], ['r3 r2', ['15th St (Imperial) · 1 line · 8.17 h · $212.34', '25th St distro (packing) · 1 line · 8 h · $160.00']], 'by location: its heading is gone');
+  const day2 = withPay({ sitesOff: new Set(['23rd', '25th-distro']) });
+  eq([idsIn(day2.list), heads(day2.list)], ['r3', ['Sat Nov 21 · 1 line · 8.17 h · $212.34']], 'by day, two off: a day with no line left is gone');
+  const site2 = withPay({ sitesOff: new Set(['23rd', '25th-distro']), listBy: 'site' });
+  eq([idsIn(site2.list), heads(site2.list)], ['r3', ['15th St (Imperial) · 1 line · 8.17 h · $212.34']], 'by location, two off');
+  eq(bubbles(site2.list), ['All off', '23rd St (Slane) off', '15th St (Imperial) on ✓', '25th St distro (packing) off'], 'All not pressed; a facility off has no fill and no check');
+  for (const x of [day1, site1, day2, site2]) ok(!/No facility picked/.test(x.list), 'lines still listed: no "No facility picked."');
+  ok(/aria-pressed="true">By location/.test(site2.list), 'By day | By location stays as it was');
+  eq(heads(withPay({ pay: { period: P, rows: noR3 } }).list)[0], 'Sat Nov 21 · 2 lines · 12.67 h · pay not known for 1 line', 'a heading with a line whose pay isn\'t known says so, never a short figure');
+  eq(heads(withPay({ pay: { period: P, rows: noR3 }, sitesOff: new Set(['15th']) }).list)[0], 'Sat Nov 21 · 1 line · 4.5 h · $90.00', 'with that line\'s facility off, the figure of the line shown');
+});
+check('with a facility off, one line under the bubbles says what the list holds ("Showing 2 of 3 lines · 16.17 h · $372.34"), its pay only as a whole figure', () => {
+  eq(showingOf(withPay({ sitesOff: new Set(['23rd']) }).list), 'Showing 2 of 3 lines · 16.17 h · $372.34', 'with pay');
+  eq(showingOf(withPay({ sitesOff: new Set(['23rd']), pay: { period: P, rows: noR3 } }).list), 'Showing 2 of 3 lines · 16.17 h · pay not known for 1 line', 'a line shown whose pay isn\'t known: never a short figure');
+  eq(showingOf(withPay({ sitesOff: new Set(['15th']), pay: { period: P, rows: noR3 } }).list), 'Showing 2 of 3 lines · 12.5 h · $250.00', 'the line with no pay is the one turned off: the figure');
+  eq(showingOf(view({ me: { can_enter: false, can_approve: false }, pay: { period: P, rows: paid }, sitesOff: new Set(['23rd']) }).list), 'Showing 2 of 3 lines · 16.17 h', 'no pay for someone not on the pay list');
+  eq(showingOf(view({ me: ENTER, sitesOff: new Set(['23rd']) }).list), 'Showing 2 of 3 lines · 16.17 h', 'no pay before the pay read comes back');
+});
+check('a facility\'s bubble turns it off and back on and the list redraws; All is pressed while none is off, does nothing then, and turns every one back on', () => {
+  const v = withPay({}), before = v.list;
+  eq([v.press('allsites'), v.S.sitesOff.size], [before, 0], 'All with every facility on: nothing changes');
+  const one = v.press('site', '23rd');
+  eq([[...v.S.sitesOff], idsIn(one), bubbles(one)], [['23rd'], 'r3 r2', ['All off', '23rd St (Slane) off', '15th St (Imperial) on ✓', '25th St distro (packing) on ✓']],
+    'pressed: 23rd St off, its line gone, its bubble unfilled with no check, All no longer pressed');
+  const two = v.press('site', '25th-distro');
+  eq([[...v.S.sitesOff], idsIn(two)], [['23rd', '25th-distro'], 'r3'], 'several can be off at once');
+  const back = v.press('site', '23rd');
+  eq([[...v.S.sitesOff], idsIn(back)], [['25th-distro'], 'r3 r1'], 'pressed again: back on');
+  eq([v.press('allsites'), v.S.sitesOff.size], [before, 0], 'All: every facility on again, the list as it was');
+});
+check('a press from the keyboard keeps its place: the list is drawn anew and the bubble pressed has the focus again, to go on to the next; a click or a tap leaves the focus be', () => {
+  const v = withPay({});
+  v.press('site', '23rd', 'key');
+  eq(v.focused(), { site: '23rd' }, 'Enter or Space on 23rd St: its new bubble has the focus');
+  v.press('site', '25th-distro', 'key');
+  eq([v.focused(), [...v.S.sitesOff]], [{ site: '25th-distro' }, ['23rd', '25th-distro']], 'and then the next one pressed');
+  v.press('allsites', null, 'key');
+  eq([v.focused(), v.S.sitesOff.size], [{ allsites: '' }, 0], 'All: the new All');
+  const m = withPay({});
+  m.press('site', '23rd');
+  eq([m.focused(), [...m.S.sitesOff]], [null, ['23rd']], 'a click: turned off, the focus left be');
+});
+check('a facility turned off with no line in the period shown is forgotten at each draw, as the tracker forgets its stale exclusions', () => {
+  const v = withPay({ sitesOff: new Set(['23rd', 'olympic', 'co:Gone']) });
+  eq([[...v.S.sitesOff], bubbles(v.list)[0], showingOf(v.list)], [['23rd'], 'All off', 'Showing 2 of 3 lines · 16.17 h · $372.34'], 'only the one with lines stays off');
+  const gone = withPay({ sitesOff: new Set(['olympic']) });
+  eq([gone.S.sitesOff.size, bubbles(gone.list)[0], showingOf(gone.list)], [0, 'All on', null], 'off only where there are no lines: nothing is off');
+  const empty = withPay({ rows: [], sitesOff: new Set(['23rd']) });
+  eq([empty.S.sitesOff.size, /Nothing yet/.test(empty.list)], [0, true], 'a period with no lines forgets them all');
+});
+check('the bubbles show at 2 or more facilities, or while one is off (so a narrowing can be undone); with every facility off, "No facility picked." and no table', () => {
+  const one = withPay({ rows: [shown[0], Object.assign({}, shown[0], { id: 'r4', last: 'Four', clock_in: '13:00:00', clock_out: '15:00:00', hours: 2 })] });
+  eq([/aria-label="Facilities"/.test(one.list), idsIn(one.list)], [false, 'r1 r4'], 'every line at one facility and nothing off: no bubbles');
+  const two = withPay({ rows: [shown[0], shown[2]] });
+  eq([bubbles(two.list), idsIn(two.list), /No facility picked/.test(two.list)], [['All on', '23rd St (Slane) on ✓', '15th St (Imperial) on ✓'], 'r3 r1', false],
+    'lines at exactly two facilities and nothing off: the bubbles show');
+  const oneOff = withPay({ rows: [shown[0]], sitesOff: new Set(['23rd']) });
+  eq([bubbles(oneOff.list), /No facility picked\./.test(oneOff.list)], [['All off', '23rd St (Slane) off'], true], 'that one facility off: the bubbles stay, to turn it back on');
+  const none = withPay({ sitesOff: new Set(['23rd', '15th', '25th-distro']) });
+  ok(/<div class="day"><p class="muted">No facility picked\.<\/p><\/div>/.test(none.list) && !/<table|<h3/.test(none.list) && showingOf(none.list) === null, 'every facility off: No facility picked., no table, no Showing line');
+  eq(bubbles(none.list), ['All off', '23rd St (Slane) off', '15th St (Imperial) off', '25th St distro (packing) off'], 'every bubble still there');
+  eq(bubbles(none.press('site', '15th')), ['All off', '23rd St (Slane) off', '15th St (Imperial) on ✓', '25th St distro (packing) off'], 'a press turns one back on');
+  eq(idsIn(none.press('allsites')), 'r3 r1 r2', 'and All brings every line back');
+});
+check('the bubbles never change the top box: its people, hours, pay and lines, Submit and Approve stay the whole period', () => {
+  const sub = { [P]: { pay_period: P, status: 'submitted', submitted_by: 'diana@wizardtrees.com', submitted_at: '2026-12-05T19:00:00Z' } };
+  for (const me of [ENTER, APPROVE]) for (const subs of [{}, sub]){
+    eq(withPay({ me, subs, sitesOff: new Set(['23rd', '15th']) }).status, withPay({ me, subs }).status, 'the same top box with two facilities off');
+  }
+  ok(/<span><b>3<\/b>people<\/span><span><b>20\.67<\/b>hours<\/span><span><b>\$462\.34<\/b>pay<\/span><span><b>3<\/b>lines<\/span>/.test(withPay({ sitesOff: new Set(['23rd']) }).status), 'the whole period\'s people, hours, pay and lines');
+  for (const f of ['renderStatus', 'doSubmit', 'doApprove', 'doReopen']) ok(!/sitesOff|onSites/.test(pageFn(f)), f + ' never reads the bubbles');
+});
+check('saving a sheet turns its facility back on, so the lines just saved never land out of sight', () => {
+  const save = pageFn('saveSheet'), at = save.indexOf('S.sitesOff.delete(site.key);');
+  ok(at > save.indexOf(".from('distro_shifts').insert(made)") && at > 0 && at < save.indexOf('await openPeriod(S.period)'), 'once the lines are saved, before the list is drawn again');
+  ok(/const sh = S\.sheet, day = \$\('dayIn'\)\.value, site = S\.site;/.test(save) && /category: site\.category, work_date: day, company: site\.company,/.test(save), 'the lines saved are at S.site\'s company and kind of work');
+  for (const s of sitesCtx.SITES) eq(siteFn({ company: s.company, category: s.category }).key, s.key, 'a line saved at ' + s.label + ' sits under its own bubble');
+});
+check('the bubbles are buttons in a group, about 32px tall, wrapping on phones, filled when on and struck through when off; what is off is kept for the visit only', () => {
+  ok(/^const S = \{[^\n]*listBy: 'day', sitesOff: new Set\(\) \};$/m.test(page), 'S.sitesOff starts empty with each visit');
+  eq((page.match(/searchParams\.set\(/g) || []).length, 1, 'the address carries the period only');
+  ok(/\.facs\{[^}]*flex-wrap:wrap/.test(src) && /\.bubs\{[^}]*flex-wrap:wrap/.test(src), 'the row and the bubbles wrap');
+  ok(/\.bubs button\{[^}]*min-height:32px/.test(src) && /@media \(max-width:640px\)\{\n  \.bubs button\{min-height:36px\}/.test(src), 'about 32px tall, 36px on phones');
+  ok(/\.bubs button\[aria-pressed="true"\]\{background:var\(--acc\);color:var\(--acc-ink\);font-weight:600\}/.test(src) && /\.bubs button\[data-site\]\[aria-pressed="false"\]\{text-decoration:line-through\}/.test(src),
+    'on: filled like the page\'s pressed buttons; off: struck through');
 });
 // loadPay as written, with a stand-in for the server
 async function runLoadPay(me, answer, moveTo){

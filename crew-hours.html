@@ -84,8 +84,17 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
 .seg button{border:0;background:var(--card);padding:6px 12px;cursor:pointer;font-size:.9rem}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink);font-weight:600}
+/* the facility bubbles: the tracker's Companies chips (on: filled, with a check; off: struck through), in this page's colours */
+.facs{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 8px}
+.facs-l{color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em}
+.bubs{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--chip)}
+.bubs button{border:0;background:none;color:var(--muted);border-radius:8px;padding:5px 12px;min-height:32px;cursor:pointer;font-size:.9rem;white-space:nowrap}
+.bubs button[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink);font-weight:600}
+.bubs button[data-site][aria-pressed="false"]{text-decoration:line-through}
+.facs-n{margin:0 0 8px}
 .tbl .mob{display:none}
 @media (max-width:640px){
+  .bubs button{min-height:36px}
   .tbl .hm{display:none}
   .tbl .mob{display:block}
   #reviewCard .tbl thead{display:none}
@@ -375,9 +384,25 @@ const CM = (() => {
       hours: g.rows.reduce((t, r) => t + (Number(r.hours) || 0), 0),
     }, payOf ? paySum(g.rows, payOf) : { pay: null, unpriced: 0 }));
   }
+  // the facilities for the bubbles over the list (Gianni 2026-12-04: "can you give facility bubbles like the packaging app so i
+  // can select all or multiple"): one per site the lines are at, as By location groups them (siteFn: siteOf's key, label and
+  // place), in the same order, each with its lines; a line with no company is at "No site"
+  function siteChoices(rows, siteFn){
+    const m = new Map();
+    for (const r of rows){
+      const s = siteFn(r);
+      if (!m.has(s.key)) m.set(s.key, { key: s.key, label: s.label, rank: s.rank, lines: 0 });
+      m.get(s.key).lines++;
+    }
+    return [...m.values()].sort((a, b) => (a.rank - b.rank) || a.label.localeCompare(b.label)).map(c => Object.assign(c, { label: c.label || 'No site' }));
+  }
+  // the lines at the facilities still on (off: the keys of the facilities turned off)
+  const onSites = (rows, siteFn, off) => off && off.size ? rows.filter(r => !off.has(siteFn(r).key)) : rows;
+  // pay over some lines in words: the figure, or how many of them have none yet (never a short figure)
+  const payWords = ps => ps.unpriced ? 'pay not known for ' + ps.unpriced + (ps.unpriced === 1 ? ' line' : ' lines') : fmtPay(ps.pay);
   return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
-    overlap, lineIssues, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines };
+    overlap, lineIssues, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords };
 })();
 /* END CREW MODEL */
 
@@ -397,8 +422,8 @@ const DEMO = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSear
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // pay: the approver's pay for the period shown, from crew_hours_pay() (null for everyone else); listBy: the list's grouping,
-// 'day' or 'site', kept for the visit only
-const S = { me: null, email: '', roster: [], period: null, rows: [], subs: {}, sheet: null, site: null, busy: false, pay: null, payErr: '', listBy: 'day' };
+// 'day' or 'site', and sitesOff: the keys of the facilities turned off in it (the bubbles), both kept for the visit only
+const S = { me: null, email: '', roster: [], period: null, rows: [], subs: {}, sheet: null, site: null, busy: false, pay: null, payErr: '', listBy: 'day', sitesOff: new Set() };
 let sb = null;
 
 function todayLA(){ return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
@@ -597,16 +622,36 @@ async function doReopen(){
 // By day | By location (Gianni 2026-12-04: "an ability to sort by location"): buttons, not a dropdown; the choice is kept for
 // the visit only (S.listBy). By location lists each site in the page's own order (SITES), with its days in order inside it.
 const LIST_BY = [['day', 'By day'], ['site', 'By location']];
+// Facility bubbles (Gianni 2026-12-04: "can you give facility bubbles like the packaging app so i can select all or multiple"):
+// the tracker's Companies chips. Each facility the period's lines are at is on until pressed off, and All turns them all back
+// on; the choice is kept for the visit only (S.sitesOff). They narrow the list, never the top box, Submit or Approve.
+function facsHTML(choices){
+  const btn = (attr, on, words) => `<button type="button" ${attr} aria-pressed="${on ? 'true' : 'false'}">${words}</button>`;
+  return `<div class="facs" role="group" aria-label="Facilities"><span class="facs-l" aria-hidden="true">Facilities</span><div class="bubs">`
+    + btn('data-allsites', !S.sitesOff.size, 'All')
+    + choices.map(c => { const on = !S.sitesOff.has(c.key); return btn(`data-site="${esc(c.key)}"`, on, (on ? '<span aria-hidden="true">✓ </span>' : '') + esc(c.label)); }).join('')
+    + '</div></div>';
+}
 function renderList(){
+  // a facility turned off that has no line in the period shown is forgotten, as the tracker forgets its stale exclusions
+  const choices = CM.siteChoices(S.rows, siteInfo);
+  for (const k of [...S.sitesOff]) if (!choices.some(c => c.key === k)) S.sitesOff.delete(k);
   if (!S.rows.length){ $('listCard').innerHTML = `<h2>Lines this pay period</h2><p class="muted">Nothing yet. Add a sign-in sheet above.</p>`; return; }
   const bySite = S.listBy === 'site', pay = payOn(), canEdit = !locked();
-  const groups = CM.groupLines(S.rows, bySite ? 'site' : 'day', siteInfo, pay ? payOf : null);
+  const rows = CM.onSites(S.rows, siteInfo, S.sitesOff);
+  const groups = CM.groupLines(rows, bySite ? 'site' : 'day', siteInfo, pay ? payOf : null);
   const seg = `<div class="seg" role="group" aria-label="Show the lines">${LIST_BY.map(([k, l]) =>
     `<button type="button" data-by="${k}" aria-pressed="${S.listBy === k ? 'true' : 'false'}">${l}</button>`).join('')}</div>`;
-  let html = `<div class="status" style="margin-bottom:8px"><h2 style="margin:0">Lines this pay period</h2>${seg}</div><div class="day">`;
+  // the bubbles show at 2 or more facilities, or while one is off, so a narrowing can always be undone; with any off, a line
+  // under them says what the list still holds
+  const facs = choices.length > 1 || S.sitesOff.size ? facsHTML(choices) : '';
+  const showing = S.sitesOff.size && rows.length ? `<div class="muted small facs-n">${esc(['Showing ' + rows.length + ' of ' + S.rows.length + ' lines',
+    CM.fmtHours(CM.summary(rows).hours) + ' h'].concat(pay ? [CM.payWords(CM.paySum(rows, payOf))] : []).join(' · '))}</div>` : '';
+  let html = `<div class="status" style="margin-bottom:8px"><h2 style="margin:0">Lines this pay period</h2>${seg}</div>${facs}${showing}<div class="day">`;
+  if (!rows.length) html += '<p class="muted">No facility picked.</p>';
   for (const g of groups){
-    // each group's lines, hours and, with pay read, pay
-    const tot = [g.lines + (g.lines === 1 ? ' line' : ' lines'), CM.fmtHours(g.hours) + ' h'].concat(pay ? [g.unpriced ? 'pay not known for ' + g.unpriced + (g.unpriced === 1 ? ' line' : ' lines') : CM.fmtPay(g.pay)] : []);
+    // each group's lines, hours and, with pay read, pay, of the lines shown only
+    const tot = [g.lines + (g.lines === 1 ? ' line' : ' lines'), CM.fmtHours(g.hours) + ' h'].concat(pay ? [CM.payWords(g)] : []);
     html += `<h3>${esc(g.label)} <span class="muted small">· ${esc(tot.join(' · '))}</span></h3>
       <div class="wrap"><table class="tbl"><thead><tr>${bySite ? '<th class="hm">Day</th>' : ''}<th>Name</th>${bySite ? '' : '<th class="hm">Site</th>'}<th class="num hm">In</th><th class="num hm">Out</th><th class="num hm">Lunch</th><th class="num">Hours</th>${pay ? '<th class="num hm">Pay</th>' : ''}<th class="hm">Sheet</th><th></th></tr></thead><tbody>`;
     let lastDay = '';
@@ -630,6 +675,20 @@ function renderList(){
   html += '</div>';
   $('listCard').innerHTML = html;
   $('listCard').querySelectorAll('[data-by]').forEach(b => b.onclick = () => { if (S.listBy !== b.dataset.by){ S.listBy = b.dataset.by; renderList(); } });
+  // a facility's bubble turns it off or back on; All turns every facility back on, and does nothing while all are on. The list
+  // is drawn anew, so a press from the keyboard (Enter or Space: a click with detail 0) gives the focus back to the bubble
+  // pressed, to go on to the next; a click or a tap leaves the focus be
+  const refocus = (e, a, v) => {
+    if (!e || e.detail !== 0) return;
+    const b = [...$('listCard').querySelectorAll('[data-' + a + ']')].find(x => v == null || x.dataset[a] === v);
+    if (b) b.focus();
+  };
+  $('listCard').querySelectorAll('[data-site]').forEach(b => b.onclick = e => {
+    const k = b.dataset.site;
+    if (S.sitesOff.has(k)) S.sitesOff.delete(k); else S.sitesOff.add(k);
+    renderList(); refocus(e, 'site', k);
+  });
+  $('listCard').querySelectorAll('[data-allsites]').forEach(b => b.onclick = e => { if (S.sitesOff.size){ S.sitesOff.clear(); renderList(); refocus(e, 'allsites'); } });
   $('listCard').querySelectorAll('[data-photo]').forEach(b => b.onclick = () => openPhoto(b.dataset.photo));
   $('listCard').querySelectorAll('[data-del]').forEach(b => b.onclick = () => removeRow(b.dataset.del));
   $('listCard').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editRow(b.dataset.edit));
@@ -887,6 +946,7 @@ async function saveSheet(){
     }
     toast(`Saved ${made.length} line${made.length === 1 ? '' : 's'}.`);
     S.sheet = null; renderReview();
+    S.sitesOff.delete(site.key);   // its facility turns back on, so the lines just saved never land out of sight
     await openPeriod(S.period);
   } catch (e) { toast(e.message || String(e), 9000); btn.disabled = false; btn.textContent = 'Save'; }
 }
