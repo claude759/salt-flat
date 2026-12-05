@@ -80,6 +80,9 @@
   .cb-l[hidden]{display:none} .cb-o{padding:7px 10px;font-size:13px;color:var(--text);cursor:pointer;line-height:1.3} .cb-o.on,.cb-o:hover{background:var(--panel2)}
   .cb-o.sel{font-weight:600} .cb-none{padding:7px 10px;font-size:12.5px;color:var(--muted)}
   @media (max-width:640px){.cb input{font-size:16px}.cb-o{padding:10px 12px;font-size:15px}}
+  .ph-urgent{display:inline-block;padding:0 6px;border-radius:7px;background:var(--amber-soft);color:var(--amber);font-size:11px;font-weight:700;vertical-align:1px;margin-right:4px}
+  .ph-urg{flex-direction:row!important;align-items:flex-start;gap:8px!important;font-size:13px!important;color:var(--text)!important} .ph-urg input{margin-top:2px}
+  #phv .phv-top .ph-urgent{font-size:12px}
   .ph-pick{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);position:relative} .ph-pb{display:flex;flex-wrap:wrap;gap:8px}
   .ph-pick label.btn{cursor:pointer;color:var(--text);font-size:13px}
   .ph-hid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0}
@@ -3344,6 +3347,7 @@ function route() {
   S.people = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && /(?:^#|&)people\b/.test(location.hash) && !!(S.me && S.me.admin);   // People
   S.notes = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && /(?:^#|&)notes\b/.test(location.hash);   // Notes
   S.photos = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && /(?:^#|&)photos\b/.test(location.hash);   // Photos
+  { const pg = S.photos && location.hash.match(/[#&]photo=(\d+)/); if (pg) S.ph.go = +pg[1]; }   // the urgent email's link: that photo
   S.ts = !S.room && !S.veg && !S.trims && !S.alerts && !S.check && !S.people && !S.notes && !S.photos && /(?:^#|&)timesheets\b/.test(location.hash) && !!S.tsOk;   // Timesheets
   // leaving a task list lets go of the rows it kept (Still open shows only what is left when it is opened again)
   const pg = S.room ? 'room:' + S.room : S.veg || S.trims || S.alerts || S.check || S.people || S.notes || S.photos || S.ts ? 'other' : 'ov';
@@ -5334,7 +5338,7 @@ function ovNtRow(t, canWork, today, band, first) {
    one, or someone who sets up rooms, changes its tags or removes it (Undo puts it back). ----- */
 const PH_KINDS = [['room', 'Whole room'], ['zone', 'Room zone'], ['plant', 'Plant'], ['nugs', 'Trimmed nugs'], ['dry', 'Drying'], ['pest', 'Pests or problem'], ['other', 'Other']];
 const PH_PLACE = { veg: 'Veg', dry: 'Dry room' };
-const PH_COLS = 'id,site,room_id,place,run_no,run_flip,kind,zone,strain,note,taken_on,path,thumb,width,height,uploaded_by,uploaded_at,updated_by,updated_at';
+const PH_COLS = 'id,site,room_id,place,run_no,run_flip,kind,zone,strain,note,taken_on,path,thumb,width,height,uploaded_by,uploaded_at,updated_by,updated_at,urgent';
 S.ph = { rows: {}, at: {}, busy: {}, err: {}, urls: {}, f: { site: '', room: '', run: '', kind: '' }, rf: {}, view: null, undo: null };
 const phKindWord = k => (PH_KINDS.find(([x]) => x === k) || [k, 'Photo'])[1];
 const phRoom = id => (S.allRooms || S.rooms).find(r => r.id === id) || null;
@@ -5342,11 +5346,15 @@ const phWhere = r => (r.room_id ? (phRoom(r.room_id) || { name: r.room_id }).nam
 const phWhat = r => (r.kind === 'zone' && r.zone ? `Zone ${r.zone}` : phKindWord(r.kind) + (r.zone ? ` · zone ${r.zone}` : ''));
 const phAlt = r => [phWhat(r), r.strain, phWhere(r), r.run_no ? `Run ${r.run_no}` : '', CM.wday(r.taken_on)].filter(Boolean).join(', ');
 const phMine = r => !!(S.me && r && String(r.uploaded_by || '').toLowerCase() === String(S.me.email || '').toLowerCase());
-const phCan = r => !!(S.me && (S.me.edit || (S.me.work && phMine(r))));
+const phCan = r => !!(S.me && (S.me.edit || phMine(r)));
+// any user adds photos, at their facilities only (Gianni, 2026-12-05: "Any user should be able to upload photos, but should only be
+// able to see photos for their facility"); the server keeps each to their facilities
+const phCanAdd = () => !!(S.me && S.me.view);
 const phSpot = r => (r.room_id || `${r.site}:${r.place}`);   // the room, or a facility's veg or dry room
 // a scope's photos: a room's ('room:F1') or every facility's the person sees ('all'), newest first; read again after 2 minutes
 async function phLoad(key, force) {
   const P = S.ph;
+  if (key === 'all' && P.go && S.photos) force = true;   // a link to a photo: read again, so a photo added since is in the list
   if (!sb || P.busy[key] || (!force && P.rows[key] && Date.now() - (P.at[key] || 0) < 120e3)) return;
   P.busy[key] = true;
   try {
@@ -5362,6 +5370,10 @@ async function phLoad(key, force) {
   P.busy[key] = false; P.at[key] = Date.now();
   await phUrls((P.rows[key] || []).map(r => r.thumb));
   phPaint();
+  if (key === 'all' && P.go && S.photos) {   // the photo a link named, once it is read (filters cleared so it is in the list)
+    const id = P.go; P.go = null;
+    if ((P.rows.all || []).some(r => r.id === id)) { P.f = { site: '', room: '', run: '', kind: '' }; phPaint(); phViewOpen(id, 'all'); }
+  }
 }
 // signed links (an hour) for the files not held, renewed 5 minutes before they lapse
 async function phUrls(paths) {
@@ -5437,7 +5449,7 @@ function phGridHTML(rows, key, inRoom) {
     const u = S.ph.urls[r.thumb];
     h += `<button type="button" class="ph-cell" data-phid="${r.id}" data-phkey="${esc(key)}" aria-label="${esc(phAlt(r))}">`
       + (u ? `<img src="${esc(u.u)}" alt="" loading="lazy">` : '<span class="ph-img0"></span>')
-      + `<span class="ph-cap"><b>${esc(phWhat(r))}</b>${esc([r.strain, inRoom ? '' : phWhere(r), r.run_no ? `Run ${r.run_no}` : '', CM.short(r.taken_on)].filter(Boolean).join(' · '))}</span></button>`;
+      + `<span class="ph-cap"><b>${r.urgent ? '<span class="ph-urgent">Urgent</span> ' : ''}${esc(phWhat(r))}</b>${esc([r.strain, inRoom ? '' : phWhere(r), r.run_no ? `Run ${r.run_no}` : '', CM.short(r.taken_on)].filter(Boolean).join(' · '))}</span></button>`;
   }
   return h + '</div>';
 }
@@ -5446,7 +5458,7 @@ const phUndoHTML = () => (S.ph.undo ? `<div class="ph-undo">Photo removed. <butt
 function photosPanel(V, canWork) {
   const room = V.room, key = 'room:' + room.id, P = S.ph;
   if (!P.rows[key] || Date.now() - (P.at[key] || 0) > 120e3) setTimeout(() => phLoad(key), 0);
-  const add = canWork ? `<button class="btn" type="button" data-phadd="${esc(room.id)}">Add photos</button>` : '';
+  const add = phCanAdd() ? `<button class="btn" type="button" data-phadd="${esc(room.id)}">Add photos</button>` : '';
   return fpanel('photos', 'Photos', esc(phSum(key)), '', add, `<div id="ph-room" data-room="${esc(room.id)}">${phRoomBody(room.id)}</div>`);
 }
 function phRoomBody(roomId) {
@@ -5458,10 +5470,10 @@ function phRoomBody(roomId) {
 }
 // the Photos page: every facility's, by day, with Facility, Room, Run and What
 function renderPhotos() {
-  const P = S.ph, canWork = !!(S.me && (S.me.work || S.me.edit));
-  if (!P.rows.all || Date.now() - (P.at.all || 0) > 120e3) setTimeout(() => phLoad('all'), 0);
+  const P = S.ph;
+  if (!P.rows.all || Date.now() - (P.at.all || 0) > 120e3 || P.go) setTimeout(() => phLoad('all'), 0);
   $('view-room').innerHTML = `<div class="rhead"><div><h1>Photos</h1><div class="sub" id="ph-sub">${esc(phSum('all'))}</div></div><span class="grow"></span>`
-    + `${canWork ? '<button class="btn primary" type="button" data-phadd="">Add photos</button>' : ''}</div><div class="panel"><div class="pbody" id="ph-page">${phPageBody()}</div></div>`;
+    + `${phCanAdd() ? '<button class="btn primary" type="button" data-phadd="">Add photos</button>' : ''}</div><div class="panel"><div class="pbody" id="ph-page">${phPageBody()}</div></div>`;
 }
 function phPageBody() {
   const P = S.ph, rows = P.rows.all;
@@ -5504,7 +5516,7 @@ function phViewDraw() {
   if (!u) phUrls([r.path]).then(() => { if (S.ph.view && S.ph.view.id === r.id && S.ph.urls[r.path]) phViewDraw(); });
   const can = phCan(r);
   const facts = [phWhere(r), r.run_no ? `Run ${r.run_no}${r.run_flip ? ` (flipped ${CM.short(r.run_flip)})` : ''}` : '', r.strain, `taken ${CM.wday(r.taken_on)}`].filter(Boolean).join(' · ');
-  el.innerHTML = `<div class="phv-top"><b>${esc(phWhat(r))}</b><span class="phv-n">${i + 1} of ${L.length}</span><span class="grow"></span><button class="btn" type="button" data-phv="close" aria-label="Close">×</button></div>`
+  el.innerHTML = `<div class="phv-top">${r.urgent ? '<span class="ph-urgent">Urgent</span>' : ''}<b>${esc(phWhat(r))}</b><span class="phv-n">${i + 1} of ${L.length}</span><span class="grow"></span><button class="btn" type="button" data-phv="close" aria-label="Close">×</button></div>`
     + `<div class="phv-img">${i > 0 ? '<button class="phv-nav prev" type="button" data-phv="prev" aria-label="Previous photo">‹</button>' : ''}`
     + `<img src="${esc((u || th || { u: '' }).u)}" alt="${esc(phAlt(r))}">`
     + `${i < L.length - 1 ? '<button class="phv-nav next" type="button" data-phv="next" aria-label="Next photo">›</button>' : ''}</div>`
@@ -5654,7 +5666,7 @@ function phFormPop(anchor, o) {
   let spot = edit ? spots.find(s => s.v === phSpot(edit)) : fixedRoom ? spots.find(s => s.v === fixedRoom.id) : null;
   if (!spot && !edit && !o.room) { const f = S.ph.f; spot = f.room ? spots.find(s => s.v === f.room) : null; }
   let kind = edit ? edit.kind : 'room', R = null, run = null, runSet = !!edit, zone = edit ? edit.zone : null, strain = edit ? edit.strain || '' : '';
-  let files = [], dayTouched = !!edit, editRun = !!edit;
+  let files = [], dayTouched = !!edit, editRun = !!edit, alertIds = null;   // alertIds: urgent photos uploaded whose email didn't go
   const KW = PH_KINDS.map(([, w]) => w);
   const h = `<h4><span>${edit ? 'Edit tags' : 'Add photos'}</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
     <datalist id="ph-spot-l">${spots.map(s => `<option value="${esc(s.w)}"></option>`).join('')}</datalist><datalist id="ph-kind-l">${KW.map(w => `<option value="${esc(w)}"></option>`).join('')}</datalist>
@@ -5671,7 +5683,8 @@ function phFormPop(anchor, o) {
     <label id="ph-zone-w"><span id="ph-zone-t">Zone</span><input type="text" id="ph-zone" list="ph-zone-l" value="" data-ok="" autocomplete="off" placeholder="No zone"></label>
     <label id="ph-strain-w"><span id="ph-strain-t">Strain</span><input type="text" id="ph-strain" list="ph-strain-l" value="${esc(strain)}" data-ok="${esc(strain)}" autocomplete="off" placeholder="No strain"></label>
     <label>Day taken<input type="date" id="ph-day" value="${esc(edit ? edit.taken_on : today)}" max="${CM.addDays(today, 1)}"></label>
-    <label>Note<input type="text" id="ph-note" maxlength="500" value="${esc(edit && edit.note || '')}" placeholder="Optional"></label></div>
+    <label>Note<input type="text" id="ph-note" maxlength="500" value="${esc(edit && edit.note || '')}" placeholder="Optional"></label>
+    ${edit ? '' : '<label class="ph-urg"><input type="checkbox" id="ph-urgent"><span><b>Urgent</b>: email the admins these photos once they are uploaded</span></label>'}</div>
     <div class="pickmsg" id="ph-msg"></div><div class="ed act"><span class="grow"></span><button class="btn primary" type="button" id="ph-save">${edit ? 'Save' : 'Upload'}</button></div>`;
   showPop(h, anchor, { wide: true });
   for (const [id, l] of [['ph-spot', 'ph-spot-l'], ['ph-kind', 'ph-kind-l'], ['ph-run', 'ph-run-l'], ['ph-zone', 'ph-zone-l'], ['ph-strain', 'ph-strain-l']]) phCombo($(id), l);   // before the boxes' own keys
@@ -5810,8 +5823,8 @@ function phFormPop(anchor, o) {
     }
     camStop();
     const todo = files.filter(x => !x.done);
-    if (!todo.length) { save.disabled = false; say(files.length ? 'All of them are uploaded.' : 'Take or choose the photos first.'); return; }
-    const site = spot.site, folder = spot.room ? spot.room.id : spot.place;
+    if (!todo.length && !alertIds) { save.disabled = false; say(files.length ? 'All of them are uploaded.' : 'Take or choose the photos first.'); return; }
+    const site = spot.site, folder = spot.room ? spot.room.id : spot.place, urgent = !!($('ph-urgent') && $('ph-urgent').checked), batch = crypto.randomUUID(), added = [];
     let n = 0;
     for (const x of todo) {
       n++; say(`Uploading ${n} of ${todo.length}…`);
@@ -5825,9 +5838,10 @@ function phFormPop(anchor, o) {
         u = await bucket.upload(thumb, small.blob, { contentType: 'image/jpeg', upsert: false, cacheControl: '31536000' });
         if (u.error) throw u.error;
         const day = !dayTouched && phFileDay(x.f) ? phFileDay(x.f) : $d.value;
-        const r = await sb.rpc('cult_photo_add', { p: { site, ...tags, taken_on: day, path, thumb, width: big.w, height: big.h, bytes: big.blob.size } });
+        const r = await sb.rpc('cult_photo_add', { p: { site, ...tags, taken_on: day, path, thumb, width: big.w, height: big.h, bytes: big.blob.size, urgent, batch } });
         if (r.error) throw r.error;
         x.done = true; x.why = null;
+        if (r.data && r.data.id) added.push(r.data.id);
       } catch (e) { x.why = String(e && e.message || e); }
     }
     save.disabled = false;
@@ -5836,6 +5850,13 @@ function phFormPop(anchor, o) {
     for (const k of Object.keys(S.ph.rows)) S.ph.at[k] = 0;
     if (tags.room_id) phLoad('room:' + tags.room_id, true);
     phLoad('all', true);
+    let mailWhy = null;   // the urgent ones just added (and any whose email didn't go): one email to the admins
+    const ids = [...(alertIds || []), ...(urgent ? added : [])];
+    if (ids.length) {
+      say('Emailing the admins…'); const a = await sb.rpc('cult_photo_alert', { p_ids: ids });
+      if (a.error) { mailWhy = a.error.message; alertIds = ids; } else alertIds = null;
+    }
+    if (mailWhy) { say(`${good} uploaded, but the urgent email didn't go: ${mailWhy}. Press Upload to try the email again.${bad.length ? ` ${bad.length} didn't upload.` : ''}`); return; }
     if (!bad.length) { closePop(); S.peek.photos = 1; const p = document.querySelector('#view-room .panel[data-p="photos"]'); if (p) openPanel('photos', false); return; }
     say(`${good ? `${good} uploaded. ` : ''}${bad.length} didn't: ${bad.map(x => `${x.f.name || 'a photo'} (${x.why})`).join('; ')}. Upload tries ${bad.length === 1 ? 'it' : 'them'} again.`);
   });
@@ -9389,6 +9410,7 @@ function demoClient(D) {
   const RPC = {
     cult_photo_add: a => { const row = { id: ++phSeq, ...a.p, uploaded_by: PV, uploaded_at: new Date().toISOString(), updated_by: null, updated_at: null }; T.cult_photos.push(row); return row; },
     cult_photo_set: a => { const r = T.cult_photos.find(x => x.id === a.p_id); if (r) Object.assign(r, a.p, { updated_by: PV, updated_at: new Date().toISOString() }); return r; },
+    cult_photo_alert: a => ({ ok: true, id: (a.p_ids || []).length }),
     cult_photo_delete: a => { if (a.p_restore) { const i = phGone.findIndex(x => x.id === a.p_id); if (i >= 0) T.cult_photos.push(phGone.splice(i, 1)[0]); }
       else { const i = T.cult_photos.findIndex(x => x.id === a.p_id); if (i >= 0) phGone.push(T.cult_photos.splice(i, 1)[0]); } return { ok: true }; },
     cult_whoami: () => ({ view: true, work: true, edit: true, lists: true, yields: true, listed: true, email: PV, live: true, ...(D.whoami || {}) }),

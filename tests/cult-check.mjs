@@ -1905,11 +1905,27 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
 { const ph = readFileSync(new URL('../supabase/cult-photos.sql', import.meta.url), 'utf8');
   ok(/values \('cult-photos', 'cult-photos', false,/.test(ph) && /on conflict \(id\) do update set public = false/.test(ph)
     && /create policy cult_photos_read on storage\.objects for select to authenticated\s+using \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and \(storage\.foldername\(name\)\)\[1\] = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\)\);/.test(ph)
-    && /create policy cult_photos_upload on storage\.objects for insert to authenticated\s+with check \(bucket_id = 'cult-photos' and public\.cult_can_work\(\) and \(storage\.foldername\(name\)\)\[1\] = any/.test(ph)
+    && /create policy cult_photos_upload on storage\.objects for insert to authenticated\s+with check \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and public\.cult_preview_site\(\) is null\s+and \(storage\.foldername\(name\)\)\[1\] = any/.test(ph)
     && !/for (update|delete|all) to authenticated/.test(ph) && /using \(public\.cult_can_view\(\) and deleted_at is null and site = any/.test(ph)
     && /o\.owner = auth\.uid\(\) or o\.owner_id = auth\.uid\(\)::text\)\) <> 2 then raise exception/.test(ph)
     && /if k = 'plant' and st is null then raise exception/.test(ph) && /if k = 'zone' and z is null then raise exception/.test(ph),
-    "photos: a private bucket read by the person's facilities and written only by who may check off tasks there, never overwritten or deleted; a row only for files the caller uploaded");
+    "photos: a private bucket read and written by the person's facilities only (any user, never in Grower view), never overwritten or deleted; a row only for files the caller uploaded");
+  ok(/create or replace function public\.cult_photo_alert\(p_ids bigint\[\]\)/.test(ph) && /and urgent and lower\(uploaded_by\) = lower\(coalesce\(who, ''\)\) and uploaded_at > now\(\) - interval '1 hour';/.test(ph)
+    && /if exists \(select 1 from public\.cult_photo_alerts a where a\.photo_ids && p_ids\) then raise exception/.test(ph) && /perform public\.cult_notify\('photos', aid\);/.test(ph)
+    && /revoke all on function public\.cult_photo_alert_to\(\) from public, anon, authenticated;/.test(ph)
+    && /const ids = \[\.\.\.\(alertIds \|\| \[\]\), \.\.\.\(urgent \? added : \[\]\)\];/.test(html) && /const a = await sb\.rpc\('cult_photo_alert', \{ p_ids: ids \}\);/.test(html)
+    && /if \(a\.error\) \{ mailWhy = a\.error\.message; alertIds = ids; \} else alertIds = null;/.test(html) && /if \(!todo\.length && !alertIds\)/.test(html)
+    && /const phCanAdd = \(\) => !!\(S\.me && S\.me\.view\);/.test(html),
+    "photos: any user adds photos; Urgent emails the admins the photos just added, once, and only the uploader's own; an email that didn't go is sent again by Upload");
+  { const cn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
+    ok(/create or replace function public\.cult_photo_alert_check\(\) returns int/.test(ph) && /where a\.emailed_at is null and a\.tries < 4 and a\.created_at > now\(\) - interval '6 hours'\s+and coalesce\(a\.tried_at, a\.created_at\) < now\(\) - interval '4 minutes' loop/.test(ph)
+      && /select cron\.schedule\('cult-photo-alerts', '\*\/5 \* \* \* \*', \$cron\$select public\.cult_photo_alert_check\(\)\$cron\$\);/.test(ph)
+      && /if \(mark\) await db\.from\("cult_photo_alerts"\)\.update\(\{ tries: \(a\.tries \|\| 0\) \+ 1, tried_at: new Date\(\)\.toISOString\(\) \}\)\.eq\("id", id\);/.test(cn)
+      && /if \(!dry && !preview && rt\?\.waitUntil\) \{\s+rt\.waitUntil\(work\.catch\(/.test(cn) && /return json\(\{ started: true \}, 202\);/.test(cn),
+      'photos: the urgent email answers pg_net at once and sends in the background; one that fails is tried again every 5 minutes, 4 tries in all'); }
+  ok(/if \(!P\.rows\.all \|\| Date\.now\(\) - \(P\.at\.all \|\| 0\) > 120e3 \|\| P\.go\) setTimeout\(\(\) => phLoad\('all'\), 0\);/.test(html)
+    && /if \(key === 'all' && P\.go && S\.photos\) force = true;/.test(html),
+    "photos: the urgent email's link opens its photo, even with the Photos page already open");
   ok(/<button type="button" data-pg="photos">Photos<\/button>/.test(html) && /S\.photos = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && \/\(\?:\^#\|&\)photos\\b\//.test(html)
     && /else if \(photos\) renderPhotos\(\);/.test(html) && /h \+= photosPanel\(V, canWork\);/.test(html) && /'runs', 'photos'\];/.test(html),
     'photos: a Photos button in the top bar opens #photos; each room page has a Photos panel after Tasks, folded at first');

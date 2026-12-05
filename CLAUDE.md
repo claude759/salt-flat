@@ -1672,8 +1672,19 @@ launch. The check fails if one of the three pieces is missing.
   fails stays listed and Upload tries it again. A press opens the viewer (the photo, its tags, who added it; arrows step through
   the list shown); whoever added it, or someone who sets up rooms, has Edit tags (`cult_photo_set`) and Remove (hidden, file
   kept, Undo; `cult_photo_delete`). Shown through hour-long signed links. `supabase/cult-photos.sql` (applied from Gianni's Mac):
-  the bucket is read by anyone who may open the app and has that facility (its first folder) and written only by who may check off
-  tasks there; no update or delete rules on the files; `cult_photos` rows read like the other tables, a row only for files the
-  caller uploaded. Checked 2026-12-04 by a rolled-back run as an Olympic grower and an admin
-  (`~/claude-sql/pending/cult-photos-verify.sql`, 14 of 14). Nothing in Grower view.
+  the bucket is read and written by anyone who may open the app and has that facility (its first folder); no update or delete
+  rules on the files; `cult_photos` rows read like the other tables, a row only for files the caller uploaded. **Anyone who can
+  open the app adds photos** (Gianni, 2026-12-05: "Any user should be able to upload photos, but should only be able to see
+  photos for their facility"; it was who may check off tasks), and sees only their facilities' photos (admins see all).
+  Checked by a rolled-back run as an Olympic grower and an admin (`~/claude-sql/pending/cult-photos-verify.sql`, 19 of 19 on
+  2026-12-05). Nothing in Grower view.
+  **Urgent** (Gianni, 2026-12-05, of his text to Victoria: "tag the photo as urgent or something like that so when it's uploaded
+  all admins get an email notification"): a box on Add photos. Once its photos are uploaded, `cult_photo_alert` makes one
+  `cult_photo_alerts` row (the caller's own urgent photos added in the last hour, one facility, never sent before) and
+  cult-notify's 'photos' job emails them, attached (10 and 12 MB at most; the rest through the link), to `cult_photo_alert_to()`:
+  this app's admins and the BA app's admins of every region who have opened it, never a login removed or deleted here (6 on
+  2026-12-05). Its button opens the first photo (`#photos&photo=<id>`, even with the page already open). The job answers pg_net
+  at once and sends in the background (`EdgeRuntime.waitUntil`); a send that fails is tried again by `cult_photo_alert_check()`
+  (cron `cult-photo-alerts`, every 5 minutes, 4 tries in all, for 6 hours), and when the page's own request fails, Upload sends
+  it again. Urgent photos carry an Urgent badge on the grid and in the viewer.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

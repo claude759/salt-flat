@@ -29,6 +29,14 @@
 //                     the room, where each is a task to mark complete. To the room's facility's growers (when to_growers) and
 //                     cult_runoff_recipients, copying its rows marked cc. dry: true answers with the email; preview: true sends
 //                     it as "Draft:" to cult_invite_cc (Gianni) and marks nothing.
+//   job:'photos'    - from cult_photo_alert() (supabase/cult-photos.sql; Gianni, 2026-12-05: "tag the photo as urgent ... so when
+//                     it's uploaded all admins get an email notification"): the photos someone marked urgent, with their tags,
+//                     attached (at most 10 and 12 MB), to cult_photo_alert_to() (this app's admins, and the BA app's admins of every
+//                     region who have opened it), with a link that opens the first in the app. Once an alert
+//                     (cult_photo_alerts.emailed_at). It answers at once and sends in the background (the photos take longer
+//                     than pg_net waits); a send that fails is tried again by cult_photo_alert_check() every 5 minutes, 4 tries
+//                     in all. dry: true answers with the email; preview: true sends it as "Draft:" to cult_invite_cc (Gianni)
+//                     and marks nothing.
 //   job:'rollover'  - from cult_checklist_submit() on a closing checklist (supabase/cult-checklists.sql; Gianni, 2026-12-03: "if a
 //                     room closeout checklist is submitted and there are still unfinished tasks, they should automatically roll
 //                     over to the next day ... and me, raul, and the facilities growers should get an email notification of the
@@ -73,14 +81,14 @@ const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("e
 // non-ASCII or starts with "=?" (and breaks it), so the subject stays ASCII and never starts with "=?"
 const LEAF = " =?UTF-8?B?8J+Mvw==?= ";
 let _smtp: SMTPClient | null = null;
-async function sendMail(to: string[], subject: string, html: string, text: string, cc: string[] = []) {
+async function sendMail(to: string[], subject: string, html: string, text: string, cc: string[] = [], attachments: any[] = []) {
   if (!GMAIL_USER || !GMAIL_PASS) throw new Error("email_not_configured");
   _smtp ??= new SMTPClient({
     connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: GMAIL_USER, password: GMAIL_PASS } },
   });
   const flat = html.replace(/\n\s*/g, "");                       // see ba-notify: no '=20' lines
   const ascii = LEAF + subject.replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, ""); // see ba-notify: ASCII subjects (the leaf is ASCII too)
-  await _smtp.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, ...(cc.length ? { cc } : {}), subject: ascii, content: text, html: flat } as never);
+  await _smtp.send({ from: `${FROM_NAME} <${GMAIL_USER}>`, to, ...(cc.length ? { cc } : {}), subject: ascii, content: text, html: flat, ...(attachments.length ? { attachments } : {}) } as never);
 }
 function dropMail() {
   const c = _smtp;
@@ -508,6 +516,87 @@ async function rollover(id: number, dry: boolean, preview = false) {
   return { sent: to.length, cc: cc.length, tasks: n, ...(logged ? {} : { logged: false }) };
 }
 
+// ---- Photos marked urgent ----
+const PH_KIND: Record<string, string> = { room: "Whole room", zone: "Room zone", plant: "Plant", nugs: "Trimmed nugs", dry: "Drying", pest: "Pests or problem", other: "Other" };
+async function photos(id: number, dry: boolean, preview = false) {
+  if (!Number.isFinite(id)) return { sent: 0, why: "no alert id" };
+  const { data: a, error } = await db.from("cult_photo_alerts").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!a) return { sent: 0, why: "no such alert" };
+  const mark = !dry && !preview;
+  if (mark && a.emailed_at) return { sent: 0, why: "already sent" };
+  if (mark) await db.from("cult_photo_alerts").update({ tries: (a.tries || 0) + 1, tried_at: new Date().toISOString() }).eq("id", id);
+  const fail = async (why: string) => { if (mark) await db.from("cult_photo_alerts").update({ error: why }).eq("id", id); return { sent: 0, why }; };
+  const { data: ps, error: pErr } = await db.from("cult_photos").select("id,site,room_id,place,run_no,kind,zone,strain,note,taken_on,path,uploaded_by")
+    .in("id", a.photo_ids || []).is("deleted_at", null).order("id");
+  if (pErr) throw new Error(pErr.message);
+  if (!ps || !ps.length) return await fail("no photos");
+  const roomIds = [...new Set(ps.map((p: any) => p.room_id).filter(Boolean))];
+  const { data: rooms } = roomIds.length ? await db.from("cult_rooms").select("id,name").in("id", roomIds) : { data: [] as any[] };
+  const rn = new Map((rooms || []).map((r: any) => [r.id, r.name]));
+  const where = (p: any) => (p.room_id ? rn.get(p.room_id) || p.room_id : `${SITES[p.site] || p.site} ${p.place === "veg" ? "Veg" : "Dry room"}`);
+  const what = (p: any) => (p.kind === "zone" && p.zone ? `Zone ${p.zone}` : (PH_KIND[p.kind] || "Photo") + (p.zone ? `, zone ${p.zone}` : ""));
+  const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  // the photos themselves, attached: at most 10 and 12 MB in all (the rest are in the app)
+  const att: any[] = []; let size = 0, left = 0;
+  for (const [i, p] of ps.entries()) {
+    if (att.length >= 10) { left++; continue; }
+    try {
+      const { data: b, error: dErr } = await db.storage.from("cult-photos").download(p.path);
+      if (dErr || !b) throw dErr || new Error("no file");
+      const bytes = new Uint8Array(await b.arrayBuffer());
+      if (size + bytes.length > 12e6) { left++; continue; }
+      size += bytes.length;
+      att.push({ filename: `${slug(where(p))}-${p.taken_on}-${i + 1}.jpg`, content: bytes, contentType: "image/jpeg", encoding: "binary" });
+    } catch { left++; }
+  }
+  const n = ps.length, first = ps[0], same = ps.every((p: any) => where(p) === where(first));
+  const subject = `${preview ? "Draft: " : ""}${n === 1 ? "Urgent photo" : `${n} urgent photos`}: ${where(first)}${same ? "" : " and more"} · ${what(first)}${first.strain ? ` · ${first.strain}` : ""}`;
+  const rows = ps.map((p: any) => `<tr><td style="padding:6px 0;border-bottom:1px solid #f0f0f0"><b>${esc(where(p))}</b> &middot; ${esc(what(p))}`
+    + `${p.strain ? ` &middot; ${esc(p.strain)}` : ""}${p.run_no ? ` &middot; Run ${p.run_no}` : ""} &middot; taken ${esc(dayLabel(p.taken_on))}`
+    + `${p.note ? `<div style="font-style:italic;color:#444">${esc(p.note)}</div>` : ""}</td></tr>`).join("");
+  const link = `${PAGE_URL}#photos&photo=${first.id}`;
+  const html = shell(n === 1 ? "Urgent photo" : `${n} urgent photos`,
+    `<p style="margin:0 0 8px"><b>${esc(who(a.sent_by))}</b> marked ${n === 1 ? "this photo" : `these ${n} photos`} urgent at ${esc(clock(a.created_at))}:</p>`
+    + `<table style="width:100%;border-collapse:collapse;font-size:14px">${rows}</table>`
+    + `<p style="margin:12px 0 0">${att.length ? `${att.length === 1 ? "The photo is" : `${att.length} photos are`} attached${left ? `; ${left} more ${left === 1 ? "is" : "are"} in the app` : ""}.` : `Open the app to see ${n === 1 ? "it" : "them"}.`}</p>`
+    + button(link, n === 1 ? "Open it in the Cultivation app" : "Open them in the Cultivation app"));
+  const plain = `${who(a.sent_by)} marked ${n === 1 ? "this photo" : `these ${n} photos`} urgent at ${clock(a.created_at)}:\n`
+    + ps.map((p: any) => `- ${where(p)} · ${what(p)}${p.strain ? ` · ${p.strain}` : ""}${p.run_no ? ` · Run ${p.run_no}` : ""} · taken ${dayLabel(p.taken_on)}${p.note ? `. ${p.note}` : ""}`).join("\n")
+    + `\nOpen in the app: ${link}\n`;
+  let to: string[];
+  if (preview) to = await harvestCc([]);
+  else {
+    const { data: rs, error: rErr } = await db.rpc("cult_photo_alert_to");
+    if (rErr) throw new Error(rErr.message);
+    to = [...new Set((rs || []).map((r: any) => String(r.email || "").toLowerCase()).filter((e: string) => e.includes("@")))];
+  }
+  if (dry) return { dry: true, to: to.length, attachments: att.length, bytes: size, subject, html };
+  if (!to.length) return await fail("no admins to send to");
+  try {
+    try { await sendMail(to, subject, html, plain, [], att); }
+    catch (e1) {
+      dropMail();   // a connection gone stale: once more as it was
+      try { await sendMail(to, subject, html, plain, [], att); }
+      catch (e2) {  // the photos couldn't go as files: the email still goes, with the link
+        if (!att.length) throw e2;
+        dropMail();
+        const note = `<p style="margin:12px 0 0;color:#b54708">The photos couldn't be attached; open them in the app.</p>`;
+        await sendMail(to, subject, html.replace(/<p style="margin:12px 0 0">[^<]*<\/p>/, note), plain, []);
+        att.length = 0;
+      }
+    }
+  } catch (e) {
+    if (mark) await db.from("cult_photo_alerts").update({ error: String((e as Error)?.message ?? e).slice(0, 300) }).eq("id", id);
+    throw e;
+  }
+  if (mark) {
+    const { error: uErr } = await db.from("cult_photo_alerts").update({ emailed_at: new Date().toISOString(), sent_to: to, error: null }).eq("id", id);
+    return { sent: to.length, attachments: att.length, ...(uErr ? { logged: false } : {}) };
+  }
+  return { sent: to.length, preview: true, attachments: att.length };
+}
+
 Deno.serve(async (req) => {
   try {
     if (req.method !== "POST") return json({ error: "POST only" }, 405);
@@ -521,6 +610,15 @@ Deno.serve(async (req) => {
     if (body.job === "remind") return json(await remind(Number(body.id), body.dry === true));
     if (body.job === "runoff") return json(await runoff(Number(body.id), body.dry === true, body.preview === true));
     if (body.job === "rollover") return json(await rollover(Number(body.id), body.dry === true, body.preview === true));
+    if (body.job === "photos") {
+      const dry = body.dry === true, preview = body.preview === true, work = photos(Number(body.id), dry, preview);
+      const rt = (globalThis as any).EdgeRuntime;   // answer pg_net at once (it waits 5 s) and send in the background
+      if (!dry && !preview && rt?.waitUntil) {
+        rt.waitUntil(work.catch((e: unknown) => { dropMail(); console.error("photos", String((e as Error)?.message ?? e)); }));
+        return json({ started: true }, 202);
+      }
+      return json(await work);
+    }
     return json({ error: "unknown job" }, 400);
   } catch (e) {
     dropMail();
