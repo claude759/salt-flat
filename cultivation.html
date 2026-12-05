@@ -71,7 +71,21 @@
   .ph-f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)} .ph-f input{width:160px}
   .ph-day{margin:14px 0 6px;font-size:12.5px;font-weight:600;color:var(--muted)}
   .ph-undo{margin:0 0 10px;font-size:13px}
-  .ph-files{display:flex;flex-wrap:wrap;gap:6px;align-items:center} .ph-files img{width:52px;height:52px;object-fit:cover;border-radius:6px}
+  .ph-files{display:flex;flex-wrap:wrap;gap:6px;align-items:center} .ph-files img{width:52px;height:52px;object-fit:cover;border-radius:6px;display:block}
+  .cb{position:relative;display:block} .cb input{width:100%;padding-right:30px;box-sizing:border-box}
+  .cb-b{position:absolute;right:1px;top:1px;bottom:1px;width:28px;border:0;background:transparent;cursor:pointer;color:var(--muted);padding:0}
+  .cb-b::after{content:'';position:absolute;left:50%;top:50%;margin:-2px 0 0 -5px;border:5px solid transparent;border-top-color:currentColor}
+  .cb input:disabled ~ .cb-b{opacity:.35;cursor:default}
+  .cb-l{position:absolute;left:0;right:0;top:calc(100% + 3px);z-index:50;max-height:230px;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:8px;box-shadow:0 8px 22px rgba(0,0,0,.22);padding:3px 0}
+  .cb-l[hidden]{display:none} .cb-o{padding:7px 10px;font-size:13px;color:var(--text);cursor:pointer;line-height:1.3} .cb-o.on,.cb-o:hover{background:var(--panel2)}
+  .cb-o.sel{font-weight:600} .cb-none{padding:7px 10px;font-size:12.5px;color:var(--muted)}
+  @media (max-width:640px){.cb input{font-size:16px}.cb-o{padding:10px 12px;font-size:15px}}
+  .ph-pick{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);position:relative} .ph-pb{display:flex;flex-wrap:wrap;gap:8px}
+  .ph-pick label.btn{cursor:pointer;color:var(--text);font-size:13px}
+  .ph-hid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0}
+  .ph-cambox{display:flex;flex-direction:column;gap:6px} .ph-cambox[hidden]{display:none} .ph-cambox video{width:100%;max-height:50vh;background:#000;border-radius:8px}
+  .ph-fi{position:relative;display:inline-block} .ph-fi.done img{opacity:.45}
+  .ph-fx{position:absolute;top:-6px;right:-6px;width:20px;height:20px;border-radius:50%;border:0;background:var(--panel);color:var(--text);box-shadow:0 0 0 1px var(--line2);font-size:13px;line-height:20px;padding:0;cursor:pointer}
   #phv{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.9);display:flex;flex-direction:column;color:#f3f3f3}
   #phv[hidden]{display:none}
   #phv .phv-top{display:flex;align-items:center;gap:12px;padding:10px 14px} #phv .phv-n{font-size:12.5px;color:#bbb}
@@ -5540,8 +5554,13 @@ function phSpots(site) {
 // a room's runs, newest first, as the room page numbers them (CM.runs): the one in the room, then those before, then the next
 function phRuns(room) {
   const today = CM.todayLA(), V = roomView(room, today), RN = runsOf(V, today), out = [];
-  const lab = r => (r.kind === 'cur' ? `Run ${r.n} · ${r.state === 'flowering' ? 'in flower' : r.state} now${r.flip ? `, flipped ${CM.short(r.flip.d)}` : ''}`
-    : r.kind === 'next' ? `Run ${r.n} · next${r.flip ? `, flips ${CM.short(r.flip.d)}` : ''}` : `Run ${r.n} · harvested ${CM.short(r.harvest.last || r.harvest.d)}`);
+  // each run from its start (its clone cut, else its flip) to its end (its trim's last day, else its harvest), as the timeline has
+  // them (Gianni, 2026-12-05: "next to the run number is should show the run's beginning and ending date")
+  const span = r => {
+    const a = (r.cut && r.cut.d) || (r.flip && r.flip.d), z = (r.trim && (r.trim.z || r.trim.a)) || (r.harvest && (r.harvest.last || r.harvest.d));
+    return a && z ? `${CM.short(a)} to ${CM.short(z)}` : a ? `from ${CM.short(a)}` : z ? `to ${CM.short(z)}` : '';
+  };
+  const lab = r => `Run ${r.n}${span(r) ? ` · ${span(r)}` : ''}${r.kind === 'cur' ? ' · now' : r.kind === 'next' ? ' · next' : ''}`;
   for (const r of RN.next.slice().reverse()) if (r.n) out.push({ r, w: lab(r) });
   if (RN.cur && RN.cur.n) out.push({ r: RN.cur, w: lab(RN.cur) });
   for (const r of RN.past.slice().reverse()) if (r.n) out.push({ r, w: lab(r) });
@@ -5570,6 +5589,60 @@ function phStrains(R, run) {
   for (const x of R.runs) { if (x.r.crop && Array.isArray(x.r.crop.strains)) for (const s of x.r.crop.strains) add(s); if (x.r.plan && Array.isArray(x.r.plan.zones)) for (const z of x.r.plan.zones) add(z.strain); }
   return out;
 }
+// the strains a facility grows now (its rooms' zones and Metrc's plants in flower), or every facility's the person sees
+function phSiteStrains(site) {
+  const out = [], today = CM.todayLA(), add = n => { const s = String(n && (n.name || n.strain || n) || '').trim(); if (s && !out.some(x => CM.key(x) === CM.key(s))) out.push(s); };
+  for (const room of (S.ovAll || S.rooms).filter(r => !site || r.site === site)) {
+    const V = roomView(room, today);
+    for (const z of V.placed.slots) add(z.name);
+    for (const x of V.P.strains || []) add(x);
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+// a typable dropdown (Gianni's rule for every pick-list; 2026-12-05: "grow run should be typable dropdown ... same with zone and
+// strain"): the whole list on a press or on focus (a datalist shows only what matches the words already in the box), narrowed as
+// you type; a press, or Enter on the one lit, picks it, Escape closes the list. The box's own change then resolves the words
+// with pickFrom, so typed words still pick only what is on the list. Its choices are the form's <datalist> (listId), read as it opens.
+let phCbOpen = null;
+function phCombo(inp, listId) {
+  if (!inp || inp.readOnly || inp.dataset.cb) return;
+  inp.dataset.cb = '1';
+  inp.removeAttribute('list');
+  const wrap = document.createElement('span'); wrap.className = 'cb';
+  inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
+  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'cb-b'; btn.tabIndex = -1; btn.setAttribute('aria-label', 'Show the choices');
+  const box = document.createElement('div'); box.className = 'cb-l'; box.hidden = true; box.id = inp.id + '-cb'; box.setAttribute('role', 'listbox');
+  wrap.appendChild(btn); wrap.appendChild(box);
+  inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-controls', box.id); inp.setAttribute('aria-expanded', 'false'); inp.setAttribute('aria-autocomplete', 'list');
+  let shown = [], act = -1, all = true;
+  const opts = () => { const d = document.getElementById(listId); return d ? [...d.options].map(o => o.value) : []; };
+  const draw = () => {
+    const o = opts(), k = CM.key(inp.value);
+    shown = all || !k ? o : o.filter(x => CM.key(x).includes(k));
+    if (act >= shown.length) act = shown.length - 1;
+    box.innerHTML = shown.length ? shown.map((x, i) => `<div class="cb-o${i === act ? ' on' : ''}${x === inp.dataset.ok ? ' sel' : ''}" role="option" aria-selected="${x === inp.dataset.ok}" data-i="${i}">${esc(x)}</div>`).join('')
+      : `<div class="cb-none">${o.length ? 'Nothing on the list has that' : 'Nothing to pick here'}</div>`;
+    box.hidden = false; inp.setAttribute('aria-expanded', 'true');
+    const on = box.querySelector('.cb-o.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  };
+  const close = () => { box.hidden = true; act = -1; inp.setAttribute('aria-expanded', 'false'); if (phCbOpen === close) phCbOpen = null; };
+  const choose = i => { const x = shown[i]; if (x == null) return; inp.value = x; close(); inp.dispatchEvent(new Event('change')); };
+  const open = () => { if (inp.disabled) return; if (phCbOpen && phCbOpen !== close) phCbOpen(); phCbOpen = close; all = true; act = -1; draw(); };   // one list open at a time
+  inp.addEventListener('focus', open);
+  inp.addEventListener('click', () => { if (box.hidden) open(); });
+  inp.addEventListener('input', () => { all = false; act = -1; draw(); });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (box.hidden) open(); act = Math.max(0, Math.min(shown.length - 1, act + (e.key === 'ArrowDown' ? 1 : -1))); draw(); }
+    else if (e.key === 'Enter' && !box.hidden && act >= 0) { e.preventDefault(); e.stopImmediatePropagation(); choose(act); }
+    else if (e.key === 'Escape' && !box.hidden) { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'Tab') close();
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) close(); }, 150));
+  box.addEventListener('mousedown', e => e.preventDefault());   // the box keeps the focus while a choice is pressed
+  box.addEventListener('click', e => { const o = e.target.closest('.cb-o'); if (o) choose(+o.dataset.i); });
+  btn.addEventListener('mousedown', e => e.preventDefault());
+  btn.addEventListener('click', () => { if (inp.disabled) return; if (box.hidden) { inp.focus(); open(); } else close(); });
+}
 // Add photos (and Edit tags): the photos, the room (fixed on a room page), the run, what they are of, the zone, the strain, the
 // day taken and a note. Every pick-list is typable; what was typed is resolved with pickFrom, else refused and the last good
 // choice kept. Each photo is shrunk, uploaded (the photo and its thumbnail) and recorded in turn; a photo that fails stays
@@ -5586,7 +5659,11 @@ function phFormPop(anchor, o) {
   const h = `<h4><span>${edit ? 'Edit tags' : 'Add photos'}</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
     <datalist id="ph-spot-l">${spots.map(s => `<option value="${esc(s.w)}"></option>`).join('')}</datalist><datalist id="ph-kind-l">${KW.map(w => `<option value="${esc(w)}"></option>`).join('')}</datalist>
     <datalist id="ph-run-l"></datalist><datalist id="ph-zone-l"></datalist><datalist id="ph-strain-l"></datalist>
-    <div class="pform">${edit ? '' : '<label>Photos<input type="file" id="ph-file" accept="image/*" multiple></label><div class="ph-files" id="ph-files"></div>'}
+    <div class="pform">${edit ? '' : `<div class="ph-pick"><span class="ph-pl">Photos</span><span class="ph-pb">`
+      + `<label class="btn" id="ph-take" for="ph-cam" role="button" tabindex="0">Take photo</label><label class="btn" id="ph-choose" for="ph-file" role="button" tabindex="0">Choose photos</label></span>`
+      + `<input type="file" id="ph-cam" class="ph-hid" accept="image/*" capture="environment" tabindex="-1"><input type="file" id="ph-file" class="ph-hid" accept="image/*" multiple tabindex="-1"></div>`
+      + `<div class="ph-cambox" id="ph-cambox" hidden><video id="ph-video" playsinline muted></video><span class="ph-pb"><button class="btn primary" type="button" id="ph-snap">Snap</button><button class="btn" type="button" id="ph-camdone">Done</button></span></div>`
+      + '<div class="ph-files" id="ph-files"></div>'}
     <label>Room${fixedRoom ? `<input type="text" id="ph-spot" class="fixed" value="${esc(fixedRoom.name)}" readonly aria-readonly="true" tabindex="-1">`
       : `<input type="text" id="ph-spot" list="ph-spot-l" value="${esc(spot ? spot.w : '')}" data-ok="${esc(spot ? spot.w : '')}" autocomplete="off" placeholder="Type a room">`}</label>
     <label>What it is<input type="text" id="ph-kind" list="ph-kind-l" value="${esc(phKindWord(kind))}" data-ok="${esc(phKindWord(kind))}" autocomplete="off"></label>
@@ -5597,13 +5674,28 @@ function phFormPop(anchor, o) {
     <label>Note<input type="text" id="ph-note" maxlength="500" value="${esc(edit && edit.note || '')}" placeholder="Optional"></label></div>
     <div class="pickmsg" id="ph-msg"></div><div class="ed act"><span class="grow"></span><button class="btn primary" type="button" id="ph-save">${edit ? 'Save' : 'Upload'}</button></div>`;
   showPop(h, anchor, { wide: true });
+  for (const [id, l] of [['ph-spot', 'ph-spot-l'], ['ph-kind', 'ph-kind-l'], ['ph-run', 'ph-run-l'], ['ph-zone', 'ph-zone-l'], ['ph-strain', 'ph-strain-l']]) phCombo($(id), l);   // before the boxes' own keys
   const $s = $('ph-spot'), $k = $('ph-kind'), $r = $('ph-run'), $z = $('ph-zone'), $st = $('ph-strain'), $d = $('ph-day'), msg = $('ph-msg'), save = $('ph-save');
   const say = t => { msg.textContent = t || ''; };
   // the run, zone and strain boxes follow the room and what the photo is of
   function paint() {
-    const inRoom = !!(spot && spot.room);
+    const inRoom = !!(spot && spot.room), there = spot && spot.place ? `the ${PH_PLACE[spot.place].toLowerCase()}` : '';
     R = inRoom ? phRuns(spot.room) : null;
-    $('ph-run-w').hidden = !inRoom; $('ph-zone-w').hidden = !inRoom;
+    $r.disabled = !inRoom; $z.disabled = !inRoom;
+    $r.placeholder = inRoom ? 'No run' : there ? `No runs in ${there}` : 'Pick a room first';
+    if (inRoom) {   // a room whose runs this page hasn't read yet (the Photos page): read them, then draw the boxes again
+      const id = spot.room.id, hE = S.hist[id], rE = S.runsBy[id];
+      if (!(hE && hE.data) || !(rE && rE.at)) {
+        if (!R.runs.length) $r.placeholder = 'Reading the runs…';
+        if (!reading[id]) {
+          reading[id] = true;
+          Promise.all([hE && hE.data ? null : loadHistory(id), rE && rE.at ? null : loadRuns(spot.room)]).catch(() => null).then(() => {
+            if ($('ph-run') === $r && spot && spot.room && spot.room.id === id) paint();
+          });
+        }
+      }
+    }
+    $z.placeholder = inRoom ? 'No zone' : there ? `No zones in ${there}` : 'Pick a room first';
     if (inRoom) {
       $('ph-run-l').innerHTML = R.runs.map(x => `<option value="${esc(x.w)}"></option>`).join('');
       if (editRun) {   // the photo's own run, once (a run the room no longer lists keeps its number)
@@ -5617,10 +5709,18 @@ function phFormPop(anchor, o) {
       const zc = Z.find(x => x.v === zone);
       $z.value = $z.dataset.ok = zc ? zc.w : zone ? `Zone ${zone}` : '';
       $('ph-zone-t').textContent = kind === 'zone' ? 'Zone (needed)' : 'Zone';
-    } else { run = null; zone = null; }
-    const SL = inRoom ? phStrains(R, run && run.r) : [];
+    } else { run = null; zone = null; $('ph-run-l').innerHTML = ''; $('ph-zone-l').innerHTML = ''; $r.value = $r.dataset.ok = ''; $z.value = $z.dataset.ok = ''; }
+    const SL = strainList();
     $('ph-strain-l').innerHTML = SL.map(s => `<option value="${esc(s)}"></option>`).join('');
     $('ph-strain-t').textContent = kind === 'plant' ? 'Strain (needed)' : 'Strain';
+  }
+  // the strains to pick from: the run's and the room's first, then the rest of the facility's (every facility's with no room yet)
+  const siteStr = {}, reading = {};
+  function strainList() {
+    const L = R ? phStrains(R, run && run.r) : [], k = spot ? spot.site : '*';
+    if (!siteStr[k]) siteStr[k] = phSiteStrains(spot ? spot.site : null);
+    for (const x of siteStr[k]) if (!L.some(y => CM.key(y) === CM.key(x))) L.push(x);
+    return L;
   }
   const pick = (inp, list, set) => {   // the exact choice in any case, else the one that holds the words; empty clears it
     const typed = inp.value.trim();
@@ -5636,7 +5736,7 @@ function phFormPop(anchor, o) {
   };
   const rRun = () => (!R ? true : pick($r, R.runs, x => { run = x; runSet = true; }));
   const rZone = () => (!R ? true : pick($z, phZones(R), x => { zone = x ? x.v : null; }));
-  const rStrain = () => { const SL = R ? phStrains(R, run && run.r) : []; return pick($st, SL.map(s => ({ w: s })), x => { strain = x ? x.w : ''; }); };
+  const rStrain = () => pick($st, strainList().map(s => ({ w: s })), x => { strain = x ? x.w : ''; });
   const wire = (inp, fn, after) => {
     if (!inp || inp.readOnly) return;
     inp.addEventListener('change', () => { say(''); if (fn() && after) after(); });
@@ -5644,14 +5744,49 @@ function phFormPop(anchor, o) {
   };
   wire($s, rSpot, paint); wire($k, rKind, paint); wire($r, rRun, paint); wire($z, rZone); wire($st, rStrain);
   $d.addEventListener('change', () => { dayTouched = true; });
-  const fin = $('ph-file');
-  if (fin) fin.addEventListener('change', () => {
-    files = [...fin.files].map(f => ({ f, why: null, done: false }));
+  // Take photo (Gianni, 2026-12-05: "they should probably be able to open their camera from here too"): on a phone or tablet the
+  // camera app (capture), on a computer its camera here, a photo a Snap; Choose photos takes them from the library or files.
+  // Each pick adds to the list (× leaves one out); the camera stops when the form closes.
+  let stream = null;
+  const camStop = () => { if (stream) { for (const t of stream.getTracks()) t.stop(); stream = null; } const b = $('ph-cambox'); if (b) b.hidden = true; };
+  S.phCamStop = camStop;
+  const drawFiles = () => {
+    const box = $('ph-files'); if (!box) return;
+    box.innerHTML = files.map((x, i) => `<span class="ph-fi${x.done ? ' done' : ''}"><img src="${esc(x.url)}" alt="">${x.done ? '' : `<button type="button" class="ph-fx" data-phfx="${i}" aria-label="Leave this photo out">×</button>`}</span>`).join('')
+      + (files.length ? `<span class="faint">${files.length} photo${files.length === 1 ? '' : 's'}</span>` : '');
+  };
+  const addFiles = list => {
+    for (const f of list) if (f && (!f.type || /^image\//.test(f.type))) files.push({ f, why: null, done: false, url: URL.createObjectURL(f) });
     const d0 = phFileDay(files[0] && files[0].f);
     if (!dayTouched && d0) $d.value = d0;
-    $('ph-files').innerHTML = files.map(x => `<img src="${esc(URL.createObjectURL(x.f))}" alt="">`).join('') + (files.length ? `<span class="faint">${files.length} photo${files.length === 1 ? '' : 's'}</span>` : '');
-    say('');
-  });
+    drawFiles(); say('');
+  };
+  if (!edit) {
+    const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    for (const id of ['ph-cam', 'ph-file']) $(id).addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+    $('ph-take').addEventListener('click', async e => {
+      if (coarse || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;   // the phone's own camera, by the label
+      e.preventDefault();
+      if (stream) return;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+        const v = $('ph-video'); v.srcObject = stream; await v.play(); $('ph-cambox').hidden = false;
+      } catch (err) { camStop(); say("The camera didn't open here (none, or it wasn't allowed). Use Choose photos."); }
+    });
+    for (const id of ['ph-take', 'ph-choose']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(id).click(); } });
+    $('ph-snap').addEventListener('click', async () => {
+      const v = $('ph-video'); if (!v || !v.videoWidth) return;
+      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+      const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+      if (b) addFiles([new File([b], `camera-${Date.now()}.jpg`, { type: 'image/jpeg', lastModified: Date.now() })]);
+    });
+    $('ph-camdone').addEventListener('click', camStop);
+    $('ph-files').addEventListener('click', e => {
+      const b = e.target.closest('[data-phfx]'); if (!b) return;
+      e.stopPropagation();   // the list is drawn again, so the press must not reach the outside-click close
+      const i = +b.dataset.phfx; if (files[i] && !files[i].done) { URL.revokeObjectURL(files[i].url); files.splice(i, 1); drawFiles(); }
+    });
+  }
   paint();
   save.addEventListener('click', async () => {
     say('');
@@ -5673,8 +5808,9 @@ function phFormPop(anchor, o) {
       phLoad('all', true); if (tags.room_id) phLoad('room:' + tags.room_id, true); if (edit.room_id && edit.room_id !== tags.room_id) phLoad('room:' + edit.room_id, true);
       return;
     }
+    camStop();
     const todo = files.filter(x => !x.done);
-    if (!todo.length) { save.disabled = false; say(files.length ? 'All of them are uploaded.' : 'Pick the photos first.'); return; }
+    if (!todo.length) { save.disabled = false; say(files.length ? 'All of them are uploaded.' : 'Take or choose the photos first.'); return; }
     const site = spot.site, folder = spot.room ? spot.room.id : spot.place;
     let n = 0;
     for (const x of todo) {
@@ -5695,6 +5831,7 @@ function phFormPop(anchor, o) {
       } catch (e) { x.why = String(e && e.message || e); }
     }
     save.disabled = false;
+    drawFiles();
     const bad = files.filter(x => !x.done), good = files.length - bad.length;
     for (const k of Object.keys(S.ph.rows)) S.ph.at[k] = 0;
     if (tags.room_id) phLoad('room:' + tags.room_id, true);
@@ -8914,6 +9051,7 @@ function wireZoneEditor(V) {
 
 /* ----- small cards (one at a time, only what was clicked) ----- */
 function closePop() {
+  if (S.phCamStop) { S.phCamStop(); S.phCamStop = null; }   // Add photos' camera, if it is open
   const p = $('pop'); p.hidden = true; p.innerHTML = ''; p.classList.remove('wide');
   for (const x of document.querySelectorAll('.tbl.sel')) x.classList.remove('sel');
   for (const x of document.querySelectorAll('.ty-c.on')) { x.classList.remove('on'); x.setAttribute('aria-expanded', 'false'); }

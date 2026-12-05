@@ -1656,11 +1656,17 @@ launch. The check fails if one of the three pieces is missing.
   during trim, etc"; Gianni: "they should be able to tag the photo with the room number, grow run, what the pic is [trimmed nugs,
   plants(with name), whole rooms, room zone, ect]"). Each room page has a Photos panel after Tasks (folded at first, Add photos in
   its bar) and the top bar has Photos (`#photos`): every facility's photos by day, newest first, with typable Facility, Room, Run
-  and What filters. Add photos (on a phone: the camera or the library, several at once) takes the room (fixed on a room page;
-  else a room, or a facility's Veg or Dry room), the grow run (the room's runs as the room page numbers them: the one in the room
-  by default, the newest harvested for Trimmed nugs or Drying), what it is (Whole room, Room zone, Plant, Trimmed nugs, Drying,
+  and What filters. Add photos has Take photo (a phone's or tablet's camera app; on a computer its camera inside the form, a
+  photo a Snap; Gianni, 2026-12-05: "they should probably be able to open their camera from here too") and Choose photos (the
+  library or files); the photos add up, × leaves one out. It takes the room (fixed on a room page;
+  else a room, or a facility's Veg or Dry room), the grow run (the room's runs as the room page numbers them, each with its start,
+  the clone cut, to its end, the trim's last day: "Run 8 · 9/28 to 12/10 · now"; the one in the room by default, the newest
+  harvested for Trimmed nugs or Drying; read on the Photos page when the room is picked), what it is (Whole room, Room zone, Plant, Trimmed nugs, Drying,
   Pests or problem, Other), the zone (needed for Room zone), the strain (needed for Plant), the day taken (each photo's own day
-  unless one is typed) and a note; every pick-list is typable and resolved with `pickFrom`. Each photo is shrunk on the device to
+  unless one is typed) and a note. Room, What it is, Grow run, Zone and Strain are dropdowns (Gianni, 2026-12-05: "grow run should
+  be typable dropdown ... same with zone and strain"): the whole list on a press, narrowed as you type, one open at a time,
+  resolved with `pickFrom` (`phCombo`); Run and Zone wait for a room; Strain lists the run's and room's strains first, then the
+  facility's (every facility's before a room is picked). Each photo is shrunk on the device to
   2048 px plus a 480 px thumbnail (JPEG, the phone's turn applied, `phShrink`), uploaded to the private `cult-photos` bucket at
   `<facility>/<room or veg or dry>/<uuid>.jpg` (and `_t.jpg`) without overwriting, then recorded (`cult_photo_add`); one that
   fails stays listed and Upload tries it again. A press opens the viewer (the photo, its tags, who added it; arrows step through

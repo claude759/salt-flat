@@ -1921,5 +1921,11 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(/id="ph-spot" list="ph-spot-l"/.test(html) && /id="ph-kind" list="ph-kind-l"/.test(html) && /id="ph-run" list="ph-run-l"/.test(html) && /id="ph-zone" list="ph-zone-l"/.test(html)
     && /id="ph-strain" list="ph-strain-l"/.test(html) && /const w = pickFrom\(list\.map\(x => x\.w\), typed\)/.test(html) && /data-phf="\$\{k\}"/.test(html),
     "photos: the room, what it is, run, zone and strain, and the filters, are typable boxes resolved with pickFrom");
+  ok(/<input type="file" id="ph-cam" class="ph-hid" accept="image\/\*" capture="environment"/.test(html) && /<label class="btn" id="ph-take" for="ph-cam"/.test(html)
+    && /navigator\.mediaDevices\.getUserMedia\(\{ video: \{ facingMode: 'environment'/.test(html) && /if \(S\.phCamStop\) \{ S\.phCamStop\(\); S\.phCamStop = null; \}/.test(html),
+    'photos: Take photo opens the phone camera (capture) or, on a computer, its camera in the form; closing the form stops it');
+  ok(/for \(const \[id, l\] of \[\['ph-spot', 'ph-spot-l'\], \['ph-kind', 'ph-kind-l'\], \['ph-run', 'ph-run-l'\], \['ph-zone', 'ph-zone-l'\], \['ph-strain', 'ph-strain-l'\]\]\) phCombo\(\$\(id\), l\);/.test(html)
+    && /const lab = r => `Run \$\{r\.n\}\$\{span\(r\) \? ` · \$\{span\(r\)\}` : ''\}/.test(html) && /\$r\.placeholder = inRoom \? 'No run' : there \? `No runs in \$\{there\}` : 'Pick a room first';/.test(html),
+    "photos: the room, what it is, run, zone and strain are dropdowns that show their whole list and narrow as you type; a run shows when it began and ended");
 }
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);
