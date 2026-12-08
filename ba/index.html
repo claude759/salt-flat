@@ -4410,14 +4410,17 @@ async function adminBaDetail(baId){
   openSheet(`<div class="loading"><span class="spin"></span></div>`);
   // salaried BAs (Maddy): make sure this period's even-split daily labor exists before we read it
   if(!allPer){ try{ await supabase.rpc('generate_salary_labor',{p_ba:baId, p_period:per.id}); }catch(_){} }
-  const [{data:prof},{data:T},{data:E},{data:H},{data:sub}]=await Promise.all([
+  const [{data:prof},{data:T},{data:E},{data:H},{data:sub},{data:PTO}]=await Promise.all([
     supabase.from('profiles').select('*').eq('id',baId).single(),
     perQ(supabase.from('trips').select('*').eq('ba_id',baId)).order('trip_date'),
     perQ(supabase.from('expenses').select('*').eq('ba_id',baId)).order('expense_date'),
     perQ(supabase.from('hours').select('*').eq('ba_id',baId)).order('work_date'),
     allPer?{data:null}:supabase.from('submissions').select('*').eq('ba_id',baId).eq('period_id',per.id).maybeSingle(),
+    // Gusto paid time off (sick pay, vacation), written by the Gusto sync; shown here only, never in store costs
+    perQ(supabase.from('gusto_pto').select('work_date,hours,amount').eq('ba_id',baId)).order('work_date'),
   ]);
-  state._admProf=prof||null;      // the action buttons name this person in their confirm
+  state._admProf=prof||null;
+  const ptoRows=PTO||[], ptoHrs=ptoRows.reduce((a,x)=>a+Number(x.hours||0),0), ptoPay=ptoRows.reduce((a,x)=>a+Number(x.amount||0),0);      // the action buttons name this person in their confirm
   const mile=(T||[]).reduce((a,x)=>a+ +x.amount,0);
   const {reimb,card}=expSplit(E);
   const labor=(H||[]).reduce((a,x)=>a+Number(x.amount||0),0);
@@ -4461,6 +4464,10 @@ async function adminBaDetail(baId){
         <div class="k" style="${kst}">Total Labor${totHours>0?` · <span id="admHrs">${totHours.toFixed(2)}</span> hrs`:''}${salLabor>0?' · salaried':''}</div>
         <div style="font-size:16px;font-weight:700" id="admLabor">${money(labor)}</div>
         <div class="small muted" style="margin-top:2px">paid through payroll — not part of reimbursement</div></div>
+      ${ptoRows.length?`<div style="text-align:center;margin-top:10px;border-top:1px solid var(--line);padding-top:10px" id="admPto">
+        <div class="k" style="${kst}">Paid time off · ${ptoHrs.toFixed(2)} hrs</div>
+        <div style="font-size:16px;font-weight:700">${money(ptoPay)}</div>
+        <div class="small muted" style="margin-top:2px">sick pay or vacation, from Gusto · ${ptoRows.map(x=>`${fmtDate(x.work_date)} ${Number(x.hours).toFixed(2).replace(/\.00$/,'')} h`).join(' · ')}</div></div>`:''}
       ${catRows?`<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:8px">
         <div class="small muted center" style="text-transform:uppercase;letter-spacing:.3px;font-weight:700;margin-bottom:4px">Expenses by category ${card>0?`<span style="text-transform:none;font-weight:400">· 💳 = on company card</span>`:''}</div>
         ${catRows}</div>`:''}
