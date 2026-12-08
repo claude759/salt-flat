@@ -545,7 +545,7 @@ function normalize(s){
   for(const e of (Array.isArray(s.expenses)?s.expenses:[])){ // costs one of our companies paid for Olympic, and Olympic money one of them holds
     if(!e||typeof e!=='object') continue;
     out.expenses.push({id:normId(e.id,'E'),date:normStr(e.date),payer:normStr(e.payer)||'Filifera',vendor:normStr(e.vendor),what:normStr(e.what),
-      amount:normNum(e.amount)??0,dir:e.dir==='held'?'held':'owes',ref:normStr(e.ref),
+      amount:normNum(e.amount)??0,dir:e.dir==='held'?'held':'owes',ref:normStr(e.ref),kind:normStr(e.kind),
       fileRef:/^[a-z0-9][a-z0-9._-]{2,100}$/.test(normStr(e.fileRef))?normStr(e.fileRef):'',fileUrl:normUrl(e.fileUrl),
       files:(Array.isArray(e.files)?e.files:[]).map(normStr).filter(x=>/^[a-z0-9][a-z0-9._-]{2,100}$/.test(x)).slice(0,6),note:normStr(e.note),
       back:(e.back&&typeof e.back==='object'&&/^\d{4}-\d\d-\d\d$/.test(normStr(e.back.date)))?{date:normStr(e.back.date),how:normStr(e.back.how)}:null}); // settled: the money went back (or the cost was repaid) on back.date
@@ -1471,12 +1471,13 @@ function renderModal(){
   const lineK=!!modal&&String(modal.kind).startsWith('line-')?modal.kind.slice(5):null;
   const team=!!modal&&(modal.kind==='comm'||modal.kind==='wage'||!!lineK), sc=team?teamScope(modal.pkg):null;
   const p=modal&&!team&&findPkg(modal.pkg);
-  if(team?!sc||(lineK&&!LINE[lineK]):(!p||!MODAL_KINDS[modal.kind])){modal=null;ov.style.display='none';return;}
-  const [title,ent]=lineK?[LINE[lineK][0],'oly']:MODAL_KINDS[modal.kind];
-  const body=team?(lineK?lineBody(sc,lineK):modal.kind==='comm'?commBody(sc):wageBody(sc)):modal.kind==='src'?srcBody(p):modal.kind==='pack'?packBody(p):modal.kind==='nabis'?nabisBody(p):modal.kind==='retail'?retailBody(p):modal.kind==='remit'?remitBody(p):modal.kind==='next'?nextBody(p):settleBody(p);
+  const xl=!!lineK&&!!XLINE[lineK];
+  if(team?!sc||(lineK&&!LINE[lineK]&&!xl):(!p||!MODAL_KINDS[modal.kind])){modal=null;ov.style.display='none';return;}
+  const [title,ent]=lineK?[(xl?XLINE[lineK]:LINE[lineK])[0],'oly']:MODAL_KINDS[modal.kind];
+  const body=team?(lineK?(xl?xBody(lineK):lineBody(sc,lineK)):modal.kind==='comm'?commBody(sc):wageBody(sc)):modal.kind==='src'?srcBody(p):modal.kind==='pack'?packBody(p):modal.kind==='nabis'?nabisBody(p):modal.kind==='retail'?retailBody(p):modal.kind==='remit'?remitBody(p):modal.kind==='next'?nextBody(p):settleBody(p);
   const box=document.getElementById('modalBox');
   box.className='modal m-'+ent+((team||modal.kind==='nabis'||modal.kind==='retail')?' wide':'');
-  box.innerHTML=`<div class="mtitle"><span style="color:var(--${ent}Dot)">${esc(team?sc.label:p.strain)} &middot; ${title}</span>
+  box.innerHTML=`<div class="mtitle"><span style="color:var(--${ent}Dot)">${xl?'':esc(team?sc.label:p.strain)+' &middot; '}${title}</span>
     <button class="small" data-act="closeModal">&#10005;</button></div>${body}`;
   ov.style.display='flex';
 }
@@ -1873,6 +1874,42 @@ const LINE={
 const LINE_V={recv:(p)=>p.grams||0,del:(p,c)=>c.unitsSold,gross:(p,c)=>c.gross,cd:(p,c)=>c.discounts+c.credits,net:(p,c)=>c.gross-c.discounts-c.credits,
   unpaid:(p,c)=>c.remitPending,nabis:(p,c)=>c.nabisCollected-c.nabisFees,direct:(p,c)=>c.remitted-(c.nabisCollected-c.nabisFees),cash:(p,c)=>c.remitted,
   pack:(p,c)=>c.labor+c.materials,other:(p,c)=>c.settle.other||0,left:(p,c)=>c.net,unrec:(p,c)=>c.net,owed:(p,c)=>c.net,est:(p,c,pj)=>pj.owed};
+// The costs Filifera paid for Olympic, by kind (Gianni 12/8: "I STILL don't see the deleaf and pedro wages on here?"): a row
+// each in the settlement summary, down to the balance; each opens its rows with their receipts. Never a person's name.
+const XKIND=[['deleaf','Deleaf crew wages','The deleaf and harvest crew’s hours at Olympic’s grow, paid by Filifera through its Gusto payroll: what each person was paid for those hours, plus Filifera’s employer payroll taxes, by pay period. Filifera’s labor invoices to Rio Verde for the same hours are settled here, not paid separately.'],
+  ['cultivator','Cultivator wages','Olympic’s cultivator, on Filifera’s Gusto payroll since 11/2: wages plus Filifera’s employer payroll taxes, by pay period. Settled here with the rest, not paid separately.'],
+  ['bugs','Bugs (pest control)','Beneficial insects for Olympic’s rooms, ordered on Filifera’s vendor accounts (The Plantsman, Koppert), each with its invoice.'],
+  ['supplies','Supplies','Supplies shipped to Olympic on Filifera’s vendor accounts, each with its order.'],
+  ['co2','CO2','CO2 and cylinder rent for Olympic on Filifera’s Cameron Welding Supply account, each with its invoice.'],
+  ['','Other costs','Other bills Filifera paid for Olympic, each with its receipt.']];
+const XLINE=Object.fromEntries([...XKIND.map(([k,l,w])=>['x'+(k||'other'),[l,w,k]]),
+  ['xheld',['Olympic money Filifera holds','Money of Olympic’s that Filifera holds, which goes back to Olympic with the balance.']],
+  ['xpaid',['Payments to Olympic','What Filifera has paid Olympic so far.']],
+  ['xbal',['Balance now','What Filifera owes Olympic today: owed from sales, less the costs Filifera paid for Olympic and the payments made to Olympic, plus any Olympic money Filifera holds.']]]);
+function xRows(k,M=stmtModel()){ // a cost line's rows: Filifera's open ones of that kind (or the money held, or the payments)
+  if(k==='xpaid') return [...state.payments].sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(p=>({date:p.date,what:p.note||'Payment',amount:p.amount||0,files:[]}));
+  if(k==='xheld') return M.fx.filter(e=>e.dir==='held');
+  const kind=XLINE[k]&&XLINE[k][2]; if(kind==null) return [];
+  return M.fx.filter(e=>e.dir==='owes'&&(XKIND.some(([x])=>x&&x===e.kind)?e.kind:'')===kind).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+}
+function xBody(k){
+  const X=XLINE[k]; if(!X) return '';
+  const M=stmtModel(), A=M.all;
+  if(k==='xbal'){
+    const L=[['Owed to Olympic from sales',A.owed/100]];
+    for(const [kind,l] of XKIND){const r=xRows('x'+(kind||'other'),M); if(r.length) L.push(['&minus; '+l,-r.reduce((a,e)=>a+(e.amount||0),0)]);}
+    if(M.expHeld) L.push(['+ Olympic money Filifera holds',M.expHeld/100]);
+    L.push(['&minus; Payments to Olympic',-M.paid/100]);
+    return `<p class="hint" style="margin:0 0 8px">${X[1]}</p><table class="mtab tline"><tbody>${L.map(([l,v])=>`<tr><td style="text-align:left">${l}</td><td>${money(Math.abs(v))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th style="text-align:left">${M.balance>=0?'= Filifera owes Olympic':'= Olympic owes Filifera'}</th><th>${money(Math.abs(M.balance)/100)}</th></tr></tfoot></table>`;
+  }
+  const rows=xRows(k), tot=rows.reduce((a,e)=>a+(e.amount||0),0);
+  const clip=e=>{const fl=[...(e.fileRef?[e.fileRef]:[]),...(e.files||[])].map(n=>fileHref(n)).concat(e.fileUrl?[e.fileUrl]:[]);
+    return fl.map((h,i)=>`<a class="matt" href="${esc(h)}" target="_blank" rel="noopener" title="Open the receipt${fl.length>1?` (${i+1} of ${fl.length})`:''}">&#128206;</a>`).join(' ')||'<span class="dim">&ndash;</span>';};
+  return `<p class="hint" style="margin:0 0 8px">${X[1]}</p>${rows.length?`<table class="mtab tline"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">What</th><th>Receipt</th><th>Amount</th></tr></thead><tbody>
+    ${rows.map(e=>`<tr><td style="text-align:left">${esc(usDate(e.date))}</td><td style="text-align:left">${esc(e.what||e.vendor||'')}${e.vendor&&e.what?` <span class="dim">&middot; ${esc(e.vendor)}</span>`:''}${e.ref?` <span class="dim">&middot; ${esc(e.ref)}</span>`:''}${e.note?`<div class="dim" style="font-size:11px">${esc(e.note)}</div>`:''}</td><td>${clip(e)}</td><td>${money(e.amount||0)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><th style="text-align:left" colspan="3">Total</th><th>${money(tot)}</th></tr></tfoot></table>`:'<p class="hint" style="margin:0">None yet.</p>'}`;
+}
 function lineBody(sc,k){
   const L=LINE[k]; if(!L) return '';
   const [,drill,fmt,why]=L, M=stmtModel(), net3=k==='left'||k==='unrec'||k==='owed';
@@ -1909,7 +1946,7 @@ function faqHTML(){
     ['What does packaging include?','For each batch: the packaging crew’s hours (from the task tracker) at what each person was actually paid that day, plus employer payroll taxes; the parts at what Filifera paid for them (jars, caps, labels, stickers, cases, cones, bags), plus freight on those parts; and $399 for each lab sample (Excelbis). A batch that mixes Olympic’s flower with another grow’s is charged here in full, and all of its sales are credited here. Each strain’s packaging dialog lists every batch line by line, with its cost per unit and per pound.'],
     ['What is the sales team commission?',`${cm.all}% of the cash collected on every sale, plus ${cm.rep}% more where an account manager made the sale. The commission row opens every order it was charged on.`],
     ['What are the sales team wages?','The sales team’s pay (wages and employer payroll taxes) in each two-week pay period, spread over all of Filifera’s delivered sales in that period: Olympic pays the same percentage of its own delivered sales. The most recent pay periods are estimated until Gusto has processed that payroll. The wages row opens each pay period.'],
-    ['What are the costs Filifera paid for Olympic?','Bills Filifera paid, or owes a vendor, for Olympic’s grow: CO2, beneficial insects, facility supplies, and the deleaf crew and cultivator Filifera pays through its payroll. Each is listed with its receipt (&#128206;) under Expenses covered, and Olympic money held, and comes off what Filifera owes, so Olympic doesn’t pay it separately. The labor rows are Filifera’s labor invoices to Rio Verde, which list the hours by person.'],
+    ['What are the costs Filifera paid for Olympic?','Bills Filifera paid, or owes a vendor, for Olympic’s grow: CO2, beneficial insects, facility supplies, and the deleaf crew and cultivator Filifera pays through its payroll. They are rows of their own at the bottom of the summary (deleaf crew wages, cultivator wages, bugs, supplies, CO2), each opening its bills with the receipts (&#128206;), and they come off what Filifera owes, so Olympic doesn’t pay them separately. The wages are by pay period, from Filifera’s Gusto payroll.'],
     ['What are Nabis’s fees?','Nabis’s own charge, taken from each payment before Nabis sends it, as its Remittance Detail statements show. Where no statement covers a payment yet, the fee is estimated at the strain’s rate so far until one does, and the row says so.'],
     ['What happens to budtender samples?','Samples given to stores’ budtenders use a little flower and packaging and earn nothing. They are counted in the units made, and their packaging is part of the strain’s cost.'],
     ['What does the estimate when everything has sold mean?','What Olympic should be owed once all of a transfer’s product has sold: the cash so far, plus delivered sales not paid yet, open orders, unsold units and the bulk still to package, priced as Nabis sales, less the packaging and sales team costs still ahead. It moves as sales come in. A strain’s Est. sold out on the board opens its breakdown.'],
@@ -2048,7 +2085,7 @@ function refreshCalc(){withRates(()=>{
     set('recv',lbs(a.recv));set('left',`<span class="${a.left>=5?'hl':'dim'}">${lbs(a.left)}</span>`+(a.blendG>=5?`<div class="cmix">+${lbs(a.blendG)} mixed</div>`:''));set('nval',dollars(a.nval));set('made',a.samp?`${cnt(a.jars)}+${cnt(a.samp)}`:cnt(a.jars));
     set('cost',dollars(a.cost));set('filu',cnt(a.filu));set('nrec',cnt(a.nrec));set('open',cnt(a.open));set('nabu',cnt(a.nabu));
     set('del',a.of?`${cnt(a.del)}/${cnt(a.of)}`:cnt(a.del));set('netsales',dollars(a.net));set('remit',dollars(a.remit));set('await',dollars(a.await));set('pkv',r0(a.pkv)!==0?dollars(a.pkv):'<span class="dim">&ndash;</span>');set('bkv',r0(a.bkv)!==0?dollars(a.bkv):'<span class="dim">&ndash;</span>');
-    set('comm',r0(a.comm)!==0?dollars(a.comm):'<span class="dim">&ndash;</span>');set('wage',r0(a.wage)!==0?dollars(a.wage):'<span class="dim">&ndash;</span>');{const el=f('wage');if(el)el.title=a.wageEst>0.005?`${money(a.wageEst)} of it is for sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, estimated until Gusto has that payroll`:'';}set('owed',r0(a.owed)<0?`<span class="neg" title="${esc(`This transfer’s costs are ${money(-a.owed)} more than its cash so far, so Filifera owes nothing on it yet: the rest of its costs come off its later sales`)}">${dollars(a.owed)}</span><div class="cmix">owes $0 yet</div>`:`<span class="pos">${dollars(a.owed)}</span>`);set('proj',`<span class="pos">${dollars(a.proj)}</span>`);set('next',r0(a.next)!==0?dollars(a.next):'<span class="dim">&ndash;</span>');
+    set('comm',r0(a.comm)!==0?dollars(a.comm):'<span class="dim">&ndash;</span>');set('wage',r0(a.wage)!==0?dollars(a.wage):'<span class="dim">&ndash;</span>');{const el=f('wage');if(el)el.title=a.wageEst>0.005?`${money(a.wageEst)} of it is for sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, estimated until Gusto has that payroll`:'';}set('owed',r0(a.owed)<0?`<span class="pos" title="${esc(`This transfer’s costs are ${money(-a.owed)} more than its cash so far, so Filifera owes nothing on it yet: the rest of its costs come off its later sales`)}">$0</span><div class="cmix">costs ${dollars(-a.owed)} ahead of its cash</div>`:`<span class="pos">${dollars(a.owed)}</span>`);set('proj',`<span class="pos">${dollars(a.proj)}</span>`);set('next',r0(a.next)!==0?dollars(a.next):'<span class="dim">&ndash;</span>');
     {const el=f('next'),nx=state.nabisNext; if(el&&nx){const all=nabisNextAll(); el.title=`Nabis's next payment, due ${usDate(nx.due)}: about ${dollars(all)} for all of Filifera's products (${money(nx.net)} paid by stores through ${usDate(nx.cutoff)}, less est. fees). ${dollars(a.next)} of it is from this manifest's Olympic sales.`;}}
     set('plb',a.recv>0?dollars(a.proj/(a.recv/G_PER_LB)):'<span class="dim">&ndash;</span>');
     const tv={};for(const k of Object.values(STAGE_KEYS).flat())tv[k]=1;
@@ -2160,6 +2197,10 @@ function renderSummary(t,M=stmtModel()){
   const D='<span class="dim">&ndash;</span>', m=c=>c===0?D:money(c/100), sg=c=>c<0?`<span class="neg">${money(c/100)}</span>`:m(c), live=col=>!col||!col.transit;
   const cell=(col,f)=>col?col.k[f]:A[f]; // a manifest's cents, or All manifests'
   const any=f=>cols.some(col=>!col.transit&&col.k[f]!==0);
+  // the costs Filifera paid for Olympic, payments and the balance are the whole program's: All manifests' column only
+  const prog=v=>col=>(col&&cols.length>1)?'':v, xOwes=M.fx.filter(e=>e.dir==='owes'), xBal=M.balance;
+  const xKinds=XKIND.map(([k,l])=>[k,l,xRows('x'+(k||'other'),M)]).filter(([,,r])=>r.length).map(([k,l,r])=>{const v=r.reduce((a,e)=>a+(e.amount||0),0);
+    return ['row','&minus; '+l,prog(money(v)),'Click for each one'+(k==='deleaf'||k==='cultivator'?', by pay period':', with its receipt'),'line-x'+(k||'other')];});
   const R=[ // [row kind, label, value(col|null), title, dialog]
     ['sec','What Olympic sent'],
     ['row','Bulk flower received',col=>col&&col.transit?`${lbs(col.g)}<span class="sub">in transit</span>`:(()=>{const g=col?col.g:A.g, gT=col?col.gT:A.gT; return lbs(g-gT)+(gT>0.5?`<span class="sub">+${lbs(gT)} in transit</span>`:'');})(),'Bulk on the Metrc manifest'],
@@ -2183,6 +2224,11 @@ function renderSummary(t,M=stmtModel()){
     ...(any('unrec')?[['tot','= Cash less costs',col=>live(col)?sg(cell(col,'left')):D,'Cash to Filifera less packaging and the sales team’s commission and wages'],
       ['row','+ Costs ahead of the cash, for later sales',col=>live(col)?m(cell(col,'unrec')):D,'A transfer whose costs are more than its cash so far owes nothing yet: the rest of its costs come off its later sales']]:[]),
     ['owe','= Owed to Olympic',col=>live(col)?`<span class="pos">${money(cell(col,'owed')/100)}</span>${col&&col.k.unrec>0&&col.k.owed===0?'<span class="sub">nothing until its cash covers its costs</span>':''}`:D],
+    ['sec','Costs Filifera paid for Olympic, and payments'],
+    ...xKinds,
+    ...(M.expHeld?[['row','+ Olympic money Filifera holds',prog(money(M.expHeld/100)),'Click for each one','line-xheld']]:[]),
+    ['row','&minus; Payments to Olympic',prog(state.payments.length?money(M.paid/100):'<span class="dim">none yet</span>'),'Click for each payment','line-xpaid'],
+    ['owe',xBal>=0?'= Balance: Filifera owes Olympic':'= Balance: Olympic owes Filifera',prog(`<span class="${xBal>=0?'pos':'neg'}">${money(Math.abs(xBal)/100)}</span>`),'Owed to Olympic from sales, less the costs Filifera paid for Olympic and the payments to Olympic','line-xbal'],
     ['sec','When everything has sold (estimate)'],
     ['row','Est. owed to Olympic',col=>`<span class="pos">${dollars(col?col.estD:A.estD)}</span>`,'Each strain’s Est. sold out on the board, added up (click one there for how it is worked out)'],
     ['row','Est. per lb of bulk',col=>{const g=col?col.g:A.g, e=(col?col.k.est:A.est)/100; return g>0?dollars(e/(g/G_PER_LB)):D;}]];
@@ -2192,7 +2238,7 @@ function renderSummary(t,M=stmtModel()){
   const head=`<tr><th></th>${cols.map(({tr})=>`<th title="${esc(tr.packages.map(p=>p.strain).join(', '))}">${esc(usDate(tr.date))}<span class="mn">Manifest ${esc(tr.manifest)}</span><span class="mn">${tr.packages.length} strain${tr.packages.length===1?'':'s'}</span></th>`).join('')}${n>2?`<th class="tc">All manifests<span class="mn">&nbsp;</span><span class="mn">${cols.reduce((a,c)=>a+c.tr.packages.length,0)} strains</span></th>`:''}</tr>`;
   const dm=(mk,tok)=>mk?` data-modal="${esc(tok)}:${mk}" tabindex="0"`:''; // the sales team rows open their dialog: a manifest's cell for it, the label and All manifests for all
   const body=R.map(([k,l,f,tip,mk])=>k==='sec'?`<tr class="sec"><td colspan="${n+1}">${l}</td></tr>`
-    :`<tr class="${k}"${tip?` title="${esc(tip)}"`:''}><td${dm(mk,'*')}>${l}</td>${cols.map(col=>`<td${col.transit?'':dm(mk,col.tr.id)}>${f(col)}</td>`).join('')}${n>2?`<td class="tc"${dm(mk,'*')}>${f(null)}</td>`:''}</tr>`).join('');
+    :`<tr class="${k}"${tip?` title="${esc(tip)}"`:''}><td${dm(mk,'*')}>${l}</td>${cols.map(col=>{const v=f(col); return `<td${col.transit||v===''?'':dm(mk,col.tr.id)}>${v}</td>`;}).join('')}${n>2?`<td class="tc"${dm(mk,'*')}>${f(null)}</td>`:''}</tr>`).join('');
   // the balance: now, and when everything has sold (Filifera's own expense rows; another company's are settled with it)
   const fx=M.fx, pays=[...state.payments].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   const held=fx.filter(e=>e.dir==='held'), owes=fx.filter(e=>e.dir==='owes');
