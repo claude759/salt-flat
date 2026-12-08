@@ -848,9 +848,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Probes are listed zone first. The head says "AROYA · read 4:53 PM" beside Growlink's line; Needs attention names the
   system that stopped (its readings, its job on Gianni's Mac, or this page's read; `sub:` keys). Substrate readings are
   shown, never judged against a plan.
-  **AROYA** (live 2026-12-04 for Olympic Rooms 1-3): AROYA's Public API, GET only, key `AROYA_API_KEY` in
-  `~/ar-automation/.env` (from AROYA support, saved from the email unseen; it reads the "Wizard Trees Olympic" and "Filifera
-  LLC DBA Wizard Trees" facilities; AROYA gives the API as-is, no support). A room's chart (`/public_api/rooms/<id>/chart/`,
+  **AROYA** (live 2026-12-04 for Olympic Rooms 1-3, 2026-12-08 for 25th Rooms 1-3): AROYA's Public API, GET only, key
+  `AROYA_API_KEY` in `~/ar-automation/.env` (from AROYA support, saved from the email unseen; it reads the "Wizard Trees
+  Olympic", "Filifera LLC DBA Wizard Trees" and, since 2026-12-08, "Filifera LLC DBA Sinsemilla" facilities; AROYA gives the API as-is, no support). A room's chart (`/public_api/rooms/<id>/chart/`,
   ISO start and end, two days at most a call) gives each zone's soil_moist (VWC), pore_ec (pore EC, what AROYA's screens
   show) and soil_temp every 3 minutes; the job reads the last 30 minutes each run and sends each zone as a row (`per:
   'zone'`, so the page says "AROYA zones"), and on its first runs fills each room's last 7 days as 5-minute averages.
@@ -858,10 +858,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   (Gianni, 2026-12-04: "yes"; they have no Growlink): air temperature, humidity, VPD and CO2 from AROYA's room series
   (`CLIMATE_ROOMS` in the job; `cult_substrate_log` has temp, hum, vpd and co2 for them), in the same tiles, graphs and
   Overview columns. The page adds a system's climate only for a kind Growlink doesn't read in the room (`GL.CLIMATE`,
-  `subMerge`, `subLog`); with no light hours typed for those rooms, their climate is shown, not judged. **25th St isn't mapped**: on 2026-12-04 AROYA served no readings for any
-  Filifera room or probe in any window back a year (Olympic's came through); a note asking AROYA support why went into
-  Gianni's Drafts. Once it does, check which AROYA room is which app room (AROYA's Filifera has Rooms 1-5; AROYA's air
-  temperature against Growlink's 25th readings) before adding them to `ROOM_MAP`.
+  `subMerge`, `subLog`); with no light hours typed for those rooms, their climate is shown, not judged. **25th St's probes are AROYA's "Filifera LLC DBA Sinsemilla"** (Gianni,
+  2026-12-08: "pretty sure our api has access to filifera now, can we set that up?"; "Filifera LLC DBA Wizard Trees", Rooms
+  1-5, has no readings): Flower 1 and 3 are 25th Rooms 1 and 3 (AROYA's air temperature against Growlink's over 24 hours,
+  r 0.97 and 1.00, the same lights-on hours), and Flower 2, which has no air sensor, is Room 2, as Metrc names them. Their
+  probes fill the substrate tiles (25th has no Growlink substrate probes); their climate stays Growlink's (not in
+  `CLIMATE_ROOMS`). Sinsemilla's Veg 1-3 aren't app rooms.
   **Grodan** (15th St): the GroSens API comes with Imperial's subscription at no cost (Nicholas Ray Flores, Grodan, 2026-12-03),
   but works only on Grodan's bridgeless setup: Imperial still has the old bridge (the new LTE gateway was shipped to Raul in
   September), and Akram Krayem is updating the agreement for the data sharing. A reply putting Raul and Misty on the
