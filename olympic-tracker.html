@@ -159,6 +159,10 @@ a.matt{text-decoration:none}
 .tteam{font-variant-numeric:tabular-nums}
 .tcomm td:nth-child(3){text-align:left;white-space:normal}
 .tteam tr.zero td{color:var(--muted)}
+.tline td:nth-child(3){text-align:right}
+.faq{margin-top:16px}.faq h3{margin:0 0 6px;font-size:14px}
+.faq details{border-top:1px solid var(--line);padding:7px 2px}.faq details:last-child{border-bottom:1px solid var(--line)}
+.faq summary{cursor:pointer;font-weight:600;font-size:13px}.faq details>div{margin:6px 0 2px;font-size:12.5px;color:var(--text2);line-height:1.5;max-width:900px}
 .tteam .tsub{display:block;font-size:10.5px;color:var(--muted);font-weight:400;cursor:help}
 .srule{margin:0 0 10px;padding:7px 10px;border-left:3px solid var(--olyDot);background:color-mix(in srgb,var(--olyDot) 8%,transparent);font-size:12.5px;color:var(--text2)}
 .frow{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
@@ -1464,11 +1468,12 @@ const MODAL_KINDS={src:['Metrc bulk','oly'],pack:['Packaging','fil'],nabis:['Nab
   comm:['Sales team commission','oly'],wage:['Sales team wages','oly']}; // comm and wage take a scope ('*', a manifest or a strain), not a package
 function renderModal(){
   const ov=document.getElementById('overlay');
-  const team=!!modal&&(modal.kind==='comm'||modal.kind==='wage'), sc=team?teamScope(modal.pkg):null;
+  const lineK=!!modal&&String(modal.kind).startsWith('line-')?modal.kind.slice(5):null;
+  const team=!!modal&&(modal.kind==='comm'||modal.kind==='wage'||!!lineK), sc=team?teamScope(modal.pkg):null;
   const p=modal&&!team&&findPkg(modal.pkg);
-  if(team?!sc:(!p||!MODAL_KINDS[modal.kind])){modal=null;ov.style.display='none';return;}
-  const [title,ent]=MODAL_KINDS[modal.kind];
-  const body=team?(modal.kind==='comm'?commBody(sc):wageBody(sc)):modal.kind==='src'?srcBody(p):modal.kind==='pack'?packBody(p):modal.kind==='nabis'?nabisBody(p):modal.kind==='retail'?retailBody(p):modal.kind==='remit'?remitBody(p):modal.kind==='next'?nextBody(p):settleBody(p);
+  if(team?!sc||(lineK&&!LINE[lineK]):(!p||!MODAL_KINDS[modal.kind])){modal=null;ov.style.display='none';return;}
+  const [title,ent]=lineK?[LINE[lineK][0],'oly']:MODAL_KINDS[modal.kind];
+  const body=team?(lineK?lineBody(sc,lineK):modal.kind==='comm'?commBody(sc):wageBody(sc)):modal.kind==='src'?srcBody(p):modal.kind==='pack'?packBody(p):modal.kind==='nabis'?nabisBody(p):modal.kind==='retail'?retailBody(p):modal.kind==='remit'?remitBody(p):modal.kind==='next'?nextBody(p):settleBody(p);
   const box=document.getElementById('modalBox');
   box.className='modal m-'+ent+((team||modal.kind==='nabis'||modal.kind==='retail')?' wide':'');
   box.innerHTML=`<div class="mtitle"><span style="color:var(--${ent}Dot)">${esc(team?sc.label:p.strain)} &middot; ${title}</span>
@@ -1846,6 +1851,73 @@ function wageBody(sc){
     ${cents(est)>0?`<div class="rcalc" style="margin-top:6px">${money(est)} of it is estimated, until Gusto has processed those pay periods.</div>`:''}`;
 }
 
+// The settlement summary's rows, opened from any cell (Gianni 12/8: "any questions Rio Verde's owners might have for us will
+// be explained/justified with something on the page"): what the row is and where it comes from, then its figure by strain (a
+// manifest) or by manifest (All manifests), each opening its own detail. [title, the strain dialog with the detail, format, words]
+const LINE={
+  recv:['Bulk flower received','src','lb','The bulk on Rio Verde’s Metrc manifest, by strain: each Metrc package’s tag and weight. A strain’s dialog has its tag, its batch codes and what Metrc shows left.'],
+  del:['Units delivered to stores','retail','n','Units delivered to stores: Nabis order lines marked delivered (Nabis’s order export, read every hour, matched to Olympic’s flower by the batch codes on its packages) and Filifera’s own invoices to stores. Orders still scheduled count once they are delivered.'],
+  gross:['Sales to stores','retail','$','What stores were charged for the delivered units, at each order’s price, before credits and discounts. A strain’s dialog lists every order: date, store, units and price.'],
+  cd:['Credits and discounts','retail','$','Discounts on the orders, and credits given to stores (for example for faulty hardware or aged stock), on the same orders. A strain’s dialog shows each order’s discount and credit.'],
+  net:['Net sales','retail','$','Sales to stores less credits and discounts.'],
+  unpaid:['Delivered, not paid to Filifera yet','remit','$','Delivered sales Filifera hasn’t been paid for yet. Stores pay Nabis on their terms, and Nabis pays Filifera every other Tuesday for what stores paid it by the Friday before; Filifera’s own invoices are open until the store pays. Each counts as cash to Filifera, less Nabis’s fee, once it is paid.'],
+  nabis:['Remitted by Nabis, after its fees','remit','$','What Nabis has paid Filifera for these sales: each order line with a Remitted Date in Nabis’s export, less Nabis’s fees from its Remittance Detail statements (estimated at the strain’s fee rate until the statement covering a line is read).'],
+  direct:['Paid by stores directly','remit','$','What stores have paid Filifera on its own invoices for these units.'],
+  cash:['Cash to Filifera','remit','$','All the cash Filifera has received for these sales: Nabis’s payments after its fees, plus stores’ payments on Filifera’s own invoices. The settlement starts from this; delivered sales not paid yet count once they are paid.'],
+  pack:['Packaging (labor and materials)','pack','$','Each batch’s packaging, from Filifera’s cost records: the packaging crew’s hours (from the task tracker) at what each person was actually paid that day plus employer payroll taxes; the parts at what Filifera paid for them (jars, caps, labels, stickers, cases, cones, bags) plus freight on those parts; and $399 for each lab sample (Excelbis). A strain’s dialog lists every batch line by line, with its cost per unit and per pound.'],
+  other:['Other','settle','$','Anything else agreed for a strain, entered by hand.'],
+  left:['Cash less costs','settle','$','Cash to Filifera less packaging and the sales team’s commission and wages: what the transfer’s sales have earned so far. Below $0 means its costs are still ahead of its cash.'],
+  unrec:['Costs ahead of the cash','settle','$','When a transfer’s costs are more than its cash so far, Filifera owes nothing on it yet. The difference waits for that transfer’s later sales; it never comes off what another transfer owes.'],
+  owed:['Owed to Olympic','settle','$','Each Metrc transfer is settled on its own: Filifera owes Olympic the transfer’s cash less its packaging and sales team costs, and nothing until that is above $0. A strain below $0 comes off its transfer’s other strains.'],
+  est:['Est. owed to Olympic when everything has sold','settle','d','What Olympic should be owed once all of the transfer’s product has sold: the cash so far, plus delivered sales not paid yet, open orders, unsold units and the bulk still to package, priced as Nabis sales, less the packaging and sales team costs still ahead. Never below $0 for a transfer. A strain’s dialog has its breakdown.']};
+const LINE_V={recv:(p)=>p.grams||0,del:(p,c)=>c.unitsSold,gross:(p,c)=>c.gross,cd:(p,c)=>c.discounts+c.credits,net:(p,c)=>c.gross-c.discounts-c.credits,
+  unpaid:(p,c)=>c.remitPending,nabis:(p,c)=>c.nabisCollected-c.nabisFees,direct:(p,c)=>c.remitted-(c.nabisCollected-c.nabisFees),cash:(p,c)=>c.remitted,
+  pack:(p,c)=>c.labor+c.materials,other:(p,c)=>c.settle.other||0,left:(p,c)=>c.net,unrec:(p,c)=>c.net,owed:(p,c)=>c.net,est:(p,c,pj)=>pj.owed};
+function lineBody(sc,k){
+  const L=LINE[k]; if(!L) return '';
+  const [,drill,fmt,why]=L, M=stmtModel(), net3=k==='left'||k==='unrec'||k==='owed';
+  const show=v=>fmt==='lb'?lbs(v):fmt==='n'?cnt(v):fmt==='d'?dollars(v):money(v);
+  const tot=col=>fmt==='lb'?col.g-col.gT:fmt==='n'?col.del:fmt==='d'?(col.estLeftD??col.estD):col.k[net3?'left':k]/100; // what a manifest's rows add up to
+  const foot=(k3,lbl)=>`<tr><th style="text-align:left">${lbl}</th><th>${money(k3/100)}</th><th></th></tr>`;
+  const tail=K=>net3?foot(K.left,'= Cash less costs')+(K.unrec>0?foot(K.unrec,'+ Costs ahead of the cash, for later sales')+foot(K.owed,'= Owed to Olympic'):''):'';
+  let rows='', head='', ft='';
+  if(sc.kind==='all'){
+    const cs=M.cols.filter(col=>!col.transit);
+    rows=cs.map(col=>`<tr><td style="text-align:left">Manifest ${esc(col.tr.manifest)} <span class="dim">${esc(usDate(col.tr.date))}</span></td><td>${fmt==='d'?dollars(col.estD):show(net3&&k!=='left'?col.k[k]/100:tot(col))}</td><td><button class="small" data-modal="${esc(col.tr.id)}:line-${k}">By strain</button></td></tr>`).join('');
+    head=`<th style="text-align:left">Metrc transfer</th><th>${esc(L[0])}</th><th></th>`;
+    const A=M.all; ft=net3?tail(A):`<tr><th style="text-align:left">All manifests</th><th>${fmt==='d'?dollars(M.estAllD):fmt==='lb'?lbs(A.g-A.gT):fmt==='n'?cnt(A.del):money(A[k]/100)}</th><th></th></tr>`;
+  }else{
+    const col=M.cols.find(c=>c.tr.id===sc.tok); if(!col) return '';
+    const ps=col.strains, vals=ps.map(({p,c,pj})=>LINE_V[k](p,c,pj));
+    const shown=fmt==='$'?lrRound(vals,tot(col)):fmt==='d'?lrRound(vals,tot(col),1):vals; // rounded so the rows add up to the summary's cell
+    rows=ps.map(({p},i)=>`<tr><td style="text-align:left">${esc(p.strain)}</td><td${net3&&shown[i]<0?' class="neg"':''}>${show(shown[i])}</td><td><button class="small" data-modal="${esc(p.id)}:${drill}">Details</button></td></tr>`).join('');
+    head=`<th style="text-align:left">Strain</th><th>${esc(net3?'Cash less costs':L[0])}</th><th></th>`;
+    ft=net3?tail(col.k):`<tr><th style="text-align:left">Manifest ${esc(col.tr.manifest)}</th><th>${fmt==='d'?dollars(tot(col)):show(tot(col))}</th><th></th></tr>`;
+    if(k==='recv') ft+=`<tr><td colspan="3" style="text-align:left">Rio Verde’s Metrc manifest: ${manifestLink(col.tr,'matt','&#128206;')||'<span class="dim">not attached</span>'}</td></tr>`;
+  }
+  return `<div class="rcalc" style="margin:4px 0 8px">${why}</div>
+    <div class="otable"><table class="tteam tline"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody><tfoot>${ft}</tfoot></table></div>`;
+}
+// Plain answers for Rio Verde's owners, under the settlement summary (Gianni 12/8), each pointing at where the page shows it
+function faqHTML(){
+  const cm=commRates();
+  const QA=[
+    ['How is what Filifera owes Olympic worked out?','Each Metrc transfer is settled on its own. Filifera owes Olympic the cash it has received for that transfer’s product (Nabis’s payments after Nabis’s fees, and stores’ payments on Filifera’s own invoices), less the cost of packaging it and the sales team’s commission and wages, and nothing on that transfer until the cash is more than those costs. The transfers’ amounts are added up, then the costs Filifera paid for Olympic (each with its receipt) and Filifera’s payments to Olympic come off: that is the Balance now. Click any figure in the summary for its detail.'],
+    ['Why does a transfer show $0 owed?','Its packaging and sales team costs so far are more than the cash its sales have brought in, usually because much of it has been delivered but not paid for yet (see Delivered, not paid to Filifera yet) or is still to sell. Those costs wait for that transfer’s later sales and never come off what another transfer owes. The estimate under the summary shows what each transfer should come to once everything has sold.'],
+    ['Why does it start from cash, not sales?','Filifera pays Olympic from money it has actually received. Stores pay Nabis on their terms, and Nabis pays Filifera every other Tuesday for what stores paid it by the Friday before, less Nabis’s fees. Sales delivered but not paid yet have their own row and count as soon as they are paid.'],
+    ['Where do the sales figures come from?','Nabis’s order export, read every hour and matched to Olympic’s flower by the batch codes on each package, and Filifera’s own invoices to stores. Only delivered orders count as sales. A strain’s sales cell on the board lists every order: date, store, units, price, credits and discounts.'],
+    ['What does packaging include?','For each batch: the packaging crew’s hours (from the task tracker) at what each person was actually paid that day, plus employer payroll taxes; the parts at what Filifera paid for them (jars, caps, labels, stickers, cases, cones, bags), plus freight on those parts; and $399 for each lab sample (Excelbis). A batch that mixes Olympic’s flower with another grow’s is charged here in full, and all of its sales are credited here. Each strain’s packaging dialog lists every batch line by line, with its cost per unit and per pound.'],
+    ['What is the sales team commission?',`${cm.all}% of the cash collected on every sale, plus ${cm.rep}% more where an account manager made the sale. The commission row opens every order it was charged on.`],
+    ['What are the sales team wages?','The sales team’s pay (wages and employer payroll taxes) in each two-week pay period, spread over all of Filifera’s delivered sales in that period: Olympic pays the same percentage of its own delivered sales. The most recent pay periods are estimated until Gusto has processed that payroll. The wages row opens each pay period.'],
+    ['What are the costs Filifera paid for Olympic?','Bills Filifera paid, or owes a vendor, for Olympic’s grow: CO2, beneficial insects, facility supplies, and the deleaf crew and cultivator Filifera pays through its payroll. Each is listed with its receipt (&#128206;) under Expenses covered, and Olympic money held, and comes off what Filifera owes, so Olympic doesn’t pay it separately. The labor rows are Filifera’s labor invoices to Rio Verde, which list the hours by person.'],
+    ['What are Nabis’s fees?','Nabis’s own charge, taken from each payment before Nabis sends it, as its Remittance Detail statements show. Where no statement covers a payment yet, the fee is estimated at the strain’s rate so far until one does, and the row says so.'],
+    ['What happens to budtender samples?','Samples given to stores’ budtenders use a little flower and packaging and earn nothing. They are counted in the units made, and their packaging is part of the strain’s cost.'],
+    ['What does the estimate when everything has sold mean?','What Olympic should be owed once all of a transfer’s product has sold: the cash so far, plus delivered sales not paid yet, open orders, unsold units and the bulk still to package, priced as Nabis sales, less the packaging and sales team costs still ahead. It moves as sales come in. A strain’s Est. sold out on the board opens its breakdown.'],
+    ['How up to date is this page?','Nabis’s orders and payments and Filifera’s invoices are read every hour, Metrc’s transfers every hour and its bulk on hand every day, packaging as each batch is costed, and the sales team’s pay from each processed payroll. The page refreshes every minute.'],
+    ['How can we check a figure?','Click it. Every row of the summary opens its figure by strain, and each strain’s dialog lists its orders, payments, batches or pay periods. Rio Verde’s Metrc manifest PDFs are linked next to each manifest on the board.']];
+  return `<div class="faq"><h3>Questions Rio Verde may ask</h3>${QA.map(([q,a])=>`<details><summary>${q}</summary><div>${a}</div></details>`).join('')}</div>`;
+}
+
 function renderExpenses(){
   const el=document.getElementById('expBody'); if(!el) return;
   const ex=[...(state.expenses||[])].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
@@ -2114,6 +2186,8 @@ function renderSummary(t,M=stmtModel()){
     ['sec','When everything has sold (estimate)'],
     ['row','Est. owed to Olympic',col=>`<span class="pos">${dollars(col?col.estD:A.estD)}</span>`,'Each strain’s Est. sold out on the board, added up (click one there for how it is worked out)'],
     ['row','Est. per lb of bulk',col=>{const g=col?col.g:A.g, e=(col?col.k.est:A.est)/100; return g>0?dollars(e/(g/G_PER_LB)):D;}]];
+  const LK={'Bulk flower received':'recv','Units delivered to stores':'del','Jars delivered to stores':'del','Sales to stores':'gross','&minus; Credits and discounts':'cd','= Net sales':'net','Delivered, not paid to Filifera yet':'unpaid','Remitted by Nabis, after its fees':'nabis','Paid by stores directly':'direct','= Cash to Filifera':'cash','&minus; Packaging (labor and materials)':'pack','&minus; Other':'other','= Cash less costs':'left','+ Costs ahead of the cash, for later sales':'unrec','= Owed to Olympic':'owed','Est. owed to Olympic':'est'};
+  for(const r of R) if(r[0]!=='sec'&&!r[4]&&LK[r[1]]){r[3]=r[3]||''; r[4]='line-'+LK[r[1]];}
   const n=cols.length+1;
   const head=`<tr><th></th>${cols.map(({tr})=>`<th title="${esc(tr.packages.map(p=>p.strain).join(', '))}">${esc(usDate(tr.date))}<span class="mn">Manifest ${esc(tr.manifest)}</span><span class="mn">${tr.packages.length} strain${tr.packages.length===1?'':'s'}</span></th>`).join('')}${n>2?`<th class="tc">All manifests<span class="mn">&nbsp;</span><span class="mn">${cols.reduce((a,c)=>a+c.tr.packages.length,0)} strains</span></th>`:''}</tr>`;
   const dm=(mk,tok)=>mk?` data-modal="${esc(tok)}:${mk}" tabindex="0"`:''; // the sales team rows open their dialog: a manifest's cell for it, the label and All manifests for all
@@ -2139,7 +2213,7 @@ function renderSummary(t,M=stmtModel()){
     ...fx.filter(e=>e.back).map(e=>line(`${esc(e.what||e.vendor)} ${e.dir==='held'?'goes back to Olympic':'is repaid'} by ${esc(usDate(e.back.date))}: not in this figure`,dollars(e.amount),'ssub')),
     line(likely>=0?'= Likely owed to Olympic':'= Olympic likely owes Filifera',`<span class="${likely>=0?'pos':'neg'}">${dollars(Math.abs(likely))}</span>`,'sbtot')];
   el.innerHTML=`<p class="srule">Each Metrc transfer is settled on its own: Filifera owes Olympic the cash it has received for that transfer’s product, less packaging and the sales team’s commission and wages, and nothing on it until that cash is more than those costs.</p><table class="stmt"><thead>${head}</thead><tbody>${body}</tbody></table>
-    <div class="stmtbal"><div class="sbox"><div class="sbt">Balance now</div>${now.join('')}</div><div class="sbox"><div class="sbt">When everything has sold (estimate)</div>${later.join('')}</div></div>`;
+    <div class="stmtbal"><div class="sbox"><div class="sbt">Balance now</div>${now.join('')}</div><div class="sbox"><div class="sbt">When everything has sold (estimate)</div>${later.join('')}</div></div>${faqHTML()}`;
 }
 // The statement's numbers for other tools (the QuickBooks sync): a pure read (no DOM, no save); null before the state loads.
 // Every cell is the statement's own (stmtModel): a manifest's cells are its strains' exact figures rounded to the cent once,
