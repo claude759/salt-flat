@@ -348,6 +348,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   task more than 3 days past and never marked is past, not open). A row closed while its list is on screen (Mark complete,
   another person's save) stays there with its Undo until the list is left or switched (`S.tsKeep`, let go in `route()`), so
   nothing vanishes under a press.
+  **Skip** (Gianni, 2026-12-08: "let's add a skip button for any task that removes it from this list but we should be able to
+  see it somewhere else as a skipped task and who skipped it", of old 12/5 runoff and ACTION rows): admins (`canSkip`: not in
+  Grower view) have Skip on every open task: a room's calendar tasks and one-offs (runoff-flag ACTION tasks too; `taskBtns`,
+  `progTask` with `data-skip`, status skipped in `cult_task_done`), the Overview's and a room's runoff days (`roSkipSet`,
+  `RUNOFF|<day>`), veg schedule tasks (`vegTaskRow`, `vegProg`) and Notes tasks (`ntActs`; status skipped in
+  `cult_notes_tasks` and `cult_notes_daily`, `supabase/cult-notes.sql`, applied from Gianni's Mac; only `cult_admin_of` may
+  skip there). A skipped task leaves Still open and shows under All as "Skipped by <name> · <when>" with an Undo for anyone who
+  may check off tasks; the Overview's earlier days read skipped Notes tasks as well as done ones. A skipped Notes task doesn't
+  roll over, counts as closed in the Send to team email and the rollover job (`cult-notify`), and doesn't count as a day's
+  work done (`cult_notes_done_days`). A skipped runoff-flag task clears its alert, as done does.
   **The daily checklists are on the Overview's task list** (Gianni, 2026-12-03: "I feel like the opening a closing checklist
   should show up as the first and last task for each room on the overview page"): a facility's opening list is the first row of
   its day and its closing list the last (checklists are a facility's, so "25th · Whole facility"; its Task cell reads OPENING or CLOSING,

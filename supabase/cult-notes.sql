@@ -34,7 +34,7 @@ create table if not exists public.cult_notes_tasks (
   who        text[] not null default '{}',
   daily      boolean not null default false,
   day        date not null,                                  -- the day it was added: it shows from then on
-  status     text not null default 'todo' check (status in ('todo', 'progress', 'done')),
+  status     text not null default 'todo' check (status in ('todo', 'progress', 'done', 'skipped')),
   status_by  text,
   status_at  timestamptz,
   done_day   date,                                           -- the day it was done: it shows until then
@@ -62,11 +62,16 @@ create table if not exists public.cult_notes_daily (
   task_id   bigint not null references public.cult_notes_tasks(id) on delete cascade,
   day       date not null,
   site      text not null,
-  status    text not null check (status in ('todo', 'progress', 'done')),
+  status    text not null check (status in ('todo', 'progress', 'done', 'skipped')),
   status_by text,
   status_at timestamptz not null default now(),
   primary key (task_id, day)
 );
+-- skipped (Gianni, 2026-12-08: "a skip button for any task"): an admin's Skip; like done, it stops rolling over
+alter table public.cult_notes_tasks drop constraint if exists cult_notes_tasks_status_check;
+alter table public.cult_notes_tasks add constraint cult_notes_tasks_status_check check (status in ('todo', 'progress', 'done', 'skipped'));
+alter table public.cult_notes_daily drop constraint if exists cult_notes_daily_status_check;
+alter table public.cult_notes_daily add constraint cult_notes_daily_status_check check (status in ('todo', 'progress', 'done', 'skipped'));
 alter table public.cult_notes_tasks replica identity full;   -- live changes carry the site
 alter table public.cult_notes_daily replica identity full;
 
@@ -159,7 +164,8 @@ begin
   end if;
   if p_set ? 'status' then
     if x.daily then raise exception 'an every-day task is checked off day by day'; end if;
-    if coalesce(p_set->>'status', '') not in ('todo', 'progress', 'done') then raise exception 'the status is todo, progress or done'; end if;
+    if coalesce(p_set->>'status', '') not in ('todo', 'progress', 'done', 'skipped') then raise exception 'the status is todo, progress, done or skipped'; end if;
+    if p_set->>'status' = 'skipped' and not public.cult_admin_of(auth.uid()) then raise exception 'only an admin skips a task'; end if;
   end if;
   if p_set ? 'text' and length(btrim(coalesce(p_set->>'text', ''))) not between 1 and 500 then raise exception 'a task is 1 to 500 characters'; end if;
   if p_set ? 'section' and coalesce(p_set->>'section', '') not in ('flower', 'veg', 'fix') then raise exception 'the section is flower, veg or fix'; end if;
@@ -182,7 +188,7 @@ begin
     status = case when p_set ? 'status' then p_set->>'status' else status end,
     status_by = case when p_set ? 'status' then me else status_by end,
     status_at = case when p_set ? 'status' then now() else status_at end,
-    done_day = case when p_set ? 'status' then case when p_set->>'status' = 'done' then greatest(today, day) end else done_day end,
+    done_day = case when p_set ? 'status' then case when p_set->>'status' in ('done', 'skipped') then greatest(today, day) end else done_day end,
     text = case when p_set ? 'text' then btrim(p_set->>'text') else text end,
     section = case when p_set ? 'section' then p_set->>'section' else section end,
     room_id = case when p_set ? 'room_id' then nullif(p_set->>'room_id', '') when nullif(p_set->>'place', '') is not null then null else room_id end,
@@ -206,7 +212,8 @@ begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
   select * into x from public.cult_notes_tasks where id = p_id and deleted_at is null;
   if x.id is null or not x.daily then raise exception 'no such every-day task'; end if;
-  if coalesce(p_status, '') not in ('todo', 'progress', 'done') then raise exception 'the status is todo, progress or done'; end if;
+  if coalesce(p_status, '') not in ('todo', 'progress', 'done', 'skipped') then raise exception 'the status is todo, progress, done or skipped'; end if;
+  if p_status = 'skipped' and not public.cult_admin_of(auth.uid()) then raise exception 'only an admin skips a task'; end if;
   if p_day is null or p_day > today or p_day < today - 7 then raise exception 'today or the week before only'; end if;
   insert into public.cult_notes_daily as d (task_id, day, site, status, status_by, status_at)
   values (p_id, p_day, x.site, p_status, public.cult_jwt_email(), now())
@@ -252,7 +259,7 @@ grant execute on function public.cult_notes_person_add(text) to authenticated;
 -- only when its facility had one. Read with the caller's own rights, so only their facilities.
 create or replace function public.cult_notes_done_days(p_from date, p_to date)
 returns table (site text, day date) language sql stable security invoker set search_path = public as $$
-  select t.site, t.done_day from public.cult_notes_tasks t where t.done_day >= p_from and t.done_day < p_to
+  select t.site, t.done_day from public.cult_notes_tasks t where t.status = 'done' and t.done_day >= p_from and t.done_day < p_to
   union
   select d.site, d.day from public.cult_notes_daily d where d.status = 'done' and d.day >= p_from and d.day < p_to
   order by 2 desc, 1;
@@ -323,7 +330,7 @@ begin
     if not (s = any(coalesce(mine, '{}'::text[]))) then raise exception 'that facility is not one of yours'; end if;
     select coalesce(array_agg(t.id order by t.id), '{}') into ids from public.cult_notes_tasks t
      where t.site = s and t.deleted_at is null and ((not t.daily and t.day = p_day) or (t.daily and t.day <= p_day))
-       and not (not t.daily and t.status = 'done');
+       and not (not t.daily and t.status in ('done', 'skipped'));
     select coalesce(array_agg(g.name order by g.name), '{}') into names from public.cult_notes_growers(array[s]) g;
     info := info || jsonb_build_array(jsonb_build_object('site', s, 'tasks', coalesce(array_length(ids, 1), 0), 'growers', to_jsonb(names)));
     if coalesce(array_length(ids, 1), 0) > 0 and coalesce(array_length(names, 1), 0) > 0 then go := go || s; all_ids := all_ids || ids; end if;

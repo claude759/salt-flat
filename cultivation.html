@@ -1427,7 +1427,7 @@ const CM = (() => {
   function noteShows(t, day, closed, today, carry = NOTES_CARRY) {
     if (!t || !isDay(t.day) || !isDay(day) || t.day > day) return false;
     if (t.daily || t.day === day) return true;
-    if (t.status === 'done' && isDay(t.done_day)) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
+    if ((t.status === 'done' || t.status === 'skipped') && isDay(t.done_day)) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
     if (!carry || t.day < ROLL_FROM) return false;
     if (noteRolled(t, day, closed)) return true;
     return day <= (isDay(today) ? today : todayLA()) && t.status === 'progress' && !!t.status_at && todayLA(new Date(t.status_at)) <= day;
@@ -3592,7 +3592,7 @@ function tshowWire(root, redraw) {
 // a checklist not submitted, a Notes task not done; and its key, the same from one drawing to the next
 function ovRowOpen(t, today) {
   if (t.ck) return t.ck.status !== 'submitted';
-  if (t.nt) return ntState(t.nt, t.nt.ovDay, t.nt.ovDay === today ? S.ovNt.daily : []).s !== 'done';
+  if (t.nt) return !['done', 'skipped'].includes(ntState(t.nt, t.nt.ovDay, t.nt.ovDay === today ? S.ovNt.daily : []).s);
   if (t.ro) return t.ro.status !== 'done' && t.ro.status !== 'skipped';
   return !t.old && taskOpen(t);
 }
@@ -4028,7 +4028,9 @@ function vegTaskRow(t, x, vs, canWork, today, band, withLoc) {
   const by = closed ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
   const data = `data-vroom="${esc(x.room.id)}" data-vkey="${esc(t.key)}" data-vanchor="${esc(vs.anchor)}" data-vcycles="${esc(t.cycles.join(','))}"`;
   const act = !canWork ? '' : t.status === 'done' ? `<button class="lnk vtick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`
-    : t.status === 'skipped' ? '' : `<button class="btn vtick" type="button" data-done="1" ${data}>Mark complete</button>${t.status === 'progress' ? '' : `<button class="btn vprog" type="button" data-prog="1" ${data}>In progress</button>`}`;
+    : t.status === 'skipped' ? `<button class="lnk vprog" type="button" data-skip="0" ${data} aria-label="Undo skip: ${esc(t.text)}">Undo</button>`
+    : `<button class="btn vtick" type="button" data-done="1" ${data}>Mark complete</button>${t.status === 'progress' ? '' : `<button class="btn vprog" type="button" data-prog="1" ${data}>In progress</button>`}`
+      + (canSkip() ? `<button class="btn ghost vprog" type="button" data-skip="1" ${data} aria-label="Skip: ${esc(t.text)}">Skip</button>` : '');
   const prog = t.status !== 'progress' ? '' : `<small class="tprog">In progress${t.doneBy ? ` · ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}`
     + `${canWork ? ` <button class="ulnk vprog" type="button" data-prog="0" ${data} aria-label="Undo in progress: ${esc(t.text)}">Undo</button>` : ''}</small>`;
   const loc = withLoc ? `<td class="ov-room"><button class="lnk" type="button" data-veg="${esc(x.room.site)}">${esc(`Veg · ${x.room.name}`)}</button></td>` : '';
@@ -4135,13 +4137,14 @@ async function vegMark(b) {
   await loadAll(true, ['done']); render();
 }
 // In progress on a veg task (or its Undo): stored under the run's flip, as Mark complete is
-async function vegProg(b) {
-  const room = S.rooms.find(r => r.id === b.dataset.vroom), anchor = b.dataset.vanchor, key = b.dataset.vkey, on = b.dataset.prog === '1';
+async function vegProg(b) {   // In progress, or Skip (data-skip), and their Undo
+  const skip = b.dataset.skip != null, want = skip ? 'skipped' : 'progress';
+  const room = S.rooms.find(r => r.id === b.dataset.vroom), anchor = b.dataset.vanchor, key = b.dataset.vkey, on = (skip ? b.dataset.skip : b.dataset.prog) === '1';
   if (!room || !CM.isDay(anchor)) return;
-  const was = S.done.filter(d => d.room_id === room.id && d.task_key === key && d.status === 'progress').map(d => d.cycle);
+  const was = S.done.filter(d => d.room_id === room.id && d.task_key === key && d.status === want).map(d => d.cycle);
   b.disabled = true;
   for (const cy of on || !was.length ? [anchor] : was) {
-    const { error } = await sb.rpc('cult_task_set', { p_room: room.id, p_cycle: cy, p_task: key, p_set: { status: on ? 'progress' : 'open' } });
+    const { error } = await sb.rpc('cult_task_set', { p_room: room.id, p_cycle: cy, p_task: key, p_set: { status: on ? want : 'open' } });
     if (error) { b.disabled = false; alert("Couldn't save that: " + error.message); await loadAll(true, ['done']); render(); return; }
   }
   await loadAll(true, ['done']); render();
@@ -4458,18 +4461,18 @@ function ckEdWire(tpl) {
    days ahead can be changed, past days only read. Send to team emails each facility's growers their list (cult_notes_*,
    supabase/cult-notes.sql). ----- */
 const NT_SECT = [['flower', 'Flower tasks'], ['veg', 'Veg tasks'], ['fix', 'To fix / build']];
-const NT_WORD = { todo: 'Not started', progress: 'In progress', done: 'Done' };
+const NT_WORD = { todo: 'Not started', progress: 'In progress', done: 'Done', skipped: 'Skipped' };
 const NT_NEXT = { todo: 'progress', progress: 'done', done: 'todo' };
 // what a press does (Gianni, 2026-12-03, after a stray press marked a task: "what does "to do" mean? i think it should be begin,
 // and there should be someway to go back incase someone accidentally clicks somthing"): Begin starts a task, Mark done finishes
 // it, and Undo steps back one (done to in progress, in progress to not started). A button always names its action.
 const NT_ACT = { begin: ['progress', 'Begin', 'nt-go'], finish: ['done', 'Mark done', 'nt-fin'] };
-const NT_BACK = { progress: 'todo', done: 'progress' };
+const NT_BACK = { progress: 'todo', done: 'progress', skipped: 'todo' };
 // a task's buttons in state s: its next step, then Undo once it has started
 function ntActs(t, s, day) {
   const b = (to, word, cls) => `<button type="button" class="nt-st ${cls}" data-ntst="${t.id}" data-ntday="${esc(day)}" data-ntdo="${to}" aria-label="${esc(`${word}: ${ntLineText(t)}`)}">${esc(word)}</button>`;
   const next = s === 'todo' ? NT_ACT.begin : s === 'progress' ? NT_ACT.finish : null;
-  return (next ? b(...next) : '') + (NT_BACK[s] ? b(NT_BACK[s], 'Undo', 'nt-back') : '');
+  return (next ? b(...next) : '') + (NT_BACK[s] ? b(NT_BACK[s], 'Undo', 'nt-back') : '') + (next && canSkip() ? b('skipped', 'Skip', 'nt-back') : '');   // Skip: admins
 }
 S.nt = { site: null, day: null, rows: null, daily: [], meet: null, people: [], sends: [], err: null, at: 0, busy: false, again: false, cal: null,
   msg: {}, pend: {}, seq: 0, dirty: {}, saving: {}, recent: {}, gone: {}, roomSet: {}, mdirty: null, mbase: null, msaving: false, magain: false, send: null };
@@ -4618,7 +4621,7 @@ setInterval(() => { if (S.notes && !S.room && !document.hidden) ntLoad(); }, 30e
 function ntState(t, day, daily) {
   if (t.daily) { const d = (daily || []).find(x => x.task_id === t.id); return d ? { s: d.status, by: d.status_by, at: d.status_at } : { s: 'todo' }; }
   const on = t.status_at ? CM.todayLA(new Date(t.status_at)) : null;
-  if (t.status === 'done') return t.done_day && t.done_day > day ? { s: 'todo' } : { s: 'done', by: t.status_by, at: t.status_at };
+  if (t.status === 'done' || t.status === 'skipped') return t.done_day && t.done_day > day ? { s: 'todo' } : { s: t.status, by: t.status_by, at: t.status_at };
   if (t.status === 'progress') return on && on > day ? { s: 'todo' } : { s: 'progress', by: t.status_by, at: t.status_at };
   return { s: 'todo' };
 }
@@ -4632,7 +4635,7 @@ function ntRowHTML(t, st, day, can) {
   const btn = can ? `<span class="nt-acts">${ntActs(t, st.s, day)}</span>` : `<span class="nt-st nt-${st.s}">${word}</span>`;
   const chips = (t.daily ? '<span class="nt-chip">every day</span>' : '') + (ntRollWord(t, day) ? `<span class="nt-chip nt-roll">${esc(ntRollWord(t, day))}</span>` : '');
   const line = st.s !== 'todo' ? (can ? `<small class="nt-stl">${esc(NT_WORD[st.s] + by)}</small>` : by ? `<small class="nt-bym">${esc(NT_WORD[st.s] + by)}</small>` : '') : '';
-  return `<div class="nt-row${st.s === 'done' ? ' done' : ''}">${btn}<div class="nt-t"><span>${esc(ntLineText(t))}</span>${chips}${line}${t.note ? `<small>${esc(t.note)}</small>` : ''}</div><span></span><span>${can ? ntNoteBtn(t) : ''}</span></div>`;
+  return `<div class="nt-row${st.s === 'done' || st.s === 'skipped' ? ' done' : ''}">${btn}<div class="nt-t"><span>${esc(ntLineText(t))}</span>${chips}${line}${t.note ? `<small>${esc(t.note)}</small>` : ''}</div><span></span><span>${can ? ntNoteBtn(t) : ''}</span></div>`;
 }
 // the room calendars' tasks due today, not done and not already on the list, to add with one press
 function ntSuggestHTML(site, day) {
@@ -4817,7 +4820,7 @@ function ntLineFill(el, it, n, can) {
   const st = t ? ntState(t, N.day, N.daily) : { s: 'todo' };
   const text = N.dirty[k] != null ? N.dirty[k] : t ? ntLineText(t) : p.text, where = t ? ntWhere(t) : ntWhere(p.wv);
   el.querySelector('.ntl-n').textContent = n;
-  el.classList.toggle('done', st.s === 'done'); el.classList.toggle('pend', !t);
+  el.classList.toggle('done', st.s === 'done' || st.s === 'skipped'); el.classList.toggle('pend', !t);
   const ti = el.querySelector('.ntl-t');
   const by = st.s !== 'todo' && st.by ? `${NT_WORD[st.s]} · ${whoName(st.by)} ${ntWhen(st.at, N.day)}` : '';
   const undo = can && t && st.s === 'progress' ? `<button type="button" class="nt-undo" data-ntst="${t.id}" data-ntday="${esc(N.day)}" data-ntdo="todo" aria-label="${esc(`Undo: ${text}`)}">Undo</button>` : '';
@@ -4829,7 +4832,7 @@ function ntLineFill(el, it, n, can) {
     else if (!ti._g) ntGrowT(ti);
     if (ri !== act && ri.value !== where) ri.value = where;
     // its next step (Begin, Mark done), or Undo once done; a task in progress has its Undo in the line under it
-    const [to, word, c2] = st.s === 'todo' ? NT_ACT.begin : st.s === 'progress' ? NT_ACT.finish : [NT_BACK.done, 'Undo', 'nt-back'];
+    const [to, word, c2] = st.s === 'todo' ? NT_ACT.begin : st.s === 'progress' ? NT_ACT.finish : [NT_BACK[st.s] || 'todo', 'Undo', 'nt-back'];
     const cls = `nt-st ${c2}`;
     if (sb2.className !== cls) sb2.className = cls;
     if (sb2.textContent !== word) sb2.textContent = word;
@@ -5035,7 +5038,7 @@ function ntSendDraw(box) {
   const N = S.nt, sites = ntSendSites(), today = CM.todayLA(), go = N.send || {};
   const mine = (N.sends || []).filter(s => (s.sites || []).some(x => sites.includes(x))), last = mine[0];
   const sent = new Set(mine.flatMap(s => s.task_ids || []).map(Number));
-  const open = (N.rows || []).filter(t => sites.includes(t.site) && !N.gone[t.id] && (t.daily || t.status !== 'done')).map(t => t.id);
+  const open = (N.rows || []).filter(t => sites.includes(t.site) && !N.gone[t.id] && (t.daily || (t.status !== 'done' && t.status !== 'skipped'))).map(t => t.id);
   const since = mine.length ? open.filter(id => !sent.has(id)).length : 0, list = N.day === today ? "today's" : `the ${CM.wday(N.day)}`;
   const why = x => `${facShort(x.site)}: ${x.tasks ? 'nobody to send it to' : 'no tasks'}`;
   let h;
@@ -5142,7 +5145,7 @@ async function ntCycle(b) {
   const t = src && [...(src.rows || []), ...(src.ahead || [])].find(x => x.id === id);
   if (!t || !CM.isDay(day)) return;
   const was = ntState(t, day, src.daily).s, want = b.dataset.ntdo;
-  const next = ['todo', 'progress', 'done'].includes(want) ? want : NT_NEXT[was];
+  const next = ['todo', 'progress', 'done', 'skipped'].includes(want) ? want : NT_NEXT[was];
   if (next === was) return;   // already there (two presses, or someone else's change came in)
   b.disabled = true;
   const err = t.daily ? await ntCall('cult_note_daily', { p_id: id, p_day: day, p_status: next }) : await ntCall('cult_note_set', { p_id: id, p_set: { status: next } });
@@ -5264,10 +5267,10 @@ async function ovNtLoad(force) {
     const cols = 'id,site,section,text,room_id,place,who,daily,day,status,status_by,status_at,done_day,note,ref,sort';
     const [r, a, p] = await Promise.all([ntRead('all', today), sb.from('cult_notes_tasks').select(cols)
       .gt('day', today).lte('day', CM.addDays(today, 30)).eq('daily', false),
-      sb.from('cult_notes_tasks').select(cols).eq('daily', false).eq('status', 'done').lt('done_day', today).gte('done_day', CM.addDays(today, -200)).order('done_day').limit(1000)]);
+      sb.from('cult_notes_tasks').select(cols).eq('daily', false).in('status', ['done', 'skipped']).lt('done_day', today).gte('done_day', CM.addDays(today, -200)).order('done_day').limit(1000)]);
     if (a.error) throw a.error;
     O.rows = r.rows; O.daily = r.daily; O.ahead = (a.data || []).filter(t => t.status !== 'done');
-    O.past = p.error ? O.past || [] : p.data || [];   // done before today: the Overview's past
+    O.past = p.error ? O.past || [] : p.data || [];   // done or skipped before today: the Overview's past
   } catch (e) { O.rows = O.rows || []; }
   O.busy = false; O.at = Date.now();
   const sig = JSON.stringify([O.rows, O.daily, O.ahead, O.past]);
@@ -5323,7 +5326,7 @@ function ovNtRow(t, canWork, today, band, first) {
   const day = t.ovDay, st = ntState(t, day, day === today ? S.ovNt.daily : []), where = ntWhere(t);
   const by = st.s !== 'todo' && st.by ? `<small>${esc(`${NT_WORD[st.s]} · ${whoName(st.by)} ${ntWhen(st.at, day)}`)}</small>` : '';
   const btn = canWork ? ntActs(t, st.s, day) : `<span class="nt-st nt-${st.s}">${esc(NT_WORD[st.s])}</span>`;
-  return `<tr class="b${band} ovnt${st.s === 'done' ? ' closed' : ''}">${first ? ovDateTd(day, st.s === 'done' ? 'done' : '', today) : '<td class="ov-d ovnt-d"></td>'}`
+  return `<tr class="b${band} ovnt${st.s === 'done' || st.s === 'skipped' ? ' closed' : ''}">${first ? ovDateTd(day, st.s === 'done' ? 'done' : '', today) : '<td class="ov-d ovnt-d"></td>'}`
     + `<td class="ov-room ovnt-loc"><button class="lnk" type="button" data-ntopen="${esc(t.site)}"${day !== today ? ` data-ntopenday="${day}"` : ''}>${esc(`${facShort(t.site)} · ${where}`)}</button></td>`
     + `<td class="ov-day"></td><td class="ov-k ovnt-k">DAILY</td><td class="ov-n ovnt-n">${esc(ntLineText(t))}${ntRollWord(t, day) ? ` <span class="ov-roll">${esc(ntRollWord(t, day))}</span>` : ''}${t.daily ? '<small>every day</small>' : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}</td>`
     + `<td class="tact"><span class="ov-ta">${btn}${canWork ? ntNoteBtn(t) : ''}</span></td></tr>`;
@@ -6722,6 +6725,14 @@ function ovWire(el) {
   }
   for (const b of el.querySelectorAll('[data-room]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', () => go(b.dataset.room)); }
   for (const b of el.querySelectorAll('[data-rogo]')) if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('click', e => { e.stopPropagation(); S.roGoDay = b.dataset.roday || null; location.hash = `room=${b.dataset.rogo}&runoff`; }); }
+  for (const b of el.querySelectorAll('[data-ovroskip]')) if (!b.dataset.w) {
+    b.dataset.w = '1';
+    b.addEventListener('click', e => {
+      e.stopPropagation();
+      const room = (S.ovAll || S.rooms).find(r => r.id === b.dataset.roomId);
+      if (room) roSkipSet(roomView(room, CM.todayLA()), b.dataset.roday, b.dataset.ovroskip === '1', b);
+    });
+  }
   for (const cb of el.querySelectorAll('.tick')) if (!cb.dataset.w) {
     cb.dataset.w = '1';
     cb.addEventListener('click', e => {
@@ -6730,7 +6741,7 @@ function ovWire(el) {
       if (room) markTask(roomView(room, CM.todayLA()), cb);
     });
   }
-  for (const b of el.querySelectorAll('.tprogb')) if (!b.dataset.w) {
+  for (const b of el.querySelectorAll('.tprogb, .tskipb')) if (!b.dataset.w) {
     b.dataset.w = '1';
     b.addEventListener('click', e => {
       e.stopPropagation();
@@ -6743,11 +6754,17 @@ function ovWire(el) {
 // Overview's tasks: "why am i not seeing other option besides mark complete, like in progress"; the task's ⋯ has it too); a
 // task in progress says so on its row, with Undo (taskProgLine)
 function taskData(t, room) { return `${room ? `data-room-id="${esc(room.id)}" ` : ''}data-task="${esc(t.key)}" data-src="${t.src}" data-id="${t.id || ''}" data-cycles="${esc((t.cycles || []).join(','))}"`; }
+// Skip (Gianni, 2026-12-08, of the Overview's list: "we need to offer admins more option to clean this up, like the runoff from
+// 12/5 probably isn't happening, let's add a skip button for any task that removes it from this list but we should be able to see
+// it somewhere else as a skipped task and who skipped it"): a button for admins on every task row (room tasks, runoff days, veg
+// tasks, Notes tasks); a skipped task leaves Still open and shows under All as "Skipped by <name> · <when>", with Undo
+const canSkip = () => !!(S.me && S.me.admin && !S.me.preview);
 function taskBtns(t, room) {
   const data = taskData(t, room);
   if (t.status === 'done') return `<button class="lnk tick" type="button" data-done="0" ${data} aria-label="Undo complete: ${esc(t.text)}">Undo</button>`;
-  if (t.status === 'skipped') return '';
-  return `<button class="btn tick" type="button" data-done="1" ${data}>Mark complete</button>${t.status === 'progress' ? '' : `<button class="btn tprogb" type="button" data-prog="1" ${data}>In progress</button>`}`;
+  if (t.status === 'skipped') return `<button class="lnk tskipb" type="button" data-skip="0" ${data} aria-label="Undo skip: ${esc(t.text)}">Undo</button>`;
+  return `<button class="btn tick" type="button" data-done="1" ${data}>Mark complete</button>${t.status === 'progress' ? '' : `<button class="btn tprogb" type="button" data-prog="1" ${data}>In progress</button>`}`
+    + (canSkip() ? `<button class="btn ghost tskipb" type="button" data-skip="1" ${data} aria-label="Skip: ${esc(t.text)}">Skip</button>` : '');
 }
 function taskProgLine(t, room, canWork) {
   if (t.status !== 'progress') return '';
@@ -6756,15 +6773,15 @@ function taskProgLine(t, room, canWork) {
 }
 // In progress (or its Undo) from a task's row: saved under this cycle's flip, as the ⋯ menu saves it; Undo sets it open under
 // each cycle it is in progress under
-async function progTask(V, b) {
-  const on = b.dataset.prog === '1', task = b.dataset.task, one = b.dataset.src === 'one';
+async function progTask(V, b) {   // In progress, or Skip (data-skip), and their Undo
+  const skip = b.dataset.skip != null, want = skip ? 'skipped' : 'progress', on = (skip ? b.dataset.skip : b.dataset.prog) === '1', task = b.dataset.task, one = b.dataset.src === 'one';
   b.disabled = true;
   let r = null;
-  if (one) r = await sb.rpc('cult_room_task_set', { p_id: +b.dataset.id, p_set: { status: on ? 'progress' : 'open' } });
+  if (one) r = await sb.rpc('cult_room_task_set', { p_id: +b.dataset.id, p_set: { status: on ? want : 'open' } });
   else {
-    const was = S.done.filter(d => d.room_id === V.room.id && d.task_key === task && d.status === 'progress').map(d => d.cycle);
+    const was = S.done.filter(d => d.room_id === V.room.id && d.task_key === task && d.status === want).map(d => d.cycle);
     for (const cy of on || !was.length ? [V.C.flip] : was) {
-      r = await sb.rpc('cult_task_set', { p_room: V.room.id, p_cycle: cy, p_task: task, p_set: { status: on ? 'progress' : 'open' } });
+      r = await sb.rpc('cult_task_set', { p_room: V.room.id, p_cycle: cy, p_task: task, p_set: { status: on ? want : 'open' } });
       if (r.error) break;
     }
   }
@@ -6775,7 +6792,10 @@ async function progTask(V, b) {
 function ovRunoffRow(r, room, canWork, today, band) {
   const st = r.status === 'done' ? `<small class="tdone">Logged${roWho(r) ? ` by ${esc(roWho(r))}` : ''}</small>` : r.status === 'skipped' ? `<small>Skipped${roWho(r) ? ` by ${esc(roWho(r))}` : ''}</small>` : r.got.length ? `<small>${esc(`Zone${r.got.length === 1 ? '' : 's'} ${r.got.join(', ')} logged · not yet ${r.left.join(', ')}`)}</small>` : '';
   const shut = r.status === 'done' || r.status === 'skipped';
-  const act = canWork && S.rooms.some(x => x.id === room.id) ? `<button class="btn${shut ? ' ghost' : ''}" type="button" data-rogo="${esc(room.id)}" data-roday="${r.date}">${shut ? 'View' : 'Enter numbers'}</button>` : '';
+  const sd = `data-room-id="${esc(room.id)}" data-roday="${r.date}"`;
+  const act = (canWork && S.rooms.some(x => x.id === room.id) ? `<button class="btn${shut ? ' ghost' : ''}" type="button" data-rogo="${esc(room.id)}" data-roday="${r.date}">${shut ? 'View' : 'Enter numbers'}</button>` : '')
+    + (r.status === 'skipped' ? (canWork ? `<button class="lnk" type="button" data-ovroskip="0" ${sd} aria-label="Undo skip: runoff ${esc(CM.wday(r.date))}">Undo</button>` : '')
+      : r.status !== 'done' && canWork && canSkip() ? `<button class="btn ghost" type="button" data-ovroskip="1" ${sd} aria-label="Skip the runoff of ${esc(CM.wday(r.date))}">Skip</button>` : '');
   return `<tr class="b${band}${shut ? ' closed' : ''}">${ovDateTd(r.date, r.status === 'done' ? 'done' : r.status === 'late' ? 'late' : '', today)}<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
     + `<td class="ov-day">Day ${r.day}</td><td class="ov-k">RUNOFF</td><td class="ov-n">Feed and runoff, each zone${st}</td><td class="tact"><span class="ov-ta">${act}</span></td></tr>`;
 }
@@ -8519,6 +8539,14 @@ function roSkips(V) {
 const roDays = (V, today) => { const use = runoffInUse(V.room.site); return CM.runoffDays(V.C, V.P, V.runoff, roNeed(V), today, 3, roSkips(V)).filter(r => r.date === today || use); };
 // the runoff days before those, logged or skipped (the Overview's past)
 const roHist = (V, today) => CM.runoffDays(V.C, V.P, V.runoff, roNeed(V), today, 40, roSkips(V)).filter(r => r.date < CM.addDays(today, -3) && (r.status === 'done' || r.status === 'skipped'));
+// a day's runoff skipped (no runoff: a harvest, no feed), or its skip undone: the task's 'RUNOFF|<day>' row under the room's cycle
+async function roSkipSet(V, day, skip, b) {
+  const sk = roSkips(V)[day];
+  if (b) b.disabled = true;
+  const { error } = await sb.rpc('cult_task_set', { p_room: V.room.id, p_cycle: skip ? V.C.flip : (sk && sk.cycle) || V.C.flip, p_task: 'RUNOFF|' + day, p_set: { status: skip ? 'skipped' : 'open' } });
+  if (error) { if (b) b.disabled = false; alert("Couldn't save: " + error.message); return; }
+  await loadAll(true, ['done']); render();
+}
 // a line of the sheet, in its order (the growers' RUN OFF & FEED LOG): feed amount, EC and pH, then the runoff's; also the print's
 const RO_F = [['cup_ml', 'Feed amount (ml)', 0.0001, 100000], ['feed_ec', 'Feed EC', 0, 30], ['feed_ph', 'Feed pH', 0, 14],
   ['tray_ml', 'Runoff amount (ml)', 0, 100000], ['runoff_ec', 'Runoff EC', 0, 30], ['runoff_ph', 'Runoff pH', 0, 14]];
@@ -8633,12 +8661,9 @@ function wireRunoff(V) {
   // no runoff that day (a harvest, no feed): the task's skip, under the room's cycle; Undo opens it again
   for (const b of document.querySelectorAll('#view-room [data-roskip], #view-room [data-rounskip]')) b.addEventListener('click', async e => {
     e.stopPropagation();
-    const skip = !!b.dataset.roskip, day = b.dataset.roskip || b.dataset.rounskip, sk = roSkips(V)[day];
+    const skip = !!b.dataset.roskip, day = b.dataset.roskip || b.dataset.rounskip;
     if (skip && !confirm(`No runoff in ${V.room.name} on ${CM.wday(day)}?`)) return;
-    b.disabled = true;
-    const { error } = await sb.rpc('cult_task_set', { p_room: V.room.id, p_cycle: skip ? V.C.flip : (sk && sk.cycle) || V.C.flip, p_task: 'RUNOFF|' + day, p_set: { status: skip ? 'skipped' : 'open' } });
-    if (error) { b.disabled = false; alert("Couldn't save: " + error.message); return; }
-    await loadAll(true, ['done']); render();
+    roSkipSet(V, day, skip, b);
   });
   for (const b of document.querySelectorAll('#view-room [data-rodel]')) b.addEventListener('click', async e => {
     e.stopPropagation();
@@ -8929,7 +8954,7 @@ function wireRoom(V, canEdit) {
     }
   }
   for (const cb of document.querySelectorAll('#view-room .tick')) cb.addEventListener('click', e => { e.stopPropagation(); markTask(V, cb); });
-  for (const b of document.querySelectorAll('#view-room .tprogb')) b.addEventListener('click', e => { e.stopPropagation(); progTask(V, b); });
+  for (const b of document.querySelectorAll('#view-room .tprogb, #view-room .tskipb')) b.addEventListener('click', e => { e.stopPropagation(); progTask(V, b); });
   const fe = $('flip-edit'); if (fe) fe.addEventListener('click', e => { e.stopPropagation(); flipPop(V, fe); });
   const ze = $('zones-edit'); if (ze) ze.addEventListener('click', () => { S.editZones = true; S.peek.zones = 1; renderRoom(room); });
   for (const b of document.querySelectorAll('#view-room [data-toplan]')) b.addEventListener('click', e => { e.stopPropagation(); toNextPlan(room); });
@@ -9455,10 +9480,10 @@ function demoClient(D) {
     cult_note_add: a => { const t = { id: ++seq, site: a.p_site, section: a.p_section, text: a.p_text, room_id: a.p_room || null, place: a.p_place || null, who: a.p_who || [], daily: !!a.p_daily, day: a.p_day, status: 'todo', ref: a.p_ref, sort: a.p_sort != null ? a.p_sort : seq };
       T.cult_notes_tasks.push(t); return { ok: true, id: t.id }; },
     cult_note_set: a => { const t = T.cult_notes_tasks.find(x => x.id === a.p_id), z = a.p_set;
-      if (z.restore) t.deleted_at = null; else if (z.delete) t.deleted_at = 'now'; else { if ('status' in z) Object.assign(t, { status: z.status, status_by: PV, status_at: new Date().toISOString(), done_day: z.status === 'done' ? CM.todayLA() : null });
+      if (z.restore) t.deleted_at = null; else if (z.delete) t.deleted_at = 'now'; else { if ('status' in z) Object.assign(t, { status: z.status, status_by: PV, status_at: new Date().toISOString(), done_day: z.status === 'done' || z.status === 'skipped' ? CM.todayLA() : null });
         for (const k of ['text', 'section', 'room_id', 'place', 'who', 'daily', 'note', 'sort']) if (k in z) t[k] = z[k];
         if (z.room_id) t.place = null; if (z.place) t.room_id = null; } return { ok: true }; },
-    cult_notes_send: a => { const info = a.p_sites.map(s => { const ids = T.cult_notes_tasks.filter(t => !t.deleted_at && t.site === s && (t.daily ? t.day <= a.p_day : t.day === a.p_day) && (t.daily || t.status !== 'done')).map(t => t.id);
+    cult_notes_send: a => { const info = a.p_sites.map(s => { const ids = T.cult_notes_tasks.filter(t => !t.deleted_at && t.site === s && (t.daily ? t.day <= a.p_day : t.day === a.p_day) && (t.daily || (t.status !== 'done' && t.status !== 'skipped'))).map(t => t.id);
         return { site: s, tasks: ids.length, ids, growers: (D.growers || {})[s] || [] }; });
       if (a.p_dry) return { ok: true, sites: info.map(({ ids, ...x }) => x) };
       const go = info.filter(x => x.tasks && x.growers.length), now = new Date().toISOString();

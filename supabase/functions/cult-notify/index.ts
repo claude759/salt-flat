@@ -329,7 +329,7 @@ function rolled(t: any, day: string, closed: Set<string>) {
 function shows(t: any, day: string, closed: Set<string>, today: string) {
   if (!t.day || t.day > day) return false;
   if (t.daily || t.day === day) return true;
-  if (t.status === "done" && t.done_day) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
+  if ((t.status === "done" || t.status === "skipped") && t.done_day) { if (t.done_day < day) return false; if (t.done_day === day) return true; }
   if (t.day < ROLL_FROM) return false;
   if (rolled(t, day, closed)) return true;
   return day <= today && t.status === "progress" && !!t.status_at && laDay(t.status_at) <= day;
@@ -360,16 +360,16 @@ async function notesLists(day: string, sites: string[]) {
     db.from("cult_rooms").select("id,name"),
   ]);
   for (const r of [tq, dq, rq]) if (r.error) throw new Error(r.error.message);
-  const dailyDone = new Set((dq.data || []).filter((d: any) => d.status === "done").map((d: any) => d.task_id));
+  const dailyDone = new Set((dq.data || []).filter((d: any) => d.status === "done" || d.status === "skipped").map((d: any) => d.task_id));   // skipped: not left undone
   const dailyProg = new Set((dq.data || []).filter((d: any) => d.status === "progress").map((d: any) => d.task_id));
   const room = new Map((rq.data || []).map((r: any) => [r.id, String(r.name || "").replace(/^\S+\s+(?=Room\b)/, "")]));
   const order = (t: any) => SECT.findIndex(([k]) => k === t.section);
   const lists: Record<string, any[]> = {}, tasks = (tq.data || []) as any[];
-  const lo = tasks.reduce((a: string | null, t: any) => (!t.daily && t.day < day && t.day >= ROLL_FROM && t.status !== "done" && (!a || t.day < a) ? t.day : a), null);
+  const lo = tasks.reduce((a: string | null, t: any) => (!t.daily && t.day < day && t.day >= ROLL_FROM && t.status !== "done" && t.status !== "skipped" && (!a || t.day < a) ? t.day : a), null);
   const closed = lo ? await closedDays(sites, lo, day) : new Set<string>(), today = laDay();
   for (const t of tasks) {
     if (!shows(t, day, closed, today)) continue;
-    const done = t.daily ? dailyDone.has(t.id) : t.status === "done";
+    const done = t.daily ? dailyDone.has(t.id) : t.status === "done" || t.status === "skipped";
     if (done) continue;
     const prog = t.daily ? dailyProg.has(t.id) : t.status === "progress";
     (lists[t.site] ||= []).push({ ...t, prog, from: !t.daily && t.day < day ? t.day : null, where: t.room_id ? room.get(t.room_id) || "" : t.place ? PLACE[t.place] || "" : "" });

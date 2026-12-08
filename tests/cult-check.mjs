@@ -450,9 +450,23 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   ok(/if \(ps\.done\) return null;/.test(html) && /auto: \{ by: nx\.plan\.updated_by \|\| null, at: nx\.plan\.updated_at \|\| null \}/.test(html)
     && /left \? `\$\{left\} zone\$\{left === 1 \? '' : 's'\} still blank` : ''/.test(html) && /ps\.unsent === ps\.strains \? 'not sent to Art yet' : `\$\{ps\.unsent\} not sent to Art yet`/.test(html),
     "a harvest waiting on its next run says In progress once its plan has numbers, until every zone is entered and sent to Art");
-  ok(/return `<button class="btn tick" type="button" data-done="1" \$\{data\}>Mark complete<\/button>\$\{t\.status === 'progress' \? '' : `<button class="btn tprogb" type="button" data-prog="1" \$\{data\}>In progress<\/button>`\}`;/.test(html)
+  // Skip (Gianni, 2026-12-08): admins skip any task; it leaves Still open and shows under All with who and when, and Undo
+  ok(/const canSkip = \(\) => !!\(S\.me && S\.me\.admin && !S\.me\.preview\);/.test(html)
+    && /if \(t\.status === 'skipped'\) return `<button class="lnk tskipb" type="button" data-skip="0" \$\{data\}/.test(html)
+    && /\+ \(canSkip\(\) \? `<button class="btn ghost tskipb" type="button" data-skip="1" \$\{data\}/.test(html)
+    && /const skip = b\.dataset\.skip != null, want = skip \? 'skipped' : 'progress'/.test(html) && /el\.querySelectorAll\('\.tprogb, \.tskipb'\)/.test(html)
+    && /data-ovroskip="1" \$\{sd\}/.test(html) && /roSkipSet\(roomView\(room, CM\.todayLA\(\)\), b\.dataset\.roday, b\.dataset\.ovroskip === '1', b\)/.test(html)
+    && /data-skip="1" \$\{data\} aria-label="Skip: \$\{esc\(t\.text\)\}">Skip<\/button>` : ''\);/.test((html.match(/function vegTaskRow[\s\S]*?\n\}/) || [''])[0])
+    && /\(next && canSkip\(\) \? b\('skipped', 'Skip', 'nt-back'\) : ''\)/.test(html) && /if \(t\.status === 'done' \|\| t\.status === 'skipped'\) return t\.done_day/.test(html)
+    && /if \(t\.nt\) return !\['done', 'skipped'\]\.includes\(/.test(html),
+    'admins have Skip on every task row (room tasks, runoff days, veg and Notes tasks); a skipped one leaves Still open, shows under All with who and when, and has Undo');
+  { const ns = readFileSync(new URL('../supabase/cult-notes.sql', import.meta.url), 'utf8'), cn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
+    ok(/if p_set->>'status' = 'skipped' and not public\.cult_admin_of\(auth\.uid\(\)\) then raise exception/.test(ns) && /when p_set->>'status' in \('done', 'skipped'\) then greatest\(today, day\)/.test(ns)
+      && /const done = t\.daily \? dailyDone\.has\(t\.id\) : t\.status === "done" \|\| t\.status === "skipped";/.test(cn),
+      'a skipped Notes task is an admin\'s, stops rolling over and is never in the undone-tasks email'); }
+  ok(/return `<button class="btn tick" type="button" data-done="1" \$\{data\}>Mark complete<\/button>\$\{t\.status === 'progress' \? '' : `<button class="btn tprogb" type="button" data-prog="1" \$\{data\}>In progress<\/button>`\}`/.test(html)
     && /const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /const act = !canWork \? '' : taskBtns\(t, null\);/.test(html)
-    && /for \(const b of document\.querySelectorAll\('#view-room \.tprogb'\)\) b\.addEventListener\('click', e => \{ e\.stopPropagation\(\); progTask\(V, b\); \}\);/.test(html)
+    && /for \(const b of document\.querySelectorAll\('#view-room \.tprogb, #view-room \.tskipb'\)\) b\.addEventListener\('click', e => \{ e\.stopPropagation\(\); progTask\(V, b\); \}\);/.test(html)
     && /if \(room\) progTask\(roomView\(room, CM\.todayLA\(\)\), b\);/.test(html)
     && /data-prog="1" \$\{data\}>In progress<\/button>/.test((html.match(/function vegTaskRow[\s\S]*?\n\}/) || [''])[0]) && /el\.querySelectorAll\('\.vprog'\)/.test(html)
     && /if \(a\.k === 'missed'\) \{ const t = x\.V\.T\.find\(y => y\.key === a\.key\); return t && canWork \? `<span class="al-acts">\$\{taskBtns\(t, x\.room\)\}<\/span>` : ''; \}/.test(html),
@@ -1481,7 +1495,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /<div class="wrapx ovt-scroll" id="ov-tasks">/.test(html) && /h \+= t\.date === today \? row\.replace\('<tr class="', '<tr class="now '\) : row;/.test(html)
     && /if \(box\) \{ const nw = box\.querySelector\('#ov-now'\); if \(keep != null && nw\) box\.scrollTop = nw\.offsetTop \+ keep; else ovToToday\(box\); \}/.test(html)
     && /const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /\$\{canWork && !t\.old \? `<button class="btn ghost tmenu"/.test(html) && /\.ovt-scroll thead th\{position:sticky;top:0;z-index:2\}/.test(html)
-    && /\.eq\('status', 'done'\)\.lt\('done_day', today\)/.test(html) && /\.\.\.\(O\.past \|\| \[\]\)\.map\(t => \(\{ \.\.\.t, ovDay: t\.done_day \}\)\)/.test(html),
+    && /\.in\('status', \['done', 'skipped'\]\)\.lt\('done_day', today\)/.test(html) && /\.\.\.\(O\.past \|\| \[\]\)\.map\(t => \(\{ \.\.\.t, ovDay: t\.done_day \}\)\)/.test(html),
     "the Overview's tasks: one list to scroll, the database's past above today's line (today's rows marked), all to come below; it opens on today and keeps its place");
   {
     const room = { id: 'R1', tasks: [{ day: 5, kind: 'SPRAY', text: 'Cal 58' }, { day: 36, kind: 'ACTION', text: 'Final leaf pull' }] }, C = { flip: '2026-12-01' };
@@ -1549,7 +1563,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /cutD < today && !cutTask\.pre\)/.test(html) && /CM\.diff\(t\.date, today\) <= 7 && !t\.pre\)\.length/.test(html),
       "task reminders start on the facility's first day of use (never before 12/3): Alerts, Needs attention, Tasks, the Overview and the clone cut");
   }
-  ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,400}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
+  ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,700}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
   ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="photos">Photos<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
     && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     'the top bar has buttons for Overview, Notes, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
@@ -1773,8 +1787,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       ok(/data-pg="notes">Notes<\/button>/.test(html) && /S\.notes = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && \/\(\?:\^#\|&\)notes\\b\/\.test\(location\.hash\);/.test(html)
         && /else if \(notes\) renderNotes\(\)/.test(html) && /\.lte\('day', day\)\.or\(`done_day\.is\.null,done_day\.gte\.\$\{day\}`\)/.test(html)
         && /const NT_NEXT = \{ todo: 'progress', progress: 'done', done: 'todo' \};/.test(html)
-        && /const NT_ACT = \{ begin: \['progress', 'Begin', 'nt-go'\], finish: \['done', 'Mark done', 'nt-fin'\] \};/.test(html) && /const NT_BACK = \{ progress: 'todo', done: 'progress' \};/.test(html)
-        && /const next = \['todo', 'progress', 'done'\]\.includes\(want\) \? want : NT_NEXT\[was\];/.test(html) && /p_done: next === 'done' \}\);/.test(html)
+        && /const NT_ACT = \{ begin: \['progress', 'Begin', 'nt-go'\], finish: \['done', 'Mark done', 'nt-fin'\] \};/.test(html) && /const NT_BACK = \{ progress: 'todo', done: 'progress', skipped: 'todo' \};/.test(html)
+        && /const next = \['todo', 'progress', 'done', 'skipped'\]\.includes\(want\) \? want : NT_NEXT\[was\];/.test(html) && /p_done: next === 'done' \}\);/.test(html)
         && /const btn = canWork \? ntActs\(t, st\.s, day\) : /.test(html) && /const NT_WORD = \{ todo: 'Not started',/.test(html)
         && /<span class="ov-ta">\$\{btn\}\$\{canWork \? ntNoteBtn\(t\) : ''\}<\/span>/.test(html) && /<span>\$\{can \? ntNoteBtn\(t\) : ''\}<\/span><\/div>`;/.test(html)
         && /const err = await ntCall\('cult_note_set', \{ p_id: t\.id, p_set: \{ note \} \}\);/.test(html) && /h \+= ntRoomHTML\(room\) \+ tasksPanel\(V, canWork, today\);/.test(html),
