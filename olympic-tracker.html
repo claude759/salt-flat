@@ -159,6 +159,8 @@ a.matt{text-decoration:none}
 .tteam{font-variant-numeric:tabular-nums}
 .tcomm td:nth-child(3){text-align:left;white-space:normal}
 .tteam tr.zero td{color:var(--muted)}
+.tteam .tsub{display:block;font-size:10.5px;color:var(--muted);font-weight:400;cursor:help}
+.srule{margin:0 0 10px;padding:7px 10px;border-left:3px solid var(--olyDot);background:color-mix(in srgb,var(--olyDot) 8%,transparent);font-size:12.5px;color:var(--text2)}
 .frow{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
 .fld{display:flex;flex-direction:column;gap:2px}
 .fld label{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
@@ -285,7 +287,7 @@ tfoot th{border-top:1px solid var(--text2)}
 
 <ul class="fn">
   <li>Click any cell (or a strain name) to open that stage's dialog with its details and attachments; Esc or a click outside closes it. Hover a column heading or a cell for a short explanation.</li>
-  <li><b>Owed to Olympic</b> per strain = the cash Filifera has received for it, minus Other, packaging labor and materials, sales team commission and sales team wages, floored at $0. Cash = what Nabis remitted (lines with a Remitted Date, net of their discounts and credits, minus the fees in Nabis's Remittance Detail statement) plus what stores have paid Filifera on its direct invoices (Distru, read hourly), less Filifera's fee on direct sales if one is set in Back to Olympic. A retailer paying Nabis is "paid", not remitted.</li>
+  <li><b>Owed to Olympic</b> is settled per Metrc transfer: the cash Filifera has received for the transfer's strains, minus Other, packaging labor and materials, sales team commission and sales team wages, and never below $0, so a transfer owes nothing until its cash is more than its costs. A strain's cell is its part of its transfer's figure, below $0 when its costs are ahead of its cash. Cash = what Nabis remitted (lines with a Remitted Date, net of their discounts and credits, minus the fees in Nabis's Remittance Detail statement) plus what stores have paid Filifera on its direct invoices (Distru, read hourly), less Filifera's fee on direct sales if one is set in Back to Olympic. A retailer paying Nabis is "paid", not remitted.</li>
   <li><b>Nabis</b> shows what was received (the transfer invoice with this strain's lines highlighted, value = its share of the invoice) and the on-hand snapshot; <b>Nabis to retailers</b> shows sell-through. Only DELIVERED order lines count as sales; scheduled ones are pipeline.</li>
   <li>When a strain has Nabis order rows, its gross / discounts / credits are computed from those rows (marked <span class="tagchip">auto</span>); Nabis fees and Other stay manual.</li>
   <li>Order rows marked <span class="srcchip">Nabis</span> arrive automatically from the hourly Nabis export, matched on the batch codes in the strain row; they refresh every run and are not hand-editable.</li>
@@ -1004,10 +1006,12 @@ function calcPkg(p){
   const nextGross=nextLines.reduce((a,o)=>a+orderTotal(o),0), nextPay=nextNet-nextGross*feeRate; // Nabis's fee is on the order subtotal
   const nabisPipelineGross=pipeline.filter(o=>o.src!=='distru').reduce((a,o)=>a+orderTotal(o),0), directPipelineGross=pipelineGross-nabisPipelineGross;
   const remitPending=Math.max(0,(gross-discounts-credits)-collected);
-  // Owed to Olympic follows the cash: remitted minus Nabis fees, other, and packaging costs
-  const owedRaw=remitted-(s.other||0)-labor-materials-commission-wages; // Nabis fees are already out of remitted
-  const net=Math.max(0,owedRaw);            // what Filifera can send Olympic today
-  const unrecovered=Math.max(0,-owedRaw);   // packaging cost not yet covered by remitted cash
+  // Owed to Olympic follows the cash: remitted (Nabis's fees already out) less other, packaging and the sales team's
+  // commission and wages. Each Metrc transfer is settled on its own (Gianni 12/8: "per metrc transfer/invoice"): it owes
+  // nothing until its cash is more than its costs, so the $0 floor is the transfer's (stmtModel, totals), never a strain's,
+  // and a strain's figure is its part of its transfer's, below $0 when its costs are ahead of its cash
+  const owedRaw=remitted-(s.other||0)-labor-materials-commission-wages;
+  const net=owedRaw, unrecovered=0;
   const shipLines=(state.shipments||[]).flatMap(sh=>sh.lines.filter(l=>l.pkgId===p.id).map(l=>({...l,ship:sh})));
   const transferValue=shipLines.reduce((a,l)=>a+(l.total||0),0);
   const transferUnits=shipLines.reduce((a,l)=>a+(l.units||0),0);
@@ -1046,14 +1050,16 @@ function calcPkg(p){
 function totals(){
   const pk=allPackages();
   const t={bulk:0,packaged:0,labor:0,materials:0,unitsSellable:0,unitsSample:0,unitsToNabis:0,samplesToNabis:0,gross:0,deductions:0,net:0,netRaw:0,unrecovered:0,collected:0,remitted:0,nabisFees:0,paidNotRemitted:0,remitPending:0,pipelineGross:0,unitsSold:0,unitsPipeline:0,transferValue:0,nabisCollected:0,directCollected:0,directFee:0,commission:0,wages:0,wagesEst:0,feesEst:0};
+  const trNet={}; // each transfer's cash less its costs: it owes nothing until that is above $0
   for(const p of pk){const c=calcPkg(p);
     t.bulk+=p.grams;t.packaged+=c.packaged;t.labor+=c.labor;t.materials+=c.materials;
     t.unitsSellable+=c.unitsSellable;t.unitsSample+=c.unitsSample;
     t.unitsToNabis+=c.unitsToNabis;t.samplesToNabis+=c.samplesToNabis;
-    t.gross+=c.gross;t.deductions+=c.deductions;t.net+=c.net;t.netRaw+=c.netRaw;t.unrecovered+=c.unrecovered;
+    t.gross+=c.gross;t.deductions+=c.deductions;trNet[p.transfer.id]=(trNet[p.transfer.id]||0)+c.net;t.netRaw+=c.netRaw;
     t.collected+=c.collected;t.remitted+=c.remitted;t.nabisFees+=c.nabisFees;t.feesEst+=c.feesEst;t.paidNotRemitted+=c.paidNotRemitted;t.remitPending+=c.remitPending;
     t.pipelineGross+=c.pipelineGross;t.unitsSold+=c.unitsSold;t.unitsPipeline+=c.unitsPipeline;t.transferValue+=c.transferValue;
     t.nabisCollected+=c.nabisCollected;t.directCollected+=c.directCollected;t.directFee+=c.directFee;t.nextPay=(t.nextPay||0)+c.nextPay;t.commission+=c.commission;t.wages+=c.wages;t.wagesEst+=c.wagesEst;}
+  for(const v of Object.values(trNet)){t.net+=Math.max(0,v); t.unrecovered+=Math.max(0,-v);}
   t.remaining=t.bulk-t.packaged;
   t.metrcLeft=0; t.blendG=0; for(const p of pk){const mr=metrcBulkOf(p); t.metrcLeft+=Math.max(0,mr?mr.g:calcPkg(p).remaining); t.blendG+=((p.metrcBulk&&p.metrcBulk.blends)||[]).reduce((a,b)=>a+(b.g||0),0);}
   t.paid=state.payments.reduce((a,p)=>a+(p.amount||0),0);
@@ -1157,7 +1163,7 @@ const STAGES=[ // table columns, left to right: [dialog kind, entity, title, [[c
   ['retail','ret','Sales to retailers',[['del','Delivered',0,'{Jars} delivered to stores (through Nabis and Filifera direct), of the {jars} sent out'],['netsales','Net sales',1,'Delivered sales minus retailer credits and discounts, Nabis and direct'],['await','Unpaid',0,'Delivered net sales Filifera hasn\u2019t been paid for yet: Nabis hasn\u2019t remitted, or the store hasn\u2019t paid Filifera. Nabis fees still come off the Nabis part.']]],
   ['remit','fil','Cash to Filifera',[['remit','So far',1,'Nabis remittances (after Nabis fees) plus what stores have paid Filifera on its direct invoices'],['next','Next',0,'This strain\u2019s part of Nabis\u2019s next payment: what stores have paid Nabis and Nabis hasn\u2019t remitted yet, less est. Nabis fees. Hover the total for the whole payment.']]],
   ['unsold','est','Unsold, est. value',[['pkv','{Jars}',0,'{Jars} made but not sold yet (at Nabis or Filifera), at the expected price after credits and fees{each}'],['bkv','Bulk',0,'Bulk not packaged yet: the jars it should make at the expected price, less the cost to package them']]],
-  ['settle','oly','Back to Olympic',[['wage','Sales team wages',0,'Olympic\u2019s share of the sales team\u2019s pay (wages and employer taxes, not commission), pay period by pay period, by its share of Filifera\u2019s delivered sales in that period, read from Gusto. Sales after the last processed payroll are estimated until Gusto has it. Comes off what Olympic is owed.'],['comm','Sales team comm.',0,'Sales team commission on the cash collected so far, charged to Olympic: a percentage of every sale, plus a further percentage where an account manager sold it (the rates are in any strain\u2019s Back to Olympic dialog). Comes off what Olympic is owed.'],['owed','Owed',1,'Cash to Filifera minus other, packaging, sales team commission and sales team wages, floored at $0'],['proj','Est. sold out',1,'Conservative estimate of what Olympic is owed once everything from this manifest has sold: all packaging (done and still ahead) and sales team commission and wages (so far and on what is still to sell) come off, and everything still to sell is priced as a Nabis sale, with the jar losses so far. Click for the breakdown.'],['plb','Est. /lb',0,'Est. sold out divided by the pounds of bulk received on this manifest']]]];
+  ['settle','oly','Back to Olympic',[['wage','Sales team wages',0,'Olympic\u2019s share of the sales team\u2019s pay (wages and employer taxes, not commission), pay period by pay period, by its share of Filifera\u2019s delivered sales in that period, read from Gusto. Sales after the last processed payroll are estimated until Gusto has it. Comes off what Olympic is owed.'],['comm','Sales team comm.',0,'Sales team commission on the cash collected so far, charged to Olympic: a percentage of every sale, plus a further percentage where an account manager sold it (the rates are in any strain\u2019s Back to Olympic dialog). Comes off what Olympic is owed.'],['owed','Owed',1,'Cash to Filifera minus other, packaging, sales team commission and sales team wages. Each Metrc transfer is settled on its own and owes nothing until its cash is more than its costs: a strain below $0 comes off its transfer’s other strains'],['proj','Est. sold out',1,'Conservative estimate of what Olympic is owed once everything from this manifest has sold: all packaging (done and still ahead) and sales team commission and wages (so far and on what is still to sell) come off, and everything still to sell is priced as a Nabis sale, with the jar losses so far. Click for the breakdown.'],['plb','Est. /lb',0,'Est. sold out divided by the pounds of bulk received on this manifest']]]];
 // a manifest with pre-rolls among its units says "units" where one with jars only says "jars"
 const stageWords=(s,pre)=>String(s).replace(/\{jars\}/g,pre?'units':'jars').replace(/\{Jars\}/g,pre?'Units':'Jars').replace(/\{each\}/g,pre?', each product at its own price':'');
 const ENTC={oly:'var(--olyDot)',fil:'var(--filDot)',nab:'var(--nabDot)',ret:'var(--retDot)',est:'var(--muted)'};
@@ -1169,7 +1175,7 @@ const COLW={st:10.08,recv:4.33,left:4.67,made:5.33,cost:3.67,filu:4.17,nrec:3.33
 // they add up to those totals (largest remainder), as on a received manifest's rows.
 function transitDollars(t,M=null){
   const pjs=t.packages.map(p=>projection(p)), col=(M||stmtModel()).cols.find(c=>c.tr.id===t.id);
-  const proj=col?col.estD:r0(pjs.reduce((a,x)=>a+x.owed,0)), bkv=r0(pjs.reduce((a,x)=>a+x.bulkValue,0));
+  const proj=col?col.estLeftD:r0(pjs.reduce((a,x)=>a+x.owed,0)), bkv=r0(pjs.reduce((a,x)=>a+x.bulkValue,0));
   return {pjs,proj,bkv,projRows:lrRound(pjs.map(x=>x.owed),proj,1),bkvRows:lrRound(pjs.map(x=>x.bulkValue),bkv,1)};
 }
 function flowHTML(t,M=null){
@@ -1326,7 +1332,7 @@ function projection(p){
   const avgWage=r.wageRate*(je+bulkJars)*r.gpj-wageJars;
   return {c,r,perJar,nabisJar,nabisPending,directPending,openNet,unsoldNabis,unsoldFil,filJars,overJars,capJars,unbookedJars,packUnbooked,packagedValue,bulkG,bulkJars,sellJars,packAhead,bulkValue,unaccounted,
     nst,uN,uF,je,
-    commAhead,openComm,commJars,wageAhead,openWage,wageJars,noWage,noWageLines:noWageLines.length,raw,owed:Math.max(0,raw),avgCase:Math.max(0,raw+avgUpside-avgComm-avgWage)};
+    commAhead,openComm,commJars,wageAhead,openWage,wageJars,noWage,noWageLines:noWageLines.length,raw,owed:raw,avgCase:raw+avgUpside-avgComm-avgWage}; // a strain's part: its transfer's estimate is floored at $0 (stmtCells)
 }
 const dollars=v=>{const d=r0(v);return (d<0?'−':'')+'$'+Math.abs(d).toLocaleString('en-US')}; // whole dollars, the page's rounding rule
 function projHTML(p){
@@ -1356,7 +1362,8 @@ function projHTML(p){
     ${c.wages>0.005?R(`&minus; Sales team wages so far${c.wagesEst>0.005?` (${money(c.wagesEst)} of it estimated)`:''}`,money(c.wages)):''}
     ${x.wageAhead>0.5?R(`&minus; Sales team wages on what is still to sell${x.noWage>0.005?` and on ${cnt(x.noWageLines)} delivered line${x.noWageLines===1?'':'s'} with no wage figure yet`:''} (est.; ${(r.wageRate*100).toFixed(2)}% of sales)`,dollars(x.wageAhead)):''}
     ${(c.settle.other||0)>0.005?R('&minus; Other',money(c.settle.other)):''}
-    <div class="srow net"><span>Est. owed to Olympic when sold out</span><b class="pos">${dollars(x.owed)}</b></div>
+    <div class="srow net"><span>${x.owed<0?'Est. costs ahead of its sales when sold out':'Est. owed to Olympic when sold out'}</span><b class="${x.owed<0?'neg':'pos'}">${dollars(x.owed)}</b></div>
+    ${x.owed<0?R('Below $0: it comes off what its Metrc transfer’s other strains are owed.','',1):''}
     ${R(`Conservative: everything still to sell is priced as a Nabis sale, ${money(r.ngpj)} a jar gross, less ${(r.ncdr*100).toFixed(1)}% credits and discounts (${r.ownNabis?'this strain’s':'all strains’'} Nabis jar sales so far) and ${(r.fee*100).toFixed(1)}% Nabis fees (${c.feeRateOwn?'this strain’s':'every strain’s'} rate so far)${c.pre?', and a pre-roll at its own price':''}; ${(r.jpg*100).toFixed(1)} jars per 100 g of bulk, less ${(r.loss*100).toFixed(1)}% lost, as jars have been lost so far, and ${money(r.cpj)} packaging per jar (${r.ownPack?'this strain’s':'all strains’'} jar packaging so far); sales team commission at ${commRates().all}% plus ${commRates().rep}% on the ${(r.repShare*100).toFixed(0)}% of sales an account manager makes (${c.unitsSold>=50?'this strain’s':'all strains’'} sales so far)${r.wageRate>0?`; sales team wages at ${(r.wageRate*100).toFixed(2)}% of sales (Olympic’s sales so far)`:''}.`,'',1)}
     ${Math.abs(x.avgCase-x.owed)>0.5?R(`At today’s mix of Nabis and direct sales (${money(x.perJar)} a jar) with no losses, it would be ${dollars(x.avgCase)}.`,'',1):''}
     ${x.overJars>0.5?R(`Distru/Metrc show ${cnt(x.filJars)} ${W} at Filifera, ${cnt(Math.round(x.overJars))} more than the ${g1(p.grams-x.bulkG)} g of bulk used could make (about ${cnt(Math.round(x.capJars))}); the extra ${W} aren\u2019t counted until the count is checked.`,'',1):''}
@@ -1387,8 +1394,8 @@ function statusOf(L){ // L: leftOf, or the sum over a manifest
 const BOARD_D={cost:'cost',nval:'nval',netsales:'net',remit:'remit',await:'await',pkv:'pkv',bkv:'bkv',proj:'proj',next:'next',wage:'wage',comm:'comm',owed:'owed'};
 function boardFoot(ns,col){
   const a={}; for(const n of ns) for(const k in n) a[k]=(a[k]||0)+n[k];
-  if(col&&!col.transit){const k=col.k; Object.assign(a,{cost:k.pack/100,net:k.net/100,remit:k.cash/100,await:k.unpaid/100,owed:k.owed/100,comm:k.comm/100,wage:k.wage/100,wageEst:k.wageEst/100});}
-  if(col) a.proj=col.estD; // whole dollars that add up to the statement's All manifests
+  if(col&&!col.transit){const k=col.k; Object.assign(a,{cost:k.pack/100,net:k.net/100,remit:k.cash/100,await:k.unpaid/100,owed:k.left/100,comm:k.comm/100,wage:k.wage/100,wageEst:k.wageEst/100});}
+  if(col) a.proj=col.estLeftD; // whole dollars that add up to the statement's All manifests
   return a;
 }
 function boardDollars(M){
@@ -1436,11 +1443,12 @@ function tableVals(p,c,D=null){ // per strain: n = numbers for the totals row, v
     plb:[lbRecv>0?dollars(pj.owed/lbRecv):'<span class="dim">&ndash;</span>',lbRecv>0?`${dollars(pj.owed)} over ${lbRecv.toFixed(2)} lb received`:'No bulk weight on the manifest'],
     wage:[shown('wage',c.wages,0.005)?d$('wage',c.wages):'<span class="dim">&ndash;</span>',`${money(c.wages)} sales team wages: Olympic’s share of the sales team’s pay (wages and employer taxes, commission aside) in each pay period, by its share of Filifera’s delivered sales then.${c.wagesEst>0.005?` ${money(c.wagesEst)} of it is for sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, the last pay period Gusto has processed, at the last 3 pay periods’ rate until it has.`:''} About ${dollars(pj.wageAhead)} more as the rest sells (in Est. sold out). Click for the breakdown.`],
     comm:[shown('comm',c.commission,0.005)?d$('comm',c.commission):'<span class="dim">&ndash;</span>',`${money(c.commission)} sales team commission: ${commRates().all}% of the ${money(c.collected)} collected${c.repCollected>0.005?`, plus ${commRates().rep}% of the ${money(c.repCollected)} of it an account manager sold`:''}. About ${dollars(pj.commAhead)} more as the rest is collected (in Est. sold out). Click for the breakdown.`],
-    owed:[`<span class="pos">${d$('owed',c.net)}</span>`,`${money(c.net)}: ${money(c.remitted)} cash to Filifera${(c.settle.other||0)>0.005?` − ${money(c.settle.other)} other`:''} − ${money(c.labor+c.materials)} packaging − ${money(c.commission)} sales team commission − ${money(c.wages)} sales team wages${c.unrecovered>0.005?` · ${money(c.unrecovered)} of costs still ahead`:''}`]};
+    owed:[`<span class="${c.net<0?'neg':'pos'}">${d$('owed',c.net)}</span>`,`${money(c.net)}: ${money(c.remitted)} cash to Filifera${(c.settle.other||0)>0.005?` − ${money(c.settle.other)} other`:''} − ${money(c.labor+c.materials)} packaging − ${money(c.commission)} sales team commission − ${money(c.wages)} sales team wages${c.net<0?' · below $0: comes off what its Metrc transfer’s other strains are owed':''}`]};
   // a batch whose flower isn't all Olympic's (amber Made), and a listed batch with no packaging yet (amber Cost)
   const gp=packGaps(p), mix=mixedCodes(p.id), none=gp.filter(g=>g.kind==='none').map(g=>g.code), typed=gp.filter(g=>g.kind==='typed').map(g=>g.code);
   if(mix.length&&c.runs.length){v.made=[`<span class="warn">${v.made[0]}</span>`,`${v.made[1]} · Mixed flower: batch${mix.length>1?'es':''} ${mix.join(', ')} ${mix.length>1?'take':'takes'} flower from another grow too; all of ${mix.length>1?'their':'its'} packaging and sales count here`];}
-  quietStages(v,{pack:!c.runs.length&&!(fs&&(fs.jars||fs.pouches)),nabis:!nrec&&!st,retail:!c.orders.length,remit:!(c.collected>0.005)&&!(c.remitted>0.005)});
+  {const owedCell=v.owed; quietStages(v,{pack:!c.runs.length&&!(fs&&(fs.jars||fs.pouches)),nabis:!nrec&&!st,retail:!c.orders.length,remit:!(c.collected>0.005)&&!(c.remitted>0.005)});
+   if(D&&D.owed!=null?D.owed!==0:r0(c.net)!==0) v.owed=owedCell;} // costs ahead of its cash show even before any cash (its transfer's floor)
   if(none.length||typed.length){const quiet=v.cost[1]==='Nothing here yet';
     v.cost=[`<span class="warn">${quiet?'&ndash;':v.cost[0]}</span>`,`${quiet?'':v.cost[1]+' · '}${[none.length?`No packaging yet for batch${none.length>1?'es':''} ${none.join(', ')}: COGS hasn't costed ${none.length>1?'them':'it'}`:'',
       typed.length?`No packaging for batch${typed.length>1?'es':''} ${typed.join(', ')}, typed here by hand: COGS's never comes here`:''].filter(Boolean).join(' · ')} (open Packaging)`];}
@@ -1827,14 +1835,15 @@ function wageBody(sc){
   const gapTip=`Gusto has no settled rate for these days (a gap between the sales team's pay periods, or a pay period with no delivered sales): the last 3 settled pay periods' rate${span}`;
   const tipOf=g=>g.from&&W.through&&g.to<=W.through?gapTip:estTip; // an estimated window that ends by the settled day is a gap
   const allEst=g=>g.est||(g.est==null&&cents(g.charge)>0&&cents(g.estCharge)===cents(g.charge));
-  const redoTip=(g,i)=>{const c=wageRedo(g); return c==null||c===cents(ws[i])?'':` title="${esc(`${money(ss[i])} × ${(g.rate*100).toFixed(4)}¢ = ${money(c/100)}. This row is its part of Olympic’s charge for the whole pay period, which is worked out on all of Olympic’s sales in it and shared over its sales lines to the cent, so a part can be a few cents off its own sales times the rate.`)}"`;};
+  const redoTip=(g,i)=>{const c=wageRedo(g); return c==null||c===cents(ws[i])?'':` title="${esc(`${money(ss[i])} × ${(g.rate*100).toFixed(4)}% = ${money(c/100)}. This row is its part of Olympic’s charge for the whole pay period, which is worked out on all of Olympic’s sales in it and shared over its sales lines to the cent, so a part can be a few cents off its own sales times the rate.`)}"`;};
+  const estOf=g=>allEst(g)?'estimated':cents(g.estCharge)>0?`${money(g.estCharge)} of it estimated`:'';
   const rows=W.rows.map((g,i)=>`<tr><td>${g.from?`${mdDay(g.from)} to ${mdDay(g.to)}`:g.after?`After ${mdDay(g.after)}`:g.before?`Before ${mdDay(g.before)}`:'All sales <div class="dim">Pay periods not read yet</div>'}</td>
-    <td>${money(ss[i])}</td><td>${g.rate==null?teamDash:`${(g.rate*100).toFixed(4)}&cent; per $1`}</td><td${redoTip(g,i)}>${money(ws[i])}</td>
-    <td>${allEst(g)?`<span class="dim" title="${esc(tipOf(g))}" style="cursor:help">Yes</span>`:cents(g.estCharge)>0?`Partly, ${money(g.estCharge)}`:'No'}</td></tr>`).join('');
-  return `<div class="rcalc" style="margin:4px 0 8px">Olympic's share of the sales team's pay (wages and employer taxes, commission aside): each pay period's rate, in cents per dollar of Filifera's delivered sales, times Olympic's delivered sales in it.</div>
-    <div class="otable"><table class="tteam"><thead><tr><th>Pay period</th><th>Olympic's delivered sales</th><th>Rate</th><th>Olympic's charge</th><th>Estimated</th></tr></thead>
-      <tbody>${rows||'<tr><td colspan="5" class="dim">No delivered sales carry wages yet.</td></tr>'}</tbody>
-      <tfoot><tr><th>Total</th><th>${money(sales)}</th><th></th><th>${money(tot)}</th><th>of it estimated: ${money(est)}</th></tr></tfoot></table></div>`;
+    <td>${money(ss[i])}</td><td${g.rate==null?'':` title="${(g.rate*100).toFixed(4)}%"`}>${g.rate==null?teamDash:`&times; ${(g.rate*100).toFixed(2)}%`}</td><td${redoTip(g,i)}>${money(ws[i])}${estOf(g)?`<span class="tsub" title="${esc(tipOf(g))}">${estOf(g)}</span>`:''}</td></tr>`).join('');
+  return `<div class="rcalc" style="margin:4px 0 8px">In each two-week pay period, the sales team’s pay (wages and employer taxes) is shared over all of Filifera’s delivered sales: the sales team pay % is that pay divided by those sales. Olympic pays that percentage of its own delivered sales in the period. Commission is charged separately.</div>
+    <div class="otable"><table class="tteam"><thead><tr><th>Pay period</th><th>Olympic’s delivered sales</th><th>&times; Sales team pay %</th><th>= Olympic pays</th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="4" class="dim">No delivered sales carry wages yet.</td></tr>'}</tbody>
+      <tfoot><tr><th>Total</th><th>${money(sales)}</th><th></th><th>${money(tot)}</th></tr></tfoot></table></div>
+    ${cents(est)>0?`<div class="rcalc" style="margin-top:6px">${money(est)} of it is estimated, until Gusto has processed those pay periods.</div>`:''}`;
 }
 
 function renderExpenses(){
@@ -1877,7 +1886,7 @@ function refreshCalc(){withRates(()=>{
     <div class="hero"><div class="lbl">Packaging cost</div><div class="val">${$('pack')}</div><div class="note">${$('labor')} labor &middot; ${$('materials')} materials</div></div>
     <div class="hero"><div class="lbl">Cash to Filifera</div><div class="val">${$('cash')}</div><div class="note">${t.collected>0.005?`${$('nabis')} remitted by Nabis (after ${money(t.nabisFees)} fees${A.feesEst!==0?`, ${$('feesEst')} of them estimated`:''})${A.direct!==0?` + ${$('direct')} paid by stores`:''}`:'nothing collected yet'}${state.nabisNext?`<br>Next from Nabis &asymp; ${dollars(nabisNextAll())} on ${usDate(state.nabisNext.due)}, ${dollars(t.nextPay||0)} of it Olympic`:''}</div></div>
     <div class="hero"><div class="lbl">Sold to retailers</div><div class="val">${$('gross')}</div><div class="note">${cnt(t.unitsSold)} ${M.pre?'units':'jars'} delivered &middot; &minus;${$('cd')} credits &amp; discounts${t.pipelineGross?` &middot; ${money(t.pipelineGross)} on order`:''}</div></div>
-    <div class="hero"><div class="lbl">Owed to Olympic</div><div class="val">${$('owed')}</div><div class="note">${$('cash')} cash to Filifera &minus; packaging &minus; ${$('comm')} sales team commission &minus; ${$('wage')} sales team wages${A.wageEst!==0?` (${$('wageEst')} est.)`:''}</div></div>
+    <div class="hero"><div class="lbl">Owed to Olympic</div><div class="val">${$('owed')}</div><div class="note">${$('cash')} cash to Filifera &minus; packaging &minus; ${$('comm')} sales team commission &minus; ${$('wage')} sales team wages${A.wageEst!==0?` (${$('wageEst')} est.)`:''}${A.unrec>0?(n=>` &middot; ${n===1?'1 transfer owes $0 until its cash covers its costs':`${n} transfers owe $0 until their cash covers their costs`}`)(M.cols.filter(c=>!c.transit&&c.k.unrec>0).length):''}</div></div>
     <div class="hero"><div class="lbl">Paid so far</div><div class="val">${money(M.paid/100)}</div><div class="note">Balance: <b class="${M.balance>0?'neg':'pos'}"${A.wageEst!==0?` title="After ${$('wageEst')} of estimated sales team wages (sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, until Gusto has that payroll)"`:''}>${money(M.balance/100)}</b>${M.expOwes||M.expHeld?` <span title="Owed ${$('owed')} − paid ${money(M.paid/100)} − ${money(M.expOwes/100)} expenses Filifera covered + ${money(M.expHeld/100)} Olympic money Filifera holds">after expenses</span>`:''}${t.goingBack.length?`<br>${t.goingBack.map(e=>`${money(e.amount)} ${e.dir==='held'?'going back to Olympic':'being repaid'} by ${usDate(e.back.date)}`).join(' &middot; ')}`:''}</div></div>`;
 
   const BD=boardDollars(M);
@@ -1942,8 +1951,8 @@ function refreshCalc(){withRates(()=>{
       <div class="srow"><span>&minus; Sales team commission (${commRates().all}% of ${money(c.collected)} collected${c.repCollected>0.005?` + ${commRates().rep}% of ${money(c.repCollected)} an account manager sold`:''})</span><span>${money(c.commission)}</span></div>
       <div class="srow" title="${esc(`Its share of the sales team’s pay (wages and employer taxes, commission aside) in each pay period, by its share of Filifera’s delivered sales then${c.wagesEst>0.005?`; ${money(c.wagesEst)} is for sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, estimated until Gusto has that payroll`:''}`)}"><span>&minus; Sales team wages${c.wagesEst>0.005?` (${money(c.wagesEst)} est.)`:''}</span><span>${money(c.wages)}</span></div>
 
-      <div class="srow net"><span>Owed to Olympic</span><b class="pos">${money(c.net)}</b></div>
-      ${c.unrecovered>0.005?`<div class="srow" style="color:var(--muted);font-size:11.5px"><span>Costs still ahead of remitted cash</span><span>${money(c.unrecovered)}</span></div>`:''}`;
+      <div class="srow net"><span>= Its cash less its costs</span><b class="${c.net<0?'neg':'pos'}">${money(c.net)}</b></div>
+      ${(col=>col?`<div class="srow" style="color:var(--muted);font-size:11.5px"><span>Its Metrc transfer ${esc(p.transfer.manifest)} ${col.k.owed>0?`owes Olympic ${money(col.k.owed/100)}`:`owes nothing yet: its costs are ${money(col.k.unrec/100)} more than its cash`}</span><span></span></div>`:'')(M.cols.find(x=>x.tr.id===p.transfer.id))}`;
     const sp=document.getElementById('sp-'+p.id); if(sp) sp.innerHTML=projHTML(p);
     const ou=document.getElementById('ou-'+p.id);
     if(ou){
@@ -1967,16 +1976,16 @@ function refreshCalc(){withRates(()=>{
     set('recv',lbs(a.recv));set('left',`<span class="${a.left>=5?'hl':'dim'}">${lbs(a.left)}</span>`+(a.blendG>=5?`<div class="cmix">+${lbs(a.blendG)} mixed</div>`:''));set('nval',dollars(a.nval));set('made',a.samp?`${cnt(a.jars)}+${cnt(a.samp)}`:cnt(a.jars));
     set('cost',dollars(a.cost));set('filu',cnt(a.filu));set('nrec',cnt(a.nrec));set('open',cnt(a.open));set('nabu',cnt(a.nabu));
     set('del',a.of?`${cnt(a.del)}/${cnt(a.of)}`:cnt(a.del));set('netsales',dollars(a.net));set('remit',dollars(a.remit));set('await',dollars(a.await));set('pkv',r0(a.pkv)!==0?dollars(a.pkv):'<span class="dim">&ndash;</span>');set('bkv',r0(a.bkv)!==0?dollars(a.bkv):'<span class="dim">&ndash;</span>');
-    set('comm',r0(a.comm)!==0?dollars(a.comm):'<span class="dim">&ndash;</span>');set('wage',r0(a.wage)!==0?dollars(a.wage):'<span class="dim">&ndash;</span>');{const el=f('wage');if(el)el.title=a.wageEst>0.005?`${money(a.wageEst)} of it is for sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, estimated until Gusto has that payroll`:'';}set('owed',`<span class="pos">${dollars(a.owed)}</span>`);set('proj',`<span class="pos">${dollars(a.proj)}</span>`);set('next',r0(a.next)!==0?dollars(a.next):'<span class="dim">&ndash;</span>');
+    set('comm',r0(a.comm)!==0?dollars(a.comm):'<span class="dim">&ndash;</span>');set('wage',r0(a.wage)!==0?dollars(a.wage):'<span class="dim">&ndash;</span>');{const el=f('wage');if(el)el.title=a.wageEst>0.005?`${money(a.wageEst)} of it is for sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, estimated until Gusto has that payroll`:'';}set('owed',r0(a.owed)<0?`<span class="neg" title="${esc(`This transfer’s costs are ${money(-a.owed)} more than its cash so far, so Filifera owes nothing on it yet: the rest of its costs come off its later sales`)}">${dollars(a.owed)}</span><div class="cmix">owes $0 yet</div>`:`<span class="pos">${dollars(a.owed)}</span>`);set('proj',`<span class="pos">${dollars(a.proj)}</span>`);set('next',r0(a.next)!==0?dollars(a.next):'<span class="dim">&ndash;</span>');
     {const el=f('next'),nx=state.nabisNext; if(el&&nx){const all=nabisNextAll(); el.title=`Nabis's next payment, due ${usDate(nx.due)}: about ${dollars(all)} for all of Filifera's products (${money(nx.net)} paid by stores through ${usDate(nx.cutoff)}, less est. fees). ${dollars(a.next)} of it is from this manifest's Olympic sales.`;}}
     set('plb',a.recv>0?dollars(a.proj/(a.recv/G_PER_LB)):'<span class="dim">&ndash;</span>');
     const tv={};for(const k of Object.values(STAGE_KEYS).flat())tv[k]=1;
-    quietStages(tv,{pack:!a.jars&&!a.samp,nabis:!a.nrec,retail:!a.del&&!a.of&&!a.net,remit:!(a.remit>0.005)});
+    quietStages(tv,{pack:!a.jars&&!a.samp,nabis:!a.nrec,retail:!a.del&&!a.of&&!a.net,remit:!(a.remit>0.005)}); if(r0(a.owed)!==0) delete tv.owed;
     for(const [k,x] of Object.entries(tv)) if(Array.isArray(x)) set(k,x[0]);
   }
   for(const tr of state.transfers){ // collapsed-section one-line summary
     const el=document.getElementById('ms-'+tr.id); if(!el) continue;
-    const col=colOf[tr.id], g=tr.packages.reduce((a,p)=>a+(p.grams||0),0), net=col?col.k.owed:0;
+    const col=colOf[tr.id], g=tr.packages.reduce((a,p)=>a+(p.grams||0),0), net=col?col.k.left:0;
     el.innerHTML=tr.status==='intransit'?`${tr.packages.length} strains &middot; ${g1(g)} g shipped`:`${tr.packages.length} strains &middot; ${g1(g)} g &middot; net <b class="${net<0?'neg':'pos'}">${money(net/100)}</b>`;
   }
   document.getElementById('payTotal').textContent=money(M.paid/100);
@@ -2018,14 +2027,18 @@ function provSum(ps){
   return o;
 }
 // The statement's numbers, one helper for the statement on the page, the board's manifest totals, the heroes and
-// OLY_STATEMENT. A manifest's cells are its strains' exact figures added up and rounded to the cent once (r2), the costs a
-// strain's cash hasn't covered yet (unrec) included; All manifests is the sum of the manifests' cents. Net sales, direct cash,
+// OLY_STATEMENT. A manifest's cells are its strains' exact figures added up and rounded to the cent once (r2); each manifest
+// is settled on its own (owed is never below $0; unrec is its costs ahead of its cash, left its cash less its costs); All
+// manifests is the sum of the manifests' cents. Net sales, direct cash,
 // materials and the rounding (the cent or two the cells leave, shown only when there is one) are the balancing figures, so
 // every column foots and every row adds across. All in cents. ncoll is what stores paid Nabis on the remitted lines; the
 // fees Nabis's statements (or a hand entry) gave, feesKnown, balance it: ncoll - feesKnown - feesEst = nabis (round 4).
 const SK=['gross','cd','unpaid','nabis','ncoll','feesEst','cash','labor','pack','comm','wage','wageEst','other','owed','unrec','est'];
 function stmtCells(x){
   const k={}; for(const f of SK) k[f]=cents(x[f]);
+  // each Metrc transfer is settled on its own (Gianni 12/8: "per metrc transfer/invoice"): it owes its cash less its costs
+  // (left), never below $0; unrec is its costs ahead of its cash, waiting for its later sales. The same floor on the estimate
+  k.left=k.owed; k.owed=Math.max(0,k.left); k.unrec=k.owed-k.left; k.estLeft=k.est; k.est=Math.max(0,k.estLeft);
   k.net=k.gross-k.cd; k.direct=k.cash-k.nabis; k.materials=k.pack-k.labor; k.round=k.owed-(k.cash-k.pack-k.comm-k.wage-k.other)-k.unrec;
   k.feesKnown=k.ncoll-k.nabis-k.feesEst;
   return k;
@@ -2048,11 +2061,12 @@ function stmtModel(){
     }
     return {tr,transit,g,gT,del,k:stmtCells(x),L,S:transit?null:statusOf(L),strains,prov:provSum(strains.map(z=>z.prov))};
   });
-  const all={g:0,gT:0,del:0}; for(const f of [...SK,'net','direct','materials','round','feesKnown']) all[f]=0;
+  const all={g:0,gT:0,del:0}; for(const f of [...SK,'net','direct','materials','round','feesKnown','left','estLeft']) all[f]=0;
   for(const col of cols){all.g+=col.g;all.gT+=col.gT;all.del+=col.del; for(const f in col.k) all[f]+=col.k[f];}
   // Est. owed is shown in whole dollars: each manifest's, so they add up to All manifests' (largest remainder)
   const estAllD=r0(all.est/100), estD=lrRound(cols.map(col=>col.k.est/100),estAllD,1);
   cols.forEach((col,i)=>col.estD=estD[i]);
+  cols.forEach(col=>col.estLeftD=col.k.estLeft>=0?col.estD:r0(col.k.estLeft/100)); // the board's foot, which its strains add up to
   const fx=(state.expenses||[]).filter(e=>e.payer==='Filifera'&&expOpen(e)), keep=fx.filter(e=>!e.back), sumC=xs=>xs.reduce((a,e)=>a+cents(e.amount||0),0);
   const paid=sumC(state.payments||[]), expOwes=sumC(fx.filter(e=>e.dir==='owes')), expHeld=sumC(fx.filter(e=>e.dir==='held'));
   const keepOwes=sumC(keep.filter(e=>e.dir==='owes')), keepHeld=sumC(keep.filter(e=>e.dir==='held'));
@@ -2071,7 +2085,7 @@ function renderSummary(t,M=stmtModel()){
   const el=document.getElementById('summary'); if(!el) return;
   const cols=M.cols, A={...M.all,estD:M.estAllD};
   if(!cols.length){el.innerHTML='<p class="hint" style="margin:0">No manifests yet.</p>';return;}
-  const D='<span class="dim">&ndash;</span>', m=c=>c===0?D:money(c/100), live=col=>!col||!col.transit;
+  const D='<span class="dim">&ndash;</span>', m=c=>c===0?D:money(c/100), sg=c=>c<0?`<span class="neg">${money(c/100)}</span>`:m(c), live=col=>!col||!col.transit;
   const cell=(col,f)=>col?col.k[f]:A[f]; // a manifest's cents, or All manifests'
   const any=f=>cols.some(col=>!col.transit&&col.k[f]!==0);
   const R=[ // [row kind, label, value(col|null), title, dialog]
@@ -2091,11 +2105,12 @@ function renderSummary(t,M=stmtModel()){
     ['sec','Taken off before Olympic is paid'],
     ['row','&minus; Packaging (labor and materials)',col=>live(col)?m(cell(col,'pack')):D],
     ['row','&minus; Sales team commission',col=>live(col)?m(cell(col,'comm')):D,`${commRates().all}% of the cash collected, plus ${commRates().rep}% where an account manager sold it`,'comm'],
-    ['row','&minus; Sales team wages',col=>live(col)?m(cell(col,'wage'))+(cell(col,'wageEst')>50?`<span class="sub">${dollars(cell(col,'wageEst')/100)} est.</span>`:''):D,'Olympic’s share of the sales team’s pay (wages and employer taxes, commission aside) in each pay period, by its share of Filifera’s delivered sales then'+(state.salesWagesMeta?`; sales after ${usDate(state.salesWagesMeta.through)} are estimated until Gusto has that payroll`:''),'wage'],
+    ['row','&minus; Sales team wages',col=>live(col)?m(cell(col,'wage'))+(cell(col,'wageEst')>50?`<span class="sub">${dollars(cell(col,'wageEst')/100)} est.</span>`:''):D,'In each two-week pay period, the sales team’s pay (wages and employer taxes) as a percentage of all of Filifera’s delivered sales, times Olympic’s delivered sales; click for each pay period'+(state.salesWagesMeta?`; sales after ${usDate(state.salesWagesMeta.through)} are estimated until Gusto has that payroll`:''),'wage'],
     ...(any('other')?[['row','&minus; Other',col=>live(col)?m(cell(col,'other')):D]]:[]),
-    ...(any('unrec')?[['row','+ Costs a strain’s cash hasn’t covered yet',col=>live(col)?m(cell(col,'unrec')):D,'A strain is never owed less than $0: costs beyond its cash so far wait for its later sales, so they are added back here']]:[]),
     ...(any('round')?[['row','&plusmn; Rounding',col=>live(col)?m(cell(col,'round')):D,'Each figure above is its strains’ exact figures rounded to the cent once; this is the cent or two that leaves, so the column adds up']]:[]),
-    ['owe','= Owed to Olympic',col=>live(col)?`<span class="pos">${money(cell(col,'owed')/100)}</span>`:D],
+    ...(any('unrec')?[['tot','= Cash less costs',col=>live(col)?sg(cell(col,'left')):D,'Cash to Filifera less packaging and the sales team’s commission and wages'],
+      ['row','+ Costs ahead of the cash, for later sales',col=>live(col)?m(cell(col,'unrec')):D,'A transfer whose costs are more than its cash so far owes nothing yet: the rest of its costs come off its later sales']]:[]),
+    ['owe','= Owed to Olympic',col=>live(col)?`<span class="pos">${money(cell(col,'owed')/100)}</span>${col&&col.k.unrec>0&&col.k.owed===0?'<span class="sub">nothing until its cash covers its costs</span>':''}`:D],
     ['sec','When everything has sold (estimate)'],
     ['row','Est. owed to Olympic',col=>`<span class="pos">${dollars(col?col.estD:A.estD)}</span>`,'Each strain’s Est. sold out on the board, added up (click one there for how it is worked out)'],
     ['row','Est. per lb of bulk',col=>{const g=col?col.g:A.g, e=(col?col.k.est:A.est)/100; return g>0?dollars(e/(g/G_PER_LB)):D;}]];
@@ -2123,7 +2138,7 @@ function renderSummary(t,M=stmtModel()){
     line('&minus; Payments to Olympic so far',pays.length?dollars(M.paid/100):'none yet'),
     ...fx.filter(e=>e.back).map(e=>line(`${esc(e.what||e.vendor)} ${e.dir==='held'?'goes back to Olympic':'is repaid'} by ${esc(usDate(e.back.date))}: not in this figure`,dollars(e.amount),'ssub')),
     line(likely>=0?'= Likely owed to Olympic':'= Olympic likely owes Filifera',`<span class="${likely>=0?'pos':'neg'}">${dollars(Math.abs(likely))}</span>`,'sbtot')];
-  el.innerHTML=`<table class="stmt"><thead>${head}</thead><tbody>${body}</tbody></table>
+  el.innerHTML=`<p class="srule">Each Metrc transfer is settled on its own: Filifera owes Olympic the cash it has received for that transfer’s product, less packaging and the sales team’s commission and wages, and nothing on it until that cash is more than those costs.</p><table class="stmt"><thead>${head}</thead><tbody>${body}</tbody></table>
     <div class="stmtbal"><div class="sbox"><div class="sbt">Balance now</div>${now.join('')}</div><div class="sbox"><div class="sbt">When everything has sold (estimate)</div>${later.join('')}</div></div>`;
 }
 // The statement's numbers for other tools (the QuickBooks sync): a pure read (no DOM, no save); null before the state loads.
@@ -2138,13 +2153,15 @@ function renderSummary(t,M=stmtModel()){
 // still change, per strain, per manifest and on top, in gates: book a manifest's packaging (labor and materials) only when
 // its provisional.pack is false, its sales team wages only when .wages is false, and its cash (Nabis's remittances after
 // fees, so the owed figure too) only when .fees is false (feesEst is the estimated part); .any is any of them. Compare rev
-// with serverRev (current is true only when this copy is the server's newest, saved).
+// with serverRev (current is true only when this copy is the server's newest, saved). rule 'transfer' (Gianni 12/8): each
+// manifest is settled on its own, its owed never below $0 (unrecovered: its costs ahead of its cash; left: its cash less its
+// costs, owed - unrecovered); a strain's owed is its part of its manifest's left and can be below $0.
 window.OLY_STATEMENT=function(){
   if(!state) return null;
   return withRates(()=>{
   const M=stmtModel(), $=c=>c/100;
   const cellsOf=k=>({owed:$(k.owed),cash:$(k.cash),nabis:$(k.nabis),nabisCollected:$(k.ncoll),feesKnown:$(k.feesKnown),feesEst:$(k.feesEst),direct:$(k.direct),packaging:$(k.pack),labor:$(k.labor),materials:$(k.materials),
-    commission:$(k.comm),wages:$(k.wage),wagesEst:$(k.wageEst),other:$(k.other),unrecovered:$(k.unrec),rounding:$(k.round),est:$(k.est),gross:$(k.gross),cd:$(k.cd),net:$(k.net),unpaid:$(k.unpaid)});
+    commission:$(k.comm),wages:$(k.wage),wagesEst:$(k.wageEst),other:$(k.other),unrecovered:$(k.unrec),left:$(k.left),estLeft:$(k.estLeft),rounding:$(k.round),est:$(k.est),gross:$(k.gross),cd:$(k.cd),net:$(k.net),unpaid:$(k.unpaid)});
   const strainOfRow=({p,c,pj,prov})=>{
     const k={cash:cents(c.remitted),pack:cents(c.labor+c.materials),comm:cents(c.commission),wage:cents(c.wages),other:cents(c.settle.other||0),owed:cents(c.net),
       nabis:cents(c.nabisCollected-c.nabisFees),ncoll:cents(c.nabisCollected),feesEst:cents(c.feesEst),labor:cents(c.labor),unrec:cents(c.unrecovered)};
@@ -2155,7 +2172,7 @@ window.OLY_STATEMENT=function(){
   };
   const manifests=M.cols.map(col=>({id:col.tr.id,manifest:col.tr.manifest,date:col.tr.date,transit:col.transit,...cellsOf(col.k),estD:col.estD,
     provisional:col.prov,strains:col.transit?[]:col.strains.map(strainOfRow)}));
-  return {asOf:localISO(),rev,serverRev:srvRev,current:!!(online&&srvRev===rev&&!dirty&&!saveT&&!pushing),manifests,
+  return {asOf:localISO(),rule:'transfer',rev,serverRev:srvRev,current:!!(online&&srvRev===rev&&!dirty&&!saveT&&!pushing),manifests,
     all:{...cellsOf(M.all),estD:M.estAllD,provisional:M.prov},
     totals:{owed:$(M.all.owed),paid:$(M.paid),expOwes:$(M.expOwes),expHeld:$(M.expHeld),balance:$(M.balance)},
     est:{owedWhenSold:$(M.all.est),likely:$(M.likely),owedWhenSoldD:M.estAllD,likelyD:M.likelyD},provisional:M.prov,
