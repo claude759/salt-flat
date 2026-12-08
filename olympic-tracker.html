@@ -548,6 +548,7 @@ function normalize(s){
       amount:normNum(e.amount)??0,dir:e.dir==='held'?'held':'owes',ref:normStr(e.ref),kind:normStr(e.kind),
       fileRef:/^[a-z0-9][a-z0-9._-]{2,100}$/.test(normStr(e.fileRef))?normStr(e.fileRef):'',fileUrl:normUrl(e.fileUrl),
       files:(Array.isArray(e.files)?e.files:[]).map(normStr).filter(x=>/^[a-z0-9][a-z0-9._-]{2,100}$/.test(x)).slice(0,6),note:normStr(e.note),
+      paidOn:/^\d{4}-\d\d-\d\d$/.test(normStr(e.paidOn))?normStr(e.paidOn):'',unpaid:e.unpaid===true, // not paid yet: off the page until it is
       back:(e.back&&typeof e.back==='object'&&/^\d{4}-\d\d-\d\d$/.test(normStr(e.back.date)))?{date:normStr(e.back.date),how:normStr(e.back.how)}:null}); // settled: the money went back (or the cost was repaid) on back.date
   }
   for(const p of (Array.isArray(s.payments)?s.payments:[])){
@@ -926,6 +927,8 @@ const commRates=()=>state.commission||{all:1.5,rep:2};                       // 
 const commRateOf=o=>{const cm=commRates(); return (cm.all+(o.rep?cm.rep:0))/100;}; // every sale, plus where an account manager sold it
 const localISO=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const expOpen=e=>!(e.back&&e.back.date<=localISO()); // a row whose money has gone back (or cost was repaid) leaves the balance
+const expPaid=e=>!e.unpaid&&!(e.paidOn&&e.paidOn>localISO()); // Gianni 12/8: a cost counts only once it is paid (a bill still unpaid, a payroll before its pay day: not shown)
+const paidExp=()=>(state.expenses||[]).filter(expPaid);
 function calcPkg(p){
   const rs=runsFor(p.id);
   const packaged=rs.reduce((a,r)=>a+runGrams(r),0);
@@ -1067,7 +1070,7 @@ function totals(){
   t.remaining=t.bulk-t.packaged;
   t.metrcLeft=0; t.blendG=0; for(const p of pk){const mr=metrcBulkOf(p); t.metrcLeft+=Math.max(0,mr?mr.g:calcPkg(p).remaining); t.blendG+=((p.metrcBulk&&p.metrcBulk.blends)||[]).reduce((a,b)=>a+(b.g||0),0);}
   t.paid=state.payments.reduce((a,p)=>a+(p.amount||0),0);
-  const fxAll=(state.expenses||[]).filter(e=>e.payer==='Filifera'), fx=fxAll.filter(expOpen);
+  const fxAll=paidExp().filter(e=>e.payer==='Filifera'), fx=fxAll.filter(expOpen);
   t.goingBack=fxAll.filter(e=>e.back&&expOpen(e)); // money on its way back: still in the balance until the day it lands
   t.expOwes=fx.filter(e=>e.dir==='owes').reduce((a,e)=>a+(e.amount||0),0); t.expHeld=fx.filter(e=>e.dir==='held').reduce((a,e)=>a+(e.amount||0),0);
   t.balance=t.net-t.paid-t.expOwes+t.expHeld;
@@ -1878,7 +1881,7 @@ const LINE_V={recv:(p)=>p.grams||0,del:(p,c)=>c.unitsSold,gross:(p,c)=>c.gross,c
 // each in the settlement summary, down to the balance; each opens its rows with their receipts. Never a person's name.
 const XKIND=[['deleaf','Deleaf crew wages','The deleaf and harvest crew’s hours at Olympic’s grow, paid by Filifera through its Gusto payroll: what each person was paid for those hours, plus Filifera’s employer payroll taxes, by pay period. Filifera’s labor invoices to Rio Verde for the same hours are settled here, not paid separately.'],
   ['cultivator','Cultivator wages','Olympic’s cultivator, on Filifera’s Gusto payroll since 11/2: wages plus Filifera’s employer payroll taxes, by pay period. Settled here with the rest, not paid separately.'],
-  ['bugs','Bugs (pest control)','Beneficial insects for Olympic’s rooms, ordered on Filifera’s vendor accounts (The Plantsman, Koppert), each with its invoice.'],
+  ['bugs','Bugs (pest control)','Beneficial insects for Olympic’s rooms, ordered on Filifera’s vendor accounts, each with its invoice.'],
   ['supplies','Supplies','Supplies shipped to Olympic on Filifera’s vendor accounts, each with its order.'],
   ['co2','CO2','CO2 and cylinder rent for Olympic on Filifera’s Cameron Welding Supply account, each with its invoice.'],
   ['','Other costs','Other bills Filifera paid for Olympic, each with its receipt.']];
@@ -1957,7 +1960,7 @@ function faqHTML(){
 
 function renderExpenses(){
   const el=document.getElementById('expBody'); if(!el) return;
-  const ex=[...(state.expenses||[])].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const ex=[...paidExp()].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   if(!ex.length){el.innerHTML='<p class="hint" style="margin:0">Nothing entered yet.</p>';return;}
   const clip=e=>{const fl=[...(e.fileRef?[e.fileRef]:[]),...(e.files||[])].map(n=>fileHref(n)).concat(e.fileUrl?[e.fileUrl]:[]);
     return fl.map((h,i)=>`<a class="matt" href="${esc(h)}" target="_blank" rel="noopener" title="Open the receipt${fl.length>1?` (${i+1} of ${fl.length})`:''}">&#128206;</a>`).join(' ')||'<span class="dim">&ndash;</span>';};
@@ -2176,7 +2179,7 @@ function stmtModel(){
   const estAllD=r0(all.est/100), estD=lrRound(cols.map(col=>col.k.est/100),estAllD,1);
   cols.forEach((col,i)=>col.estD=estD[i]);
   cols.forEach(col=>col.estLeftD=col.k.estLeft>=0?col.estD:r0(col.k.estLeft/100)); // the board's foot, which its strains add up to
-  const fx=(state.expenses||[]).filter(e=>e.payer==='Filifera'&&expOpen(e)), keep=fx.filter(e=>!e.back), sumC=xs=>xs.reduce((a,e)=>a+cents(e.amount||0),0);
+  const fx=paidExp().filter(e=>e.payer==='Filifera'&&expOpen(e)), keep=fx.filter(e=>!e.back), sumC=xs=>xs.reduce((a,e)=>a+cents(e.amount||0),0);
   const paid=sumC(state.payments||[]), expOwes=sumC(fx.filter(e=>e.dir==='owes')), expHeld=sumC(fx.filter(e=>e.dir==='held'));
   const keepOwes=sumC(keep.filter(e=>e.dir==='owes')), keepHeld=sumC(keep.filter(e=>e.dir==='held'));
   // When everything has sold, in whole dollars that add up: the estimate (All manifests'), then each line rounded on its own
@@ -2296,7 +2299,7 @@ window.OLY_STATEMENT=function(){
     all:{...cellsOf(M.all),estD:M.estAllD,provisional:M.prov},
     totals:{owed:$(M.all.owed),paid:$(M.paid),expOwes:$(M.expOwes),expHeld:$(M.expHeld),balance:$(M.balance)},
     est:{owedWhenSold:$(M.all.est),likely:$(M.likely),owedWhenSoldD:M.estAllD,likelyD:M.likelyD},provisional:M.prov,
-    expenses:(state.expenses||[]).map(e=>({id:e.id,payer:e.payer,dir:e.dir,date:e.date,vendor:e.vendor,what:e.what,amount:r2(e.amount),
+    expenses:paidExp().map(e=>({id:e.id,payer:e.payer,dir:e.dir,date:e.date,vendor:e.vendor,what:e.what,amount:r2(e.amount),
       back:e.back?{date:e.back.date,how:e.back.how}:null,open:expOpen(e)})),
     payments:(state.payments||[]).map(p=>({id:p.id,date:p.date,amount:r2(p.amount||0),note:p.note}))};
   });
