@@ -7482,6 +7482,66 @@ check('Job is right and Undo keep the table where it was scrolled sideways, and 
 }
 
 // not a check: a reminder that the page links these files, so they must be committed with it, by name
+// ---------------------------------------------------------------------------------------------
+// Missed punch requests (Gianni 2026-12-09, supabase/ts-edit-approval.sql): a lead's request waits for Gianni's OK
+// ---------------------------------------------------------------------------------------------
+check('Missed punch: the plan for a missed clock-in, clock-out, both, or a whole shift, sent as one request (ts_edit_request)', () => {
+  const NOW = '2026-10-06T17:00:00Z';   // 10 AM Pacific on the fixtures' day
+  const base = { who: { email: 'lead@wizardtrees.com', is_admin: false }, now: NOW, edits: [], neighbors: [] };
+  // forgot to clock in, still working: the start alone (waits for the clock-out)
+  const open = edRow([ES('s1', '06:17', null, [])]);
+  let p = C.missedPunchPlan(Object.assign({ raw: open, board: open, startT: '06:06', reason: 'forgot to clock in' }, base));
+  ok(!p.error && p.op.request && p.op.action === 'update' && p.op.shift_id === 's1' && p.op.after.out === null && p.waits && p.what === 'start', 'start alone on a running shift: ' + J(p.error || p.op));
+  ok(C.sameMinute(p.op.after.in, EP('06:06')), 'the new start');
+  p = C.missedPunchPlan(Object.assign({ raw: open, board: open, startT: '06:06', endT: '15:00', reason: 'x y' }, base));
+  ok(/still clocked in/.test(p.error || ''), 'no end on a shift still clocked in');
+  // a reason is required, and something to change
+  ok(/Say what happened/.test(C.missedPunchPlan(Object.assign({ raw: open, board: open, startT: '06:06', reason: ' ' }, base)).error), 'reason required');
+  ok(/start, the real end, or both/.test(C.missedPunchPlan(Object.assign({ raw: open, board: open, reason: 'x' }, base)).error), 'a time required');
+  // a finished shift: start, end, both (read the next morning, so no time is later than now)
+  Object.assign(base, { now: '2026-10-07T16:00:00Z' });
+  const done = edRow([ED_S1]);
+  p = C.missedPunchPlan(Object.assign({ raw: done, board: done, startT: '06:30', reason: 'forgot to clock in' }, base));
+  ok(!p.error && p.what === 'start' && C.sameMinute(p.op.after.in, EP('06:30')) && C.sameMinute(p.op.after.out, EP('15:30')) && p.op.after.breaks.length === 2, 'start on a finished shift keeps its end and breaks');
+  p = C.missedPunchPlan(Object.assign({ raw: done, board: done, endT: '16:00', reason: 'forgot to clock out' }, base));
+  ok(!p.error && p.what === 'end' && C.sameMinute(p.op.after.out, EP('16:00')) && C.sameMinute(p.op.after.in, EP('07:00')), 'end on a finished shift');
+  p = C.missedPunchPlan(Object.assign({ raw: done, board: done, startT: '06:30', endT: '16:00', reason: 'both' }, base));
+  ok(!p.error && p.what === 'both', 'both');
+  // no time that day: the whole shift, both times needed
+  const blank = edRow([]);
+  ok(/enter both/.test(C.missedPunchPlan(Object.assign({ raw: blank, board: blank, startT: '06:30', reason: 'x' }, base)).error || ''), 'a blank day needs both');
+  p = C.missedPunchPlan(Object.assign({ raw: blank, board: blank, startT: '06:30', endT: '09:30', reason: 'forgot both' }, base));
+  ok(!p.error && p.op.action === 'add' && p.op.shift_id === null && p.op.request, 'a whole shift on a blank day: ' + J(p.error || p.op));
+  // the toast
+  ok(/^Sent to Gianni: /.test(C.punchSavedText(p, { name: 'A B' })) && /^Saved: /.test(C.punchSavedText(p, { admin: true, name: 'A B' })), 'toast words');
+});
+check('Missed punch: a request waiting for the OK reads Waiting for Gianni, is never Late, and a declined one reads Not approved', () => {
+  const w = ED({ times_status: 'pending', needs_ok: true, ok_at: null, created_at: '2026-10-06T10:00:00Z' });
+  ok(C.awaitsOk(w) && C.editShownStatus(w, new Set()) === 'approval' && C.EDIT_STATUS_WORDS.approval === 'Waiting for Gianni', 'waiting');
+  ok(!C.partLate(w, 'times', '2026-10-09T10:00:00Z'), 'never Late while it waits');
+  ok(/^Waiting for Gianni/.test(C.editTip(w, C.TZ, Date.now())), 'the bubble says so');
+  const okd = Object.assign({}, w, { ok_at: '2026-10-08T10:00:00Z', ok_by: 'gianni@wizardtrees.com' });
+  ok(!C.awaitsOk(okd) && C.editShownStatus(okd, new Set()) === 'pending', 'approved: an ordinary waiting change');
+  ok(C.firstEditRun('2026-10-08T10:00:00Z') <= Math.floor(Date.parse('2026-10-09T10:00:00Z') / 1000), 'counts from its OK');
+  const no = Object.assign({}, w, { times_status: 'cancelled', cancelled_at: '2026-10-07T10:00:00Z', cancelled_by: 'gianni@wizardtrees.com' });
+  ok(C.deniedReq(no) && C.editShownStatus(no, new Set()) === 'denied' && C.EDIT_STATUS_WORDS.denied === 'Not approved', 'declined');
+  const sup = Object.assign({}, no, { cancelled_by: 'superseded' });
+  ok(C.editShownStatus(sup, new Set()) === 'replaced', 'replaced stays Replaced');
+});
+check('page: Missed punch button, its form (typable person box, never a <select>), ts_edit_request, and Approve / Decline under Admin > Edits > Waiting for you', () => {
+  const src0 = fs.readFileSync(path.join(ROOT, 'timesheets.html'), 'utf8');
+  ok(/id="punchBtn" data-act="punch"/.test(src0) && /id="okBtn" data-act="approvals"/.test(src0), 'toolbar buttons');
+  ok(/data-pick="who"/.test(appFn('punchBody')) && !/<select/i.test(appFn('punchBody')), 'typable person box');
+  ok(/sb\.rpc\('ts_edit_request', \{ p_day_id: raw\.id, p_shift_id: op\.shift_id, p_action: op\.action, p_after: op\.after, p_note: note \|\| null, p_expect: op\.expect \|\| \[\] \}\)/.test(appFn('runEditOp')), 'requests go through ts_edit_request');
+  ok(/sb\.rpc\('ts_edit_approve', \{ p_id: id \}\)/.test(appFn('adminApprove')), 'Approve');
+  ok(/\['approval', 'Waiting for you'\]/.test(appFn('editsAdminHtml')) && /data-act="adm-e-ok"/.test(appFn('editAdminRow')), 'Waiting for you, with Approve');
+  ok(/\.eq\('needs_ok', true\)\.is\('ok_at', null\)\.is\('cancelled_at', null\)/.test(appFn('fetchAwaiting')), 'an admin loads every request waiting');
+  if (fs.existsSync(path.join(ROOT, 'supabase', 'ts-edit-approval.sql'))) {
+    const sql = fs.readFileSync(path.join(ROOT, 'supabase', 'ts-edit-approval.sql'), 'utf8');
+    ok(/where not \(e\.needs_ok and e\.ok_at is null\)/.test(sql) && /waits for an admin to approve it/.test(sql), 'the worker never lists or claims a request before its OK');
+  }
+});
+
 try {
   const files = ['timesheets.webmanifest', 'timesheets-icon-192.png', 'timesheets-icon-512.png', 'timesheets-apple-touch-icon.png'];
   const tracked = execFileSync('git', ['ls-files', '--', ...files], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().split('\n').filter(Boolean);

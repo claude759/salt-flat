@@ -152,6 +152,11 @@
      end of the first control row beside By Day / By Employee (when the row wraps, at the right end of the next line);
      phones give it a line of its own under that row */
   #addHoursBtn{flex:none;margin-left:auto}
+  #punchBtn,#okBtn{flex:none;margin-left:6px}
+  #punchBtn:not([hidden]){margin-left:auto}
+  #punchBtn:not([hidden]) ~ #addHoursBtn{margin-left:6px}
+  .ctl-row > .seg:has(+ #punchBtn:not([hidden])){margin-right:10px}
+  #okBtn{border-color:var(--warn,#b45309);color:var(--warn,#b45309);font-weight:600}
   /* (review) 20px from By Day / By Employee, so the filled button does not read as a third view button */
   .ctl-row > .seg:has(+ #addHoursBtn:not([hidden])){margin-right:10px}
   /* (review) from 920px to about 1060px row 1 cannot hold the presets, the range line, the view buttons and + Add time: the
@@ -818,6 +823,7 @@
     #rangeLbl{order:3;flex-basis:100%;font-size:13px}
     /* + Add time: a full-width line of its own under row 1, so row 1 keeps its two boxes */
     #addHoursBtn{order:4;flex:1 1 100%;min-height:44px;font-size:15px}
+    #punchBtn,#okBtn{order:5;flex:1 1 100%;min-height:44px;font-size:15px;margin-left:0}
     .ctl-row > .seg:has(+ #addHoursBtn:not([hidden])){margin-right:0}
     .ctl-row:has(> #addHoursBtn:not([hidden])) > #rangeLbl{order:3}   /* a touch screen from 920 to 999px keeps the phone order */
     /* row 2 (Everyone only): company chips on one sideways-scrolling line, then the department;
@@ -1043,6 +1049,8 @@
       <div class="seg" role="group" aria-label="View">
         <button type="button" data-act="view" data-view="day"><span class="by">By </span>Day</button><button type="button" data-act="view" data-view="emp"><span class="by">By </span>Employee</button>
       </div>
+      <button type="button" class="btn no-print" id="punchBtn" data-act="punch" title="Someone forgot to clock in or out: send their real times to Gianni to approve" hidden>Missed punch</button>
+      <button type="button" class="btn no-print" id="okBtn" data-act="approvals" hidden></button>
       <button type="button" class="btn primary no-print" id="addHoursBtn" data-act="add-hours" title="Add a shift for someone on a day" hidden>+ Add time</button>
     </div>
     <div class="ctl-row" id="workRow" hidden></div>
@@ -3328,7 +3336,10 @@
   function setStartHeld(fn) { startHeld = typeof fn === 'function' ? fn : null; }
   function startIsHeld(e) { return isStartOnly(e) && e.times_status === 'pending' && !startWaits(e) && !!startHeld && !!startHeld(e); }
   // the first run that can send a change: the first after it was made; for a start that waited, the first after the clock-out
-  function editDueSec(e) { const o = startOnlyOut(e); return firstEditRun(o && secOf(o) > secOf(e.created_at) ? o : e.created_at); }
+  function editDueSec(e) {
+    const o = startOnlyOut(e), ok = e && e.needs_ok && e.ok_at && secOf(e.ok_at) > secOf(e.created_at) ? e.ok_at : e.created_at;   // a request: from its OK
+    return firstEditRun(o && secOf(o) > secOf(ok) ? o : ok);
+  }
   const cmpEdit =(a, b) => ((secOf(a.created_at) - secOf(b.created_at)) || 0) || String(a.id).localeCompare(String(b.id));
   // one word for an edit: anything that needs a look first, then waiting (or being sent), then done
   function editStatus(e) {
@@ -3341,7 +3352,12 @@
     if (p.includes('cancelled')) return 'cancelled';
     return 'none';
   }
-  const EDIT_STATUS_WORDS = { pending: 'Pending', attention: 'Needs a look', applied: 'In Gusto', cancelled: 'Cancelled', none: 'Undone', replaced: 'Replaced', cleared: 'Cleared', missed: 'Missed payroll' };
+  const EDIT_STATUS_WORDS = { pending: 'Pending', attention: 'Needs a look', applied: 'In Gusto', cancelled: 'Cancelled', none: 'Undone', replaced: 'Replaced', cleared: 'Cleared', missed: 'Missed payroll', approval: 'Waiting for Gianni', denied: 'Not approved' };
+  /* Missed punch requests (Gianni 2026-12-09: supabase/ts-edit-approval.sql). A lead's request is stored like any change, with
+     needs_ok: it waits for an admin's OK (ok_at) before the worker may send it (the server never lists or claims it until then).
+     An admin's Decline is the usual cancel. */
+  function awaitsOk(e) { return !!e && !!e.needs_ok && !e.ok_at && !e.cancelled_at; }
+  function deniedReq(e) { return !!e && !!e.needs_ok && !e.ok_at && !!e.cancelled_at && e.cancelled_by !== 'superseded' && e.cancelled_by !== CLEARED_BY; }
   // the timesheet sync's own clear of a Needs a look Gusto has settled (supabase/ts-edits-clear.sql: cancelled_by
   // 'gusto-sync', cancel_reason says why: "Gusto now matches" or "Fixed in Gusto by hand"). It is history, not a look.
   const CLEARED_BY = 'gusto-sync';
@@ -3358,6 +3374,8 @@
   // edit a later one superseded while it waited reads Replaced too (not Cancelled: nobody cancelled it)
   function editShownStatus(e, replaced) {
     const st = editStatus(e);
+    if (st === 'pending' && awaitsOk(e)) return 'approval';
+    if (st === 'cancelled' && deniedReq(e)) return 'denied';
     if (st === 'cancelled' && e.cancelled_by === 'superseded') return 'replaced';
     if (st === 'cancelled' && e.cancelled_by === CLEARED_BY) return 'cleared';
     return st === 'attention' && replaced && replaced.has(e.id) ? 'replaced' : st;
@@ -3385,6 +3403,7 @@
   function partLate(e, part, now) {
     const st = e && e[part + '_status'];
     if (!partWaits(st)) return false;
+    if (awaitsOk(e)) return false;          // a request waits for Gianni's OK, not for a run that passed
     if (jobIsHeld(e)) return false;         // it waits for a supervised run on purpose (jobIsHeld), not for a run that passed
     if (wholeIsHeld(e)) return false;       // and so does a whole-shift delete while the worker holds those (2026-11-16)
     if (crossIsHeld(e)) return false;       // and a fix of a shift that ran into the next pay period while it holds those (2026-11-21)
@@ -3671,6 +3690,8 @@
   // they clock out"
   function startWaitText(e, tz) { return 'waiting for clock-out: start moves to ' + fmtTime(e.after && e.after.in, tz) + ' after they clock out'; }
   function editPartLines(e, tz, now, by) {
+    if (awaitsOk(e)) return ['Not sent to Gusto until Gianni approves it' + (isStartOnly(e) ? ' (and they clock out)' : '') + '.'];
+    if (deniedReq(e)) return ['Not approved by ' + (e.cancelled_by || 'an admin') + ', ' + stampText(e.cancelled_at, tz) + '. It never went to Gusto.'];
     const out = [];
     const b = e.before || {}, a = e.after || {}, jc = e.action === 'update' && jobChange(e), moved = !sameMinute(b.in, a.in) || !sameMinute(b.out, a.out);
     const times = e.action === 'add' ? 'The new shift' : isStartOnly(e) ? 'Start' : !jc ? 'Start and end' : moved ? 'Start, end and job' : 'Job';
@@ -3694,7 +3715,8 @@
   // the bubble behind a Pending or Needs a look pill
   function editTip(e, tz, now) {
     const st = editStatus(e);
-    const head = st === 'attention' ? (isMissedEdit(e) ? 'Missed payroll: Gusto had already processed this payroll, so this change never went in. Add the hours to the next payroll, or fix them in Gusto.' : 'Needs a look: Gusto did not take all of this change.')
+    const head = awaitsOk(e) ? 'Waiting for Gianni: a missed punch request. It goes to Gusto at the first run after he approves it.'
+      : st === 'attention' ? (isMissedEdit(e) ? 'Missed payroll: Gusto had already processed this payroll, so this change never went in. Add the hours to the next payroll, or fix them in Gusto.' : 'Needs a look: Gusto did not take all of this change.')
       : st === 'pending' ? (editLate(e, now) ? 'Late: not in Gusto yet.' : 'Pending: changed here, not in Gusto yet.') : EDIT_STATUS_WORDS[st] + '.';
     return [head].concat(describeEdit(e, tz), editPartLines(e, tz, now), ['By ' + (e.created_by || 'someone') + ', ' + stampText(e.created_at, tz) + '.'],
       editReason(e) ? ['Reason: ' + e.note] : []).join('\n');
@@ -4364,6 +4386,68 @@
       wait = next.out ? 'finished' : 'running';
     }
     return { ops, wait, tap, end: zIso(tap.date, endM, ptz), already };
+  }
+  /* the Missed punch form (Gianni 2026-12-09): the person's real start and/or end on a day, sent as one request
+     (ts_edit_request) that waits for an admin's OK. A start alone moves the day's first shift's start (on a shift still
+     clocked in: the start-only change, which then also waits for the clock-out); an end alone sets the last shift's end;
+     both on a day with one shift change both; a day with no shift in Gusto gets the whole shift (both needed).
+     c: raw (the day, or C.blankDay), board, edits, who, now, neighbors, startT / endT ('HH:MM' or ''), reason.
+     {op, what, after} or {error}. */
+  function missedPunchPlan(c) {
+    const fail = msg => ({ error: msg });
+    const raw = c && c.raw;
+    if (!raw) return fail('Pick the person and the day.');
+    const tz = rowTz(raw), nowMs = c.now == null ? Date.now() : +new Date(c.now), today = todayIn(tz, nowMs), date = raw.work_date;
+    const sT = String(c.startT || '').trim(), eT = String(c.endT || '').trim(), sM = sT ? parseHhmm(sT) : NaN, eM = eT ? parseHhmm(eT) : NaN;
+    if (sT && isNaN(sM)) return fail('Enter the start as a time.');
+    if (eT && isNaN(eM)) return fail('Enter the end as a time.');
+    if (!sT && !eT) return fail('Enter the real start, the real end, or both.');
+    const reason = String(c.reason || '').trim();
+    if (!reason) return fail('Say what happened, for example: forgot to clock in.');
+    const rp = reasonProblem(reason); if (rp) return fail(rp);
+    const ents = editorEntries(raw, c.board || raw, c.edits, c.who || null, { today, now: nowMs, neighbors: c.neighbors, midnight: {} });
+    const gs = id => (raw.shifts || []).find(s => s && String(s.id) === String(id)) || null;
+    const shifts = ents.filter(en => en.kind === 'shift' && !en.del && gs(en.id) && !gs(en.id).hours_only)
+      .sort((a, b) => (secOf(gs(a.id).in) - secOf(gs(b.id).in)) || 0);
+    const blocked = en => en.readonly === 'applying' ? 'A change of this shift is being sent to Gusto right now. Try again once it is done.'
+      : en.readonly === 'sent' ? 'A change of this shift just went to Gusto. Try again after the next sync.'
+      : en.readonly && en.readonly !== 'open' ? 'This shift cannot be changed here: ask Gianni to fix it in Gusto.' : '';
+    const req = (en, action, after) => ({ type: 'submit', key: en ? en.key : 'mp', shift_id: en ? en.id : null, action, after, expect: en ? (en.pendingIds || []).slice() : [], request: true });
+    const first = (errs) => errs.length ? fail(errs[0].msg) : null;
+    if (!shifts.length) {
+      if (isNaN(sM) || isNaN(eM)) return fail('Gusto has no time for them on ' + fmtDay(date) + ', so enter both the start and the end.');
+      const after = { in: zIso(date, sM, tz), out: zIso(date, eM, tz), breaks: [] };
+      return first(validateAfter(after, { tz, date, now: nowMs })) || { op: req(null, 'add', after), what: 'add', after };
+    }
+    if (!isNaN(sM)) {
+      const en = shifts[0], s = gs(en.id), why = blocked(en);
+      if (why) return fail(why);
+      const at = zIso(date, sM, tz);
+      if (!s.out) {
+        if (!isNaN(eM)) return fail('Gusto shows them still clocked in, so only the start can be fixed now. Send the end once they have clocked out.');
+        const after = { in: at, out: null, breaks: snapBreaks(s.breaks) };
+        return first(validateStartOnly(after, shiftSnap(s), { tz, date, now: nowMs })) || { op: req(en, 'update', after), what: 'start', waits: true, after };
+      }
+      const after = Object.assign(entryAfter(en, date, tz), { in: at });
+      if (!isNaN(eM)) {
+        if (shifts.length > 1) return fail('They have more than one shift on ' + fmtDay(date) + ': send the start and the end as two requests, or ask Gianni.');
+        after.out = zIso(date, eM, tz);
+      }
+      return first(validateAfter(after, { tz, date, beforeIn: s.in, now: nowMs })) || { op: req(en, 'update', after), what: isNaN(eM) ? 'start' : 'both', after };
+    }
+    const en = shifts[shifts.length - 1], s = gs(en.id), why = blocked(en);
+    if (why) return fail(why);
+    if (!s.out && stillWorking(s, date, today, nowMs)) return fail('Gusto still shows them clocked in. If they left without clocking out, send the end tomorrow, or ask Gianni.');
+    const after = Object.assign(entryAfter(en, date, tz), { out: zIso(date, eM, tz) });
+    if (!s.out) after.in = s.in;
+    return first(validateAfter(after, { tz, date, beforeIn: s.in, now: nowMs })) || { op: req(en, 'update', after), what: 'end', after };
+  }
+  // the toast once a request is saved
+  function punchSavedText(plan, o) {
+    const c = o || {}, tz = c.tz || TZ, who = c.name || 'them', st = plan.after && plan.after.in ? fmtTime(plan.after.in, tz) : '', en = plan.after && plan.after.out ? fmtTime(plan.after.out, tz) : '';
+    const what = plan.what === 'add' ? 'a shift from ' + st + ' to ' + en : plan.what === 'start' ? 'a start of ' + st : plan.what === 'end' ? 'an end of ' + en : st + ' to ' + en;
+    if (c.admin) return 'Saved: ' + what + ' for ' + who + '. It goes to Gusto ' + (plan.waits ? 'after they clock out.' : (c.when || 'at the next run') + '.');
+    return 'Sent to Gianni: ' + what + ' for ' + who + '. It goes to Gusto once he approves it' + (plan.waits ? ' and they clock out.' : '.');
   }
   // what the form says once both went (when: nextEditRun's words; name: the person's; endWhen: the end's own words when it
   // waits for something else, as a fix of a shift that ran into the next pay period does while the worker holds those)
@@ -5244,7 +5328,7 @@
     entriesShifts, breakNeedText, editorBreakStatus, freeStretches, placeBreak, suggestBreak, breakIndexFor, missingBreakAdds,
     EDIT_ANCHOR_END, EDIT_RULES, EDIT_RUNS_PT, editWindow, canEditDate, sameMinute, snapBreaks, shiftSnap, sameBreaks, editParts,
     validateAfter, shiftOverlap, fmtTimeSec, LONG_REST_MIN, longRestText, entryBreakNotes, hhmm, parseHhmm, fmtHhmm, entryOf, entryKey, entryAfter, newEntry, editedShift, dailySplit, estOvertime,
-    rebuildDay, editStatus, EDIT_STATUS_WORDS, CLEARED_BY, replacedEdits, editShownStatus, replacedBy, EDIT_LATE_SEC, firstEditRun, partLate, editLate,
+    rebuildDay, editStatus, EDIT_STATUS_WORDS, CLEARED_BY, awaitsOk, deniedReq, missedPunchPlan, punchSavedText, replacedEdits, editShownStatus, replacedBy, EDIT_LATE_SEC, firstEditRun, partLate, editLate,
     rowAway, AWAY_CODES, AWAY_NOTE, AWAY_EDITOR_TEXT, entriesAway, splitRole, splitWhy, END_AT_MIDNIGHT_NOTE,
     partShow, overlayDay, overlayRows, describeEdit, clockShort, runWords, nextEditRun, editRunsText, editTimingText, waitWords, canEditForRun, inLastPeriod, periodState, periodClosedText, leftDay, LEFT_TEXT, MISSED_PAYROLL, isMissedEdit, saveMessage,
     partWaits, editSending, CANCELLABLE,
@@ -6384,6 +6468,7 @@
       for (const [id, e] of S.edits) if (e.work_date >= from && e.work_date <= to) S.edits.delete(id);
       for (const e of data) S.edits.set(e.id, e);
       S.editsState = 'ok'; done = true;
+      await fetchAwaiting();
     } catch (e) {
       console.warn('edits not loaded', e);
       S.editsState = isSetupError(e) ? 'missing' : S.editsState === 'ok' ? 'ok' : 'error';
@@ -6515,6 +6600,16 @@
   }
   // Admin > Edits > Missed payroll: every change that needs a look and is not cleared yet, whatever its date (RLS: an admin
   // reads them all), so the ones that missed a payroll show even when their days are not on screen. Never throws.
+  // the Missed punch requests waiting for an admin's OK, whatever their dates (admins only; never throws: before
+  // supabase/ts-edit-approval.sql there is no needs_ok column and nothing waits)
+  async function fetchAwaiting() {
+    if (DEMO || !(S.me && S.me.is_admin)) return;
+    try {
+      const { data, error } = await sb.from('ts_edits').select('*').eq('needs_ok', true).is('ok_at', null).is('cancelled_at', null).order('created_at').limit(200);
+      if (error) throw error;
+      for (const e of data || []) S.edits.set(e.id, e);
+    } catch (e) { /* no requests yet */ }
+  }
   async function fetchMissed() {
     if (DEMO || S.editsState === 'missing' || S.missedState === 'loading') return;
     S.missedState = 'loading';
@@ -6740,6 +6835,10 @@
     if (document.activeElement !== $('deptIn')) $('deptIn').value = S.dept;
     // + Add time: for whoever may add shifts, while someone they can change is listed here (mayAddHours)
     $('addHoursBtn').hidden = !mayAddHours();
+    // Missed punch: for whoever may change someone listed here; and for an admin, the requests waiting for the OK
+    $('punchBtn').hidden = !mayPunch();
+    const waitN = S.me && S.me.is_admin && !S.printing ? [...S.edits.values()].filter(C.awaitsOk).length : 0;
+    $('okBtn').hidden = !waitN; $('okBtn').textContent = waitN + ' to approve';
     const flaggedHere = new Set(shownRows(base, { flaggedOnly: true }).map(r => r.id)).size;   // a day shown under two sites is one day
     $('flagCount').textContent = flaggedHere ? '(' + flaggedHere + ')' : '';
     $('flagOnly').checked = S.flaggedOnly;
@@ -6843,13 +6942,15 @@
   // and a deleaf crew shift's Job is right (okBtns, beside its move) and the line saying it was checked (checkLines)
   function flagsCell(r) { const ep = editPills(r), mv = moveBtns(r, 'xs pmove'), ok = okBtns(r, 'xs'), lp = latePill(r), tb = tapBtn(r, 'xs'); return h`${lp ? h`<div class="flags">${lp}</div>` : ''}${ep ? h`<div class="flags eflags">${ep}</div>` : ''}${C.flagsHtml(r.flags, r.region)}${tb ? h`<div class="pmv no-print">${tb}</div>` : ''}${mv || ok ? h`<div class="pmv no-print">${mv}${ok}</div>` : ''}${checkLines(r, true)}`; }
   function editPills(r) {
-    const ed = r && r.edit;
-    if (!ed || (!ed.pending.length && !ed.attention.length)) return '';
+    const ed0 = r && r.edit;
+    if (!ed0 || (!ed0.pending.length && !ed0.attention.length)) return '';
+    // a Missed punch request still waiting for the OK has its own pill (C.awaitsOk); the rest as before
+    const ask = ed0.pending.filter(C.awaitsOk), ed = Object.assign({}, ed0, { pending: ed0.pending.filter(e => !C.awaitsOk(e)) });
     const tz = C.rowTz(r), now = Date.now();
     const tip = list => list.map(e => C.editTip(e, tz, now)).join('\n\n');
     // a waiting change whose run has passed without it reads Late on the pill too, not only in its bubble
     const word = ed.pending.length && ed.pending.every(e => C.editLate(e, now)) ? 'Late' : 'Pending';
-    return h`${ed.attention.length ? h`<span class="flag eatt" title="${tip(ed.attention)}" tabindex="0">Needs a look</span>` : ''}${ed.pending.length ? h`<span class="flag epend" title="${tip(ed.pending)}" tabindex="0">${word}</span>` : ''}`;
+    return h`${ed.attention.length ? h`<span class="flag eatt" title="${tip(ed.attention)}" tabindex="0">Needs a look</span>` : ''}${ask.length ? h`<span class="flag epend" title="${tip(ask)}" tabindex="0">Waiting for Gianni</span>` : ''}${ed.pending.length ? h`<span class="flag epend" title="${tip(ed.pending)}" tabindex="0">${word}</span>` : ''}`;
   }
   // the row's Edit button, in its own last column (only while the server has ts_edits)
   function editCell(r) {
@@ -8200,6 +8301,13 @@
   function edEntry(k) { return E.entries.find(x => x.key === k) || null; }
   function renderEditor() {
     const panel = $('editPanel'), top = panel.scrollTop;
+    if (E.pick && E.pick.punch) {
+      $('edTitle').textContent = 'Missed punch';
+      $('edSub').textContent = actor() && actor().is_admin ? 'Goes to Gusto at the next run' : 'Gianni approves it before it goes to Gusto';
+      setHTML($('edForm'), punchBody());
+      panel.scrollTop = top;
+      return;
+    }
     if (E.pick) {
       $('edTitle').textContent = 'Add time';
       $('edSub').textContent = 'Pick the person and the day';
@@ -8291,8 +8399,68 @@
     else el.style.visibility = 'hidden';
   }
   // "Open this day": the person picked (a name typed and not resolved yet is resolved first) and the day, checked like any day
+  /* ---------- Missed punch (Gianni 2026-12-09, after a lead texted that someone forgot to clock in) ----------
+     The person (anyone this sign-in may change), the day, the real start and/or end, and what happened. It is sent as one
+     request (C.missedPunchPlan, ts_edit_request) that waits for Gianni's OK under Admin > Edits > Waiting for you; an
+     admin's own goes at once. */
+  function mayPunch() { return editsOn() && !S.printing && addablePeople().length > 0; }
+  function openPunch(back) {
+    if (!mayPunch()) return;
+    hideTip(); setPop('');
+    edTok++;
+    E.rowId = ''; E.entries = []; E.note = ''; E.err = ''; E.errList = []; E.confirm = ''; E.wholeKey = ''; E.busy = false; E.loading = false; E.stamp = ''; E.stale = false; E.nbRows = []; E.nbDays = [];
+    E.blank = null; E.pickJust = false; E.pickMsg = {}; resetNoteBox(); resetTap();
+    E.pick = { punch: true, label: '', day: today(), startT: '', endT: '', reason: '', err: '', busy: false };
+    E.back = back || document.activeElement;
+    $('editPanel').hidden = false; document.body.classList.add('modal');
+    $('editPanel').scrollTop = 0;
+    renderEditor();
+    const f = $('addWho'); if (f) f.focus({ preventScroll: true });
+  }
+  function punchBody() {
+    const p = E.pick, list = addablePeople(), w = addWindow(), adm = actor() && actor().is_admin;
+    return h`<label class="fld ed-pickf"><span>Person</span><input type="text" class="pick" id="addWho" list="addWhoList" data-pick="who" data-ph="Type a name" value="${p.label}" placeholder="Type a name" autocomplete="off" spellcheck="false" aria-describedby="addErr"><datalist id="addWhoList">${list.map(x => h`<option value="${x.label}"></option>`)}</datalist></label>
+      <label class="fld ed-pickf"><span>Day</span><input type="date" id="addDay" value="${p.day}" min="${w.from}" max="${w.to}"></label>
+      <label class="fld ed-pickf"><span>Real start <span class="faint">if they forgot to clock in</span></span><input type="time" step="60" id="punchIn" value="${p.startT}"></label>
+      <label class="fld ed-pickf"><span>Real end <span class="faint">if they forgot to clock out</span></span><input type="time" step="60" id="punchOut" value="${p.endT}"></label>
+      <label class="fld ed-note"><span>What happened</span><input type="text" id="punchWhy" value="${p.reason}" maxlength="${C.EDIT_RULES.noteMax}" placeholder="For example: forgot to clock in, started at 6:06" autocomplete="off"></label>
+      <p class="hint">${adm ? 'Yours goes to Gusto at the next run.' : 'Gianni gets it to approve. It goes to Gusto once he does.'} A start alone fixes their first shift that day; an end alone fixes their last one.</p>
+      <div class="inline-err" id="addErr" role="alert"${p.err ? '' : ' hidden'}>${p.err}</div>
+      <div class="form-foot"><button type="button" class="btn" data-act="ed-close"${p.busy ? ' disabled' : ''}>Cancel</button><button type="button" class="btn primary" data-act="punch-send"${p.busy ? ' disabled' : ''}>${p.busy ? 'Sending...' : adm ? 'Save' : 'Send to Gianni'}</button></div>`;
+  }
+  async function punchSend() {
+    const p = E.pick; if (!p || !p.punch || p.busy) return;
+    const box = $('addWho');
+    if (box && box.value.trim() && box.value !== p.label) pickCommit(box);
+    if (p.refused) { p.refused = false; if (box) box.focus(); return; }
+    p.startT = ($('punchIn') || {}).value || ''; p.endT = ($('punchOut') || {}).value || ''; p.reason = ($('punchWhy') || {}).value || '';
+    const it = addablePeople().find(x => x.label === p.label);
+    if (!it) { addSay('Pick the person first.'); if (box) box.focus(); return; }
+    const dayEl = $('addDay'), day = dayEl ? dayEl.value : p.day, w = addWindow();
+    p.day = day;
+    if (!C.isIsoDate(day) || day < w.from || day > w.to) { addSay('Pick a day from ' + C.fmtDay(w.from) + ' to today.'); if (dayEl) dayEl.focus(); return; }
+    const blank = C.blankDay(it.person, day, { companies: S.companies });
+    if (!canEditRow(blank)) { addSay(noEditMsg(blank) + '.'); return; }
+    p.busy = true; p.err = ''; renderEditor();
+    const say = m => { p.busy = false; p.err = m; renderEditor(); };
+    const fresh = await refreshDay(blank.id);
+    if (!E.pick || E.pick !== p) return;
+    if (!DEMO && !fresh.ok) return say("Couldn't read their day from the server. Try again in a moment.");
+    const raw = S.rows.get(blank.id) || blank;
+    if (S.rows.has(blank.id) && !canEditRow(raw)) return say(noEditMsg(raw) + '.');
+    const plan = C.missedPunchPlan({ raw, board: S.rows.has(raw.id) ? boardRow(raw) : raw, edits: editsFor(raw.id), who: actor(), now: Date.now(),
+      neighbors: S.rows.has(raw.id) ? rawNeighbors(raw) : [], startT: p.startT, endT: p.endT, reason: p.reason });
+    if (plan.error) return say(plan.error);
+    const res = await runEditOp(raw, plan.op, p.reason.trim());
+    if (res.error) return say("Couldn't send it: " + res.error);
+    if (!DEMO) await fetchEdits(day, day);
+    const adm = !!(actor() && actor().is_admin);
+    closeEditor(); render();
+    toast(C.punchSavedText(plan, { tz: C.rowTz(raw), name: it.label, admin: adm, when: C.nextEditRun(Date.now(), C.rowTz(raw)) }));
+  }
   function addHoursNext() {
     const p = E.pick; if (!p) return;
+    if (p.punch) { punchSend(); return; }
     const box = $('addWho');
     // a name typed and not resolved yet is resolved first; a name the box just refused stops this once (the last pick stays)
     if (box && box.value.trim() && box.value !== p.label) pickCommit(box);
@@ -8715,7 +8883,7 @@
     })}</ul></div>`;
   }
   // an edit's status as a pill (the words come from C.EDIT_STATUS_WORDS)
-  const STATUS_PILL = { attention: 'flag eatt', missed: 'flag eatt', pending: 'flag epend', applied: 'flag edone', cancelled: 'flag ecanc', none: 'flag ecanc', replaced: 'flag ecanc', cleared: 'flag ecanc' };
+  const STATUS_PILL = { attention: 'flag eatt', missed: 'flag eatt', pending: 'flag epend', approval: 'flag epend', denied: 'flag ecanc', applied: 'flag edone', cancelled: 'flag ecanc', none: 'flag ecanc', replaced: 'flag ecanc', cleared: 'flag ecanc' };
   function statusPill(st) { return h`<span class="${STATUS_PILL[st] || STATUS_PILL.none}">${C.EDIT_STATUS_WORDS[st] || ''}</span>`; }
   // the pill's word: a Needs a look that missed its payroll reads Missed payroll
   const pillOf = (e, st) => st === 'attention' && C.isMissedEdit(e) ? 'missed' : st;
@@ -8885,6 +9053,10 @@
           // (2026-12-04) a run-on shift's whole delete reads each of its later days
           dayOf: op.chain ? (id => dayRaw(id)) : null });
       if (!res.ok) return { error: res.error };
+      if (op.request && res.edit) {   // the demo's twin of ts_edit_request: an admin's own request is approved at once
+        const r = Object.assign({}, res.edit, { needs_ok: true, ok_by: who.is_admin ? who.email : null, ok_at: who.is_admin ? new Date(now).toISOString() : null });
+        res.edits = res.edits.map(x => x.id === r.id ? r : x); res.edit = r;
+      }
       S.edits = new Map(res.edits.map(x => [x.id, x])); editsChanged();
       return { edit: res.edit };
     }
@@ -8892,6 +9064,8 @@
       // an update or delete says which waiting changes of the shift the editor showed (p_expect), so another
       // manager's change made in the meantime is never replaced unseen
       const { data, error } = op.type === 'cancel' ? await sb.rpc('ts_edit_cancel', { p_id: op.id })
+        // a Missed punch request (ts-edit-approval.sql): the same arguments, and it waits for an admin's OK
+        : op.request ? await sb.rpc('ts_edit_request', { p_day_id: raw.id, p_shift_id: op.shift_id, p_action: op.action, p_after: op.after, p_note: note || null, p_expect: op.expect || [] })
         : await sb.rpc('ts_edit_submit', Object.assign({ p_day_id: raw.id, p_shift_id: op.shift_id, p_action: op.action, p_after: op.after, p_note: note || null },
           op.shift_id != null ? { p_expect: op.expect || [] } : {}));
       if (error) return { error: isSetupError(error) ? "Editing isn't set up on the server yet. Ask Gianni to apply supabase/ts-edits.sql."
@@ -9451,37 +9625,55 @@
     if (!editsOn()) return emptyState("Edits aren't set up on the server yet", ['The ts_edits table is missing. Apply supabase/ts-edits.sql in Supabase, then reload the page.']);
     const has = (e, st) => e.times_status === st || e.breaks_status === st;
     const rep = C.replacedEdits([...S.edits.values()]);
-    const F = { all: () => true, pending: e => has(e, 'pending') || has(e, 'applying'), conflict: e => has(e, 'conflict'), failed: e => has(e, 'failed'),
+    const F = { approval: e => C.awaitsOk(e), all: () => true, pending: e => has(e, 'pending') || has(e, 'applying'), conflict: e => has(e, 'conflict'), failed: e => has(e, 'failed'),
       missed: e => C.isMissedEdit(e) && C.editShownStatus(e, rep) === 'attention' };
     const newest = (a, b) => a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0;
     const inRange = [...S.edits.values()].filter(e => e.work_date >= S.from && e.work_date <= S.to).sort(newest);
     // Missed payroll: every one not marked done yet, whatever the dates on screen (fetchMissed loads them)
     const missed = [...S.edits.values()].filter(F.missed).sort(newest);
+    // Waiting for you: every request not decided yet, whatever the dates on screen (fetchAwaiting loads them)
+    const asks = [...S.edits.values()].filter(F.approval).sort(newest);
     const f = F[A.eFilter] ? A.eFilter : 'all';
     const list = f === 'missed' ? missed : inRange.filter(F[f]);
-    const seg = h`<div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['pending', 'Pending'], ['conflict', 'Conflict'], ['failed', 'Failed'], ['missed', 'Missed payroll']].map(([k, l]) =>
-      h`<button type="button" data-act="adm-e-filter" data-f="${k}" aria-pressed="${String(f === k)}">${l} <span class="cnt">${k === 'missed' ? missed.length : inRange.filter(F[k]).length}</span></button>`)}</div>`;
-    return h`<div class="adm-bar adm-ebar">${seg}<span class="faint">${f === 'missed' ? 'All dates' : C.fmtRange(S.from, S.to)}</span></div>
+    const shown = f === 'approval' ? asks : list;
+    const seg = h`<div class="seg" role="group" aria-label="Show">${[['approval', 'Waiting for you'], ['all', 'All'], ['pending', 'Pending'], ['conflict', 'Conflict'], ['failed', 'Failed'], ['missed', 'Missed payroll']].map(([k, l]) =>
+      h`<button type="button" data-act="adm-e-filter" data-f="${k}" aria-pressed="${String(f === k)}">${l} <span class="cnt">${k === 'missed' ? missed.length : k === 'approval' ? asks.length : inRange.filter(F[k]).length}</span></button>`)}</div>`;
+    return h`<div class="adm-bar adm-ebar">${seg}<span class="faint">${f === 'missed' || f === 'approval' ? 'All dates' : C.fmtRange(S.from, S.to)}</span></div>
+      ${f === 'approval' ? h`<p class="hint">Missed punches the leads sent. Approve sends one to Gusto at the next run; Decline drops it.</p>` : ''}
       ${f === 'missed' ? h`<p class="hint">Changes that reached Gusto after it had processed that payroll, so they never went in. Add the hours to the next payroll if they matter (or fix them in Gusto), then press Done. A note never goes on this list: one Gusto did not take reads Needs a look.</p>` : ''}
-      ${list.length ? h`<div class="tablewrap"><table class="adm"><thead><tr><th>Day</th><th>Change</th><th>By <span class="faint">(Pacific time)</span></th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(e => editAdminRow(e, rep))}</tbody></table></div>`
-        : h`<p class="faint">${f === 'missed' ? (S.missedState === 'loading' ? 'Loading...' : S.missedState === 'error' ? "Couldn't load them. Close this and open it again." : 'Nothing has missed a payroll.') : f === 'all' ? 'No changes made here for these dates.' : 'None for these dates.'}</p>`}`;
+      ${shown.length ? h`<div class="tablewrap"><table class="adm"><thead><tr><th>Day</th><th>Change</th><th>By <span class="faint">(Pacific time)</span></th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${shown.map(e => editAdminRow(e, rep))}</tbody></table></div>`
+        : h`<p class="faint">${f === 'approval' ? 'Nothing waits for you.' : f === 'missed' ? (S.missedState === 'loading' ? 'Loading...' : S.missedState === 'error' ? "Couldn't load them. Close this and open it again." : 'Nothing has missed a payroll.') : f === 'all' ? 'No changes made here for these dates.' : 'None for these dates.'}</p>`}`;
   }
   // the shift times in a change read on its own company clock; when each change was made, and when it
   // reaches Gusto, read in Pacific for every row, so the newest-first list reads in order
   function editAdminRow(e, rep) {
     const tz = C.rowTz({ company: e.company, region: e.region }), st = C.editShownStatus(e, rep), now = Date.now();
     const raw = S.rows.get(e.day_id);
-    const clear = st === 'attention', canX = mayCancel(e) && (st === 'pending' || clear), done = clear && C.isMissedEdit(e);
+    const ask = st === 'approval', clear = st === 'attention', canX = mayCancel(e) && (st === 'pending' || clear) || (ask && mayCancel(e)), done = clear && C.isMissedEdit(e);
     const act = A.eConfirm === e.id
-      ? h`<span class="confirm">${done ? 'Done? Do this once the hours are on a payroll, or if they are not needed.' : clear ? 'Clear it? Gusto keeps what it has.' : 'Cancel this change?'}</span><button type="button" class="btn sm ${done ? 'primary' : 'danger'}" data-act="adm-e-x-yes" data-id="${e.id}">${done ? 'Yes, done' : clear ? 'Yes, clear it' : 'Yes, cancel it'}</button><button type="button" class="btn sm" data-act="adm-e-x-no">Keep it</button>`
-      : h`${canX ? h`<button type="button" class="btn sm ${done ? 'primary' : 'danger'}" data-act="adm-e-x" data-id="${e.id}">${done ? 'Done' : clear ? 'Clear' : 'Cancel'}</button>` : ''}${raw && canEditRow(raw) ? h`<button type="button" class="btn sm" data-act="adm-e-open" data-k="${e.day_id}">Open day</button>` : ''}`;
+      ? h`<span class="confirm">${done ? 'Done? Do this once the hours are on a payroll, or if they are not needed.' : clear ? 'Clear it? Gusto keeps what it has.' : ask ? 'Decline it? It will not go to Gusto.' : 'Cancel this change?'}</span><button type="button" class="btn sm ${done ? 'primary' : 'danger'}" data-act="adm-e-x-yes" data-id="${e.id}">${done ? 'Yes, done' : clear ? 'Yes, clear it' : ask ? 'Yes, decline it' : 'Yes, cancel it'}</button><button type="button" class="btn sm" data-act="adm-e-x-no">Keep it</button>`
+      : h`${ask && S.me && S.me.is_admin ? h`<button type="button" class="btn sm primary" data-act="adm-e-ok" data-id="${e.id}">Approve</button>` : ''}${canX ? h`<button type="button" class="btn sm ${done ? 'primary' : 'danger'}" data-act="adm-e-x" data-id="${e.id}">${ask ? 'Decline' : done ? 'Done' : clear ? 'Clear' : 'Cancel'}</button>` : ''}${raw && canEditRow(raw) ? h`<button type="button" class="btn sm" data-act="adm-e-open" data-k="${e.day_id}">Open day</button>` : ''}`;
     return h`<tr id="${'ae-' + e.id}" class="${st === 'cancelled' || st === 'none' || st === 'replaced' || st === 'cleared' ? 'inactive' : ''}${A.ePick === e.id ? ' picked' : ''}"><td class="ae-day"><b>${C.fmtDay(e.work_date)}</b><span>${editWho(e)}</span><span class="faint">${coName(e.company)}</span></td><td class="ae-chg">${C.describeEdit(e, tz).map(l => h`<span>${l}</span>`)}${C.editReason(e) ? h`<span class="faint">Reason: ${e.note}</span>` : ''}</td><td class="ae-by"><span>${e.created_by}</span><span class="faint">${C.stampText(e.created_at, C.TZ)}</span></td><td class="ae-st">${statusPill(pillOf(e, st))}${edLines(e, C.TZ, now, st).map(l => h`<span class="faint">${l}</span>`)}</td><td class="adm-act">${act}</td></tr>`;
   }
   async function adminCancelEdit(id) {
     A.eConfirm = ''; A.err = '';
-    const clear = clearsAttention(S.edits.get(id)), done = C.isMissedEdit(S.edits.get(id));
+    const clear = clearsAttention(S.edits.get(id)), done = C.isMissedEdit(S.edits.get(id)), ask = C.awaitsOk(S.edits.get(id));
     const res = await cancelOne(id);
-    if (res.error) A.err = "Couldn't " + (done ? 'mark it done' : clear ? 'clear' : 'cancel') + ' it: ' + res.error; else toast(done ? 'Marked done.' : clear ? 'Cleared. Gusto keeps what it has.' : 'Change cancelled');
+    if (res.error) A.err = "Couldn't " + (done ? 'mark it done' : clear ? 'clear' : ask ? 'decline' : 'cancel') + ' it: ' + res.error; else toast(done ? 'Marked done.' : clear ? 'Cleared. Gusto keeps what it has.' : ask ? 'Declined. It will not go to Gusto.' : 'Change cancelled');
+    renderAdmin(); render();
+  }
+  // Approve a Missed punch request (ts_edit_approve): it goes to Gusto at the next run
+  async function adminApprove(id) {
+    const e = S.edits.get(id); if (!e) return;
+    A.eConfirm = ''; A.err = '';
+    if (DEMO) S.edits.set(id, Object.assign({}, e, { ok_by: actor().email, ok_at: new Date().toISOString() }));
+    else {
+      const { data, error } = await sb.rpc('ts_edit_approve', { p_id: id });
+      if (error) { A.err = "Couldn't approve it: " + errText(error); renderAdmin(); return; }
+      if (data && data.id) S.edits.set(data.id, data);
+    }
+    editsChanged();
+    toast(C.startWaits(S.edits.get(id)) ? 'Approved. It goes to Gusto after they clock out.' : 'Approved. It goes to Gusto ' + C.nextEditRun(Date.now(), C.TZ) + '.');
     renderAdmin(); render();
   }
 
@@ -9561,6 +9753,10 @@
       case 'adm-e-x': A.eConfirm = d.id; A.err = ''; renderAdmin(); break;
       case 'adm-e-x-no': A.eConfirm = ''; renderAdmin(); break;
       case 'adm-e-x-yes': adminCancelEdit(d.id); break;
+      case 'adm-e-ok': adminApprove(d.id); break;
+      case 'approvals': A.eFilter = 'approval'; openAdmin('edits'); break;
+      case 'punch': openPunch(el); break;
+      case 'punch-send': punchSend(); break;
       case 'adm-e-open': closeAdmin(); openEditor(d.k); break;
       case 'edit-day': openEditor(d.k, el); break;
       case 'place-move': askPlace('move', d.k, d.s, d.to, el); break;
