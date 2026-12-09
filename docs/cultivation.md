@@ -320,7 +320,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   row per room with its live readings judged like the room page's tiles (`CM.glView` with no log), the lights and the read
   time, from every switched-on room's `cult_growlink_now` row (no log or equipment), read on open, every 5 minutes while
   shown and on Refresh. Until 2026-12-09 (**the tracker's look**, below) every Overview table had the site in its own cell
-  spanning its rooms, and the sheet's colours (`--ov-*`, which the other pages keep): lavender headers and sites, a date to come pale yellow, done green with a check (struck through until 2026-12-03), today or late red,
+  spanning its rooms, and the sheet's colours (`--ov-*`, which the other pages kept until the same day's restyle, below): lavender headers and sites, a date to come pale yellow, done green with a check (struck through until 2026-12-03), today or late red,
   tomorrow orange, ACTION red, task rows banded by date; the dark look keeps the hues, darker. Off-plan Growlink cells
   were amber, as on the room page. The Lights cell is green while Growlink's schedule has the lights on and red while off (Gianni,
   same day: "maybe on in green and off in red?"). **One line per room** (Gianni, same day: "I want the next dates and growlink data on a
@@ -846,8 +846,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   leaves it out, so it never takes the history's budget), no plan (never judged), no alerts and no page. The Overview's Veg
   row shows its site's veg room in the Air and Root zone cells (else "No veg sensors connected"; blank while the places aren't read),
   each dry room is a row of its own under the Veg row, and a press opens
-  the same graph (`ovxCells`, which the flower rooms' cells use too; `glCellsHTML` draws the Veg page's). Each Veg page has a
-  Sensors now panel under its title (`vegGlHTML`, drawn again with each read, `vegGlPaint`). "Olympic room 4" stays unmatched
+  the same graph (`ovxCells`, which the flower rooms' cells and the Veg page's use too). Each Veg page has a
+  Sensors now panel under its title (`vegGlHTML`: the Overview's banded table, drawn again with each read, `vegGlPaint`). "Olympic room 4" stays unmatched
   until it is a flower room in the app. A place's readings can also be AROYA's alone (25th Veg, below).
 - **AROYA and Grodan probes in the same tiles** (Gianni, 2026-12-03: "we also need connect arroya for filifera/olympic",
   "grodan is for imperial"; "yes" to the design and to renaming the Overview's "Growlink now" to **Sensors now**, its Air and Root zone groups since 2026-12-09). A room's
@@ -954,11 +954,26 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   check), overdue or today (red), tomorrow (amber), else how far off ("in 20 days", "18 days ago"). Then the Veg row (its
   pill is `vegSum`) and the dry rooms, then a Facility row: how many rooms flower and their plants, the next clone cut,
   harvest and trim with the room, each reading's range over the rooms in flower, and how many lights are on and off.
-  Readings off plan are red here (the room page's tiles stay amber); a press still opens the reading's graph (`ovxCells`,
+  Readings off plan are red here (and on the room page's tiles since the restyle below); a press still opens the reading's graph (`ovxCells`,
   `ovChartHTML`). In the light look text takes each colour's darker ink (`--gx-*-t`, 4.5:1 or better on the page, the panels
   and the group heads; the check measures it); the dark look uses the bright colours. **Tasks, the Veg Only tables and Next
-  trims match** (all scoped to `#view-rooms`): a plain title bar, a green-banded header row, rows split by lines and banded
+  trims match**: a plain title bar, a green-banded header row, rows split by lines and banded
   by date, dates in colour with no fills, room names as green links (the Undo buttons keep theirs), DAILY in blue; Next
-  trims cards have a green top band and fit their content. The other pages (a room's page, Veg, Alerts, Trim Yields) keep
-  the sheet's colours (`--ov-*`).
+  trims cards have a green top band and fit their content. Scoped to `#view-rooms` at first; the base rules since the restyle below.
+- **Every page in the tracker's look** (Gianni, 2026-12-09: "Yes, restyle them", to the room pages, Veg, Alerts and Trim
+  Yields still in the sheet's lavender). The Overview's table rules are the base rules of `.ovt`, `.ovk` and the cards (no
+  `#view-rooms` scope, no `--ov-*` left), and every `table.t` header has the green band. A room's page: each reading's tile
+  in its group's colour (Air blue, Root zone amber: a top line, a tint and the label in the group's ink, `gx2`/`gx3`), off
+  plan red (value, words and line; the Environment targets' off-plan cells too), labels at the top of every tile; tasks:
+  today's rows a blue tint with a bar, late and today's days red, the kind a coloured word (Action red, Spray blue, others
+  grey). Veg: Sensors now in the Overview's banded table (`.ovx.ovx-v`: Air, Root zone, Lights; a reading opens its graph),
+  the veg schedule's room rows a grey band with the room in green. Alerts: the same tables, a facility, room and day at the
+  top of their rows. Trim Yields: two banded groups (Trims green; To come purple, its cells tinted), each facility plain
+  and top-aligned, rooms as green links.
+- **A trim on the sheets is done on the Overview** (Gianni, 2026-12-09: "why is 23rd showing overdue trim I can see it in
+  the google drive and the distro pipeline app?"). 23rd Room 1's trim was on the sheets (SLANE's Dec 1-2 tab, 107.8 lb) and
+  its run read Trimmed, but nobody marked its calendar TRIM (12/1), so its date cell and its facility's pill said overdue.
+  The Overview's trim (`ovTrim`: the date cells, the facility pills, Next trims) now follows the trim sheets once the run is
+  on them: the sheets' first day, done after their last (as the harvest follows Metrc); else the calendar's TRIM, else the
+  run's worked-out trim. The calendar task itself is unchanged in the task lists.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

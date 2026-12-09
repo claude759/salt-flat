@@ -1488,14 +1488,14 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/<h1>Overview<\/h1>/.test(html) && /<th class="gx1 gs" colspan="4"><i class="dot"><\/i>Next dates<\/th>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
   // between the opening and closing lists, a day's tasks are grouped by facility (2026-12-04), a line where it changes
   ok(/\|\| ntSiteN\(siteOf\(a\)\) - ntSiteN\(siteOf\(b\)\) \|\| \(a\.t\.nt \? 1 : 0\) - \(b\.t\.nt \? 1 : 0\)/.test(html)
-    && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:2px solid/.test(html),
+    && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid/.test(html),
     "the Overview's tasks: opening lists first, closing lists last, everything else grouped by facility with a line between");
   ok(/const ckOrd = y => \(y\.t\.ck \? \(y\.t\.ck\.kind === 'open' \? -1 : 1\) : 0\);/.test(html) && /a\.t\.date > b\.t\.date \? 1 : ckOrd\(a\) - ckOrd\(b\)/.test(html)
     && /if \(ckT \|\| S\.ovCk\.err\) for \(const site of ckSites\) for \(const kind of \['open', 'close'\]\)/.test(html) && /status: ckT \? 'none' : 'unread'/.test(html) && /let row = t\.ck \? ovCkRow\(t\.ck, canWork, today, band\)/.test(html)
     && /\.lt\('day', today\)\.gte\('day', CM\.addDays\(today, -200\)\)/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     "the Overview's tasks: each facility's opening checklist first in its day and its closing checklist last, today's always, earlier days' when started");
   ok(/<td class="ov-k">\$\{c\.kind === 'open' \? 'OPENING' : 'CLOSING'\}<\/td>/.test(html) && !/ovck-k/.test(html), "a checklist row's task reads OPENING or CLOSING, with no fill of its own");
-  ok(/\.ovt \.ov-d\.dn\{background:var\(--ov-lon\);color:var\(--ov-lon-ink\);font-weight:700\}/.test(html) && /\.ovt \.ov-d\.dn::before\{content:'\\2713'/.test(html) && !/line-through;color:var\(--muted\)\}/.test(html.match(/\.ovt \.ov-d\.up[^\n]*/)[0])
+  ok(/\.ovt \.ov-d\.dn\{color:var\(--gx-cyc-t\);font-weight:700\}/.test(html) && /\.ovt \.ov-d\.dn::before\{content:'\\2713'/.test(html) && !/line-through;color:var\(--muted\)\}/.test(html.match(/\.ovt \.ov-d\.up[^\n]*/)[0])
     && /\$\{c\.status === 'unread' \? 'Open list' : !canWork \|\| shut \? 'View' : c\.status === 'none' \? 'Start' : 'Continue'\}/.test(html) && /\$\{shut \? 'View' : 'Enter numbers'\}/.test(html) && !/\? 'Open' : /.test(html),
     "a finished date on the Overview (task lists, the Rooms table, Next trims) is green with a check, not struck through, and a finished checklist's or runoff's button reads View");
   // the Overview's tasks scroll (2026-12-03, Gianni: "scroll down for future stuff and up for all past tasks[saved in the database]
@@ -1582,21 +1582,32 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/<div id="ov-gl" class="ovx-all">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /<i class="dot"><\/i>Air<\/th>/.test(html) && /<i class="dot"><\/i>Root zone<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
     && /from\('cult_substrate_now'\)\.select\('room_id,source,reading_at,sensors,note'\)\.in\('room_id', ids\)/.test(html) && /function ovGlMerge\(\)/.test(html)
     && /CM\.glView\(row, \[\], CM\.envRows\(x\.room, x\.V\.C\), now, x\.V\.C\.state\)/.test(html) && /if \(!S\.room\) \{ ovGlLoad\(true\); return; \}/.test(html), "the Overview: Air and Root zone, Growlink's live readings and each room's AROYA or Grodan probes for every room switched on, judged like the room page, read every 5 minutes");
-  ok(/rowspan="\$\{g\.rooms\.length\}"/.test(html) && /--ov-up:#fff2cc/.test(html) && /--ov-dn:#d9ead3/.test(html) && /td\.ov-k\.act\{background:var\(--ov-act\)/.test(html), "the other pages' tables keep the sheet's colours, each site beside its rooms");
+  ok(/rowspan="\$\{g\.rooms\.length\}"/.test(html) && !/--ov-/.test(html) && !/#view-rooms \./.test(html) && /\.ovk td\.ov-k\.act\{color:var\(--gx-neg-t\)\}/.test(html)
+    && /table\.t thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html) && /\.vgt tr\.vg-h th\{background:color-mix\(in srgb,var\(--text\) 5%,var\(--panel\)\)/.test(html),
+    "every page's tables in the tracker's look (no sheet colours left), each site beside its rooms");
   ok(/S\.rooms = all\.filter\(r => r\.active !== false\); S\.ovAll = all\.filter\(r => S\.rooms\.some\(x => x\.site === r\.site\)\)/.test(html) && /S\.rooms\.some\(r => r\.id === room\.id\) \? `<button/.test(html),
     "the Overview lists every room of a site with a room switched on; only rooms switched on open a page");
   ok(/\.ovt \.lnk,\.ov-c \.lnk\{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex[^}]*border:1px solid var\(--line2\)/.test(html)
-    && /#view-rooms \.ovt td\.ov-room \.lnk,#view-rooms \.ov-c \.lnk\{border:0;background:none;box-shadow:none;padding:2px 0;color:var\(--gx-cyc-t\);font-weight:700\}/.test(html)
-    && /\.ovx \.nm\{all:unset;cursor:pointer;font-weight:700;font-size:13\.5px;color:var\(--gx-cyc-t\)\}/.test(html), "room names look like buttons on the other pages and are green links on the Overview");
+    && /\.ovt td\.ov-room \.lnk,\.ov-c \.lnk,\.vgt tr\.vg-h \.lnk\{border:0;background:none;box-shadow:none;padding:2px 0;color:var\(--gx-cyc-t\);font-weight:700\}/.test(html)
+    && /\.ty \.lnk\{all:unset;box-sizing:border-box;cursor:pointer;font-weight:700;font-size:13\.5px;color:var\(--gx-cyc-t\)\}/.test(html)
+    && /\.ovx \.nm\{all:unset;cursor:pointer;font-weight:700;font-size:13\.5px;color:var\(--gx-cyc-t\)\}/.test(html), "room names are green links in every page's tables; other links in them stay buttons");
   // (2026-12-09, Gianni: "I kind of like the UI look of this, could we do something similar for the overview", "Yes, build it"
   // to the mockup, then "what about this section?" of the Tasks) the Overview in the Olympic tracker's look
   ok(/<div class="ovx-f\$\{shut \? ' shut' : ''\}"><div class="ovx-h" role="button" tabindex="0" data-ovxf="\$\{esc\(g\.site\.id\)\}" aria-expanded="\$\{!shut\}">/.test(html)
     && /localStorage\.setItem\('cult\.ovShut', JSON\.stringify\(\[\.\.\.S\.ovxShut\]\)\)/.test(html) && /<table class="ovx">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody>\$\{foot\}<\/table>/.test(html)
     && /<tfoot><tr><td class="rm">Facility<\/td>/.test(html) && /const OVX_ROOT = \['vwc', 'ec', 'sub_temp'\];/.test(html) && /const AIR = GL\.ORDER\.filter\(m => !OVX_ROOT\.includes\(m\)\);/.test(html)
-    && /#view-rooms \.panel\.ov>h3\{background:var\(--panel\);color:var\(--text\)/.test(html) && /#view-rooms \.ovt thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html)
-    && /#view-rooms \.ovk tr\.ovnt td\.ovnt-loc\{padding-left:30px\}/.test(html) && /#view-rooms \.ovk tr\.facgap td\{border-top:1px solid var\(--line2\)\}/.test(html)
-    && /\.panel\.ov>h3\{background:var\(--ov-hd\);color:var\(--ov-hd-ink\);border-bottom:0\}/.test(html),
-    "the Overview in the tracker's look: a block per facility that folds (kept on the device), its column groups in colour, a Facility row, and its Tasks, Veg Only and Next trims to match; the other pages keep the sheet's colours");
+    && !/\.panel\.ov>h3\{background/.test(html) && /\.ovt thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html)
+    && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid var\(--line2\)\}/.test(html),
+    "the Overview in the tracker's look: a block per facility that folds (kept on the device), its column groups in colour, a Facility row, and its Tasks, Veg Only and Next trims to match");
+  // (2026-12-09, Gianni: "Yes, restyle them" to the room pages, Veg, Alerts and Trim Yields matching the Overview)
+  ok(/<table class="ovx ovx-v">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody><\/table>/.test(html) && /\.panel \.ovx\{--bg:var\(--panel\)\}/.test(html)
+    && /<th class="gx1 gs" colspan="\$\{maxPast\}"><i class="dot"><\/i>Trims<\/th>/.test(html) && /<th class="gx4 gs" colspan="2"><i class="dot"><\/i>To come<\/th>/.test(html)
+    && /class="gl-t \$\{OVX_ROOT\.includes\(t\.m\) \? 'gx3' : 'gx2'\}/.test(html) && /\.gl-t\.off b,\.gl-t\.off em,\.gl-t\.off svg\{color:var\(--gx-neg-t\)\}/.test(html)
+    && /\/SPRAY\/\.test\(t\.kind\) \? 'spray' : \/ACTION\/i\.test\(t\.kind\) \? 'act' : ''/.test(html) && /\.tasks li\.late \.d b,\.tasks li\.today \.d b\{color:var\(--gx-neg-t\)\}/.test(html),
+    "the other pages in the tracker's look: the Veg page's sensors and Trim Yields in banded groups, the room's readings in their group's colour (red off plan), Action and late days in red");
+  // (2026-12-09, Gianni: "why is 23rd showing overdue trim I can see it in the google drive and the distro pipeline app?")
+  ok(/if \(r && r\.trim && r\.trim\.src === 'sheet'\) return \{ d: r\.trim\.a, st: r\.trim\.z < CM\.todayLA\(\) \? 'done' : '' \};\n  const t = V\.T\.find\(x => x\.src === 'cal' && \/\^TRIM/.test(html),
+    "a room's trim on the Overview follows the trim sheets once the run is on them, before the calendar's TRIM");
   { // its text colours keep 4.5:1 in the light look, on the page, the panels and the tinted group heads
     const root = (html.match(/:root\{(--gx-cyc:[^}]*)\}/) || [])[1] || '', V = Object.fromEntries(root.split(';').map(x => x.split(':')));
     const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
@@ -1656,7 +1667,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   }
   ok(/S\.veg = !S\.room && vg && S\.rooms\.some\(r => r\.site === vg\[1\]\) \? vg\[1\] : null/.test(html) && /else if \(vsite\) renderVeg\(vsite\)/.test(html), 'a site\'s Veg room has its own address (#veg=<site>) and page');
   ok(['ovGlPaint', 'ovChartHTML', 'ovLogLoad', 'ovVegLoad', 'renderVeg', 'vegSum'].every(f => new RegExp(`function ${f}\\(`).test(html)), 'the Overview\'s helpers are all defined');
-  ok(/gv\.lights\.on \? 'ov-lon' : 'ov-loff'/.test(html) && /td\.ov-lon\{background:var\(--ov-lon\)/.test(html) && /td\.ov-loff\{background:var\(--ov-loff\)/.test(html), "the Overview's lights: on green, off red");
+  ok(!/ov-lon|ov-loff/.test(html) && /<th class="gx4 gs" colspan="2"><i class="dot"><\/i>Lights<\/th><\/tr><tr class="sh">/.test(html), "the Veg page's lights: in the Lights group, as on the Overview");
   ok(/id="tm-kind" list="tm-kinds"/.test(html) && /id="tm-text" maxlength="200"/.test(html) && /pickFrom\(KINDS, kd\.value\)/.test(html) && /cal\[i\] = \{ \.\.\.cal\[i\], kind, text, key: t\.key \}/.test(html),
     "a task's editor changes its kind (typable) and words too; a calendar task keeps its key");
   ok(/<div class="gl-graph"><div class="gl-gh">/.test(html) && /dayGraphHTML\(room, rows, M\.lights, o\.m, o\.unit, now, days, src\)/.test(html) && /return head \+ dayGraphHTML\(room, L\.rows, row \? row\.lights : null, m, unit, now, days, src\)/.test(html), "the room page's tiles open the same graph as the Overview, over the range chosen, naming the system that logged it");
@@ -1917,7 +1928,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /if \(G\.err && !ps\.some\(x => x\.gv\)\) return say\("Couldn't read the sensors\./.test(html) && /const placesDue = S\.places == null && Date\.now\(\) - \(S\.placesTry \|\| 0\) > 60e3;/.test(html)
     && /CM\.glView\(row, \[\], \[\], now, p\.kind\)/.test(html) && /room\.place \? \[\] : CM\.envRows\(room, roomView\(room, CM\.todayLA\(\)\)\.C\)/.test(html)
     && /if \(sitePlaces\(site\.id, 'veg'\)\.length\) h \+= `<div class="panel ov"><h3>Sensors now<\/h3><div id="veg-gl">\$\{vegGlHTML\(site\)\}<\/div><\/div>`;/.test(html)
-    && /: gv \? ovxCells\(id, name, gv, air, root, now\) : /.test(html) && (html.match(/glCellsHTML\(/g) || []).length === 2 && !/No Growlink in veg/.test(html),
+    && /: gv \? ovxCells\(id, name, gv, air, root, now\) : /.test(html) && !/glCellsHTML\(/.test(html) && !/No Growlink in veg/.test(html),
     "the Overview's Veg rows and Olympic's dry rows show their Growlink readings in the rooms' cells (never judged, no plan), and each Veg page has them under its title");
   ok(/from\('cult_metrc_veg'\)/.test(html) && /from\('cult_metrc_veg'\)\.select\('license,location,kind,strain,planted,count'\)/.test(html), "the Overview's Veg panel, from Metrc's veg");
   {   // a stored key wins, so a task moved or reworded keeps its ticks
