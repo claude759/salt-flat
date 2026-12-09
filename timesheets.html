@@ -8404,18 +8404,20 @@
      request (C.missedPunchPlan, ts_edit_request) that waits for Gianni's OK under Admin > Edits > Waiting for you; an
      admin's own goes at once. */
   function mayPunch() { return editsOn() && !S.printing && addablePeople().length > 0; }
-  function openPunch(back) {
+  // opts (2026-12-09): who {company, uuid} and day, from a still-clocked-in shift's "Fix the start" in a day's editor
+  function openPunch(back, opts) {
     if (!mayPunch()) return;
+    const o = opts || {}, it = o.who ? C.addPick(addablePeople(), [{ company: o.who.company, employee_uuid: o.who.uuid }]) : null;
     hideTip(); setPop('');
     edTok++;
     E.rowId = ''; E.entries = []; E.note = ''; E.err = ''; E.errList = []; E.confirm = ''; E.wholeKey = ''; E.busy = false; E.loading = false; E.stamp = ''; E.stale = false; E.nbRows = []; E.nbDays = [];
     E.blank = null; E.pickJust = false; E.pickMsg = {}; resetNoteBox(); resetTap();
-    E.pick = { punch: true, label: '', day: today(), startT: '', endT: '', reason: '', err: '', busy: false };
+    E.pick = { punch: true, label: it ? it.label : '', day: o.day && addDayOk(o.day) ? o.day : today(), startT: '', endT: '', reason: '', err: '', busy: false };
     E.back = back || document.activeElement;
     $('editPanel').hidden = false; document.body.classList.add('modal');
     $('editPanel').scrollTop = 0;
     renderEditor();
-    const f = $('addWho'); if (f) f.focus({ preventScroll: true });
+    const f = $(E.pick.label ? 'punchIn' : 'addWho'); if (f) f.focus({ preventScroll: true });
   }
   function punchBody() {
     const p = E.pick, list = addablePeople(), w = addWindow(), adm = actor() && actor().is_admin;
@@ -8529,8 +8531,8 @@
     if (en.readonly) return h`<div class="ed-shift ro"><div class="ed-sh-head"><b>${label}</b>${pend}</div><p class="ed-ro">${en.del ? 'Deleted: ' : ''}${times}</p><p class="pd-fine">${en.readonly === 'sent'
       ? 'Just sent to Gusto. It can be changed here after the next sync.'
       : en.readonly === 'applying' ? 'Being sent to Gusto right now. It can be changed here once that is done.'
-      : en.readonly === 'open' ? 'Still working: this shift can be changed here after they clock out. A forgotten clock-out can be fixed tomorrow.'
-      : 'Waiting to be added by ' + (en.by || 'someone else') + '. Only they or an admin can change it.'}</p></div>`;
+      : en.readonly === 'open' ? 'Still working: the end can be changed here after they clock out. A wrong start can be fixed now.'
+      : 'Waiting to be added by ' + (en.by || 'someone else') + '. Only they or an admin can change it.'}</p>${en.readonly === 'open' && raw && mayPunch() ? h`<button type="button" class="btn sm" data-act="punch-fix" data-c="${raw.company}" data-u="${raw.employee_uuid}" data-day="${raw.work_date}">Fix the start</button>` : ''}</div>`;
     // (2026-11-16) a whole-shift delete strikes both parts and says what each day loses
     const whole = !!(en.split && en.split.whole);
     if (en.del) return h`<div class="ed-shift del${bad ? ' bad' : ''}" data-ek="${en.key}"><div class="ed-sh-head"><b>${label}</b>${pend}<span class="spacer"></span><button type="button" class="btn sm" data-act="ed-undel" data-ek="${en.key}">Keep this shift</button></div>
@@ -9756,6 +9758,7 @@
       case 'adm-e-ok': adminApprove(d.id); break;
       case 'approvals': A.eFilter = 'approval'; openAdmin('edits'); break;
       case 'punch': openPunch(el); break;
+      case 'punch-fix': closeEditor(); openPunch($('punchBtn'), { who: { company: d.c, uuid: d.u }, day: d.day }); break;
       case 'punch-send': punchSend(); break;
       case 'adm-e-open': closeAdmin(); openEditor(d.k); break;
       case 'edit-day': openEditor(d.k, el); break;

@@ -2226,7 +2226,8 @@ check("today's open shift is read-only in the editor (Still working); a missed c
   const past = C.editorEntries(edRow([ES('s1', '07:00', null, [EB('09:00', '09:10', 'rest')])]), null, [], me, { today: tdy, now });
   ok(past[0].readonly === undefined && past[0].wasOpen, "a past day's open shift: fill in the clock-out");
   const eh = appFn('entryHtml');
-  ok(eh.includes('Still working: this shift can be changed here after they clock out.'), 'the editor says why');
+  ok(eh.includes('Still working: the end can be changed here after they clock out. A wrong start can be fixed now.'), 'the editor says why');
+  ok(/data-act="punch-fix"/.test(eh) && /case 'punch-fix': closeEditor\(\); openPunch\(/.test(block('ts-app')), 'and offers Fix the start (Missed punch with the person and day filled in)');
   ok(/C\.editorEntries\(raw, boardRow\(raw\), editsFor\(dayId\), actor\(\), \{ today: rowToday\(raw\), now: Date\.now\(\), neighbors: rawNeighbors\(raw\),/.test(appFn('openEditor')), "on the row's own clock");
 });
 check('history keeps replaced changes (muted, naming the change that replaced them) and shows the reason on a phone too', () => {
