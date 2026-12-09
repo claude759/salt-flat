@@ -35,15 +35,23 @@ const money = (n: unknown) =>
 const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
-// current wall-clock date + hour in Los Angeles (DST-correct)
-function laParts(d = new Date()) {
+// current wall-clock date + hour in a time zone (DST-correct); laParts is Los Angeles
+function zoneParts(tz: string, d = new Date()) {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat("en-CA", {
-      timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false,
+      timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false,
     }).formatToParts(d).map((x) => [x.type, x.value]),
   );
   return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) };
 }
+function laParts(d = new Date()) { return zoneParts(TZ, d); }
+// The Schedule's boards for the 9 AM email: each goes at 9 AM on its own clock. A person belongs to the board of
+// their tasks (schedule_task_digest's state); New York and Florida keep New York time, every other board Los Angeles.
+const EAST_BOARDS = new Set(["NY", "FL"]);
+const TASK_BOARDS = [
+  { key: "CA", tz: TZ, has: (st: unknown) => !EAST_BOARDS.has(String(st ?? "")) },
+  { key: "NY", tz: "America/New_York", has: (st: unknown) => EAST_BOARDS.has(String(st ?? "")) },
+];
 // PostgREST caps every read at max_rows (1000 on this project): page until a short page,
 // and fail loudly rather than decide who to email from a truncated list
 async function readAll(build: () => any): Promise<any[]> {
@@ -228,18 +236,21 @@ function taskNote(v: unknown, max = 120) {
 }
 // one task, one line: its day (outside Today), time, type, title, store and notes, plus "Needs
 // scheduling" for a visit still to be booked with the store
-function taskLine(t: any, withDay: boolean) {
+function taskLine(t: any, withDay: boolean, was = "") {
   const kind = TASK_KINDS[t?.kind] || "Task";
   const one = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
   const title = one(t?.title), store = one(t?.account);
   const head = [withDay ? taskDay(t?.date) : "", taskTime(t?.time), kind].filter(Boolean).join(" · ");
   const rest = [title.toLowerCase() === kind.toLowerCase() ? "" : title, store].filter(Boolean);
   const note = taskNote(t?.notes), needs = t?.booking === "needs";
-  const html = `<li style="margin:0 0 8px"><b>${esc(head)}</b>${rest.map((x) => ` · ${esc(x)}`).join("")}`
+  const html = `<li style="margin:0 0 8px"><b>${esc(head)}</b>`
+    + (was ? ` <span style="color:#8a5300">(was ${esc(was)})</span>` : "")
+    + rest.map((x) => ` · ${esc(x)}`).join("")
     + (note ? ` <span style="color:#666">· ${esc(note)}</span>` : "")
     + (needs ? ` <span style="background:#fff6e5;color:#8a5300;border-radius:6px;padding:1px 6px;font-size:12px;font-weight:700;white-space:nowrap">Needs scheduling</span>` : "")
     + `</li>`;
-  const text = "- " + [head, ...rest, note].filter(Boolean).join(" · ") + (needs ? " (Needs scheduling)" : "");
+  const text = "- " + [head + (was ? ` (was ${was})` : ""), ...rest, note].filter(Boolean).join(" · ")
+    + (needs ? " (Needs scheduling)" : "");
   return { html, text };
 }
 // The morning email: Today, New for you (assigned since their last one) and Past due (trainings and
@@ -276,6 +287,32 @@ function noticeEmail(name: string, tasks: any[]) {
   const lines = list.map((x) => taskLine(x, true));
   const html = mailShell(n === 1 ? "A new task for you" : `${n} new tasks for you`, `
     <p style="margin:0 0 14px">Hi ${esc(name || "there")}, ${lead}.</p>
+    <ul style="margin:0 0 14px;padding-left:18px">${lines.map((x) => x.html).join("")}</ul>
+    <p style="margin:0 0 8px">${btn(APP_URL, "Open the app →")}</p>
+    <p style="margin:16px 0 0;color:#888;font-size:12px">${esc(TASKS_FOOTER)}</p>`);
+  const text = `Hi ${name || "there"}, ${lead}.\n\n${lines.map((x) => x.text).join("\n")}\n\nOpen the app: ${APP_URL}\n\n${TASKS_FOOTER}`;
+  return { subject, html, text };
+}
+// A few minutes after someone else moves a task to another day (job 'task-notices', ba-task-moves.sql): one email
+// with the moved tasks, each line as in the morning email with its new day, then the day it was on. One task: the
+// subject says the new day, what and where; several: how many. Each task carries the first name of who moved it.
+function moveEmail(name: string, tasks: any[]) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const n = list.length, t = list[0] || {};
+  const one = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
+  const cut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, max).replace(/\s+\S*$/, "") + "...");
+  const kind = TASK_KINDS[t?.kind] || "Task", title = one(t?.title), store = one(t?.account);
+  const what = title && title.toLowerCase() !== kind.toLowerCase() ? title : kind;
+  const subject = n === 1
+    ? `Task moved to ${taskDay(t?.date)}: ${cut(what, 50)}${store ? ` at ${cut(store, 50)}` : ""}`
+    : `${n} of your tasks moved to new days`;
+  const movers = [...new Set(list.map((x) => firstName(x?.by)).filter(Boolean))];
+  const who = movers.length === 1 ? `${movers[0]} moved` : "";
+  const lead = n === 1 ? (who ? `${who} this task to a new day` : "this task moved to a new day")
+    : (who ? `${who} these tasks to new days` : "these tasks moved to new days");
+  const lines = list.map((x) => taskLine(x, true, taskDay(x?.from)));
+  const html = mailShell(n === 1 ? "Your task moved" : `${n} of your tasks moved`, `
+    <p style="margin:0 0 14px">Hi ${esc(name || "there")}, ${esc(lead)}.</p>
     <ul style="margin:0 0 14px;padding-left:18px">${lines.map((x) => x.html).join("")}</ul>
     <p style="margin:0 0 8px">${btn(APP_URL, "Open the app →")}</p>
     <p style="margin:16px 0 0;color:#888;font-size:12px">${esc(TASKS_FOOTER)}</p>`);
@@ -394,58 +431,67 @@ Deno.serve(async (req) => {
     }
 
     if (job === "tasks") {
-      // The 9 AM "Your tasks" email (cron 'ba-task-digest', ba-store-planning.sql). One email per
-      // person, never CC'd. dry (or dry_run) builds every email and sends and logs nothing; test_to
-      // diverts the sends and logs nothing, so the real ones still go.
+      // The 9 AM "Your tasks" email (cron 'ba-task-digest', ba-task-moves.sql): each board's people at 9 AM on that
+      // board's clock, California on Los Angeles time, New York and Florida on New York time. One email per person,
+      // never CC'd. dry (or dry_run) builds every email and sends and logs nothing; test_to diverts the sends and
+      // logs nothing, so the real ones still go. force sends whatever the hour; with it, board ('CA' or 'NY') picks one.
       const force = body.force === true;    // bypass the 9am guard for testing
       const preview = dry || body.dry === true;
-      const { date, hour } = laParts();
-      // same two cron runs as the reminder (16:04 and 17:04 UTC): this guard picks the one at 9am LA
-      if (!force && hour !== 9) return json({ ok: true, skipped: `not 9am LA (hour ${hour})` });
-      // who hears today and what about; anyone already emailed today isn't returned
-      const { data: rows, error } = await db.rpc("schedule_task_digest", { p_today: date });
-      if (error) throw new Error(error.message);
+      // the timer runs at 13:04, 14:04, 16:04 and 17:04 UTC: each board goes at the run that is 9 AM on its clock
+      const due = TASK_BOARDS.map((b) => ({ ...b, ...zoneParts(b.tz) }))
+        .filter((b) => (force ? !body.board || body.board === b.key : b.hour === 9));
+      if (!due.length) return json({ ok: true, skipped: `not 9am on a board's clock (LA hour ${laParts().hour})` });
       const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-      const people = (rows || []).map((r: any) => ({ r, name: firstName(r.full_name),
-        lists: { today: arr(r.today_tasks), added: arr(r.new_tasks), overdue: arr(r.overdue_tasks) } }))
-        .sort((a: any, b: any) => String(a.r.full_name ?? "").localeCompare(String(b.r.full_name ?? "")));
-      const count = (p: any) => p.lists.today.length + p.lists.added.length + p.lists.overdue.length;
-      const mails = people.filter((p: any) => count(p) > 0).map((p: any) => ({ ...p, mail: tasksEmail(p.name, date, p.lists) }));
-      const skipped = people.length - mails.length;
-      // first names and counts only: no addresses in the response
-      if (preview) return json({ ok: true, dry: true, date, subject: mails[0]?.mail.subject ?? null, skipped_empty: skipped,
-        would_email: mails.map((p: any) => ({ name: p.name, today: p.lists.today.length, new: p.lists.added.length,
-          past_due: p.lists.overdue.length })) });
-
       // one person's failure never stops the rest; a server's refusal can quote the address, so it's masked
-      const problems: { name: string; error: string }[] = [];
       const why = (e: unknown) => String((e as Error)?.message || e).replace(/[^\s<>()"',;:]+@[^\s<>()"',;:]+/g, "(address)");
-      let sent = 0, failed = 0, notLogged = 0;
-      for (const p of mails) {
-        try {
-          await sendMail(testTo || p.r.email, p.mail.subject, p.mail.html, p.mail.text);
-        } catch (e) {
-          failed++;
-          problems.push({ name: p.name, error: why(e) });
-          dropMail();
+      const boards: any[] = [];
+      for (const b of due) {
+        const date = b.date;
+        // who hears today and what about; anyone already emailed today isn't returned; only this board's people
+        const { data: rows, error } = await db.rpc("schedule_task_digest", { p_today: date });
+        if (error) throw new Error(error.message);
+        const people = (rows || []).filter((r: any) => b.has(r.state)).map((r: any) => ({ r, name: firstName(r.full_name),
+          lists: { today: arr(r.today_tasks), added: arr(r.new_tasks), overdue: arr(r.overdue_tasks) } }))
+          .sort((x: any, y: any) => String(x.r.full_name ?? "").localeCompare(String(y.r.full_name ?? "")));
+        const count = (p: any) => p.lists.today.length + p.lists.added.length + p.lists.overdue.length;
+        const mails = people.filter((p: any) => count(p) > 0).map((p: any) => ({ ...p, mail: tasksEmail(p.name, date, p.lists) }));
+        const skipped = people.length - mails.length;
+        // first names and counts only: no addresses in the response
+        if (preview) {
+          boards.push({ board: b.key, date, subject: mails[0]?.mail.subject ?? null, skipped_empty: skipped,
+            would_email: mails.map((p: any) => ({ name: p.name, today: p.lists.today.length, new: p.lists.added.length,
+              past_due: p.lists.overdue.length })) });
           continue;
         }
-        sent++;
-        if (testTo) continue;
-        // logged so the same morning never sends twice, and so tomorrow's "New for you" starts from here
-        const ids = [...new Set([...p.lists.today, ...p.lists.added, ...p.lists.overdue].map((t: any) => t?.id).filter(Boolean))];
-        try {
-          const { error: lErr } = await db.from("schedule_task_digest_log").upsert(
-            { person_id: p.r.person_id, sent_on: date, task_ids: ids },
-            { onConflict: "person_id,sent_on", ignoreDuplicates: true });
-          if (lErr) throw new Error(lErr.message);
-        } catch (e) {
-          notLogged++;
-          problems.push({ name: p.name, error: `sent, but not logged: ${why(e)}` });
+        const problems: { name: string; error: string }[] = [];
+        let sent = 0, failed = 0, notLogged = 0;
+        for (const p of mails) {
+          try {
+            await sendMail(testTo || p.r.email, p.mail.subject, p.mail.html, p.mail.text);
+          } catch (e) {
+            failed++;
+            problems.push({ name: p.name, error: why(e) });
+            dropMail();
+            continue;
+          }
+          sent++;
+          if (testTo) continue;
+          // logged so the same morning never sends twice, and so tomorrow's "New for you" starts from here
+          const ids = [...new Set([...p.lists.today, ...p.lists.added, ...p.lists.overdue].map((t: any) => t?.id).filter(Boolean))];
+          try {
+            const { error: lErr } = await db.from("schedule_task_digest_log").upsert(
+              { person_id: p.r.person_id, sent_on: date, task_ids: ids },
+              { onConflict: "person_id,sent_on", ignoreDuplicates: true });
+            if (lErr) throw new Error(lErr.message);
+          } catch (e) {
+            notLogged++;
+            problems.push({ name: p.name, error: `sent, but not logged: ${why(e)}` });
+          }
         }
+        boards.push({ board: b.key, date, sent, failed, not_logged: notLogged, skipped_empty: skipped,
+          ...(problems.length ? { problems } : {}) });
       }
-      return json({ ok: true, date, sent, failed, not_logged: notLogged, skipped_empty: skipped,
-        ...(testTo ? { diverted: true } : {}), ...(problems.length ? { problems } : {}) });
+      return json({ ok: true, ...(preview ? { dry: true } : {}), ...(testTo ? { diverted: true } : {}), boards });
     }
 
     if (job === "task-notices") {
@@ -454,21 +500,29 @@ Deno.serve(async (req) => {
       // email goes out (told = false) and only the tasks this run claimed are sent, so two runs never both send
       // one and a claim that fails sends nothing. One try: an email that fails is never sent again by this job
       // (no email every 5 minutes on a lasting error); its claim stays told = false, so the next 9 AM email lists
-      // the tasks under New for you. A good send marks them told. dry (or dry_run) builds the emails and sends
-      // and records nothing; test_to diverts and records nothing.
+      // the tasks under New for you. A good send marks them told. The same run then sends the moved-day emails
+      // (ba-task-moves.sql). dry (or dry_run) builds the emails and sends and records nothing; test_to diverts and
+      // records nothing.
       const preview = dry || body.dry === true;
+      const why = (e: unknown) => String((e as Error)?.message || e).replace(/[^\s<>()"',;:]+@[^\s<>()"',;:]+/g, "(address)");
       const { data: rows, error } = await db.rpc("schedule_task_notices");
       if (error) throw new Error(error.message);
       const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+      const byName = (a: any, b: any) => String(a.r.full_name ?? "").localeCompare(String(b.r.full_name ?? ""));
       const people = (rows || []).map((r: any) => ({ r, name: firstName(r.full_name), tasks: arr(r.tasks) }))
-        .filter((p: any) => p.tasks.length)
-        .sort((a: any, b: any) => String(a.r.full_name ?? "").localeCompare(String(b.r.full_name ?? "")));
+        .filter((p: any) => p.tasks.length).sort(byName);
+      // the moved days; a failure there never stops the new-task emails
+      const { data: mRows, error: mErr } = await db.rpc("schedule_task_move_notices");
+      const movers = (mRows || []).map((r: any) => ({ r, name: firstName(r.full_name), tasks: arr(r.tasks) }))
+        .filter((p: any) => p.tasks.length).sort(byName);
       // first names and counts only: no addresses in the response
       if (preview) return json({ ok: true, dry: true, would_email: people.map((p: any) =>
-        ({ name: p.name, tasks: p.tasks.length, subject: noticeEmail(p.name, p.tasks).subject })) });
+        ({ name: p.name, tasks: p.tasks.length, subject: noticeEmail(p.name, p.tasks).subject })),
+        would_email_moves: movers.map((p: any) =>
+          ({ name: p.name, tasks: p.tasks.length, subject: moveEmail(p.name, p.tasks).subject })),
+        ...(mErr ? { moves_error: why(mErr.message) } : {}) });
 
       const problems: { name: string; error: string }[] = [];
-      const why = (e: unknown) => String((e as Error)?.message || e).replace(/[^\s<>()"',;:]+@[^\s<>()"',;:]+/g, "(address)");
       let sent = 0, failed = 0;
       for (const p of people) {
         let tasks = p.tasks;
@@ -500,7 +554,46 @@ Deno.serve(async (req) => {
           if (uErr) problems.push({ name: p.name, error: `sent, but not marked sent, so the 9 AM email lists it again: ${why(uErr.message)}` });
         }
       }
-      return json({ ok: true, sent, failed, ...(testTo ? { diverted: true } : {}), ...(problems.length ? { problems } : {}) });
+
+      // Moved days: each move is claimed BEFORE its email goes out (pending to sending), and only while it still
+      // names the day this email says, so two runs never both send one and a move made meanwhile waits for the
+      // next run. One try: a failed email marks its moves failed (never sent again); a good send marks them sent.
+      let movesSent = 0, movesFailed = 0;
+      if (mErr) problems.push({ name: "moved tasks", error: `not read: ${why(mErr.message)}` });
+      for (const p of movers) {
+        let tasks = p.tasks;
+        if (!testTo) {
+          const mine: any[] = [];
+          for (const t of tasks) {
+            if (!t?.move_id || !t?.date) continue;
+            const { data: got, error: cErr } = await db.from("schedule_task_moves").update({ status: "sending" })
+              .eq("id", t.move_id).eq("status", "pending").eq("to_date", t.date).select("id");
+            if (cErr) { problems.push({ name: p.name, error: `a moved task not recorded, so not sent: ${why(cErr.message)}` }); continue; }
+            if ((got || []).length) mine.push(t);
+          }
+          tasks = mine;
+          if (!tasks.length) continue;       // another run has already taken these, or they moved again
+        }
+        const mail = moveEmail(p.name, tasks);
+        const ids = tasks.map((t: any) => t.move_id);
+        try {
+          await sendMail(testTo || p.r.email, mail.subject, mail.html, mail.text);
+        } catch (e) {
+          movesFailed++;
+          problems.push({ name: p.name, error: `moved tasks: ${why(e)} (not sent again)` });
+          dropMail();
+          if (!testTo) await db.from("schedule_task_moves").update({ status: "failed" }).in("id", ids);
+          continue;
+        }
+        movesSent++;
+        if (!testTo) {
+          const { error: uErr } = await db.from("schedule_task_moves")
+            .update({ status: "sent", sent_at: new Date().toISOString() }).in("id", ids);
+          if (uErr) problems.push({ name: p.name, error: `moved tasks sent, but not marked sent: ${why(uErr.message)}` });
+        }
+      }
+      return json({ ok: true, sent, failed, moves_sent: movesSent, moves_failed: movesFailed,
+        ...(testTo ? { diverted: true } : {}), ...(problems.length ? { problems } : {}) });
     }
 
     if (job === "submitted_for") {

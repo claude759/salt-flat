@@ -471,7 +471,7 @@ const state = {
   period: null, periods: [], dispensaries: [],
   baTab: 'home', adminTab: 'dash', adminRegion: 'all', dispOpen: {}, preview: null, gridMode: 'miles', recentPlaces: [],
 };
-const APP_VERSION = '2026-12-09.1';   // shown top-left; bump on each deploy so we can confirm the live build
+const APP_VERSION = '2026-12-09.2';   // shown top-left; bump on each deploy so we can confirm the live build
 const REGIONS = ['CA','FL','NY'];
 // profile types map to role|region: Universal Admin = admin|, {R} Admin = admin|{R}, {R} BA = ba|{R}
 const isRegionalAdmin = ()=> state.profile?.role==='admin' && !!state.profile?.region;   // admin scoped to one state
@@ -8759,7 +8759,9 @@ async function schedLoadPeople(){
 function schedNoticeWords(rec, task, done){
   const who=schedCanon(rec.driver||''), reach=schedKnownPeople();
   if(done || !reach || !who || who==='Team' || !reach.has(who) || who===schedMyName()) return '';
-  if(task && (schedCanon(task.driver||'')===who || !task.createdBy || task.createdBy!==(state.session?.user?.id||null))) return '';
+  // someone else's task moved to another day: they get an email about the new day (supabase/ba-task-moves.sql)
+  const movedDay=!!task && !!task.iso && rec.task_date!==task.iso && schedCanon(task.driver||'')===who;
+  if(task && !movedDay && (schedCanon(task.driver||'')===who || !task.createdBy || task.createdBy!==(state.session?.user?.id||null))) return '';
   let day=schedIso(new Date()), mins=12*60;
   try{ const p={};
     new Intl.DateTimeFormat('en-US',{ timeZone:(rec.state==='NY'||rec.state==='FL')?'America/New_York':'America/Los_Angeles',
@@ -8769,8 +8771,9 @@ function schedNoticeWords(rec, task, done){
     if(p.year && p.month && p.day && Number.isFinite(hh) && Number.isFinite(mm)){ day=`${p.year}-${p.month}-${p.day}`; mins=hh*60+mm; }
   }catch(_){}
   if(rec.kind==='delivery' || rec.task_date<day) return '';
-  if(mins>=7*60 && mins<20*60+50) return `${who} gets an email about it in a few minutes.`;
-  if(mins<7*60 || (mins>=21*60 && rec.task_date>day)) return `${who} gets an email about it at 7 AM.`;
+  const about=movedDay?'the new day':'it';
+  if(mins>=7*60 && mins<20*60+50) return `${who} gets an email about ${about} in a few minutes.`;
+  if(mins<7*60 || (mins>=21*60 && rec.task_date>day)) return `${who} gets an email about ${about} at 7 AM.`;
   return '';
 }
 function schedTaskSheet(iso, task, preset){

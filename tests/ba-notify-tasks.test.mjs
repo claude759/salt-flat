@@ -153,3 +153,39 @@ test('new task email: long names are cut at a word, everything is escaped, the s
   const empty = notice('', []);
   assert.equal(empty.subject, '0 new tasks on your schedule');
 });
+
+// ── the "Task moved" email (job 'task-notices', 2026-12-09): a few minutes after someone else moves a task ──
+const moved = (name, tasks) => get('moveEmail')(name, tasks);
+
+test('moved task email: one task names the new day, what and where; the line says the day it was on and who moved it', () => {
+  const m = moved('Chandler', [T({ date: '2026-12-14', from: '2026-12-12', time: '10:30', account: 'Kolas Arden', by: 'Amanda Q' })]);
+  assert.equal(m.subject, 'Task moved to Mon Dec 14: Visit at Kolas Arden');
+  assert.match(m.html, /🌲 Your task moved</);
+  assert.match(m.html, /Hi Chandler, Amanda moved this task to a new day\./);
+  assert.match(m.html, /<b>Mon Dec 14 · 10:30 AM · Visit<\/b> <span style="color:#8a5300">\(was Sat Dec 12\)<\/span> · Kolas Arden/);
+  assert.match(m.text, /^Hi Chandler, Amanda moved this task to a new day\.\n\n- Mon Dec 14 · 10:30 AM · Visit \(was Sat Dec 12\) · Kolas Arden\n\nOpen the app: /);
+  assert.ok(m.text.endsWith(FOOT));
+});
+
+test('moved task email: several tasks are counted; two movers or none are not named; escaped, plain subject', () => {
+  const two = moved('Ledy', [T({ date: '2026-12-14', from: '2026-12-12', account: 'Kanna', by: 'Amanda X' }),
+    T({ id: 'y', date: '2026-12-15', from: '2026-12-11', account: 'CBCB', by: 'Gianni Y' })]);
+  assert.equal(two.subject, '2 of your tasks moved to new days');
+  assert.match(two.html, /🌲 2 of your tasks moved</);
+  assert.match(two.html, /Hi Ledy, these tasks moved to new days\./);
+  assert.match(two.text, /- Mon Dec 14 · Visit \(was Sat Dec 12\) · Kanna\n- Tue Dec 15 · Visit \(was Fri Dec 11\) · CBCB\n/);
+  const same = moved('Ledy', [T({ date: '2026-12-14', from: '2026-12-12', by: 'Amanda X' }), T({ id: 'y', date: '2026-12-15', from: '2026-12-11', by: 'Amanda X' })]);
+  assert.match(same.text, /^Hi Ledy, Amanda moved these tasks to new days\./);
+  const nobody = moved('Ledy', [T({ date: '2026-12-14', from: '2026-12-12', kind: 'training', title: 'training', account: 'Goat' })]);
+  assert.equal(nobody.subject, 'Task moved to Mon Dec 14: Training at Goat');
+  assert.match(nobody.text, /^Hi Ledy, this task moved to a new day\./);
+  const bad = moved('<b>x</b>', [T({ date: '2026-12-14', from: '2026-12-12', title: '<script>', by: '<i>y</i> z' })]);
+  assert.doesNotMatch(bad.html, /<script>|<b>x<\/b>|<i>y<\/i>/);
+  assert.doesNotMatch(bad.subject + bad.html + bad.text, /—/);
+});
+
+test('a line without a day it was on is unchanged', () => {
+  const line = get('taskLine');
+  assert.deepEqual(line(T({ account: 'A' }), true), line(T({ account: 'A' }), true, ''));
+  assert.doesNotMatch(line(T({ account: 'A' }), true).html, /was/);
+});
