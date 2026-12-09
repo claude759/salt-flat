@@ -319,13 +319,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   the growlink live data in there", with each site beside its rooms, "make the color coding more like the google sheet"): a
   row per room with its live readings judged like the room page's tiles (`CM.glView` with no log), the lights and the read
   time, from every switched-on room's `cult_growlink_now` row (no log or equipment), read on open, every 5 minutes while
-  shown and on Refresh. Every Overview table has the site in its own cell spanning its rooms, and the sheet's colours
-  (`--ov-*`): lavender headers and sites, a date to come pale yellow, done green with a check (struck through until 2026-12-03), today or late red,
+  shown and on Refresh. Until 2026-12-09 (**the tracker's look**, below) every Overview table had the site in its own cell
+  spanning its rooms, and the sheet's colours (`--ov-*`, which the other pages keep): lavender headers and sites, a date to come pale yellow, done green with a check (struck through until 2026-12-03), today or late red,
   tomorrow orange, ACTION red, task rows banded by date; the dark look keeps the hues, darker. Off-plan Growlink cells
-  are amber, as on the room page. The Lights cell is green while Growlink's schedule has the lights on and red while off (Gianni,
+  were amber, as on the room page. The Lights cell is green while Growlink's schedule has the lights on and red while off (Gianni,
   same day: "maybe on in green and off in red?"). **One line per room** (Gianni, same day: "I want the next dates and growlink data on a
-  single line"): a Rooms table, Next dates and Growlink now as two header groups (`ovRoomsHTML`), redrawn whole when
-  Growlink is read again. **Every room of a site with a room switched on is listed** (Gianni, same day, of 25th Rooms 2 and
+  single line"): a Rooms table, Next dates and Growlink now as two header groups (`ovRoomsHTML`; a table per facility since
+  2026-12-09), redrawn whole when Growlink is read again. **Every room of a site with a room switched on is listed** (Gianni, same day, of 25th Rooms 2 and
   3: "Show them now"): `cult_rooms` is read whole, `S.rooms` stays the rooms switched on (only they have pages, so only
   their names are links) and `S.ovAll` is what the Overview lists, tasks and Mark complete included.
   **A press on a Growlink reading opens its last 24 hours** (Gianni, same day: "clickable showing the past 24 hours as a
@@ -398,8 +398,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   `graphHTML` with a tick a day).
   **Veg is a room** (Gianni, same day: "are the veg rooms tracked in METRC? We might as well include them on the overview
   too", then "Yes, add veg", then "actually veg should be a room" and "Yes, build it" to the mockup; it replaced a Veg
-  panel). Each site in Rooms ends with a Veg row (a button, then clones, strains, moms and the oldest batch, `vegSum`;
-  then the veg room's sensors, below, else "No veg sensors connected"). It opens the site's Veg room, `#veg=<site>` (`renderVeg`, not a `cult_rooms` row): totals, then
+  panel). Each site in Rooms ends with a Veg row (a button, with clones, strains, moms and the oldest batch in its
+  pill, `vegSum`; then the veg room's sensors, below, else "No veg sensors connected"). It opens the site's Veg room, `#veg=<site>` (`renderVeg`, not a `cult_rooms` row): totals, then
   a panel per Metrc veg location with a row per strain (clones, tagged, moms, cut days, the oldest batch's age) and Goes
   to, the flower rooms whose planned runs (not passed) name the strain (`CM.vegView`, the rooms' `cult_runs`). Read on
   open, after 10 minutes and on Refresh (`ovVegLoad`). Metrc's veg is read only, like every Metrc number.
@@ -844,13 +844,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   log are saved under its id (the foreign key of `cult_growlink_now` and `_log` to `cult_rooms` became a trigger: a room or a
   place), read only for one's own facilities (`cult_my_places`). A place has no hourly history (the job's `historyRooms`
   leaves it out, so it never takes the history's budget), no plan (never judged), no alerts and no page. The Overview's Veg
-  row shows its site's veg room in the Sensors now cells (else "No veg sensors connected"; blank while the places aren't read),
+  row shows its site's veg room in the Air and Root zone cells (else "No veg sensors connected"; blank while the places aren't read),
   each dry room is a row of its own under the Veg row, and a press opens
-  the same graph (`ovPlaceCells`, `ovPlaceChart`, `glCellsHTML`, which the flower rooms' cells use too). Each Veg page has a
+  the same graph (`ovxCells`, which the flower rooms' cells use too; `glCellsHTML` draws the Veg page's). Each Veg page has a
   Sensors now panel under its title (`vegGlHTML`, drawn again with each read, `vegGlPaint`). "Olympic room 4" stays unmatched
   until it is a flower room in the app. A place's readings can also be AROYA's alone (25th Veg, below).
 - **AROYA and Grodan probes in the same tiles** (Gianni, 2026-12-03: "we also need connect arroya for filifera/olympic",
-  "grodan is for imperial"; "yes" to the design and to renaming the Overview's "Growlink now" to **Sensors now**). A room's
+  "grodan is for imperial"; "yes" to the design and to renaming the Overview's "Growlink now" to **Sensors now**, its Air and Root zone groups since 2026-12-09). A room's
   AROYA or Grodan row (`cult_substrate_now`) joins its Growlink row (`CM.subMerge`): its probes take the place of Growlink's
   substrate sensors in the VWC, Substrate EC and Substrate temp tiles, the Overview's columns, the 24-hour, 3-day and 7-day
   graphs (each system's log read apart, `subSpanLoad`; the graph's key names the system) and Alerts; a room Growlink doesn't
@@ -940,4 +940,25 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   at once and sends in the background (`EdgeRuntime.waitUntil`); a send that fails is tried again by `cult_photo_alert_check()`
   (cron `cult-photo-alerts`, every 5 minutes, 4 tries in all, for 6 hours), and when the page's own request fails, Upload sends
   it again. Urgent photos carry an Urgent badge on the grid and in the viewer.
+- **The Overview in the Olympic tracker's look** (Gianni, 2026-12-09, with a picture of the Olympic Product Tracker: "I kind
+  of like the UI look of this, could we do something similar for the overview. Show me a mockup first", then "Yes, build it"
+  to the mockup and "what about this section?" of the Tasks). Rooms is a block per facility (`ovRoomsHTML` in `#ov-gl`, no
+  panel): a line with its name, its company, a pill (rooms, how many flower, the next harvest), up to two pills for what is
+  due today or overdue (then "+N more"), one for readings off plan, and a chevron; a press or Enter on the line folds the
+  facility, kept on the device (`cult.ovShut`). Its table has four column groups, each in its colour: Next dates (green: day
+  of flower, clone cut, harvest, trim), Air (blue: temp, humidity, VPD, CO2, light), Root zone (amber: VWC, substrate EC,
+  substrate temp, `OVX_ROOT`) and Lights (purple: on in green or off in red with when they switch, and the read time); a
+  reading's column shows only when some room shown has it. Each room's name is green (a button to its page, plain for a room
+  switched off) with a pill under it: in flower its week, plants and strains (blue; amber within 3 days of harvest), after a
+  harvest its run's state and the next flip (green), else when it flips or Empty (grey). A date reads done (green, with a
+  check), overdue or today (red), tomorrow (amber), else how far off ("in 20 days", "18 days ago"). Then the Veg row (its
+  pill is `vegSum`) and the dry rooms, then a Facility row: how many rooms flower and their plants, the next clone cut,
+  harvest and trim with the room, each reading's range over the rooms in flower, and how many lights are on and off.
+  Readings off plan are red here (the room page's tiles stay amber); a press still opens the reading's graph (`ovxCells`,
+  `ovChartHTML`). In the light look text takes each colour's darker ink (`--gx-*-t`, 4.5:1 or better on the page, the panels
+  and the group heads; the check measures it); the dark look uses the bright colours. **Tasks, the Veg Only tables and Next
+  trims match** (all scoped to `#view-rooms`): a plain title bar, a green-banded header row, rows split by lines and banded
+  by date, dates in colour with no fills, room names as green links (the Undo buttons keep theirs), DAILY in blue; Next
+  trims cards have a green top band and fit their content. The other pages (a room's page, Veg, Alerts, Trim Yields) keep
+  the sheet's colours (`--ov-*`).
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

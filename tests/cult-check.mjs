@@ -1485,7 +1485,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/data-done="1" \$\{data\}>Mark complete<\/button>/.test(html) && /'Completed' : 'Skipped'\}\$\{t\.doneBy \? ` by \$\{esc\(whoName\(t\.doneBy\)\)\}`/.test(html) && /whenSaid\(t\.doneAt\)/.test(html), 'Mark complete, then who completed it and when');
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
-  ok(/<h1>Overview<\/h1>/.test(html) && /class="ov-grp">Next dates<\/th>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
+  ok(/<h1>Overview<\/h1>/.test(html) && /<th class="gx1 gs" colspan="4"><i class="dot"><\/i>Next dates<\/th>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
   // between the opening and closing lists, a day's tasks are grouped by facility (2026-12-04), a line where it changes
   ok(/\|\| ntSiteN\(siteOf\(a\)\) - ntSiteN\(siteOf\(b\)\) \|\| \(a\.t\.nt \? 1 : 0\) - \(b\.t\.nt \? 1 : 0\)/.test(html)
     && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:2px solid/.test(html),
@@ -1579,13 +1579,32 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /\[\['once', 'Once'\], \['every', 'Every cycle'\]\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
-  ok(/<h3>Rooms<\/h3><div id="ov-gl">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /class="ov-grp ov-gs">Sensors now<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
+  ok(/<div id="ov-gl" class="ovx-all">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /<i class="dot"><\/i>Air<\/th>/.test(html) && /<i class="dot"><\/i>Root zone<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
     && /from\('cult_substrate_now'\)\.select\('room_id,source,reading_at,sensors,note'\)\.in\('room_id', ids\)/.test(html) && /function ovGlMerge\(\)/.test(html)
-    && /CM\.glView\(row, \[\], CM\.envRows\(x\.room, x\.V\.C\), now, x\.V\.C\.state\)/.test(html) && /if \(!S\.room\) \{ ovGlLoad\(true\); return; \}/.test(html), "the Overview: Sensors now, Growlink's live readings and each room's AROYA or Grodan probes for every room switched on, judged like the room page, read every 5 minutes");
-  ok(/rowspan="\$\{g\.rooms\.length\}"/.test(html) && /--ov-up:#fff2cc/.test(html) && /--ov-dn:#d9ead3/.test(html) && /td\.ov-k\.act\{background:var\(--ov-act\)/.test(html), "the Overview: each site beside its rooms, in the sheet's colours");
+    && /CM\.glView\(row, \[\], CM\.envRows\(x\.room, x\.V\.C\), now, x\.V\.C\.state\)/.test(html) && /if \(!S\.room\) \{ ovGlLoad\(true\); return; \}/.test(html), "the Overview: Air and Root zone, Growlink's live readings and each room's AROYA or Grodan probes for every room switched on, judged like the room page, read every 5 minutes");
+  ok(/rowspan="\$\{g\.rooms\.length\}"/.test(html) && /--ov-up:#fff2cc/.test(html) && /--ov-dn:#d9ead3/.test(html) && /td\.ov-k\.act\{background:var\(--ov-act\)/.test(html), "the other pages' tables keep the sheet's colours, each site beside its rooms");
   ok(/S\.rooms = all\.filter\(r => r\.active !== false\); S\.ovAll = all\.filter\(r => S\.rooms\.some\(x => x\.site === r\.site\)\)/.test(html) && /S\.rooms\.some\(r => r\.id === room\.id\) \? `<button/.test(html),
     "the Overview lists every room of a site with a room switched on; only rooms switched on open a page");
-  ok(/\.ovt \.lnk,\.ov-c \.lnk\{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex[^}]*border:1px solid var\(--line2\)/.test(html), "the Overview's room names look like buttons");
+  ok(/\.ovt \.lnk,\.ov-c \.lnk\{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex[^}]*border:1px solid var\(--line2\)/.test(html)
+    && /#view-rooms \.ovt td\.ov-room \.lnk,#view-rooms \.ov-c \.lnk\{border:0;background:none;box-shadow:none;padding:2px 0;color:var\(--gx-cyc-t\);font-weight:700\}/.test(html)
+    && /\.ovx \.nm\{all:unset;cursor:pointer;font-weight:700;font-size:13\.5px;color:var\(--gx-cyc-t\)\}/.test(html), "room names look like buttons on the other pages and are green links on the Overview");
+  // (2026-12-09, Gianni: "I kind of like the UI look of this, could we do something similar for the overview", "Yes, build it"
+  // to the mockup, then "what about this section?" of the Tasks) the Overview in the Olympic tracker's look
+  ok(/<div class="ovx-f\$\{shut \? ' shut' : ''\}"><div class="ovx-h" role="button" tabindex="0" data-ovxf="\$\{esc\(g\.site\.id\)\}" aria-expanded="\$\{!shut\}">/.test(html)
+    && /localStorage\.setItem\('cult\.ovShut', JSON\.stringify\(\[\.\.\.S\.ovxShut\]\)\)/.test(html) && /<table class="ovx">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody>\$\{foot\}<\/table>/.test(html)
+    && /<tfoot><tr><td class="rm">Facility<\/td>/.test(html) && /const OVX_ROOT = \['vwc', 'ec', 'sub_temp'\];/.test(html) && /const AIR = GL\.ORDER\.filter\(m => !OVX_ROOT\.includes\(m\)\);/.test(html)
+    && /#view-rooms \.panel\.ov>h3\{background:var\(--panel\);color:var\(--text\)/.test(html) && /#view-rooms \.ovt thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html)
+    && /#view-rooms \.ovk tr\.ovnt td\.ovnt-loc\{padding-left:30px\}/.test(html) && /#view-rooms \.ovk tr\.facgap td\{border-top:1px solid var\(--line2\)\}/.test(html)
+    && /\.panel\.ov>h3\{background:var\(--ov-hd\);color:var\(--ov-hd-ink\);border-bottom:0\}/.test(html),
+    "the Overview in the tracker's look: a block per facility that folds (kept on the device), its column groups in colour, a Facility row, and its Tasks, Veg Only and Next trims to match; the other pages keep the sheet's colours");
+  { // its text colours keep 4.5:1 in the light look, on the page, the panels and the tinted group heads
+    const root = (html.match(/:root\{(--gx-cyc:[^}]*)\}/) || [])[1] || '', V = Object.fromEntries(root.split(';').map(x => x.split(':')));
+    const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const L = h => { const [r, g, b] = hex(h).map(lin); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, cr = (a, b) => (Math.max(L(a), L(b)) + 0.05) / (Math.min(L(a), L(b)) + 0.05);
+    const mix = (a, b, p) => '#' + hex(a).map((x, i) => Math.round(x * p + hex(b)[i] * (1 - p)).toString(16).padStart(2, '0')).join('');
+    ok(['cyc', 'air', 'root', 'lit', 'neg'].every(k => /^#[0-9a-f]{6}$/.test(V[`--gx-${k}-t`] || '') && ['#ffffff', '#f6f7f4', mix(V[`--gx-${k}`], '#f6f7f4', 0.17)].every(bg => cr(V[`--gx-${k}-t`], bg) >= 4.5)),
+      "the tracker look's text colours read 4.5:1 or better in the light look");
+  }
   {   // the Overview's 24-hour graph: values, the plan each was held to (CO2 none in the dark), the dark hours
     const now = Date.parse('2026-11-25T23:00:00Z'), lights = { on: '13:00', off: '01:00', tz: 'America/Los_Angeles' };
     const E = [{ from: '2026-11-18', to: '2026-12-02', temp: '78f - 76f', hum: '62% - 60%', vpd: 1.2, co2: 1500 }];
@@ -1883,7 +1902,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/showPop\(trimDetailHTML\(M\), c, \{ wide: true \}\)/.test(html) && /p\.classList\.toggle\('wide', !!\(o && o\.wide\)\)/.test(html) && !/id="ty-detail"/.test(html), "a trim's strains open in a bubble beside it");
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
     ok(/k not in \('status', 'note', 'due', 'delete', 'kind', 'text'\)/.test(sql), "a one-off task's kind and words can be saved"); }
-  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /rowspan="\$\{rooms\.length \+ \(openHere \? 1 : 0\) \+ 1 \+ dry\.length\}"/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
+  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /for \(const x of dry\) body \+= `<tr><td class="rm"><span class="nm plain">\$\{esc\(x\.p\.name\)\}<\/span><\/td>\$\{dashes\}` \+ sensors\(x\.p\.id, placeName\(x\.p\), x\.gv, noRead\)/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
   // (2026-12-04, Gianni: "yes" to the veg rooms' Growlink readings on the Veg rows and pages, "yes" to Olympic's two dry rooms
   // on the Overview) places: Growlink's veg and dry rooms, read with the rooms' readings, shown in the same cells and graph
   { const gsql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');
@@ -1893,12 +1912,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /function public\.cult_gl_target_check\(\)[\s\S]{0,300}not exists \(select 1 from public\.cult_places p where p\.id = new\.room_id\)/.test(gsql),
       "places: a table read only for one's own facilities, filed by the save after the rooms (and named in its answer), and a live or log row must be a room's or a place's"); }
   ok(/if \(S\.places == null \|\| force\) await placesLoad\(\);/.test(html) && /const ids = \(S\.ovAll \|\| S\.rooms\)\.map\(r => r\.id\)\.concat\(\(S\.places \|\| \[\]\)\.map\(p => p\.id\)\);/.test(html)
-    && /places: sitePlaces\(g\.site\.id\)\.map\(p => \(\{ p, gv: placeGv\(p, now\) \}\)\)/.test(html) && /ovPlaceCells\(veg, glCols, ms, now, 'No veg sensors connected'\)/.test(html) && /if \(!x && S\.places == null\) return `<td class="ov-gs faint" colspan="\$\{glCols\}"><\/td>`;/.test(html)
-    && /\.ovg tr\.ov-vegrow td:not\(\.ov-lon\):not\(\.ov-loff\),\.ovg tr\.ov-dryrow td:not\(\.ov-lon\):not\(\.ov-loff\)\{background:var\(--ov-band\)\}/.test(html)
-    && /if \(G\.err && !ps\.some\(x => x\.gv\)\) return say\("Couldn't read the sensors\./.test(html) && /const placesDue = S\.places == null && Date\.now\(\) - \(S\.placesTry \|\| 0\) > 60e3;/.test(html) && /for \(const x of dry\) h \+= `<tr class="ov-dryrow">/.test(html)
+    && /places: sitePlaces\(g\.site\.id\)\.map\(p => \(\{ p, gv: placeGv\(p, now\) \}\)\)/.test(html) && /veg \? noRead : S\.places == null \? '' : 'No veg sensors connected'/.test(html)
+    && /const noRead = G\.err \? "Couldn't read the sensors just now" : 'No sensor readings for this room';/.test(html)
+    && /if \(G\.err && !ps\.some\(x => x\.gv\)\) return say\("Couldn't read the sensors\./.test(html) && /const placesDue = S\.places == null && Date\.now\(\) - \(S\.placesTry \|\| 0\) > 60e3;/.test(html)
     && /CM\.glView\(row, \[\], \[\], now, p\.kind\)/.test(html) && /room\.place \? \[\] : CM\.envRows\(room, roomView\(room, CM\.todayLA\(\)\)\.C\)/.test(html)
     && /if \(sitePlaces\(site\.id, 'veg'\)\.length\) h \+= `<div class="panel ov"><h3>Sensors now<\/h3><div id="veg-gl">\$\{vegGlHTML\(site\)\}<\/div><\/div>`;/.test(html)
-    && (html.match(/h \+= glCellsHTML\(room\.id, room\.name, gv, ms, now\) \+ '<\/tr>';/g) || []).length === 1 && !/No Growlink in veg/.test(html),
+    && /: gv \? ovxCells\(id, name, gv, air, root, now\) : /.test(html) && (html.match(/glCellsHTML\(/g) || []).length === 2 && !/No Growlink in veg/.test(html),
     "the Overview's Veg rows and Olympic's dry rows show their Growlink readings in the rooms' cells (never judged, no plan), and each Veg page has them under its title");
   ok(/from\('cult_metrc_veg'\)/.test(html) && /from\('cult_metrc_veg'\)\.select\('license,location,kind,strain,planted,count'\)/.test(html), "the Overview's Veg panel, from Metrc's veg");
   {   // a stored key wins, so a task moved or reworded keeps its ticks
