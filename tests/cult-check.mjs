@@ -1196,10 +1196,19 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
       && /token_hash = encode\(sha256\(convert_to\(coalesce\(p_token, ''\), 'utf8'\)\), 'hex'\)\) then\s+raise exception 'bad token';/.test(sql)
       && /p_source not in \('aroya', 'grodan'\)/.test(sql) && /revoke insert, update, delete on table public\.cult_substrate_now from anon, authenticated;/.test(sql)
       && /revoke insert, update, delete on table public\.cult_substrate_log from anon, authenticated;/.test(sql)
-      && /cult_substrate_now_select on public\.cult_substrate_now for select to authenticated using \(public\.cult_can_view\(\) and room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\)\)/.test(sql)
+      && /cult_substrate_now_select on public\.cult_substrate_now for select to authenticated using \(public\.cult_can_view\(\) and \(room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\) or room_id = any\(\(select public\.cult_my_places\(\)\)::text\[\]\)\)\)/.test(sql)
+      && /cult_substrate_log_select on public\.cult_substrate_log for select to authenticated using \(public\.cult_can_view\(\) and \(room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\) or room_id = any\(\(select public\.cult_my_places\(\)\)::text\[\]\)\)\)/.test(sql)
       && /delete from public\.cult_substrate_now s where s\.source = p_source and not \(s\.room_id = any\(seen\)\);/.test(sql)
       && /from\('cult_substrate_now'\)\.select\('room_id,source,ext_room,read_at,reading_at,sensors,note'\)\.eq\('room_id', roomId\)/.test(html),
       "AROYA's and Grodan's probes: written only through the token-gated save, read only by people whose facility it is; a run never clears another system's rooms");
+    // 25th St's veg room (2026-12-09): a place with AROYA's probes alone, filed by the save and checked by the rooms-or-places trigger
+    const gsql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');
+    ok(/\('F-veg', 'F', 'veg', 'Veg', null, 0\)/.test(gsql) && /alter table public\.cult_places alter column growlink drop not null;/.test(gsql)
+      && /create trigger cult_substrate_now_target before insert or update of room_id on public\.cult_substrate_now for each row execute function public\.cult_gl_target_check\(\);/.test(sql)
+      && /create trigger cult_substrate_log_target before insert or update of room_id on public\.cult_substrate_log for each row execute function public\.cult_gl_target_check\(\);/.test(sql)
+      && /create trigger cult_places_sub_gone after delete on public\.cult_places/.test(sql) && /create trigger cult_rooms_sub_gone after delete on public\.cult_rooms/.test(sql)
+      && /\(select p\.id from public\.cult_places p where p\.id = r->>'room_id'\)\) end;/.test(sql),
+      "25th Veg: a place with AROYA's probes only, saved and read as a flower room's are");
   }
   assert.equal(CM.glAttention(CM.glView(G, log, E, at('2026-11-24T20:05:00Z'), 'flower'), at('2026-11-24T20:05:00Z')).length, 0, 'not yet at 25 minutes (and the reading counts as current)'); n++;
   const gap = log.filter(r => at(r.at) < at('2026-11-24T19:50:00Z') || at(r.at) >= at('2026-11-24T20:15:00Z'));

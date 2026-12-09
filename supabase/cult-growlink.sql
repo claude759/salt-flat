@@ -31,8 +31,12 @@ alter table public.cult_places drop constraint if exists cult_places_site_id;
 alter table public.cult_places add constraint cult_places_site_id check (site in ('S', 'F', 'I', 'O') and id like site || '-' || kind || '%');
 drop policy if exists cult_places_select on public.cult_places;
 create policy cult_places_select on public.cult_places for select to authenticated using (public.cult_can_view() and site = any((select public.cult_my_sites())::text[]));
+-- a place with no Growlink room: 25th St's veg room, whose only sensors are AROYA's (Gianni, 2026-12-09: "Yes, add 25th
+-- Veg"; supabase/cult-substrate.sql files AROYA's readings under a place too)
+alter table public.cult_places alter column growlink drop not null;
 insert into public.cult_places (id, site, kind, name, growlink, sort) values
   ('S-veg', 'S', 'veg', 'Veg', '23rd Veg', 0),
+  ('F-veg', 'F', 'veg', 'Veg', null, 0),
   ('O-veg', 'O', 'veg', 'Veg', 'veg room olympic', 0),
   ('O-dry1', 'O', 'dry', 'Dry room', 'Olympic dry room', 1),
   ('O-dry2', 'O', 'dry', 'Big dry room', 'olympic big dryroom', 2)

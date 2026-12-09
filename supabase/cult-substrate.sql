@@ -4,7 +4,8 @@
 -- ~/ar-automation/cult-substrate-sync.mjs through the token-gated cult_substrate_save(); the page reads the three tables
 -- beside Growlink's (any Wizard Trees login, its own facilities only) and shows them in the same tiles.
 -- Needs supabase/cultivation.sql first (cult_rooms, cult_can_view(), cult_my_rooms(), cult_job_secret) and
--- supabase/cult-growlink.sql (cult_gl_num). Not pipeline_* tables, so it is applied from Gianni's Mac:
+-- supabase/cult-growlink.sql (cult_gl_num, cult_places, cult_my_places(),
+-- cult_gl_target_check()). Not pipeline_* tables, so it is applied from Gianni's Mac:
 --   node ~/claude-sql/run-sql-ca.mjs supabase/cult-substrate.sql   Safe to run again.
 -- Both systems are only read (the job's allow-lists). The job maps each system's room to the app room on the Mac, so no
 -- AROYA or Grodan ids are stored here.
@@ -21,7 +22,11 @@ create table if not exists public.cult_substrate_now (
 );
 alter table public.cult_substrate_now enable row level security;
 drop policy if exists cult_substrate_now_select on public.cult_substrate_now;
-create policy cult_substrate_now_select on public.cult_substrate_now for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+create policy cult_substrate_now_select on public.cult_substrate_now for select to authenticated using (public.cult_can_view() and (room_id = any((select public.cult_my_rooms())::text[]) or room_id = any((select public.cult_my_places())::text[])));
+-- a place's row too (cult_places: 25th St's veg room, AROYA's Veg 1; 2026-12-09): the trigger checks, as Growlink's tables'
+alter table public.cult_substrate_now drop constraint if exists cult_substrate_now_room_id_fkey;
+drop trigger if exists cult_substrate_now_target on public.cult_substrate_now;
+create trigger cult_substrate_now_target before insert or update of room_id on public.cult_substrate_now for each row execute function public.cult_gl_target_check();
 revoke insert, update, delete on table public.cult_substrate_now from anon, authenticated;
 
 -- each room's averages at each run's newest reading (dead probes and zones out of the media left out), kept 35 days: the
@@ -42,7 +47,23 @@ alter table public.cult_substrate_log add column if not exists co2 numeric;    -
 create index if not exists cult_substrate_log_at on public.cult_substrate_log (at);   -- the 35-day prune
 alter table public.cult_substrate_log enable row level security;
 drop policy if exists cult_substrate_log_select on public.cult_substrate_log;
-create policy cult_substrate_log_select on public.cult_substrate_log for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
+create policy cult_substrate_log_select on public.cult_substrate_log for select to authenticated using (public.cult_can_view() and (room_id = any((select public.cult_my_rooms())::text[]) or room_id = any((select public.cult_my_places())::text[])));
+alter table public.cult_substrate_log drop constraint if exists cult_substrate_log_room_id_fkey;   -- a place's rows too
+drop trigger if exists cult_substrate_log_target on public.cult_substrate_log;
+create trigger cult_substrate_log_target before insert or update of room_id on public.cult_substrate_log for each row execute function public.cult_gl_target_check();
+-- a room or place taken away takes its live row and log with it (what the foreign keys' on delete cascade did)
+create or replace function public.cult_sub_gone() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.cult_substrate_now where room_id = old.id;
+  delete from public.cult_substrate_log where room_id = old.id;
+  return old;
+end $$;
+revoke all on function public.cult_sub_gone() from public, anon, authenticated;
+drop trigger if exists cult_rooms_sub_gone on public.cult_rooms;
+create trigger cult_rooms_sub_gone after delete on public.cult_rooms for each row execute function public.cult_sub_gone();
+drop trigger if exists cult_places_sub_gone on public.cult_places;
+create trigger cult_places_sub_gone after delete on public.cult_places for each row execute function public.cult_sub_gone();
 revoke insert, update, delete on table public.cult_substrate_log from anon, authenticated;
 
 -- one row per system: when the job last read it, and what it could not do
@@ -59,7 +80,7 @@ drop policy if exists cult_substrate_meta_select on public.cult_substrate_meta;
 create policy cult_substrate_meta_select on public.cult_substrate_meta for select to authenticated using (public.cult_can_view());
 revoke insert, update, delete on table public.cult_substrate_meta from anon, authenticated;
 
--- p_source: 'aroya' or 'grodan'. p_rooms: [{room_id, ext_room, reading_at, sensors, log:{vwc, ec, sub_temp}, note}], one
+-- p_source: 'aroya' or 'grodan'. p_rooms: [{room_id (a cult_rooms or cult_places id), ext_room, reading_at, sensors, log:{vwc, ec, sub_temp}, note}], one
 -- per room of that system read this run; room_id is the app room the job's map files it under (null, or a room the app
 -- doesn't have: listed in the meta's unmatched). p_note: what went wrong this run. A run that could not read the system
 -- sends no rooms and a note, so each room keeps its last reading (the page says how old it is). A room sent with no
@@ -89,7 +110,8 @@ begin
     end if;
     at_ := nullif(r->>'reading_at', '')::timestamptz;
     if at_ > now() + interval '10 minutes' then raise exception 'reading_at is in the future'; end if;
-    rid := case when jsonb_typeof(r->'room_id') = 'string' then (select c.id from public.cult_rooms c where c.id = r->>'room_id') end;
+    rid := case when jsonb_typeof(r->'room_id') = 'string' then coalesce((select c.id from public.cult_rooms c where c.id = r->>'room_id'),
+                                                                    (select p.id from public.cult_places p where p.id = r->>'room_id')) end;   -- a room or a place
     if rid is null then um := um || coalesce(ext, '(no name)'); continue; end if;
     if rid = any(seen) then um := um || (coalesce(ext, '(no name)') || ' (a second room filed under ' || rid || ')'); continue; end if;
     seen := seen || rid;

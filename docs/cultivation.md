@@ -848,7 +848,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   each dry room is a row of its own under the Veg row, and a press opens
   the same graph (`ovPlaceCells`, `ovPlaceChart`, `glCellsHTML`, which the flower rooms' cells use too). Each Veg page has a
   Sensors now panel under its title (`vegGlHTML`, drawn again with each read, `vegGlPaint`). "Olympic room 4" stays unmatched
-  until it is a flower room in the app.
+  until it is a flower room in the app. A place's readings can also be AROYA's alone (25th Veg, below).
 - **AROYA and Grodan probes in the same tiles** (Gianni, 2026-12-03: "we also need connect arroya for filifera/olympic",
   "grodan is for imperial"; "yes" to the design and to renaming the Overview's "Growlink now" to **Sensors now**). A room's
   AROYA or Grodan row (`cult_substrate_now`) joins its Growlink row (`CM.subMerge`): its probes take the place of Growlink's
@@ -873,7 +873,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   1-5, has no readings): Flower 1 and 3 are 25th Rooms 1 and 3 (AROYA's air temperature against Growlink's over 24 hours,
   r 0.97 and 1.00, the same lights-on hours), and Flower 2, which has no air sensor, is Room 2, as Metrc names them. Their
   probes fill the substrate tiles (25th has no Growlink substrate probes); their climate stays Growlink's (not in
-  `CLIMATE_ROOMS`). Sinsemilla's Veg 1-3 aren't app rooms.
+  `CLIMATE_ROOMS`). **25th St's veg room is Sinsemilla's Veg 1** (Gianni, 2026-12-09: "Yes, add 25th Veg", after asking "no veg
+  sensors for filifera?"): a place with no Growlink room (`cult_places` F-veg, `growlink` null), its VWC, substrate EC and
+  substrate temp on the Overview's 25th Veg row and the Veg page's Sensors now panel, drawn as the other places are (the
+  page reads `cult_substrate_now` and `_log` for the places' ids too). `cult_substrate_now` and `_log` lost their foreign
+  key to `cult_rooms` for the same trigger the Growlink tables use (`cult_gl_target_check`: a room or a place; `cult_sub_gone`
+  takes a removed room's or place's rows), their select rules take `cult_my_places()` too, and `cult_substrate_save` files
+  a place's id (applied from Gianni's Mac). Veg 2-3 send nothing, so they stay unmatched; Gianni hasn't said they'd be
+  separate rooms.
   **Grodan** (15th St): the GroSens API comes with Imperial's subscription at no cost (Nicholas Ray Flores, Grodan, 2026-12-03),
   but works only on Grodan's bridgeless setup: Imperial still has the old bridge (the new LTE gateway was shipped to Raul in
   September), and Akram Krayem is updating the agreement for the data sharing. A reply putting Raul and Misty on the
