@@ -107,63 +107,13 @@ example https://claude759.github.io/salt-flat/labor-calculator-ny.html?beta . Re
 
 - **File:** `crew-hours.html` (one self-contained page), opened from the Timesheet app's Crew hours button
   (`timesheets.html`, shown only to accounts `crew_me()` lets in). Same Supabase project and sign-in.
-- **What it is** (Gianni, 2026-11-28): the deleaf crew's hours that aren't on Gusto (Norma's Team crew pay), entered
-  by Diana from photos of the sign-in sheets (read by the `read-timesheet` function, the CA tracker's reader), submitted
-  once a pay period and approved by Gianni. Diana and Norma enter (Norma since 2026-11-28, Gianni: "norma can fix too")
-  and only Gianni approves (`crew_hours_access`; Norma's row was added from Gianni's Mac).
-- **Data:** the lines are `distro_shifts` rows, the CA tracker's own table (`labor-calculator.html`), so they show
-  there at once; `entered_via = 'crew-hours'`. `supabase/crew-hours.sql` (applied from Gianni's Mac with
-  `node ~/claude-sql/run-sql-ca.mjs`, never by the Pipeline deploy) adds the access list, `crew_submissions` (one row
-  per pay period: submitted, approved; no row = open), a lock (`crew_lock_guard`: once a period is submitted its crew
-  rows change only through Gianni or server jobs), and the RPCs. Norma's Team on the tracker's Combined page says
-  where its period stands, on the page and in every copy and print.
-- **Emails** (`supabase/functions/crew-hours-notify`, deployed with `--no-verify-jwt`; cron `crew-hours-reminders` every
-  half hour): Diana on the pay period's last Friday from 6:30 pm ("submit all hours by Saturday 11 am"), then Saturday
-  and Sunday from 11 am only if it still isn't submitted; Gianni the moment she submits. Gmail SMTP with the BA app's
-  account; callers prove themselves with the `crew_notify_secret` in Vault.
-- **In the Timesheet app** (2026-11-28, Gianni: "I want to give them a way to check everyone's hours easily in one place",
-  "norma/diana view only"): the crew lines show in the saved views listed in `crew_board_views` (one view; set from
-  Gianni's Mac, never in this repo), read through `crew_board()` (`supabase/crew-hours-board.sql`, hours only, no pay),
-  beside the Gusto rows and never mixed into them: their own dashed cards with a Not on Gusto pill and their own totals,
-  no flags, OT or Edit, a bar above the board with each pay period's state, and Fix (Crew hours on that period) only
-  while that sign-in may still change it there.
-  **The crew who go on Gusto join those views by themselves** (Gianni, 2026-12-01: "these people should automatically be
-  added to this view when they are added to gusto"): `supabase/crew-view-auto.sql` (applied from Gianni's Mac) adds, as a
-  person, every active Gusto person whose name (or alias) is an active crew roster person's, after each Gusto copy and
-  roster change. Add-only; an admin removes people on the Timesheet app's view editor.
-- **Names the reader misreads** (2026-11-30): a line whose name isn't on the roster shows "Did you mean" buttons, the
-  closest active roster names (`CM.rosterSuggest`: letters in common, either way round and aliases); a tap picks that
-  person, as picking the name in the box does. An uploaded sign-in sheet is deleaf work (Gianni, same day).
-- **Days paid by Gusto off-cycle** (Gianni, 2026-12-02: "make sure it shows up on the timsheet app too", of a crew member's
-  two missed days paid on a Gusto correction payroll). A CA board line whose `source_id` starts `gusto-missed:` is a day
-  someone worked that no payroll paid, paid later on a Gusto off-cycle payroll; Gusto's time tracking never has that day.
-  Such lines reach the Timesheet app through `crew_board_missed()` (`supabase/crew-board-missed.sql`, applied from Gianni's
-  Mac with `node ~/claude-sql/run-sql-ca.mjs`, never by the Pipeline deploy; `supabase/crew-board-missed-verify.sql` rolls
-  back and every row must say pass). Whose line it is: the ONE CA Gusto person (active or not) whose name is the line's
-  roster person's name or alias, by `crew_view_autofill`'s rule; none or several: no company, admins only. Who sees it: the
-  ts_days rule (`ts_can_view`), so wherever that person's Gusto days show (views, Everyone, managers' pages, previews).
-  Hours only: never rate, total, roster or source ids; a note with a $ figure comes back empty. Drawn as its own dashed
-  card with a solid "Paid by Gusto off-cycle" pill (`C.missedLine`, the `gm*` renderers): site and work, in and out, unpaid
-  break, hours, the board's note and the check date (the paid-with pay period's last day plus 5); never in the Gusto rows,
-  their totals, flags, OT, Edit, Move, + Add time or the CSV. A bar above the board names such days in any tab that shows
-  the person while the check date is at most 14 days past or still ahead ("... Tue Nov 3 and Wed Nov 4, 16.92 h, check
-  Wed, Dec 9 · Show"). A day Gusto's time tracking also has says "check it isn't paid twice". Never turn these lines into
-  crew lines (Norma's team, or a `source_id` without "gusto-"): they would join the crew pay totals, the submission and
-  the lock. The payroll app (~/payroll, local) places the off-cycle check itself as a one-off line on its run.
-- **Pay, and By location** (Gianni, 2026-12-04: "We should probably add pay to this page and an ability to sort by location",
-  then "yes" to Diana and Norma seeing it too): everyone on the crew hours access list (`crew_hours_access`, enter or approve,
-  Google sign-in) sees each line's Pay, the pay of each day or site heading and the period's pay in the top box, read from
-  `crew_hours_pay()` (`supabase/crew-hours-pay.sql`, applied from Gianni's Mac, verify rolls back), the tracker's own
-  `distro_shifts.total`; a heading or total with a line whose pay isn't known says so, never a short figure. The reminder
-  emails carry people and hours only. "By day | By location" on Lines this pay period (for the visit) groups by site in the
-  page's own order, days inside. **Facility bubbles** (Gianni, same day: "can you give facility bubbles like the packaging
-  app so i can select all or multiple"): under that title, All and a bubble per facility the period's lines are at (the
-  tracker's Companies chips, By location's sites; shown at 2 or more, or while one is off), each on until pressed off, for the
-  visit only (`S.sitesOff`); the list, its headings and a "Showing N of M lines" line cover the facilities on, but the top
-  box, Submit and Approve stay the whole period, and saving a sheet turns its facility back on.
-- **Rules:** pay only for the crew hours list (above); a person Gusto pays that day (the roster's
-  Gusto date, or their Gusto name on the day) is never saved as crew; an unreadable lunch is never saved as 0; a day of
-  a period already submitted pays with the open one ("missed, paid here"). Every pick-list is typable.
+- **What it is:** the deleaf crew's hours that aren't on Gusto (Norma's Team), entered by Diana and Norma from photos of
+  the sign-in sheets, submitted once a pay period and approved by Gianni. The lines are the CA tracker's own
+  `distro_shifts` rows, so they also show in `labor-calculator.html` and in the Timesheet app's crew views.
+- **Before changing anything in this page, or the crew lines it feeds in the CA tracker or the Timesheet app, read
+  `docs/crew-hours.md` in full.** It holds the data, who may enter and approve, the emails, the Timesheet app views,
+  days Gusto paid off-cycle, pay, and every rule already decided. Add new decisions there, not here.
+- **Its SQL is applied from Gianni's Mac** (`node ~/claude-sql/run-sql-ca.mjs <file>`), never by the Pipeline deploy.
 
 ## Cultivation app
 
