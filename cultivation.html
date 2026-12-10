@@ -449,13 +449,15 @@
   .mc{margin:10px 0 0;padding:8px 12px;border-radius:8px;font-size:13px} .mc-0{background:var(--panel2);color:var(--muted)} .mc-ok{background:var(--accent-soft);color:var(--accent);font-weight:600}
   .rg{display:grid;gap:6px;margin:2px 0 10px}
   .rg-day{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
-  .rg-h,.rg-r{display:grid;grid-template-columns:62px repeat(6,minmax(0,1fr)) 52px minmax(0,1.4fr);gap:6px;align-items:center}
+  .rg-h,.rg-r{display:grid;grid-template-columns:62px repeat(6,minmax(0,1fr)) 52px minmax(0,1.4fr) 104px;gap:6px;align-items:center}
   .rg-h{font-size:11.5px;color:var(--muted);font-weight:600;padding-top:4px}
   .rg-r label{display:block;min-width:0} .rg-r input{width:100%;min-width:0}
   .rg-z{font-weight:600;font-size:13px} .rg-p{font-size:12.5px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
   .rg-l{display:none} .rg-r.done{font-size:13px;color:var(--muted)} .rg-r.done .rg-v{font-variant-numeric:tabular-nums}
-  .rg-by{font-size:12px;color:var(--faint)} .rg-by .btn{padding:0 6px}
-  .rg-ed,.ro-ed{display:block} .rg-eb{grid-column:1/-1;font-size:12px;color:var(--faint)} td.ro-act{white-space:nowrap}
+  .rg-by{font-size:12px;color:var(--faint);min-width:0} .rg-nt{display:block;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+  .rg-ed,.ro-ed,.rg-who{display:block} .rg-a{display:flex;gap:4px;justify-content:flex-end;align-items:center} td.ro-act{white-space:nowrap;text-align:right}
+  .btn.edb{padding:3px 12px;font-size:12.5px;font-weight:600;color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,var(--line2))}
+  .btn.edb:hover{background:color-mix(in srgb,var(--accent) 12%,var(--panel))} .btn.rg-x{padding:2px 8px;font-size:15px;line-height:1}
   .rg-keep{font-size:12.5px;color:var(--muted)}
   .lnk2{all:unset;cursor:pointer;color:var(--accent);text-decoration:underline;text-underline-offset:2px;margin-left:6px}
   .rg-ecb{display:flex;gap:4px} .rg-ecb input{flex:1}
@@ -469,6 +471,9 @@
     .rg-r{grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;padding:8px 10px;row-gap:6px}
     .rg-z{grid-column:1/-1} .rg-l{display:block;font-size:11px;color:var(--muted)} .rg-r input,.rg-day input{font-size:16px}
     .rg-p{grid-column:1/-1;text-align:left} .rg-p:empty{display:none} .rg-n,.rg-by{grid-column:1/-1}
+    .rg-r.done .rg-z,.rg-r.ed .rg-z{grid-column:1/3} .rg-a{grid-column:3;grid-row:1}   /* Edit at the card's top right */
+    td.ro-act,th.ro-act{position:sticky;right:0;z-index:1} td.ro-act{background:var(--panel)}   /* the log's Edit stays in view while the numbers scroll */
+    td.ro-by{min-width:150px}   /* who, the note and the edit on a few lines, not a word a line */
   }
   .mc-w{background:var(--amber-soft);color:var(--amber)} .mc-w ul,.mc-0 ul{margin:4px 0 0;padding-left:18px} .mc.flash{outline:2px solid var(--amber);outline-offset:2px} .mc-b{margin-top:8px}
   .ed .row.h{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
@@ -8772,7 +8777,10 @@ function roFormHTML(V, canEdit) {
   const F = S.runoffForm, today = CM.todayLA(), day = CM.isDay(F.day) ? F.day : today, lines = roLines(V), E = F.edits || {};
   const have = V.runoff.filter(r => r.day === day);
   let open = 0;
-  const hd = `<div class="rg-h" aria-hidden="true"><span>Zone</span>${RO_F.map(f => `<span>${f[1]}</span>`).join('')}<span>%</span><span>Note</span></div>`;
+  const hd = `<div class="rg-h" aria-hidden="true"><span>Zone</span>${RO_F.map(f => `<span>${f[1]}</span>`).join('')}<span>%</span><span>Note</span><span></span></div>`;
+  // one person logging the day's lines together (within 10 minutes) is said once above them; otherwise each line says who and when
+  const first = have.length ? have.reduce((a, b) => (a.created_at <= b.created_at ? a : b)) : null;
+  const one = !!first && have.every(r => r.created_by === first.created_by && Math.abs(Date.parse(r.created_at) - Date.parse(first.created_at)) < 6e5);
   const line = z => {
     const got = have.filter(r => (z ? +r.zone === z : r.zone == null));
     if (got.length) return got.map(r => {
@@ -8780,10 +8788,10 @@ function roFormHTML(V, canEdit) {
       const mine = S.me && r.created_by === S.me.email && Date.now() - Date.parse(r.created_at) < 864e5;
       const bad = CM.runoffIssues(r, S.roRange);
       return `<div class="rg-r done"><span class="rg-z">${z ? `Zone ${z}` : 'Room'}</span>${RO_F.map(f => `<span class="rg-v${bad.some(x => x.f === f[0]) ? ' w' : ''}"><span class="rg-l">${f[1]}</span>${esc(roVal(r, f[0]))}</span>`).join('')}`
-        + `<span class="rg-p">${r.runoff_pct != null ? esc(r.runoff_pct) + '%' : ''}</span><span class="rg-by">${esc(roWho(r))}${r.note ? ` · ${esc(r.note)}` : ''}`
-        + ` <button class="btn ghost" type="button" data-roed="${r.id}" aria-label="Edit ${z ? `zone ${z}` : 'this'} line">Edit</button>`
-        + `${canEdit || mine ? ` <button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove ${z ? `zone ${z}` : 'this'} row">×</button>` : ''}`
-        + `${r.edited_at ? `<span class="rg-ed">${esc(roEdWho(r))}</span>` : ''}</span>`
+        + `<span class="rg-p">${r.runoff_pct != null ? esc(r.runoff_pct) + '%' : ''}</span><span class="rg-by">${one ? '' : `<span class="rg-who">${esc(roWho(r))}</span>`}`
+        + `${r.note ? `<span class="rg-nt">${esc(r.note)}</span>` : ''}${r.edited_at ? `<span class="rg-ed">${esc(roEdWho(r))}</span>` : ''}</span>`
+        + `<span class="rg-a"><button class="btn edb" type="button" data-roed="${r.id}" aria-label="Edit ${z ? `zone ${z}` : 'this'} line">Edit</button>`
+        + `${canEdit || mine ? `<button class="btn ghost rg-x" type="button" data-rodel="${r.id}" title="Remove this line" aria-label="Remove ${z ? `zone ${z}` : 'this'} row">×</button>` : ''}</span>`
         + `${bad.length ? `<div class="rg-w">${roWarnHTML(bad)}</div>` : ''}</div>`;
     }).join('');
     open++;
@@ -8798,13 +8806,14 @@ function roFormHTML(V, canEdit) {
           + `<button type="button" class="rg-or" data-ror aria-pressed="${roOR(d[k])}" title="The meter reads OR (over range)" aria-label="${z ? `Zone ${z}` : 'Room'}: the meter reads OR">OR</button></span></label>`
         : `<label><span class="rg-l">${l}</span><input type="text" inputmode="decimal" autocomplete="off" data-rf="${k}" value="${esc(d[k] ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} ${l.toLowerCase()}"></label>`)).join('')
       + `<span class="rg-p" data-rp>${pct != null ? pct + '%' : ''}</span><label class="rg-n"><span class="rg-l">Note</span><input type="text" data-rf="note" maxlength="500" value="${esc(d.note ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} note"></label>`
-      + (r ? `<div class="rg-eb">${esc([roWho(r), roEdWho(r)].filter(Boolean).join(' · '))} <button class="lnk2" type="button" data-roedx="${r.id}">Cancel edit</button></div>` : '')
+      + (r ? `<span class="rg-a"><button class="btn ghost" type="button" data-roedx="${r.id}">Cancel edit</button></span>` : '')
       + `<div class="rg-w" data-rw aria-live="polite">${roWarnHTML(roDraftIssues(d))}</div></div>`;
   };
   const body = (lines.length ? lines : [0]).map(line).join('');
   const K = CM.roKeep(S.roRange);
   const keep = `<div class="rg-keep">${esc(`Runoff EC: ${K.ec} · runoff pH: ${K.ph}`)}${S.me && S.me.admin ? ' <button class="lnk2" type="button" id="ro-range">Change</button>' : ''}</div>`;
-  return `<div class="rg"><label class="rg-day">Day <input type="date" id="ro-day" value="${day}" max="${today}"></label>${keep}${hd}${body}</div>
+  const by1 = one ? `<div class="rg-keep">${esc(`Logged by ${whoName(first.created_by)} · ${whenSaid(first.created_at)}`)}</div>` : '';
+  return `<div class="rg"><label class="rg-day">Day <input type="date" id="ro-day" value="${day}" max="${today}"></label>${keep}${by1}${hd}${body}</div>
     <div class="pickmsg" id="ro-msg"></div><div class="ed act"><span class="grow"></span>${open ? '<button class="btn ghost" type="button" id="ro-cancel">Cancel</button><button class="btn primary" type="button" id="ro-save">Save</button>' : '<button class="btn" type="button" id="ro-cancel">Close</button>'}</div>`;
 }
 function runoffBody(V, canWork, canEdit, today) {
@@ -8814,12 +8823,12 @@ function runoffBody(V, canWork, canEdit, today) {
   const latest = CM.latestRunoff(rows).filter(r => r.zone > 0);
   if (latest.length && !S.runoffForm) h += `<div class="caps">${latest.map(r => `<span><b>Zone ${r.zone}</b> · ${esc(CM.short(r.day))}${r.runoff_ec != null || r.runoff_ec_over ? ` · EC ${esc(roVal(r, 'runoff_ec'))}` : ''}${r.runoff_ph != null ? ` · pH ${esc(r.runoff_ph)}` : ''}${r.runoff_pct != null ? ` · ${esc(r.runoff_pct)}%` : ''}</span>`).join('')}</div>`;
   if (rows.length) {
-    h += '<div class="wrapx"><table class="t"><thead><tr><th>Day</th><th>Zone</th>' + RO_F.map(f => `<th class="n">${f[1]}</th>`).join('') + '<th class="n">%</th><th>By</th><th></th></tr></thead><tbody>';
+    h += '<div class="wrapx"><table class="t"><thead><tr><th>Day</th><th>Zone</th>' + RO_F.map(f => `<th class="n">${f[1]}</th>`).join('') + '<th class="n">%</th><th>By</th><th class="ro-act"></th></tr></thead><tbody>';
     for (const r of rows.filter(x => !(S.runoffForm && canWork && x.day === S.runoffForm.day)).slice(0, 30)) {
       const mine = S.me && r.created_by === S.me.email && Date.now() - Date.parse(r.created_at) < 864e5;
       const bad = CM.runoffIssues(r, S.roRange);
       h += `<tr><td>${esc(CM.short(r.day))}</td><td>${r.zone == null ? '' : r.zone}</td>${RO_F.map(f => `<td class="n${bad.some(x => x.f === f[0]) ? ' w' : ''}"${bad.some(x => x.f === f[0]) ? ` title="${esc(bad.find(x => x.f === f[0]).text)}"` : ''}>${esc(roVal(r, f[0]))}</td>`).join('')}<td class="n">${r.runoff_pct ?? ''}</td>
-        <td class="muted">${esc(whoName(r.created_by))}${r.note ? ` · ${esc(r.note)}` : ''}${r.edited_at ? `<span class="ro-ed">${esc(roEdWho(r))}</span>` : ''}</td><td class="ro-act">${canWork ? `<button class="btn ghost" type="button" data-roed="${r.id}" aria-label="Edit this row">Edit</button>` : ''}${canEdit || mine ? ` <button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove this row">×</button>` : ''}</td></tr>`;
+        <td class="muted ro-by">${esc(whoName(r.created_by))}${r.note ? ` · ${esc(r.note)}` : ''}${r.edited_at ? `<span class="ro-ed">${esc(roEdWho(r))}</span>` : ''}</td><td class="ro-act">${canWork ? `<button class="btn edb" type="button" data-roed="${r.id}" aria-label="Edit this row">Edit</button>` : ''}${canEdit || mine ? ` <button class="btn ghost rg-x" type="button" data-rodel="${r.id}" title="Remove this line" aria-label="Remove this row">×</button>` : ''}</td></tr>`;
     }
     h += '</tbody></table></div>';
   } else if (!S.runoffForm) h += '<p class="muted" style="margin:0">No runoff logged here yet.</p>';

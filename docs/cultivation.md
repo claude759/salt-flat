@@ -816,7 +816,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   numbers as a new reading (emailed once). An open edit holds the redraws like typed numbers; changing the form's day drops
   it. Applied from Gianni's Mac (`~/claude-sql/pending/cult-runoff-edit.sql`, the same text as `supabase/cultivation.sql`
   and `cult-runoff-range.sql`), checked with a rolled-back run as a 15th St grower and an Olympic grower
-  (`cult-runoff-edit-verify.sql`, 21 of 21).
+  (`cult-runoff-edit-verify.sql`, 21 of 21). **Its look** (same day: "can you make it stand out more and make it less messy"): Edit is
+  an outlined button at the right of each line with × beside it, lined up line under line; the day's form says who logged
+  its lines once ("Logged by Misty · Wed 12/9, 3:41 PM") when one person logged them together (within 10 minutes), else each
+  line says who and when; a line's Note column holds only its note and who edited it last. On phones Edit sits at each card's
+  top right, and the log's Edit column stays in view while its numbers scroll sideways.
 - **Tasks.** A tick belongs to the cycle it was made in and still counts after the flip is corrected by up to 3 weeks;
   an untick clears it under every date it is stored under. A past task not ticked shows as not ticked for 3 days, then
   just past.
