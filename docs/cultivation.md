@@ -944,7 +944,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Imperial Room A to IA, Imperial Room B to IB, Breeding Room to IC (Gianni, 2026-12-09: "1 yes"), and Veg to 15th St's veg
   place `I-veg` (`cult_places`, no Growlink room; "2 yes": shown on the Overview and the 15th Veg page like 23rd's and
   Olympic's). Dry Room imperial's one sensor is temperature and humidity, which the API doesn't carry, so it has no place
-  until it sends root-zone readings. Built and tested 2026-12-09; not scheduled until Gianni's first refresh token is saved and the map is checked.
+  until it sends root-zone readings. Live since 2026-12-09 7:26 PM (launchd `com.wizardtrees.cult-grosens`): 15th Rooms A (7 probes), B (6), the 6 Lighter (4) and 15th Veg (4).
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and
