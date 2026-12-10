@@ -4170,7 +4170,7 @@ function renderRooms() {
   const seg = `<span class="seg ovf" role="group" aria-label="Show">${ovfs.map(([k, l]) => `<button type="button" data-ovf="${k}" aria-pressed="${S.ovf === k}">${esc(l)}</button>`).join('')}</span>`;
   const sub = veg ? `Veg · ${groups.length} ${groups.length === 1 ? 'facility' : 'facilities'}` : `${views.length} room${views.length === 1 ? '' : 's'}`;
   let h = `<div class="rhead"><div><h1>Overview</h1><div class="sub">${esc(`${sub} · ${CM.wday(today)}`)}</div></div><span class="grow"></span>${seg}</div>`;
-  if (veg) { el.innerHTML = h + allVegHTML(today, groups); vegWire(el); ovfWire(el); ovVegLoad(); return; }
+  if (veg) { el.innerHTML = h + allVegHTML(today, groups); vegWire(el); ovfWire(el); ovVegLoad(); ovGlLoad(); return; }
   // next dates and the live readings, a row per room (Gianni, 2026-11-25: "I want the next dates and growlink data on a
   // single line"), a block per facility (2026-12-09); drawn again on its own when the readings are read again (every 5 minutes)
   h += `<div id="ov-tl" class="ovtl-all">${ovTlHTML(groups, today)}</div>`;
@@ -4503,7 +4503,7 @@ function renderVeg0(site) {
   let h = `<div class="rhead"><div><h1>${esc(site.name)} Veg</h1><div class="sub">${esc(`${site.name} · ${site.sub}${locs.length ? ` · Metrc ${locs.map(x => `“${x}”`).join(', ')}` : ''}`)}</div></div></div>`;
   // the veg room's sensors (Gianni, 2026-12-04: "yes" to Growlink's veg readings on the Veg rooms), read with the Overview's
   if (S.places == null || (sitePlaces(site.id, 'veg').length && (!S.ovGl.rows || Date.now() - S.ovGl.at > 5 * 60e3))) ovGlLoad();
-  if (sitePlaces(site.id, 'veg').length) h += `<div class="panel ov"><h3>Sensors now</h3><div id="veg-gl">${vegGlHTML(site)}</div></div>`;
+  if (sitePlaces(site.id, 'veg').length) h += `<div class="panel ov"><h3>Sensors now</h3><div id="veg-gl">${vegGlHTML(sitePlaces(site.id, 'veg'))}</div></div>`;
   const groups = ovRooms(today).filter(g => g.site.id === site.id);
   // the clone cuts and the veg schedule, under the maps (a flower room has its map above its tasks)
   const cutsH = !groups.length ? '' : `<div class="panel ov"><h3>Clone cuts</h3>${vegCutsHTML(groups, today, false)}</div>`
@@ -7253,7 +7253,11 @@ const ovfWire = el => { for (const b of el.querySelectorAll('[data-ovf]')) b.add
 function allVegHTML(today, groups) {
   const G = S.ovVeg, canWork = !!(S.me && (S.me.work || S.me.edit));
   for (const r of S.rooms) if (!S.runsBy[r.id] || !S.runsBy[r.id].at) loadRuns(r).then(ok => { if (ok && S.ovf === 'veg' && !S.room && !S.veg && !S.trims && !formOpen()) render(); });
-  let h = '<div class="panel ov"><h3>In veg now</h3><div class="wrapx"><table class="ovt ovv"><tbody>';
+  // every facility's veg sensors in one table, as each Veg page shows its own (Gianni, 2026-12-10, of Veg Only: "Why does
+  // this not show any veg sensor?"); drawn again with each read of the readings (vegGlPaint)
+  const ps = groups.flatMap(g => sitePlaces(g.site.id, 'veg'));
+  let h = ps.length || S.places == null ? `<div class="panel ov"><h3>Sensors now</h3><div id="veg-gl">${ps.length ? vegGlHTML(ps) : '<div class="pbody"><p class="muted" style="margin:0">Reading the sensors…</p></div>'}</div></div>` : '';
+  h += '<div class="panel ov"><h3>In veg now</h3><div class="wrapx"><table class="ovt ovv"><tbody>';
   for (const g of groups) {
     const VG = G.rows ? CM.vegView(G.rows, S.plants, siteLicense(g.site.id), today) : null;
     const vs = VG ? (VG.length ? vegSum(VG) : 'Nothing in veg in Metrc') : G.err ? "Couldn't read Metrc's veg" : 'Reading Metrc’s veg…';
@@ -7984,16 +7988,16 @@ const placeName = p => `${facShort(p.site)} ${p.name}`;
 const placeRoom = p => ({ id: p.id, name: placeName(p), site: p.site, kind: p.kind, place: true });
 // a place's live row, shown as read and never judged (glView judges only a room in flower)
 const placeGv = (p, now) => { const row = S.ovGl.rows && S.ovGl.rows[p.id]; return row ? CM.glView(row, [], [], now, p.kind) : null; };
-// the Veg page's sensors: the site's veg room in the Overview's banded table (Air, Root zone, then its lights and when it
-// was read), with the same graph under a reading
-function vegGlHTML(site) {
-  const G = S.ovGl, now = Date.now(), GL = CM.GL, ps = sitePlaces(site.id, 'veg').map(p => ({ p, gv: placeGv(p, now) }));
+// the veg sensors: the veg rooms given (a Veg page's facility, or every facility on the Overview's Veg Only) in the
+// Overview's banded table (Air, Root zone, then the lights and when it was read), with the same graph under a reading
+function vegGlHTML(places) {
+  const G = S.ovGl, now = Date.now(), GL = CM.GL, ps = places.map(p => ({ p, gv: placeGv(p, now) }));
   const say = t => `<div class="pbody"><p class="muted" style="margin:0">${esc(t)}</p></div>`;
   if (!G.rows) return say(G.err === 'none' ? "Live readings aren't on the server yet." : G.err ? "Couldn't read the sensors. They are read again every 5 minutes." : 'Reading the sensors…');
   if (G.err && !ps.some(x => x.gv)) return say("Couldn't read the sensors. They are read again every 5 minutes.");
   const has = m => ps.some(x => x.gv && x.gv.tiles.some(t => t.m === m));
   const air = GL.ORDER.filter(m => !OVX_ROOT.includes(m) && has(m)), root = OVX_ROOT.filter(has), all = air.length + root.length + 3;
-  if (!air.length && !root.length) return say('No sensor readings for the veg room.');
+  if (!air.length && !root.length) return say(ps.length > 1 ? 'No sensor readings for the veg rooms.' : 'No sensor readings for the veg room.');
   const col = `<colgroup><col style="width:196px">${'<col style="width:110px">'.repeat(air.length + root.length)}<col style="width:110px"><col style="width:96px"></colgroup>`;
   const head = '<thead><tr class="gh"><th class="rm" rowspan="2" scope="col">Room</th>'
     + (air.length ? `<th class="gx2 gs" colspan="${air.length}"><i class="dot"></i>Air</th>` : '') + (root.length ? `<th class="gx3 gs" colspan="${root.length}"><i class="dot"></i>Root zone</th>` : '')
@@ -8007,14 +8011,25 @@ function vegGlHTML(site) {
   }
   return `<div class="ovx-w"><table class="ovx ovx-v">${col}${head}<tbody>${body}</tbody></table></div>`;
 }
-// drawn again with each read of the Overview's readings while the Veg page is open
+// drawn again with each read of the Overview's readings while a Veg page, or the Overview's Veg Only, is open
 function vegGlPaint() {
-  if (!S.veg || S.room) return;
-  const site = SITES.find(x => x.id === S.veg), vb = $('veg-gl');
-  if (!site) return;
-  if (vb) { vb.innerHTML = vegGlHTML(site); ovWire(vb); }
-  else if (sitePlaces(site.id, 'veg').length && !formOpen()) render();   // the places just read: the panel joins the page
+  if (S.room) return;
+  const vb = $('veg-gl');
+  if (S.veg) {
+    const site = SITES.find(x => x.id === S.veg);
+    if (!site) return;
+    if (vb) { vb.innerHTML = vegGlHTML(sitePlaces(site.id, 'veg')); ovWire(vb); }
+    else if (sitePlaces(site.id, 'veg').length && !formOpen()) render();   // the places just read: the panel joins the page
+    return;
+  }
+  if (S.ovf !== 'veg' || $('view-rooms').hidden || S.places == null) return;
+  const ps = vegOvPlaces();
+  if (vb && ps.length) { vb.innerHTML = vegGlHTML(ps); ovWire(vb); }
+  else if (vb) { const pn = vb.closest('.panel'); if (pn) pn.remove(); }   // no veg sensors at these facilities
+  else if (ps.length && !formOpen()) render();
 }
+// the Overview's Veg Only: every shown facility's veg rooms with sensors
+const vegOvPlaces = () => ovShown(CM.todayLA()).flatMap(g => sitePlaces(g.site.id, 'veg'));
 /* Growlink on the Overview: every switched-on room's cult_growlink_now row (no log, no equipment), read when the Overview
    opens, every 5 minutes while it is shown, and on Refresh; judged like the room page's tiles (CM.glView). */
 S.ovGl = { rows: null, meta: null, err: null, at: 0, busy: false, gl: null, sub: null, subMeta: [], subErr: null };

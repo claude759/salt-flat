@@ -2090,7 +2090,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /const noRead = G\.err \? "Couldn't read the sensors just now" : 'No sensor readings for this room';/.test(html)
     && /if \(G\.err && !ps\.some\(x => x\.gv\)\) return say\("Couldn't read the sensors\./.test(html) && /const placesDue = S\.places == null && Date\.now\(\) - \(S\.placesTry \|\| 0\) > 60e3;/.test(html)
     && /CM\.glView\(row, \[\], \[\], now, p\.kind\)/.test(html) && /room\.place \? \[\] : CM\.envRows\(room, roomView\(room, CM\.todayLA\(\)\)\.C\)/.test(html)
-    && /if \(sitePlaces\(site\.id, 'veg'\)\.length\) h \+= `<div class="panel ov"><h3>Sensors now<\/h3><div id="veg-gl">\$\{vegGlHTML\(site\)\}<\/div><\/div>`;/.test(html)
+    && /if \(sitePlaces\(site\.id, 'veg'\)\.length\) h \+= `<div class="panel ov"><h3>Sensors now<\/h3><div id="veg-gl">\$\{vegGlHTML\(sitePlaces\(site\.id, 'veg'\)\)\}<\/div><\/div>`;/.test(html)
     && /: gv \? ovxCells\(id, name, gv, air, root, now\) : /.test(html) && !/glCellsHTML\(/.test(html) && !/No Growlink in veg/.test(html),
     "the Overview's Veg rows and Olympic's dry rows show their Growlink readings in the rooms' cells (never judged, no plan), and each Veg page has them under its title");
   ok(/from\('cult_metrc_veg'\)/.test(html) && /from\('cult_metrc_veg'\)\.select\('license,location,kind,strain,planted,count'\)/.test(html), "the Overview's Veg panel, from Metrc's veg");
@@ -2349,4 +2349,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /else if \(\/does not exist\|schema cache\|relation\/i\.test\(error\.message\)\) S\.vegMaps = \[\];/.test(html),
     'the Veg page reads the maps, and works as before where they are not set up');
 }
+  ok(/const ps = groups\.flatMap\(g => sitePlaces\(g\.site\.id, 'veg'\)\);\n  let h = ps\.length \|\| S\.places == null \? `<div class="panel ov"><h3>Sensors now<\/h3><div id="veg-gl">\$\{ps\.length \? vegGlHTML\(ps\) :/.test(html)
+    && /ovVegLoad\(\); ovGlLoad\(\); return; \}/.test(html) && /const vegOvPlaces = \(\) => ovShown\(CM\.todayLA\(\)\)\.flatMap\(g => sitePlaces\(g\.site\.id, 'veg'\)\);/.test(html)
+    && /if \(S\.ovf !== 'veg' \|\| \$\('view-rooms'\)\.hidden \|\| S\.places == null\) return;/.test(html),
+    "the Overview's Veg Only shows every facility's veg sensors first, read and drawn again like the rest of the Overview");
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);

@@ -473,8 +473,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Olympic, Veg Only that filter the overview"). The top bar has Overview and Trim Yields (`#topnav`, the page shown
   pressed); rooms and Veg rooms open from the Overview. The Overview's header has All | 25th | 23rd | 15th | Olympic | Veg
   Only (`OVF`, `S.ovf`, kept on the device as `cult.ovf`): a facility shows only its rooms in every part (Rooms, Tasks,
-  Next trims; `ovShown`), Veg Only shows every facility's veg (`allVegHTML`: Metrc's veg, clone cuts, veg tasks of the
-  next 30 days), which was the All Veg page (`#allveg` opens it).
+  Next trims; `ovShown`), Veg Only shows every facility's veg (`allVegHTML`: the veg rooms' sensors first, in one table like
+  each Veg page's Sensors now (Gianni, 2026-12-10, of Veg Only: "Why does this not show any veg sensor?"), then Metrc's
+  veg, clone cuts, veg tasks of the next 30 days), which was the All Veg page (`#allveg` opens it). Veg Only is a filter
+  anyone can pick (kept on the device), not a view of its own for the veg people.
 - **Alerts page** (`#alerts`; Gianni, 2026-11-27, of the open questions he couldn't answer: "we could potentially add these
   open question to an Alerts Page?", then "Yes, build it"). A third top-bar button, Alerts, with a count (open questions
   plus every room's alerts, `alertCount`). **Questions for the crew** (`cult_questions`, in `supabase/cultivation.sql`:
@@ -1196,7 +1198,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   harvested and destroyed). Check-off people at the hunt's facility record hunts and phenos; only room setup people change
   the catalog; Grower view only looks. On phones each strain, hunt and pheno is a card. A pheno hunt, as the sheet ran
   them: pop a cross's seeds, number each seedling, rerun the promising ones from clones, fast-track the best (moms kept),
-  give the keepers a Metrc code and a name in the catalog, kill the rest.
+  give the keepers a Metrc code and a name in the catalog, kill the rest. **Nick and Liz run the hunts** (Gianni, 2026-12-10:
+  "This pheno hunt thing will primarily be a Nick/Liz thing since they're incharge of veg and this stuff"): both may
+  record hunts and phenos and change the catalog at all four facilities.
 - **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
   see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
   mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,
