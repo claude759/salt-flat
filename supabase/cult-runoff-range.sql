@@ -92,7 +92,7 @@ begin
       return new;
     end if;
     if new.deleted_at is not null
-       or (new.runoff_ec, new.runoff_ph, new.runoff_ec_over) is not distinct from (old.runoff_ec, old.runoff_ph, old.runoff_ec_over) then
+       or (new.runoff_ec, new.runoff_ph, new.runoff_ec_over, new.day, new.zone) is not distinct from (old.runoff_ec, old.runoff_ph, old.runoff_ec_over, old.day, old.zone) then
       return new;
     end if;
   end if;
@@ -118,7 +118,7 @@ begin
                    else case when new.zone is null then 'Room' else 'Zone ' || new.zone end end || ': ' || array_to_string(wds, '; '), 300);
   if tg_op = 'UPDATE' then
     select coalesce(array_agg(f.what order by f.id), '{}') into was from public.cult_runoff_flags f where f.runoff_id = new.id and f.note is null;
-    if was = whats then   -- the same things wrong: the numbers corrected
+    if was = whats then   -- the same things wrong: the numbers corrected, or the line moved to its right day or zone
       for i in 1 .. cardinality(whats) loop
         update public.cult_runoff_flags f set value = vals[i], words = wds[i]
          where f.runoff_id = new.id and f.note is null and f.emailed_at is null and f.what = whats[i];
@@ -126,6 +126,11 @@ begin
       if cardinality(whats) > 0 then
         update public.cult_room_tasks t set text = txt
          where t.id in (select f.task_id from public.cult_runoff_flags f where f.runoff_id = new.id and f.note is null) and t.status = 'open' and t.deleted_at is null;
+        if (new.day, new.zone) is distinct from (old.day, old.zone) then   -- moved: its task goes along, done or not, and its flags (an email
+          update public.cult_room_tasks t set due = new.day, text = txt          -- already sent isn't sent again)
+           where t.id in (select f.task_id from public.cult_runoff_flags f where f.runoff_id = new.id and f.note is null) and t.deleted_at is null;
+          update public.cult_runoff_flags set day = new.day, zone = new.zone where runoff_id = new.id and note is null;
+        end if;
       end if;
       return new;
     end if;
@@ -145,7 +150,7 @@ begin
 end $$;
 revoke all on function public.cult_runoff_flag_tg() from public, anon, authenticated;
 drop trigger if exists cult_runoff_flag on public.cult_runoff;
-create trigger cult_runoff_flag after insert or update of deleted_at, runoff_ec, runoff_ph, runoff_ec_over on public.cult_runoff
+create trigger cult_runoff_flag after insert or update of deleted_at, runoff_ec, runoff_ph, runoff_ec_over, day, zone on public.cult_runoff
   for each row execute function public.cult_runoff_flag_tg();
 
 -- every 5 minutes: a room's flags of a day not emailed yet go out together, once the form's saves have landed (2 minutes);

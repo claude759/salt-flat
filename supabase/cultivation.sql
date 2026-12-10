@@ -1187,12 +1187,13 @@ revoke all on table public.cult_runoff_edits from anon, authenticated;
 create or replace function public.cult_runoff_set(p_id bigint, p_row jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare r public.cult_runoff; k text; ov boolean := false; who text := public.cult_jwt_email(); b jsonb; a jsonb;
+  la date := (now() at time zone 'America/Los_Angeles')::date;
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
   select * into r from public.cult_runoff where id = p_id and deleted_at is null for update;
   if r.id is null then raise exception 'That runoff line isn''t there any more (removed?)'; end if;
   if jsonb_typeof(p_row) is distinct from 'object' then raise exception 'p_row must be an object'; end if;
-  if exists (select 1 from jsonb_object_keys(p_row) x where x not in ('cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note')) then
+  if exists (select 1 from jsonb_object_keys(p_row) x where x not in ('day', 'zone', 'cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note')) then
     raise exception 'unknown field';
   end if;
   if p_row ? 'runoff_ec_over' and jsonb_typeof(p_row->'runoff_ec_over') not in ('boolean', 'null') then raise exception 'runoff_ec_over must be true or false'; end if;
@@ -1205,14 +1206,25 @@ begin
     raise exception 'a line needs at least one reading (remove it instead)';
   end if;
   if p_row ? 'note' and (jsonb_typeof(p_row->'note') not in ('string', 'null') or length(coalesce(p_row->>'note', '')) > 500) then raise exception 'a note is up to 500 characters'; end if;
-  b := jsonb_build_object('cup_ml', r.cup_ml, 'feed_ph', r.feed_ph, 'feed_ec', r.feed_ec, 'tray_ml', r.tray_ml, 'runoff_ph', r.runoff_ph,
+  -- logged under the wrong day or zone (Gianni, 2026-12-09: "make sure other stuff that is input manually by the employees can
+  -- also be edited"): moved there; left out, they stay
+  if p_row ? 'day' then
+    if coalesce(p_row->>'day', '') !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'day must be a date'; end if;
+    if (p_row->>'day')::date > la then raise exception 'no future days'; end if;
+    if (p_row->>'day')::date < la - 400 then raise exception 'too far back'; end if;
+  end if;
+  if p_row ? 'zone' and (jsonb_typeof(p_row->'zone') not in ('number', 'null') or coalesce(p_row->>'zone', '1') !~ '^[1-9][0-9]?$') then
+    raise exception 'zone must be a whole number, 1 to 99 (or none, for the room)';
+  end if;
+  b := jsonb_build_object('day', r.day, 'zone', r.zone, 'cup_ml', r.cup_ml, 'feed_ph', r.feed_ph, 'feed_ec', r.feed_ec, 'tray_ml', r.tray_ml, 'runoff_ph', r.runoff_ph,
          'runoff_ec', r.runoff_ec, 'runoff_ec_over', r.runoff_ec_over, 'note', r.note);
-  a := jsonb_build_object('cup_ml', (p_row->>'cup_ml')::numeric, 'feed_ph', (p_row->>'feed_ph')::numeric, 'feed_ec', (p_row->>'feed_ec')::numeric,
+  a := jsonb_build_object('day', case when p_row ? 'day' then (p_row->>'day')::date else r.day end,
+         'zone', case when p_row ? 'zone' then (p_row->>'zone')::int else r.zone end, 'cup_ml', (p_row->>'cup_ml')::numeric, 'feed_ph', (p_row->>'feed_ph')::numeric, 'feed_ec', (p_row->>'feed_ec')::numeric,
          'tray_ml', (p_row->>'tray_ml')::numeric, 'runoff_ph', (p_row->>'runoff_ph')::numeric, 'runoff_ec', (p_row->>'runoff_ec')::numeric,
          'runoff_ec_over', ov, 'note', nullif(btrim(coalesce(p_row->>'note', '')), ''));
   if a = b then return jsonb_build_object('ok', true, 'changed', false); end if;   -- nothing changed: not an edit
   update public.cult_runoff
-     set cup_ml = (a->>'cup_ml')::numeric, feed_ph = (a->>'feed_ph')::numeric, feed_ec = (a->>'feed_ec')::numeric, tray_ml = (a->>'tray_ml')::numeric,
+     set day = (a->>'day')::date, zone = (a->>'zone')::int, cup_ml = (a->>'cup_ml')::numeric, feed_ph = (a->>'feed_ph')::numeric, feed_ec = (a->>'feed_ec')::numeric, tray_ml = (a->>'tray_ml')::numeric,
          runoff_ph = (a->>'runoff_ph')::numeric, runoff_ec = (a->>'runoff_ec')::numeric, runoff_ec_over = ov, note = a->>'note',
          edited_at = now(), edited_by = who
    where id = p_id;

@@ -839,7 +839,7 @@ assert.deepEqual(CM.latestRunoff([{ zone: 2, day: '2026-11-24' }, { zone: 1, day
 for (const f of ['cult_task_set', 'cult_room_task_add', 'cult_room_task_set', 'cult_runoff_add', 'cult_runoff_delete', 'cult_runoff_set'])
   ok(html.includes(`sb.rpc('${f}'`), `the page uses ${f}`);
 ok(/canWork = !!\(S\.me && \(S\.me\.work \|\| S\.me\.edit\)\)/.test(html), 'the crew (work) can tick, the editors too');
-ok(/list="kind-list"/.test(html) && !/list="ro-zones"/.test(html), 'the new pick-lists are typable (the runoff form has a line per zone, no zone box)');
+ok(/list="kind-list"/.test(html) && /list="ro-zl"/.test(html), "the pick-lists are typable (the runoff form's zone box, in an edit, too)");
 // no roles yet (Gianni 2026-11-24: "My app doesn't really need login stuff yet"): one sign-in, then everyone can do everything
 ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the page');
 {
@@ -1544,7 +1544,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const q1 = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), q2 = readFileSync(new URL('../supabase/cult-runoff-range.sql', import.meta.url), 'utf8');
     const nf = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
     ok(/add column if not exists runoff_ec_over boolean not null default false;/.test(q1) && /'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note'\)\) then/.test(q1)
-      && /create trigger cult_runoff_flag after insert or update of deleted_at, runoff_ec, runoff_ph, runoff_ec_over on public\.cult_runoff/.test(q2) && /'runoff check'\)\s+returning id into tid;/.test(q2)
+      && /create trigger cult_runoff_flag after insert or update of deleted_at, runoff_ec, runoff_ph, runoff_ec_over, day, zone on public\.cult_runoff/.test(q2) && /'runoff check'\)\s+returning id into tid;/.test(q2)
       && /revoke all on table public\.cult_runoff_flags from anon, authenticated;/.test(q2) && /if d0 is null then return 0; end if;/.test(q2)
       && /if not public\.cult_is_admin\(\) then raise exception 'Only an admin can change the runoff range'/.test(q2)
       && /if \(body\.job === "runoff"\) return json\(await runoff\(Number\(body\.id\), body\.dry === true, body\.preview === true\)\);/.test(nf),
@@ -1559,21 +1559,30 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   {
     const roForm = (html.match(/function roFormHTML\(V, canEdit\) \{[\s\S]*?\n\}/) || [''])[0], wire = (html.match(/function wireRunoff\(V\) \{[\s\S]*?\n\}/) || [''])[0];
     const q1 = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), q2 = readFileSync(new URL('../supabase/cult-runoff-range.sql', import.meta.url), 'utf8');
+    const rset = (q1.match(/create or replace function public\.cult_runoff_set\(p_id bigint, p_row jsonb\)[\s\S]*?end \$\$;/) || [''])[0];
     ok(/data-roed="\$\{r\.id\}"/.test(roForm) && /data-rid="\$\{r\.id\}"/.test(roForm) && /if \(E\[r\.id\]\) \{ open\+\+; return typeLine\(z, E\[r\.id\], r\); \}/.test(roForm)
       && /data-roedx="\$\{r\.id\}">Cancel edit<\/button>/.test(roForm) && /<span class="rg-ed">\$\{esc\(roEdWho\(r\)\)\}<\/span>/.test(roForm)
       && /<span class="ro-ed">\$\{esc\(roEdWho\(r\)\)\}<\/span>/.test(html) && /data-roed="\$\{r\.id\}" aria-label="Edit this row">Edit<\/button>/.test(html)
       && /const roEdWho = r => \(r\.edited_at \? `Edited by \$\{whoName\(r\.edited_by\)\} · \$\{whenSaid\(r\.edited_at\)\}` : ''\);/.test(html)
       && /note,created_by,created_at,edited_by,edited_at'\)/.test(html) && /function roEdit\(V, id\) \{/.test(html),
       'a logged runoff line has Edit, in the form and in the log, and says who edited it last and when');
-    ok(/await sb\.rpc\('cult_runoff_set', \{ p_id: x\.id, p_row: x\.set \}\)/.test(wire) && /if \(was && roSame\(was, set\)\) \{ delete F\.edits\[rid\]; same\+\+; continue; \}/.test(wire)
+    ok(/await sb\.rpc\('cult_runoff_set', \{ p_id: x\.id, p_row: x\.set \}\)/.test(wire) && /if \(was && roSame\(was, set\) && !\('day' in set\) && !\('zone' in set\)\) \{ delete F\.edits\[rid\]; same\+\+; continue; \}/.test(wire)
       && /d = r\.dataset\.rid \? \(F\.edits \|\| \{\}\)\[r\.dataset\.rid\] : \(F\.draft\[z\] = F\.draft\[z\] \|\| \{\}\);/.test(wire)
       && /Object\.keys\(S\.runoffForm\.edits \|\| \{\}\)\.length/.test(html),
       'an edit is saved only when something changed, and an open edit holds the redraws like typed numbers');
     ok(/create or replace function public\.cult_runoff_set\(p_id bigint, p_row jsonb\)/.test(q1) && /if not public\.cult_can_work\(\) then raise exception 'not allowed'; end if;\n  select \* into r from public\.cult_runoff where id = p_id and deleted_at is null for update;/.test(q1)
       && /edited_at = now\(\), edited_by = who/.test(q1) && /insert into public\.cult_runoff_edits \(runoff_id, before, after, edited_by\)/.test(q1)
-      && /revoke all on table public\.cult_runoff_edits from anon, authenticated;/.test(q1) && /x not in \('cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note'\)/.test(q1)
-      && /update public\.cult_runoff_flags set note = 'reading edited' where runoff_id = new\.id and note is null;/.test(q2) && /if was = whats then/.test(q2),
-      'the database: whoever may log runoff edits a line (numbers, OR, note; never the day or zone), each edit kept with the line before it, and the flags follow the new numbers');
+      && /revoke all on table public\.cult_runoff_edits from anon, authenticated;/.test(q1) && /x not in \('day', 'zone', 'cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note'\)/.test(rset)
+      && /'zone', case when p_row \? 'zone' then \(p_row->>'zone'\)::int else r\.zone end/.test(rset) && /set day = \(a->>'day'\)::date, zone = \(a->>'zone'\)::int,/.test(rset)
+      && /if \(p_row->>'day'\)::date > la then raise exception 'no future days'; end if;/.test(rset)
+      && /update public\.cult_runoff_flags set note = 'reading edited' where runoff_id = new\.id and note is null;/.test(q2) && /if was = whats then/.test(q2)
+      && /if \(new\.day, new\.zone\) is distinct from \(old\.day, old\.zone\) then/.test(q2) && /update public\.cult_runoff_flags set day = new\.day, zone = new\.zone where runoff_id = new\.id and note is null;/.test(q2),
+      'the database: whoever may log runoff edits a line (numbers, OR, note, and its day and zone when it was logged under the wrong one), each edit kept with the line before it; the flags follow the new numbers, and a moved line takes its task and flags along');
+    ok(/<input type="date" data-rm="day" value="\$\{esc\(d\.mv_day \|\| r\.day\)\}" max="\$\{today\}">/.test(html) && /data-rm="zone" list="ro-zl" autocomplete="off"/.test(html)
+      && /<datalist id="ro-zl">\$\{roZoneList\(V, null\)/.test(roForm) && /const p = pickFrom\(roZoneList\(V, was\), i\.value\);/.test(wire)
+      && /else \{ msg\.textContent = `"\$\{i\.value\.trim\(\)\}" isn't a zone of this room\. Kept \$\{i\.dataset\.ok\}\.`; i\.value = i\.dataset\.ok; \}/.test(wire)
+      && /set\.day = md\.value;/.test(wire) && /if \(nz !== \(was\.zone == null \? null : \+was\.zone\)\) set\.zone = nz;/.test(wire),
+      "an edit can move a line to its right day and zone; the zone box is typable and only keeps one of the room's zones");
   }
   // reminders start with use (2026-12-03, Gianni: "They've just started using the app today so lets not give them alerts for older stuff")
   {
@@ -1856,9 +1865,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         && /create policy cult_notes_daily_select on public\.cult_notes_daily for select to authenticated using \(public\.cult_can_view\(\) and site = any/.test(nt)
         && /revoke insert, update, delete on table public\.cult_notes_meetings, public\.cult_notes_people, public\.cult_notes_tasks, public\.cult_notes_daily from anon, authenticated;/.test(nt)
         && /foreach t in array array\['cult_notes_tasks', 'cult_notes_daily'\]/.test(nt), 'Notes: read in your own facilities, written only through the functions, saves kept to your facilities');
-      for (const f of ['cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision)', 'cult_notes_send(date, text[], boolean)', 'cult_note_set(bigint, jsonb)', 'cult_note_daily(bigint, date, text)', 'cult_notes_meeting_set(date, text, text)', 'cult_notes_person_add(text)'])
+      for (const f of ['cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision)', 'cult_notes_send(date, text[], boolean)', 'cult_note_set(bigint, jsonb)', 'cult_note_daily(bigint, date, text)', 'cult_notes_meeting_set(date, text, text)', 'cult_notes_person_add(text)', 'cult_notes_person_set(text, boolean)'])
         ok(nt.includes(`revoke all on function public.${f} from public, anon;`) && nt.includes(`grant execute on function public.${f} to authenticated;`), `${f}: signed-in callers only`);
-      ok((nt.match(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/g) || []).length === 5 && (nt.match(/cult_notify\(/g) || []).length === 1 && !/net\.http_post/.test(nt)
+      ok((nt.match(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/g) || []).length === 6 && (nt.match(/cult_notify\(/g) || []).length === 1 && !/net\.http_post/.test(nt)
         && /function public\.cult_notes_send\(p_day date, p_sites text\[\], p_dry boolean default false\)[\s\S]{0,500}if not public\.cult_can_edit\(\) then raise exception 'not allowed';[\s\S]*?perform public\.cult_notify\('notes', nid\);/.test(nt)
         && nt.includes('revoke all on function public.cult_notes_growers(text[]) from public, anon, authenticated;') && nt.includes('grant execute on function public.cult_notes_growers(text[]) to service_role;')
         && /where a\.can_work and not coalesce\(a\.can_setup, false\)[\s\S]{0,120}public\.cult_admin_of\(u\.id\)/.test(nt)
@@ -1998,6 +2007,19 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
 // Photos (2026-12-04): a room page's panel and the Photos page; shrunk on the device, kept in the private bucket under the facility,
 // tagged with the room (or veg or dry room), run, what it is of, zone, strain, day and note; typable pick-lists only
 { const ph = readFileSync(new URL('../supabase/cult-photos.sql', import.meta.url), 'utf8');
+  // the crew types it, so it can change (2026-12-09, Gianni: "make sure other stuff that is input manually by the employees can also be edited")
+  ok(/<input type="checkbox" id="ph-urgent"\$\{edit\.urgent \? ' checked' : ''\}>/.test(html) && /p: \{ \.\.\.tags, taken_on: \$d\.value, urgent: !!\$\('ph-urgent'\)\.checked \}/.test(html)
+    && /urgent = coalesce\(\(p->>'urgent'\)::boolean, x\.urgent\),/.test(ph)
+    && /if saved\.urgent and not x\.urgent and not exists \(select 1 from public\.cult_photo_alerts a where a\.photo_ids && array\[p_id\]\) then/.test(ph)
+    && /create table if not exists public\.cult_photo_edits \(/.test(ph) && /revoke all on table public\.cult_photo_edits from anon, authenticated;/.test(ph)
+    && (ph.match(/insert into public\.cult_photo_edits \(photo_id, before, after, edited_by\)/g) || []).length === 2,
+    "photos: Urgent changes in Edit tags (ticked later, the admins are emailed it once; unticked, only its tag goes); every change to a photo is kept, before and after");
+  { const nt = readFileSync(new URL('../supabase/cult-notes.sql', import.meta.url), 'utf8');
+    ok(/id="nt-crew" aria-haspopup="dialog">Crew list<\/button>/.test(html) && /ntCall\('cult_notes_person_set', \{ p_name: b\.dataset\.name, p_active: b\.dataset\.ntcset === '1' \}\)/.test(html)
+      && /data-ntcset="0" data-name="\$\{esc\(x\.name\)\}">Take off<\/button>/.test(html) && /data-ntcset="1" data-name="\$\{esc\(x\.name\)\}">Put back<\/button>/.test(html)
+      && /update public\.cult_notes_people set active = p_active, changed_by = public\.cult_jwt_email\(\), changed_at = now\(\)/.test(nt)
+      && /changed_by = case when p\.active then p\.changed_by else excluded\.added_by end/.test(nt),
+      'Notes: a name on the crew list can be taken off and put back, saying who and when'); }
   ok(/values \('cult-photos', 'cult-photos', false,/.test(ph) && /on conflict \(id\) do update set public = false/.test(ph)
     && /create policy cult_photos_read on storage\.objects for select to authenticated\s+using \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and \(storage\.foldername\(name\)\)\[1\] = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\)\);/.test(ph)
     && /create policy cult_photos_upload on storage\.objects for insert to authenticated\s+with check \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and public\.cult_preview_site\(\) is null\s+and \(storage\.foldername\(name\)\)\[1\] = any/.test(ph)

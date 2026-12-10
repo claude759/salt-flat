@@ -167,6 +167,8 @@
   .nt-chip{background:var(--panel2);color:var(--muted)} .nt-chip.nt-roll{background:var(--amber-soft);color:var(--amber)} small.nt-roll{color:var(--amber)} .nt-who{background:none;box-shadow:inset 0 0 0 1px var(--line2);color:var(--text)}
   .nt-age{font-size:12px;color:var(--muted);white-space:nowrap}
   .nt-add{display:flex;gap:8px;margin:8px 0 4px} .nt-add input{flex:1;min-width:0}
+  .nt-crewb{margin-left:auto} .ntc{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto} .ntc li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 0;border-bottom:1px solid var(--line)}
+  .ntc li:last-child{border-bottom:0} .ntc small{display:block;color:var(--faint);font-size:11.5px} .ntc-h{font-size:12px;font-weight:600;color:var(--muted);margin:12px 0 2px}
   .nt-sugs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 0} .nt-sug{border:1px dashed var(--line2);background:none;color:var(--text);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer}
   .nt-meet p{margin:0} .nt-upd{margin-top:6px!important;white-space:pre-wrap;color:var(--muted);font-size:13.5px}
   .nt-meet textarea{width:100%;min-height:70px;font:inherit} .nt-mform{display:grid;gap:8px} .nt-mform label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
@@ -452,6 +454,8 @@
   .rg-h,.rg-r{display:grid;grid-template-columns:62px repeat(6,minmax(0,1fr)) 52px minmax(0,1.4fr) 104px;gap:6px;align-items:center}
   .rg-h{font-size:11.5px;color:var(--muted);font-weight:600;padding-top:4px}
   .rg-r label{display:block;min-width:0} .rg-r input{width:100%;min-width:0}
+  .rg-mv{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:12.5px;color:var(--muted)}
+  .rg-r .rg-mv label{display:flex;gap:6px;align-items:center} .rg-r .rg-mv input{width:auto} .rg-r .rg-mv .rg-mvz{width:92px}
   .rg-z{font-weight:600;font-size:13px} .rg-p{font-size:12.5px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
   .rg-l{display:none} .rg-r.done{font-size:13px;color:var(--muted)} .rg-r.done .rg-v{font-variant-numeric:tabular-nums}
   .rg-by{font-size:12px;color:var(--faint);min-width:0} .rg-nt{display:block;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
@@ -4781,7 +4785,8 @@ function renderNotes() {
     + `${sites.map(id => `<button type="button" data-ntsite="${id}" aria-pressed="${N.site === id}">${esc(facShort(id))}</button>`).join('')}</span>`
     + `<span class="ck-day"><button class="btn ghost" type="button" data-ntnav="-1" aria-label="The day before">‹</button><button class="btn ghost ck-date" type="button" id="nt-cal" aria-haspopup="dialog" aria-label="${esc(`${CM.wday(N.day)}: pick a day on a calendar`)}">${esc(CM.wday(N.day))}</button>`
     + `<button class="btn ghost" type="button" data-ntnav="1" aria-label="The next day">›</button></span>`
-    + (N.day !== today ? '<button class="btn ghost" type="button" data-ntnav="0">Today</button>' : '') + '</div>';
+    + (N.day !== today ? '<button class="btn ghost" type="button" data-ntnav="0">Today</button>' : '')
+    + (can ? '<button class="btn ghost nt-crewb" type="button" id="nt-crew" aria-haspopup="dialog">Crew list</button>' : '') + '</div>';
   if (N.err === 'none') { el.innerHTML = h + '<div class="panel"><div class="pbody"><p class="muted" style="margin:0">Notes aren\'t on the server yet.</p></div></div>'; ntWire(el); return; }
   if (!N.rows) { el.innerHTML = h + `<div class="panel"><div class="pbody"><p class="muted" style="margin:0">${N.err ? "Couldn't read the notes. They are read again in a moment." : 'Reading the notes…'}</p></div></div>`; ntWire(el); return; }
   h += `<div id="nt-doc" class="ntd${can ? ' can' : ''}" data-shape="${esc(shape)}">`;
@@ -5280,6 +5285,38 @@ function ntWire(el) {
   for (const b of el.querySelectorAll('[data-ntnav]')) b.addEventListener('click', () => ntGo({ day: +b.dataset.ntnav ? CM.addDays(N.day, +b.dataset.ntnav) : today }));
   const cb = $('nt-cal');
   if (cb) cb.addEventListener('click', e => { e.stopPropagation(); const p = $('pop'); if (!p.hidden && p.querySelector('[data-ntcal]')) closePop(); else ntCalOpen(cb); });
+  const cr = $('nt-crew');
+  if (cr) cr.addEventListener('click', e => { e.stopPropagation(); const p = $('pop'); if (!p.hidden && p.querySelector('#ntc-body')) closePop(); else ntCrewPop(cr); });
+}
+// the crew list (the names @ offers; Gianni, 2026-12-09: "make sure other stuff that is input manually by the employees can also be
+// edited"): a name added by mistake, or of someone who left, taken off; Put back from the same list (typing it with @ again does
+// too). Lines that name it keep it; cult_notes_person_set keeps who took it off or put it back, and when
+async function ntCrewPop(anchor) {
+  const N = S.nt;
+  showPop('<h4><span>Crew list</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4><div id="ntc"><div id="ntc-body"><p class="muted" style="margin:0">Reading the crew list…</p></div><div class="pickmsg" id="ntc-msg"></div></div>', anchor);
+  const box = $('ntc');   // its own listener goes with it when the popup closes
+  const draw = async () => {
+    const r = await sb.from('cult_notes_people').select('name,active,changed_by,changed_at').order('name');
+    const body = $('ntc-body');
+    if (!body) return;
+    if (r.error) { body.innerHTML = `<p class="muted" style="margin:0">Couldn't read the crew list: ${esc(r.error.message)}</p>`; return; }
+    const L = r.data || [], on = L.filter(x => x.active), off = L.filter(x => !x.active);
+    N.people = on.map(x => x.name);
+    body.innerHTML = (on.length ? `<ul class="ntc">${on.map(x => `<li><span>${esc(x.name)}</span><button class="btn ghost" type="button" data-ntcset="0" data-name="${esc(x.name)}">Take off</button></li>`).join('')}</ul>` : '<p class="muted" style="margin:0">No names on the list.</p>')
+      + (off.length ? `<div class="ntc-h">Taken off</div><ul class="ntc">${off.map(x => `<li><span>${esc(x.name)}<small>${esc([x.changed_by ? whoName(x.changed_by) : '', x.changed_at ? whenSaid(x.changed_at) : ''].filter(Boolean).join(' · '))}</small></span>`
+        + `<button class="btn ghost" type="button" data-ntcset="1" data-name="${esc(x.name)}">Put back</button></li>`).join('')}</ul>` : '');
+  };
+  box.addEventListener('click', async e => {
+    const b = e.target.closest('[data-ntcset]');
+    if (!b) return;
+    e.stopPropagation();
+    b.disabled = true;
+    const err = await ntCall('cult_notes_person_set', { p_name: b.dataset.name, p_active: b.dataset.ntcset === '1' });
+    const m = $('ntc-msg'); if (m) m.textContent = err ? `Couldn't change ${b.dataset.name}: ${err}` : '';
+    if (err) { b.disabled = false; return; }
+    await draw(); ntPatchDoc();   // a name taken off: lines that name it offer to add it again
+  });
+  await draw();
 }
 // the doc's typing, keys, pastes and presses (one set of listeners on the doc, so lines added later need none of their own)
 function ntDocWire(doc) {
@@ -5799,7 +5836,8 @@ function phFormPop(anchor, o) {
     <label id="ph-strain-w"><span id="ph-strain-t">Strain</span><input type="text" id="ph-strain" list="ph-strain-l" value="${esc(strain)}" data-ok="${esc(strain)}" autocomplete="off" placeholder="No strain"></label>
     <label>Day taken<input type="date" id="ph-day" value="${esc(edit ? edit.taken_on : today)}" max="${CM.addDays(today, 1)}"></label>
     <label>Note<input type="text" id="ph-note" maxlength="500" value="${esc(edit && edit.note || '')}" placeholder="Optional"></label>
-    ${edit ? '' : '<label class="ph-urg"><input type="checkbox" id="ph-urgent"><span><b>Urgent</b>: email the admins these photos once they are uploaded</span></label>'}</div>
+    ${edit ? `<label class="ph-urg"><input type="checkbox" id="ph-urgent"${edit.urgent ? ' checked' : ''}><span><b>Urgent</b>${edit.urgent ? '' : ': email the admins this photo'}</span></label>`   // changed after it was added (2026-12-09): ticked, the admins are emailed it once; unticked, only its tag goes
+      : '<label class="ph-urg"><input type="checkbox" id="ph-urgent"><span><b>Urgent</b>: email the admins these photos once they are uploaded</span></label>'}</div>
     <div class="pickmsg" id="ph-msg"></div><div class="ed act"><span class="grow"></span><button class="btn primary" type="button" id="ph-save">${edit ? 'Save' : 'Upload'}</button></div>`;
   showPop(h, anchor, { wide: true });
   for (const [id, l] of [['ph-spot', 'ph-spot-l'], ['ph-kind', 'ph-kind-l'], ['ph-run', 'ph-run-l'], ['ph-zone', 'ph-zone-l'], ['ph-strain', 'ph-strain-l']]) phCombo($(id), l);   // before the boxes' own keys
@@ -5928,7 +5966,7 @@ function phFormPop(anchor, o) {
       note: $('ph-note').value.trim() || null, run_no: spot.room && run ? run.r.n : null, run_flip: spot.room && run && run.r.flip ? run.r.flip.d : null };
     save.disabled = true;
     if (edit) {
-      const { error } = await sb.rpc('cult_photo_set', { p_id: edit.id, p: { ...tags, taken_on: $d.value } });
+      const { error } = await sb.rpc('cult_photo_set', { p_id: edit.id, p: { ...tags, taken_on: $d.value, urgent: !!$('ph-urgent').checked } });
       save.disabled = false;
       if (error) { say("Couldn't save: " + error.message); return; }
       closePop();
@@ -8772,6 +8810,14 @@ const roTyped = () => !!(S.runoffForm && (Object.keys(S.runoffForm.edits || {}).
 // "we also need to be able to see when it was edited and by who"), cult_runoff_set
 const roEdWho = r => (r.edited_at ? `Edited by ${whoName(r.edited_by)} · ${whenSaid(r.edited_at)}` : '');
 // a logged line and its edit say the same (numbers, OR, note): nothing to save
+// a logged line's day and zone, changed when it was logged under the wrong one (Gianni, same day: "make sure other stuff that is
+// input manually by the employees can also be edited"); the zone box is typable, from the room's zones. cult_runoff_set moves the
+// line, and its out-of-range task and flags go with it
+const roZoneWord = z => (z ? `Zone ${z}` : 'Room');
+const roZoneList = (V, r) => { const L = roLines(V).map(roZoneWord), own = r ? roZoneWord(r.zone == null ? 0 : +r.zone) : null; return L.length ? (own && !L.includes(own) ? L.concat(own) : L) : ['Room']; };
+const roMoveHTML = (r, d, today) => { const z = d.mv_zone || roZoneWord(r.zone == null ? 0 : +r.zone);
+  return `<div class="rg-mv"><label>Day <input type="date" data-rm="day" value="${esc(d.mv_day || r.day)}" max="${today}"></label>`
+    + `<label>Zone <input type="text" class="rg-mvz" data-rm="zone" list="ro-zl" autocomplete="off" value="${esc(z)}" data-ok="${esc(z)}"></label></div>`; };
 const roSame = (r, s) => RO_F.every(([k]) => (r[k] == null ? null : +r[k]) === s[k]) && !!r.runoff_ec_over === !!s.runoff_ec_over && (r.note || null) === (s.note || null);
 function roFormHTML(V, canEdit) {
   const F = S.runoffForm, today = CM.todayLA(), day = CM.isDay(F.day) ? F.day : today, lines = roLines(V), E = F.edits || {};
@@ -8806,14 +8852,15 @@ function roFormHTML(V, canEdit) {
           + `<button type="button" class="rg-or" data-ror aria-pressed="${roOR(d[k])}" title="The meter reads OR (over range)" aria-label="${z ? `Zone ${z}` : 'Room'}: the meter reads OR">OR</button></span></label>`
         : `<label><span class="rg-l">${l}</span><input type="text" inputmode="decimal" autocomplete="off" data-rf="${k}" value="${esc(d[k] ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} ${l.toLowerCase()}"></label>`)).join('')
       + `<span class="rg-p" data-rp>${pct != null ? pct + '%' : ''}</span><label class="rg-n"><span class="rg-l">Note</span><input type="text" data-rf="note" maxlength="500" value="${esc(d.note ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} note"></label>`
-      + (r ? `<span class="rg-a"><button class="btn ghost" type="button" data-roedx="${r.id}">Cancel edit</button></span>` : '')
+      + (r ? `<span class="rg-a"><button class="btn ghost" type="button" data-roedx="${r.id}">Cancel edit</button></span>${roMoveHTML(r, d, today)}` : '')
       + `<div class="rg-w" data-rw aria-live="polite">${roWarnHTML(roDraftIssues(d))}</div></div>`;
   };
   const body = (lines.length ? lines : [0]).map(line).join('');
   const K = CM.roKeep(S.roRange);
   const keep = `<div class="rg-keep">${esc(`Runoff EC: ${K.ec} · runoff pH: ${K.ph}`)}${S.me && S.me.admin ? ' <button class="lnk2" type="button" id="ro-range">Change</button>' : ''}</div>`;
   const by1 = one ? `<div class="rg-keep">${esc(`Logged by ${whoName(first.created_by)} · ${whenSaid(first.created_at)}`)}</div>` : '';
-  return `<div class="rg"><label class="rg-day">Day <input type="date" id="ro-day" value="${day}" max="${today}"></label>${keep}${by1}${hd}${body}</div>
+  const zl = `<datalist id="ro-zl">${roZoneList(V, null).map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>`;
+  return `<div class="rg"><label class="rg-day">Day <input type="date" id="ro-day" value="${day}" max="${today}"></label>${keep}${by1}${hd}${body}${zl}</div>
     <div class="pickmsg" id="ro-msg"></div><div class="ed act"><span class="grow"></span>${open ? '<button class="btn ghost" type="button" id="ro-cancel">Cancel</button><button class="btn primary" type="button" id="ro-save">Save</button>' : '<button class="btn" type="button" id="ro-cancel">Close</button>'}</div>`;
 }
 function runoffBody(V, canWork, canEdit, today) {
@@ -8901,6 +8948,7 @@ function wireRunoff(V) {
   // what is typed is kept per zone (a redraw, a change of day); the line's % follows the two amounts
   box.addEventListener('input', e => {
     const i = e.target, r = i.closest('[data-rz]');
+    if (r && i.dataset.rm === 'day') { const d = (F.edits || {})[r.dataset.rid]; if (d) d.mv_day = i.value; return; }   // the zone: once it is one of the list (change)
     if (!r || !i.dataset.rf) return;
     const z = r.dataset.rz, d = r.dataset.rid ? (F.edits || {})[r.dataset.rid] : (F.draft[z] = F.draft[z] || {});
     if (!d) return;
@@ -8909,6 +8957,16 @@ function wireRunoff(V) {
     const o = r.querySelector('[data-rp]'); if (o) o.textContent = pct != null ? pct + '%' : '';
     const w = r.querySelector('[data-rw]'); if (w) w.innerHTML = roWarnHTML(roDraftIssues(d));
     const ob = r.querySelector('[data-ror]'); if (ob) ob.setAttribute('aria-pressed', String(roOR(d.runoff_ec)));
+  });
+  // a line's zone box: what is typed becomes the one zone it matches, else the last good one stays
+  box.addEventListener('change', e => {
+    const i = e.target;
+    if (i.dataset.rm !== 'zone') return;
+    const r = i.closest('[data-rid]'), d = r && (F.edits || {})[r.dataset.rid], was = r && V.runoff.find(x => x.id === +r.dataset.rid);
+    if (!d || !was) return;
+    const p = pickFrom(roZoneList(V, was), i.value);
+    if (p) { i.value = p; i.dataset.ok = p; d.mv_zone = p; msg.textContent = ''; }
+    else { msg.textContent = `"${i.value.trim()}" isn't a zone of this room. Kept ${i.dataset.ok}.`; i.value = i.dataset.ok; }
   });
   // OR: the meter read over range; pressed again, the box is empty for a number
   box.addEventListener('click', e => {
@@ -8957,7 +9015,18 @@ function wireRunoff(V) {
       if (rid) {   // a logged line edited: saved only when something changed
         const was = V.runoff.find(x => x.id === rid), set = { note: row.note, runoff_ec_over: !!row.runoff_ec_over };
         for (const [k] of RO_F) set[k] = row[k] ?? null;
-        if (was && roSame(was, set)) { delete F.edits[rid]; same++; continue; }
+        // logged under the wrong day or zone: moved there (left out when unchanged, so the server keeps them)
+        const md = r.querySelector('[data-rm="day"]'), mz = r.querySelector('[data-rm="zone"]');
+        if (was && md && md.value !== was.day) {
+          if (!CM.isDay(md.value) || md.value > today) { msg.textContent = `${who}: pick a day, today or before.`; md.focus(); return; }
+          set.day = md.value;
+        }
+        if (was && mz) {
+          const pz = pickFrom(roZoneList(V, was), mz.value), nz = pz ? (pz === 'Room' ? null : +pz.replace(/\D+/g, '')) : undefined;
+          if (nz === undefined) { msg.textContent = `${who}: "${mz.value.trim()}" isn't a zone of this room.`; mz.value = mz.dataset.ok; mz.focus(); return; }
+          if (nz !== (was.zone == null ? null : +was.zone)) set.zone = nz;
+        }
+        if (was && roSame(was, set) && !('day' in set) && !('zone' in set)) { delete F.edits[rid]; same++; continue; }
         fix.push({ id: rid, zone: z || null, set });
       } else todo.push(row);
     }
@@ -9745,6 +9814,7 @@ function demoClient(D) {
     cult_note_daily: a => { const t = T.cult_notes_tasks.find(x => x.id === a.p_id); T.cult_notes_daily = T.cult_notes_daily.filter(x => !(x.task_id === a.p_id && x.day === a.p_day))
       .concat({ task_id: a.p_id, day: a.p_day, site: t.site, status: a.p_status, status_by: PV, status_at: new Date().toISOString() }); return { ok: true }; },
     cult_notes_meeting_set: a => { T.cult_notes_meetings = T.cult_notes_meetings.filter(x => x.day !== a.p_day).concat({ day: a.p_day, attendees: a.p_attendees, updates: a.p_updates }); return { ok: true }; },
+    cult_notes_person_set: a => { const x = T.cult_notes_people.find(y => y.name === a.p_name); if (x) Object.assign(x, { active: !!a.p_active, changed_by: PV, changed_at: new Date().toISOString() }); return { ok: true, name: a.p_name, active: !!a.p_active }; },
     cult_notes_person_add: a => { if (!T.cult_notes_people.some(x => x.name === a.p_name)) T.cult_notes_people.push({ name: a.p_name, active: true }); return { ok: true, name: a.p_name }; },
     cult_notes_done_days: a => { const k = new Set(); for (const t of T.cult_notes_tasks) if (!t.deleted_at && t.done_day && t.done_day >= a.p_from && t.done_day < a.p_to) k.add(t.site + '|' + t.done_day);
       for (const x of T.cult_notes_daily) if (x.status === 'done' && x.day >= a.p_from && x.day < a.p_to) k.add(x.site + '|' + x.day);

@@ -584,7 +584,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   To do / In progress / Done (`ovNtRow`, `ovNtLoad`, read every minute); the Daily tasks box hides them (`cult.ovNotes`).
   every 30 seconds besides). Reads and saves stay in the person's facilities (the read policies and `cult_scope_guard`);
   every save needs the check-off permission (`cult_note_add`, `cult_note_set`, `cult_note_daily`, `cult_notes_meeting_set`,
-  `cult_notes_person_add`; `supabase/cult-notes.sql`, applied from Gianni's Mac). **No notifications** (Gianni, same day:
+  `cult_notes_person_add`, `cult_notes_person_set`; `supabase/cult-notes.sql`, applied from Gianni's Mac). **Crew list**
+  (2026-12-09): a button at the right of the bar lists the names @ offers; Take off removes one added by mistake or of someone
+  who left (lines that name it keep it), Put back (or typing it with @ again) returns it, and who did it and when is kept. **No notifications** (Gianni, same day:
   "Since this feature is just being added today, no one should receive any notification yet"). The 12/2 meeting's list
   was loaded as the start (`~/claude-sql/pending/cult-notes-seed.sql`, names kept out of this repo).
   **The meeting doc fills Notes until they use the app** (Gianni, 2026-12-03: "maybe you can check it and update the daily
@@ -820,7 +822,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   an outlined button at the right of each line with × beside it, lined up line under line; the day's form says who logged
   its lines once ("Logged by Misty · Wed 12/9, 3:41 PM") when one person logged them together (within 10 minutes), else each
   line says who and when; a line's Note column holds only its note and who edited it last. On phones Edit sits at each card's
-  top right, and the log's Edit column stays in view while its numbers scroll sideways.
+  top right, and the log's Edit column stays in view while its numbers scroll sideways. **Its day and zone too** (same day:
+  "Can you make sure other stuff that is input manually by the employees can also be edited?"): an edit's Day and Zone (typable,
+  the room's zones) move a line logged under the wrong one; its out-of-range task (done or not) and flags go with it, and an
+  email already sent isn't sent again (`cult_runoff_set` takes `day` and `zone`, `cult_runoff_flag_tg`; `~/claude-sql/pending/
+  cult-edit-gaps.sql`, verified by `cult-edit-gaps-verify.sql`, 33 of 33). That sweep found everything else the crew types
+  already editable (task ticks, notes, dates and one-offs, checklists, crew answers, alert answers, photo tags, Notes lines
+  and the meeting) except a photo's Urgent and the Notes crew list, changed the same day (below).
 - **Tasks.** A tick belongs to the cycle it was made in and still counts after the flip is corrected by up to 3 weeks;
   an untick clears it under every date it is stored under. A past task not ticked shows as not ticked for 3 days, then
   just past.
@@ -972,7 +980,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   2026-12-05). Its button opens the first photo (`#photos&photo=<id>`, even with the page already open). The job answers pg_net
   at once and sends in the background (`EdgeRuntime.waitUntil`); a send that fails is tried again by `cult_photo_alert_check()`
   (cron `cult-photo-alerts`, every 5 minutes, 4 tries in all, for 6 hours), and when the page's own request fails, Upload sends
-  it again. Urgent photos carry an Urgent badge on the grid and in the viewer.
+  it again. Urgent photos carry an Urgent badge on the grid and in the viewer. **Urgent changes in Edit tags** (2026-12-09):
+  ticked later, the admins are emailed it then, once (never twice for a photo); unticked, only its badge goes. Every change
+  to a photo (tags, Urgent, removed, put back) is kept before and after in `cult_photo_edits` (read from Gianni's Mac).
 - **The Overview in the Olympic tracker's look** (Gianni, 2026-12-09, with a picture of the Olympic Product Tracker: "I kind
   of like the UI look of this, could we do something similar for the overview. Show me a mockup first", then "Yes, build it"
   to the mockup and "what about this section?" of the Tasks). Rooms is a block per facility (`ovRoomsHTML` in `#ov-gl`, no

@@ -126,20 +126,50 @@ end $$;
 revoke all on function public.cult_photo_add(jsonb) from public, anon;
 grant execute on function public.cult_photo_add(jsonb) to authenticated;
 
--- a photo's tags changed: by whoever uploaded it, or someone who may set up rooms (the facility stays: its files sit under it)
+-- every change to a photo (its tags, Urgent, removed or put back) keeps it as it was before and after (Gianni, 2026-12-09, of
+-- checklists: "we should keep a history of changes so we can always restore to a previous point"); read from Gianni's Mac
+create table if not exists public.cult_photo_edits (
+  id        bigint generated always as identity primary key,
+  photo_id  bigint not null references public.cult_photos(id) on delete cascade,
+  before    jsonb not null,
+  after     jsonb not null,
+  edited_by text,
+  edited_at timestamptz not null default now()
+);
+create index if not exists cult_photo_edits_photo on public.cult_photo_edits (photo_id);
+alter table public.cult_photo_edits enable row level security;
+revoke all on table public.cult_photo_edits from anon, authenticated;
+create or replace function public.cult_photo_tagset(x public.cult_photos) returns jsonb language sql immutable as $$
+  select jsonb_build_object('room_id', x.room_id, 'place', x.place, 'run_no', x.run_no, 'run_flip', x.run_flip, 'kind', x.kind, 'zone', x.zone,
+    'strain', x.strain, 'note', x.note, 'taken_on', x.taken_on, 'urgent', x.urgent, 'removed', x.deleted_at is not null);
+$$;
+revoke all on function public.cult_photo_tagset(public.cult_photos) from public, anon, authenticated;
+
+-- a photo's tags changed: by whoever uploaded it, or someone who may set up rooms (the facility stays: its files sit under it).
+-- Urgent too (Gianni, 2026-12-09: "make sure other stuff that is input manually by the employees can also be edited"): marked
+-- urgent after it was added, the admins are emailed it then, once (never twice for a photo); unmarked, only its tag goes
 create or replace function public.cult_photo_set(p_id bigint, p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare who text := public.cult_jwt_email(); x public.cult_photos; t jsonb; saved public.cult_photos;
+declare who text := public.cult_jwt_email(); x public.cult_photos; t jsonb; saved public.cult_photos; aid bigint;
 begin
   if not public.cult_can_view() or public.cult_preview_site() is not null then raise exception 'not allowed'; end if;
+  if p ? 'urgent' and jsonb_typeof(p->'urgent') <> 'boolean' then raise exception 'Urgent is yes or no'; end if;
   select * into x from public.cult_photos where id = p_id and deleted_at is null for update;
   if x.id is null or not (x.site = any(public.cult_my_sites())) then raise exception 'No such photo'; end if;
   if lower(x.uploaded_by) <> lower(coalesce(who, '')) and not public.cult_can_edit() then raise exception 'Only who added a photo, or someone who sets up rooms, changes it'; end if;
   t := public.cult_photo_tags(x.site, p);   -- another room, the veg or the dry room of the same facility
   update public.cult_photos set room_id = t->>'room_id', place = t->>'place', run_no = (t->>'run_no')::int, run_flip = (t->>'run_flip')::date,
     kind = t->>'kind', zone = (t->>'zone')::int, strain = t->>'strain', note = t->>'note', taken_on = (t->>'taken_on')::date,
+    urgent = coalesce((p->>'urgent')::boolean, x.urgent),
     updated_by = who, updated_at = now()
    where id = p_id returning * into saved;
+  if public.cult_photo_tagset(saved) <> public.cult_photo_tagset(x) then
+    insert into public.cult_photo_edits (photo_id, before, after, edited_by) values (p_id, public.cult_photo_tagset(x), public.cult_photo_tagset(saved), who);
+  end if;
+  if saved.urgent and not x.urgent and not exists (select 1 from public.cult_photo_alerts a where a.photo_ids && array[p_id]) then
+    insert into public.cult_photo_alerts (site, photo_ids, sent_by) values (x.site, array[p_id], who) returning id into aid;
+    perform public.cult_notify('photos', aid);
+  end if;
   return to_jsonb(saved);
 end $$;
 revoke all on function public.cult_photo_set(bigint, jsonb) from public, anon;
@@ -159,6 +189,9 @@ begin
   else
     update public.cult_photos set deleted_at = now(), deleted_by = who where id = p_id and deleted_at is null;
   end if;
+  insert into public.cult_photo_edits (photo_id, before, after, edited_by)
+    select p_id, public.cult_photo_tagset(x), public.cult_photo_tagset(y), who from public.cult_photos y
+     where y.id = p_id and public.cult_photo_tagset(y) <> public.cult_photo_tagset(x);
   return jsonb_build_object('ok', true);
 end $$;
 revoke all on function public.cult_photo_delete(bigint, boolean) from public, anon;

@@ -248,11 +248,30 @@ begin
   if n = '' or length(n) > 40 or n ~ '[@<>]' then raise exception 'a name is 1 to 40 letters'; end if;
   n := upper(left(n, 1)) || substr(n, 2);
   insert into public.cult_notes_people as p (name, added_by) values (n, public.cult_jwt_email())
-  on conflict (name) do update set active = true;
+  on conflict (name) do update set active = true,   -- back on the list: who put it back, and when
+    changed_by = case when p.active then p.changed_by else excluded.added_by end, changed_at = case when p.active then p.changed_at else now() end;
   return jsonb_build_object('ok', true, 'name', n);
 end $$;
 revoke all on function public.cult_notes_person_add(text) from public, anon;
 grant execute on function public.cult_notes_person_add(text) to authenticated;
+
+-- a name taken off the crew list (a typo, someone who left) or put back (Gianni, 2026-12-09: "make sure other stuff that is input
+-- manually by the employees can also be edited"): by anyone who may check off; the name stays in the lines that name it, and who
+-- took it off or put it back, and when, is kept
+alter table public.cult_notes_people add column if not exists changed_by text;
+alter table public.cult_notes_people add column if not exists changed_at timestamptz;
+create or replace function public.cult_notes_person_set(p_name text, p_active boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.cult_can_work() then raise exception 'not allowed'; end if;
+  if p_active is null then raise exception 'on the list or off it'; end if;
+  if not exists (select 1 from public.cult_notes_people where name = p_name) then raise exception 'That name isn''t on the crew list'; end if;
+  update public.cult_notes_people set active = p_active, changed_by = public.cult_jwt_email(), changed_at = now()
+   where name = p_name and active <> p_active;
+  return jsonb_build_object('ok', true, 'name', p_name, 'active', p_active);
+end $$;
+revoke all on function public.cult_notes_person_set(text, boolean) from public, anon;
+grant execute on function public.cult_notes_person_set(text, boolean) to authenticated;
 
 -- the days each facility's list had a task marked done (Gianni, 2026-12-03: "The stuff from the previous days shouldn't be
 -- auto carried over unless it was marked completed the previous day"): the page carries a task still to do over from a day
