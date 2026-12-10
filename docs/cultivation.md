@@ -1274,7 +1274,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   whose cross is "<hunt> #<num>" (Metrc's name for it or the start of it: "King Tide" for King Tide 23), and nothing below
   a batch that doesn't fit counts; the others show as "+n batches of other strains". A keeper's runs after its call are
   production and stay off its rows. The hunt's Order of operations counts these too (clones cut, flowered, harvested, a
-  rerun in flower).
+  rerun in flower). When the trace job last read Metrc over 7 hours ago (it runs every 3), the hunt page says when.
 - **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
   see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
   mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,

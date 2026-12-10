@@ -2479,6 +2479,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     "what is written down comes first; Metrc fills the rest in grey; a run Metrc has and nobody wrote down can be written down from it");
   ok(/const pr = !r && PM\[p\.id\] \? PM\[p\.id\]\.runs\.find\(x => x\.run === next\) : null/.test(html) && /cult_hunt_metrc: a => \{/.test(html),
     "a new run starts from the pheno's own Metrc run; the preview answers the Metrc read");
+  ok(/if \(!isFinite\(at\) \|\| Date\.now\(\) - at > 7 \* 3600e3\) x \+= `<p class="warn" style="margin:8px 0 0">\$\{isFinite\(at\) \? `Metrc's plant tags were last read /.test(html),
+    "the hunt page says when the trace job last read Metrc, once that is over 7 hours ago (it runs every 3)");
 }
 // the veg rooms' maps (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can see
 // the shape of the room and what strains are in there", then "Yes, build it"): the crew put strains on tables, the rest fill in
