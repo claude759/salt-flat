@@ -1158,6 +1158,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   While it is open every room's history is read for it (`otHist`, cached an hour). Every run's clone cut shows (Metrc's
   day the clones were entered for the runs in the room and before; the next run's from the calendar or the plan), and
   each past run's drying and trim.
+  **A Today button** (Gianni, same day: "a today button right here to center things", pointing at the empty corner
+  above Room): the corner over the room names holds a cyan Today button (the Show button's look) that scrolls the lanes so
+  today sits in the middle of what is in view (`otToday`; smoothly, unless the device asks for less motion). The timeline
+  still opens on the Monday of last week.
 - **Strains and Pheno hunts** (Gianni, 2026-12-10, of Scotti's "Can we have a area for strain catalog and pheno hunts
   that are actively going on": "add a page called strains (it should show all strains currently growing whether that's in
   flower or veg). But we also need to do something to track pheno hunts [sub page on strain page]"): a Strains button at

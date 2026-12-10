@@ -1717,6 +1717,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /otKeep\(\);   \/\/ the timeline keeps its place too\n  el\.innerHTML = h;\n  otPlace\(\);/.test(html)
     && /otHist\(\);   \/\/ and every room's, for the timeline's past, while it is open/.test(html) && /if \(!S\.ovTlShut\) \{ otPlace\(\); otHist\(\); \}/.test(html),
     "the timeline reaches back to the rooms' earliest run on record (up to a year), opens on last week, keeps its place by its days, and reads each room's history while open");
+  // (2026-12-10, Gianni: "a today button right here to center things")
+  ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span>Room<\/span><\/div>/.test(html)
+    && /const view = w\.clientWidth - \(c \? c\.getBoundingClientRect\(\)\.width : 0\), mid = CM\.diff\(g\.dataset\.w0, CM\.todayLA\(\)\) \* OT_DW \+ OT_DW \/ 2;/.test(html)
+    && /w\.scrollTo\(\{ left: Math\.max\(0, Math\.round\(mid - view \/ 2\)\), behavior: calm \? 'auto' : 'smooth' \}\);/.test(html)
+    && /if \(e\.target\.closest\('\[data-ottoday\]'\)\) \{ otToday\(\); return; \}/.test(html) && /\.ot-today\{all:unset;cursor:pointer;/.test(html),
+    "the timeline's corner has a Today button that scrolls today to the middle of the lanes");
   // (2026-12-09, Gianni: "Yes, restyle them" to the room pages, Veg, Alerts and Trim Yields matching the Overview)
   ok(/<table class="ovx ovx-v">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody><\/table>/.test(html) && /\.panel \.ovx\{--bg:var\(--panel\)\}/.test(html)
     && /<th class="gx1 gs" colspan="\$\{maxPast\}"><i class="dot"><\/i>Trims<\/th>/.test(html) && /<th class="gx4 gs" colspan="2"><i class="dot"><\/i>To come<\/th>/.test(html)

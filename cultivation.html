@@ -925,7 +925,9 @@
   .ovx-f.ovtl.shut .chev{transform:none} .ovx-f.ovtl:not(.shut) .chev{transform:rotate(180deg)}
   .ot-g{--ot-fw:96px;--ot-rw:118px;display:grid;position:relative;grid-template-rows:30px 36px;grid-auto-rows:54px;font-size:12px;font-variant-numeric:tabular-nums}
   .ot-c{position:sticky;z-index:4;background:var(--bg);box-sizing:border-box;border-top:1px solid var(--line);padding:6px 8px;overflow:hidden;min-width:0;text-align:left}
-  .ot-rh{grid-column:1 / span 2;grid-row:1 / span 2;left:0;z-index:5;display:flex;align-items:flex-end;padding:0 8px 7px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--muted);border-top:3px solid transparent;border-bottom:1.5px solid var(--line)}
+  .ot-rh{grid-column:1 / span 2;grid-row:1 / span 2;left:0;z-index:5;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:0 8px 7px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--muted);border-top:3px solid transparent;border-bottom:1.5px solid var(--line)}
+  .ot-today{all:unset;cursor:pointer;margin-top:4px;box-sizing:border-box;height:20px;line-height:18px;padding:0 10px;border-radius:20px;font-size:11.5px;font-weight:700;letter-spacing:normal;text-transform:none;color:var(--gx-tl-t);background:color-mix(in srgb,var(--gx-tl) 12%,var(--bg));border:1px solid color-mix(in srgb,var(--gx-tl) 55%,var(--bg))}
+  .ot-today:hover{background:color-mix(in srgb,var(--gx-tl) 26%,var(--bg))} .ot-today:focus-visible{outline:2px solid var(--gx-tl);outline-offset:2px}
   .ot-fac{grid-column:1;left:0;font-weight:700;font-size:13px;color:var(--text);border-top-color:var(--line2);white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
   .ot-fac:hover .fn{text-decoration:underline} .ot-fac:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   .ot-fac small{display:block;font-weight:400;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
@@ -7339,7 +7341,10 @@ function ovWire(el) {
   const og = el.querySelector('#ov-tl .ot-g');
   if (og && !og.dataset.w) {
     og.dataset.w = '1';
-    og.addEventListener('click', e => { const t = e.target.closest('[data-otk],[data-otday],[data-otfac]'); if (t && og.contains(t)) { e.stopPropagation(); otOpen(t); } });
+    og.addEventListener('click', e => {
+      if (e.target.closest('[data-ottoday]')) { otToday(); return; }   // the corner's Today button
+      const t = e.target.closest('[data-otk],[data-otday],[data-otfac]'); if (t && og.contains(t)) { e.stopPropagation(); otOpen(t); }
+    });
     og.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-otk],[data-otfac]')) { e.preventDefault(); e.stopPropagation(); otOpen(e.target); } });
   }
   // a facility's line folds or opens its rooms, kept on the device
@@ -7741,6 +7746,16 @@ function otPlace(again) {
   const P = S.otAt;
   w.scrollLeft = P && P.w0 ? P.left + CM.diff(g.dataset.w0, P.w0) * OT_DW : CM.diff(g.dataset.w0, otStart(CM.todayLA())) * OT_DW;
 }
+// today in the middle of the lanes (Gianni, 2026-12-10: "a today button right here to center things"): the corner's Today
+// button scrolls there, smoothly unless the device asks for less motion
+function otToday() {
+  const w = document.querySelector('#ov-tl .ovx-w'), g = w && w.querySelector('.ot-g'), c = g && g.querySelector('.ot-rh');
+  if (!g || !w.clientWidth) return;
+  const view = w.clientWidth - (c ? c.getBoundingClientRect().width : 0), mid = CM.diff(g.dataset.w0, CM.todayLA()) * OT_DW + OT_DW / 2;
+  let calm = false;
+  try { calm = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* smooth */ }
+  w.scrollTo({ left: Math.max(0, Math.round(mid - view / 2)), behavior: calm ? 'auto' : 'smooth' });
+}
 // each room's history, read for the timeline while it is open; each answer draws the Overview again (loadHistory, ovSoon)
 function otHist() { if (!S.ovTlShut) for (const id of S.otCtx.keys()) loadHistory(id); }
 let otCx = null, otFont = '';
@@ -7858,7 +7873,7 @@ function ovTlHTML(groups, today) {
     + `<div class="ovx-w"><div class="ot-g" data-w0="${W0}" style="width:calc(${LW} + ${W}px);grid-template-columns:var(--ot-fw) var(--ot-rw) ${W}px">`
     + `<div class="ot-bg" style="left:${LW};top:${top}px;width:${W}px">${bg}</div>`
     + `<div class="ot-now" style="left:calc(${LW} + ${x(today) + OT_DW / 2 - 1}px);top:${top}px" title="Today"></div>`
-    + `<div class="ot-c ot-rh">Room</div><div class="ot-band">${mo}</div><div class="ot-days">${dd}</div>${rows}</div></div></div>`;
+    + `<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today</button><span>Room</span></div><div class="ot-band">${mo}</div><div class="ot-days">${dd}</div>${rows}</div></div></div>`;
 }
 /* ----- the timeline's cards: a press on a bar, a harvest, a dry, a mark, a day or a facility opens a card about only that
    (Gianni, 2026-12-09: "everything should be clickable to get more info"), in the Next trims cards' look (Gianni,
