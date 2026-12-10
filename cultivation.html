@@ -452,6 +452,7 @@
   .rg-z{font-weight:600;font-size:13px} .rg-p{font-size:12.5px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
   .rg-l{display:none} .rg-r.done{font-size:13px;color:var(--muted)} .rg-r.done .rg-v{font-variant-numeric:tabular-nums}
   .rg-by{font-size:12px;color:var(--faint)} .rg-by .btn{padding:0 6px}
+  .rg-ed,.ro-ed{display:block} .rg-eb{grid-column:1/-1;font-size:12px;color:var(--faint)} td.ro-act{white-space:nowrap}
   .rg-keep{font-size:12.5px;color:var(--muted)}
   .lnk2{all:unset;cursor:pointer;color:var(--accent);text-decoration:underline;text-underline-offset:2px;margin-left:6px}
   .rg-ecb{display:flex;gap:4px} .rg-ecb input{flex:1}
@@ -2792,7 +2793,7 @@ const READS = {
   meta: () => sb.from('cult_metrc_meta').select('license,synced_at,changed_at,note'),
   done: () => sb.from('cult_task_done').select('room_id,cycle,task_key,status,note,moved_to,done_at,done_by').gte('cycle', CM.addDays(CM.todayLA(), -200)),
   oneoffs: () => sb.from('cult_room_tasks').select('id,room_id,due,kind,text,status,note,created_by,done_at,done_by').gte('due', CM.addDays(CM.todayLA(), -200)),
-  runoff: () => sb.from('cult_runoff').select('id,room_id,day,zone,cup_ml,feed_ph,feed_ec,tray_ml,runoff_ph,runoff_ec,runoff_ec_over,runoff_pct,note,created_by,created_at').gte('day', CM.addDays(CM.todayLA(), -40)).order('day', { ascending: false }).order('created_at', { ascending: false }).limit(1000),
+  runoff: () => sb.from('cult_runoff').select('id,room_id,day,zone,cup_ml,feed_ph,feed_ec,tray_ml,runoff_ph,runoff_ec,runoff_ec_over,runoff_pct,note,created_by,created_at,edited_by,edited_at').gte('day', CM.addDays(CM.todayLA(), -40)).order('day', { ascending: false }).order('created_at', { ascending: false }).limit(1000),
   // every row, a page at a time (the server hands at most 1,000 a request; a short page is the last)
   plants: async () => {
     const out = [];
@@ -8702,31 +8703,45 @@ const roOR = v => /^or$/i.test(String(v == null ? '' : v).trim());
 const roDraftIssues = d => CM.runoffIssues({ runoff_ec_over: roOR(d && d.runoff_ec), runoff_ec: d && !roOR(d.runoff_ec) && !Number.isNaN(roNum(d.runoff_ec)) ? roNum(d.runoff_ec) : null,
   runoff_ph: d && !Number.isNaN(roNum(d.runoff_ph)) ? roNum(d.runoff_ph) : null }, S.roRange);
 const roWarnHTML = L => L.map(x => `<span>${esc(x.text)}</span>`).join('');
-const roTyped = () => !!(S.runoffForm && Object.values(S.runoffForm.draft || {}).some(d => Object.values(d || {}).some(v => String(v).trim() !== '')));
-// the open form: { day, draft: { zone: { field: typed } } }; what is typed survives a redraw and a change of day
+const roTyped = () => !!(S.runoffForm && (Object.keys(S.runoffForm.edits || {}).length || Object.values(S.runoffForm.draft || {}).some(d => Object.values(d || {}).some(v => String(v).trim() !== ''))));
+// the open form: { day, draft: { zone: { field: typed } }, edits: { row id: { field: typed } } }; what is typed in a new line
+// survives a redraw and a change of day. Edit on a logged line (Gianni, 2026-12-09: "we need to be able to edit stuff after it's
+// been submitted") types over it in place until Save or Cancel edit; the line then says who edited it last and when (same day:
+// "we also need to be able to see when it was edited and by who"), cult_runoff_set
+const roEdWho = r => (r.edited_at ? `Edited by ${whoName(r.edited_by)} · ${whenSaid(r.edited_at)}` : '');
+// a logged line and its edit say the same (numbers, OR, note): nothing to save
+const roSame = (r, s) => RO_F.every(([k]) => (r[k] == null ? null : +r[k]) === s[k]) && !!r.runoff_ec_over === !!s.runoff_ec_over && (r.note || null) === (s.note || null);
 function roFormHTML(V, canEdit) {
-  const F = S.runoffForm, today = CM.todayLA(), day = CM.isDay(F.day) ? F.day : today, lines = roLines(V);
+  const F = S.runoffForm, today = CM.todayLA(), day = CM.isDay(F.day) ? F.day : today, lines = roLines(V), E = F.edits || {};
   const have = V.runoff.filter(r => r.day === day);
   let open = 0;
   const hd = `<div class="rg-h" aria-hidden="true"><span>Zone</span>${RO_F.map(f => `<span>${f[1]}</span>`).join('')}<span>%</span><span>Note</span></div>`;
   const line = z => {
     const got = have.filter(r => (z ? +r.zone === z : r.zone == null));
     if (got.length) return got.map(r => {
+      if (E[r.id]) { open++; return typeLine(z, E[r.id], r); }
       const mine = S.me && r.created_by === S.me.email && Date.now() - Date.parse(r.created_at) < 864e5;
       const bad = CM.runoffIssues(r, S.roRange);
       return `<div class="rg-r done"><span class="rg-z">${z ? `Zone ${z}` : 'Room'}</span>${RO_F.map(f => `<span class="rg-v${bad.some(x => x.f === f[0]) ? ' w' : ''}"><span class="rg-l">${f[1]}</span>${esc(roVal(r, f[0]))}</span>`).join('')}`
         + `<span class="rg-p">${r.runoff_pct != null ? esc(r.runoff_pct) + '%' : ''}</span><span class="rg-by">${esc(roWho(r))}${r.note ? ` · ${esc(r.note)}` : ''}`
-        + `${canEdit || mine ? ` <button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove ${z ? `zone ${z}` : 'this'} row">×</button>` : ''}</span>`
+        + ` <button class="btn ghost" type="button" data-roed="${r.id}" aria-label="Edit ${z ? `zone ${z}` : 'this'} line">Edit</button>`
+        + `${canEdit || mine ? ` <button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove ${z ? `zone ${z}` : 'this'} row">×</button>` : ''}`
+        + `${r.edited_at ? `<span class="rg-ed">${esc(roEdWho(r))}</span>` : ''}</span>`
         + `${bad.length ? `<div class="rg-w">${roWarnHTML(bad)}</div>` : ''}</div>`;
     }).join('');
     open++;
-    const d = (F.draft || {})[z] || {}, n = k => (roNum(d[k]) == null || Number.isNaN(roNum(d[k])) ? null : roNum(d[k])), pct = CM.runoffPct({ cup_ml: n('cup_ml'), tray_ml: n('tray_ml') });
-    return `<div class="rg-r" data-rz="${z}"><span class="rg-z">${z ? `Zone ${z}` : 'Room'}</span>`
+    return typeLine(z, (F.draft || {})[z] || {}, null);
+  };
+  // a line to type: a zone not logged yet (d: its draft), or a logged line being edited (r: the row, d: its edit)
+  const typeLine = (z, d, r) => {
+    const n = k => (roNum(d[k]) == null || Number.isNaN(roNum(d[k])) ? null : roNum(d[k])), pct = CM.runoffPct({ cup_ml: n('cup_ml'), tray_ml: n('tray_ml') });
+    return `<div class="rg-r${r ? ' ed' : ''}" data-rz="${z}"${r ? ` data-rid="${r.id}"` : ''}><span class="rg-z">${z ? `Zone ${z}` : 'Room'}</span>`
       + RO_F.map(([k, l]) => (k === 'runoff_ec'   // the meter reads OR above 9: a button, since the number pad has no letters
         ? `<label class="rg-ec"><span class="rg-l">${l}</span><span class="rg-ecb"><input type="text" inputmode="decimal" autocomplete="off" data-rf="${k}" value="${esc(d[k] ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} ${l.toLowerCase()}">`
           + `<button type="button" class="rg-or" data-ror aria-pressed="${roOR(d[k])}" title="The meter reads OR (over range)" aria-label="${z ? `Zone ${z}` : 'Room'}: the meter reads OR">OR</button></span></label>`
         : `<label><span class="rg-l">${l}</span><input type="text" inputmode="decimal" autocomplete="off" data-rf="${k}" value="${esc(d[k] ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} ${l.toLowerCase()}"></label>`)).join('')
       + `<span class="rg-p" data-rp>${pct != null ? pct + '%' : ''}</span><label class="rg-n"><span class="rg-l">Note</span><input type="text" data-rf="note" maxlength="500" value="${esc(d.note ?? '')}" aria-label="${z ? `Zone ${z}` : 'Room'} note"></label>`
+      + (r ? `<div class="rg-eb">${esc([roWho(r), roEdWho(r)].filter(Boolean).join(' · '))} <button class="lnk2" type="button" data-roedx="${r.id}">Cancel edit</button></div>` : '')
       + `<div class="rg-w" data-rw aria-live="polite">${roWarnHTML(roDraftIssues(d))}</div></div>`;
   };
   const body = (lines.length ? lines : [0]).map(line).join('');
@@ -8747,7 +8762,7 @@ function runoffBody(V, canWork, canEdit, today) {
       const mine = S.me && r.created_by === S.me.email && Date.now() - Date.parse(r.created_at) < 864e5;
       const bad = CM.runoffIssues(r, S.roRange);
       h += `<tr><td>${esc(CM.short(r.day))}</td><td>${r.zone == null ? '' : r.zone}</td>${RO_F.map(f => `<td class="n${bad.some(x => x.f === f[0]) ? ' w' : ''}"${bad.some(x => x.f === f[0]) ? ` title="${esc(bad.find(x => x.f === f[0]).text)}"` : ''}>${esc(roVal(r, f[0]))}</td>`).join('')}<td class="n">${r.runoff_pct ?? ''}</td>
-        <td class="muted">${esc(String(r.created_by || '').split('@')[0])}${r.note ? ` · ${esc(r.note)}` : ''}</td><td>${canEdit || mine ? `<button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove this row">×</button>` : ''}</td></tr>`;
+        <td class="muted">${esc(whoName(r.created_by))}${r.note ? ` · ${esc(r.note)}` : ''}${r.edited_at ? `<span class="ro-ed">${esc(roEdWho(r))}</span>` : ''}</td><td class="ro-act">${canWork ? `<button class="btn ghost" type="button" data-roed="${r.id}" aria-label="Edit this row">Edit</button>` : ''}${canEdit || mine ? ` <button class="btn ghost" type="button" data-rodel="${r.id}" aria-label="Remove this row">×</button>` : ''}</td></tr>`;
     }
     h += '</tbody></table></div>';
   } else if (!S.runoffForm) h += '<p class="muted" style="margin:0">No runoff logged here yet.</p>';
@@ -8762,6 +8777,18 @@ function roOpen(room, day) {
   S.runoffForm = { day, draft: {} }; S.peek.runoff = 1; renderRoom(room);
   const p = document.querySelector('#view-room .panel[data-p="runoff"]'); if (p) p.scrollIntoView({ block: 'start' });
   const f = document.querySelector('#view-room .rg-r:not(.done) input'); if (f) f.focus({ preventScroll: true });
+}
+// Edit on a logged line (the form's or the log's): that day's form, the line filled with what was logged, to type over
+function roEdit(V, id) {
+  const r = V.runoff.find(x => x.id === id);
+  if (!r) return;
+  if (!S.runoffForm || S.runoffForm.day !== r.day) roOpen(V.room, r.day);
+  const F = S.runoffForm;
+  if (!F || F.day !== r.day) return;   // the numbers typed for another day were kept
+  F.edits = F.edits || {};
+  if (!F.edits[id]) F.edits[id] = Object.fromEntries(RO_F.map(([k]) => [k, String(roVal(r, k))]).concat([['note', r.note || '']]));
+  renderRoom(V.room);
+  const f = document.querySelector(`#view-room .rg-r[data-rid="${id}"] input`); if (f) f.focus({ preventScroll: true });
 }
 // the runoff range, changed by an admin (the head grower): four numbers, saved for every room
 function roRangePop(V, anchor) {
@@ -8800,14 +8827,17 @@ function wireRunoff(V) {
     if (error) { alert("Couldn't remove it: " + error.message); return; }
     await loadAll(true, ['runoff']); render();
   });
+  for (const b of document.querySelectorAll('#view-room [data-roed]')) b.addEventListener('click', e => { e.stopPropagation(); roEdit(V, +b.dataset.roed); });
   const F = S.runoffForm;
   if (!F || !$('ro-cancel')) return;
+  for (const b of document.querySelectorAll('#view-room [data-roedx]')) b.addEventListener('click', e => { e.stopPropagation(); if (F.edits) delete F.edits[b.dataset.roedx]; renderRoom(V.room); });
   const msg = $('ro-msg'), box = document.querySelector('#view-room .rg'), dayIn = $('ro-day');
   // what is typed is kept per zone (a redraw, a change of day); the line's % follows the two amounts
   box.addEventListener('input', e => {
     const i = e.target, r = i.closest('[data-rz]');
     if (!r || !i.dataset.rf) return;
-    const z = r.dataset.rz, d = (F.draft[z] = F.draft[z] || {});
+    const z = r.dataset.rz, d = r.dataset.rid ? (F.edits || {})[r.dataset.rid] : (F.draft[z] = F.draft[z] || {});
+    if (!d) return;
     d[i.dataset.rf] = i.value;
     const a = roNum(d.cup_ml), t = roNum(d.tray_ml), pct = CM.runoffPct({ cup_ml: Number.isNaN(a) ? null : a, tray_ml: Number.isNaN(t) ? null : t });
     const o = r.querySelector('[data-rp]'); if (o) o.textContent = pct != null ? pct + '%' : '';
@@ -8829,7 +8859,7 @@ function wireRunoff(V) {
     const v = dayIn.value, today = CM.todayLA();
     if (v === F.day || S.runoffForm !== F) return;
     if (!CM.isDay(v) || v > today) { msg.textContent = 'Pick a day, today or before.'; dayIn.value = F.day; return; }
-    F.day = v; renderRoom(V.room);
+    F.day = v; F.edits = {}; renderRoom(V.room);   // an edit is of the other day's line
     if (keep) { const d2 = $('ro-day'); if (d2) d2.focus({ preventScroll: true }); }
   };
   dayIn.addEventListener('change', () => { clearTimeout(roDayT); roDayT = setTimeout(() => applyDay(document.activeElement === dayIn), 900); });
@@ -8841,9 +8871,10 @@ function wireRunoff(V) {
   save.addEventListener('click', async () => {
     const day = F.day, today = CM.todayLA();
     if (!CM.isDay(day) || day > today) { msg.textContent = 'Pick a day, today or before.'; return; }
-    const todo = [];
+    const todo = [], fix = [];
+    let same = 0;
     for (const r of document.querySelectorAll('#view-room .rg-r[data-rz]')) {
-      const z = +r.dataset.rz, who = z ? `Zone ${z}` : 'The room', row = { day, zone: z || null, note: null };
+      const z = +r.dataset.rz, rid = r.dataset.rid ? +r.dataset.rid : 0, who = z ? `Zone ${z}` : 'The room', row = { day, zone: z || null, note: null };
       for (const i of r.querySelectorAll('input[data-rf]')) {
         if (i.dataset.rf === 'note') { row.note = i.value.trim() || null; continue; }
         if (i.dataset.rf === 'runoff_ec' && roOR(i.value)) { row.runoff_ec_over = true; continue; }   // OR on the meter: no number
@@ -8851,18 +8882,31 @@ function wireRunoff(V) {
         if (Number.isNaN(v)) { msg.textContent = `${who}: ${f[1]} "${i.value.trim()}" isn't a number (use a point, like 6.2).`; i.focus(); return; }
         row[i.dataset.rf] = v;
       }
-      if (RO_F.every(([k]) => row[k] == null) && !row.runoff_ec_over) { if (row.note) { msg.textContent = `${who}: a note needs at least one number.`; return; } continue; }
+      if (RO_F.every(([k]) => row[k] == null) && !row.runoff_ec_over) {
+        if (rid) { msg.textContent = `${who}: a line needs at least one number.`; return; }
+        if (row.note) { msg.textContent = `${who}: a note needs at least one number.`; return; } continue;
+      }
       const bad = RO_F.find(([k, l, lo, hi]) => row[k] != null && !(row[k] >= lo && row[k] <= hi));
       if (bad) { msg.textContent = `${who}: ${bad[1]} is out of range.`; return; }
-      todo.push(row);
+      if (rid) {   // a logged line edited: saved only when something changed
+        const was = V.runoff.find(x => x.id === rid), set = { note: row.note, runoff_ec_over: !!row.runoff_ec_over };
+        for (const [k] of RO_F) set[k] = row[k] ?? null;
+        if (was && roSame(was, set)) { delete F.edits[rid]; same++; continue; }
+        fix.push({ id: rid, zone: z || null, set });
+      } else todo.push(row);
     }
-    if (!todo.length) { msg.textContent = 'Type at least one zone’s numbers.'; return; }
+    if (!todo.length && !fix.length) { if (same) renderRoom(V.room); else msg.textContent = 'Type at least one zone’s numbers.'; return; }
     save.disabled = true; msg.textContent = 'Saving…';
     const failed = [];
     for (const row of todo) {
       const { error } = await sb.rpc('cult_runoff_add', { p_room: V.room.id, p_row: row });
       if (error) failed.push([row.zone, error.message]);
       else delete F.draft[row.zone || 0];   // saved: its line now shows what was logged
+    }
+    for (const x of fix) {
+      const { error } = await sb.rpc('cult_runoff_set', { p_id: x.id, p_row: x.set });
+      if (error) failed.push([x.zone, error.message]);
+      else delete F.edits[x.id];   // saved: the line shows the new numbers, who edited it and when
     }
     await loadAll(true, ['runoff', 'oneoffs']);   // the one-offs too: a reading out of range made a task
     if (!failed.length && S.runoffForm === F) S.runoffForm = false;   // only its own form: another day's may have opened meanwhile
@@ -9590,6 +9634,9 @@ function demoClient(D) {
       return { ok: true, id: r.id }; },
     cult_room_history: a => (D.history && D.history[a.p_room]) || { v: 1, harvests: [], trims: [], fresh: {} },
     cult_runoff_delete: a => { const r = T.cult_runoff.find(x => x.id === a.p_id); r.deleted_at = 'now'; return { ok: true }; },
+    cult_runoff_set: a => { const r = T.cult_runoff.find(x => x.id === a.p_id);
+      Object.assign(r, { cup_ml: null, feed_ph: null, feed_ec: null, tray_ml: null, runoff_ph: null, runoff_ec: null, runoff_ec_over: false, note: null }, a.p_row, { edited_by: PV, edited_at: new Date().toISOString() });
+      r.runoff_pct = CM.runoffPct(r); return { ok: true, changed: true }; },
     cult_task_mark: a => { T.cult_task_done = T.cult_task_done.filter(d => !(d.room_id === a.p_room && d.cycle === a.p_cycle && d.task_key === a.p_task));
       if (a.p_done) T.cult_task_done.push({ room_id: a.p_room, cycle: a.p_cycle, task_key: a.p_task, done_at: new Date().toISOString(), done_by: 'preview' }); return { ok: true }; },
     cult_zones_set: a => { T.cult_zones = T.cult_zones.filter(z => z.room_id !== a.p_room).concat(a.p_zones.map(({ metrc, ...z }) => ({ room_id: a.p_room, ...z, metrc_strain: metrc || null }))); return { ok: true }; },

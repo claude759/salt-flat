@@ -788,6 +788,21 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   a card per zone with each box named, at 16px. Save logs each typed zone (`cult_runoff_add`, unchanged) and closes only its
   own form; what fails stays typed. Without check-off permission the task opens the log, read only. The runoff read is the
   last 40 days. The form holds the page's redraws only while something is typed in it.
+  **Edit** (Gianni, 2026-12-09, after Misty saved 15th Room C's zone 2 with its runoff amount left out: "we need to be able to
+  edit stuff after it's been submitted", then "we also need to be able to see when it was edited and by who"): every logged
+  line has Edit, in the day's form and in the log under it (the log's opens that day's form). The line turns back into its
+  boxes, filled with what was logged, with Cancel edit; Save saves it with the day's new lines (`cult_runoff_set`), only when
+  something changed. Its numbers, OR and note change; the day and zone don't (× and log it again; × stays an editor's, or
+  whoever logged it within a day). Anyone who may log runoff at the room's facility may edit any line there (`cult_can_work`,
+  `cult_scope_guard`). The line keeps who logged it and when and says "Edited by <name> · <when>" under it (`edited_by`,
+  `edited_at`, the last edit); each edit keeps the line as it was before and after in `cult_runoff_edits` (no page reads it;
+  read from Gianni's Mac). The flag trigger follows the new numbers: the same things still out of range keep their flags and
+  task, which take the new numbers (a flag already emailed keeps what it said; a task started or completed keeps its words);
+  anything else sets the old flags aside ('reading edited'), takes their task while nobody has started it, and flags the new
+  numbers as a new reading (emailed once). An open edit holds the redraws like typed numbers; changing the form's day drops
+  it. Applied from Gianni's Mac (`~/claude-sql/pending/cult-runoff-edit.sql`, the same text as `supabase/cultivation.sql`
+  and `cult-runoff-range.sql`), checked with a rolled-back run as a 15th St grower and an Olympic grower
+  (`cult-runoff-edit-verify.sql`, 21 of 21).
 - **Tasks.** A tick belongs to the cycle it was made in and still counts after the flip is corrected by up to 3 weeks;
   an untick clears it under every date it is stored under. A past task not ticked shows as not ticked for 3 days, then
   just past.

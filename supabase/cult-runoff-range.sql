@@ -72,12 +72,16 @@ end $$;
 revoke all on function public.cult_runoff_range_set(numeric, numeric, numeric, numeric) from public, anon;
 grant execute on function public.cult_runoff_range_set(numeric, numeric, numeric, numeric) to authenticated;
 
--- a reading logged: what is out of range becomes flags and one task; a reading removed takes its untouched task with it
+-- a reading logged: what is out of range becomes flags and one task; a reading removed takes its untouched task with it.
+-- A reading edited (cult_runoff_set, 2026-12-09): the same things still wrong keep their flags and task, which take the new
+-- numbers (a flag already emailed keeps what it said; a task someone started or completed keeps its words); anything else wrong
+-- now, or nothing, sets the old flags aside ('reading edited'), takes their task while nobody has started it, and flags the new
+-- numbers as a new reading is flagged (emailed once like any other).
 create or replace function public.cult_runoff_flag_tg() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
-  g public.cult_runoff_range; whats text[] := '{}'; vals numeric[] := '{}'; words text[] := '{}';
-  ecr text; phr text; flush boolean := false; tid bigint; i int;
+  g public.cult_runoff_range; whats text[] := '{}'; vals numeric[] := '{}'; wds text[] := '{}'; was text[];
+  ecr text; phr text; flush boolean := false; tid bigint; i int; txt text;
   ecf constant text := 'FM990.00'; phf constant text := 'FM990.09';
 begin
   if tg_op = 'UPDATE' then
@@ -85,43 +89,63 @@ begin
       update public.cult_room_tasks t set deleted_at = now(), deleted_by = 'runoff check'
        where t.id in (select f.task_id from public.cult_runoff_flags f where f.runoff_id = new.id) and t.status = 'open' and t.deleted_at is null;
       update public.cult_runoff_flags set note = 'reading removed' where runoff_id = new.id and emailed_at is null and note is null;
+      return new;
     end if;
-    return new;
+    if new.deleted_at is not null
+       or (new.runoff_ec, new.runoff_ph, new.runoff_ec_over) is not distinct from (old.runoff_ec, old.runoff_ph, old.runoff_ec_over) then
+      return new;
+    end if;
   end if;
   select * into g from public.cult_runoff_range where id;
   if not found then return new; end if;
   ecr := 'keep ' || rtrim(rtrim(to_char(g.ec_min, ecf), '0'), '.') || ' to ' || rtrim(rtrim(to_char(g.ec_max, ecf), '0'), '.');
   phr := 'keep ' || to_char(g.ph_min, phf) || ' to ' || to_char(g.ph_max, phf);
   if new.runoff_ec_over then
-    whats := array_append(whats, 'ec_over'::text); vals := array_append(vals, null::numeric); words := array_append(words, ('runoff EC is over range (OR), ' || ecr)::text); flush := true;
+    whats := array_append(whats, 'ec_over'::text); vals := array_append(vals, null::numeric); wds := array_append(wds, ('runoff EC is over range (OR), ' || ecr)::text); flush := true;
   elsif new.runoff_ec > g.ec_max then
     whats := array_append(whats, 'ec_high'::text); vals := array_append(vals, new.runoff_ec); flush := true;
-    words := array_append(words, ('runoff EC ' || rtrim(rtrim(to_char(new.runoff_ec, ecf), '0'), '.') || ' is too high (' || ecr || ')')::text);
+    wds := array_append(wds, ('runoff EC ' || rtrim(rtrim(to_char(new.runoff_ec, ecf), '0'), '.') || ' is too high (' || ecr || ')')::text);
   elsif new.runoff_ec < g.ec_min then
     whats := array_append(whats, 'ec_low'::text); vals := array_append(vals, new.runoff_ec);
-    words := array_append(words, ('runoff EC ' || rtrim(rtrim(to_char(new.runoff_ec, ecf), '0'), '.') || ' is low (' || ecr || ')')::text);
+    wds := array_append(wds, ('runoff EC ' || rtrim(rtrim(to_char(new.runoff_ec, ecf), '0'), '.') || ' is low (' || ecr || ')')::text);
   end if;
   if new.runoff_ph > g.ph_max then
-    whats := array_append(whats, 'ph_high'::text); vals := array_append(vals, new.runoff_ph); words := array_append(words, ('runoff pH ' || to_char(new.runoff_ph, phf) || ' is high (' || phr || ')')::text);
+    whats := array_append(whats, 'ph_high'::text); vals := array_append(vals, new.runoff_ph); wds := array_append(wds, ('runoff pH ' || to_char(new.runoff_ph, phf) || ' is high (' || phr || ')')::text);
   elsif new.runoff_ph < g.ph_min then
-    whats := array_append(whats, 'ph_low'::text); vals := array_append(vals, new.runoff_ph); words := array_append(words, ('runoff pH ' || to_char(new.runoff_ph, phf) || ' is low (' || phr || ')')::text);
+    whats := array_append(whats, 'ph_low'::text); vals := array_append(vals, new.runoff_ph); wds := array_append(wds, ('runoff pH ' || to_char(new.runoff_ph, phf) || ' is low (' || phr || ')')::text);
+  end if;
+  txt := left(case when flush then 'Flush ' || case when new.zone is null then 'the room' else 'zone ' || new.zone end
+                   else case when new.zone is null then 'Room' else 'Zone ' || new.zone end end || ': ' || array_to_string(wds, '; '), 300);
+  if tg_op = 'UPDATE' then
+    select coalesce(array_agg(f.what order by f.id), '{}') into was from public.cult_runoff_flags f where f.runoff_id = new.id and f.note is null;
+    if was = whats then   -- the same things wrong: the numbers corrected
+      for i in 1 .. cardinality(whats) loop
+        update public.cult_runoff_flags f set value = vals[i], words = wds[i]
+         where f.runoff_id = new.id and f.note is null and f.emailed_at is null and f.what = whats[i];
+      end loop;
+      if cardinality(whats) > 0 then
+        update public.cult_room_tasks t set text = txt
+         where t.id in (select f.task_id from public.cult_runoff_flags f where f.runoff_id = new.id and f.note is null) and t.status = 'open' and t.deleted_at is null;
+      end if;
+      return new;
+    end if;
+    update public.cult_room_tasks t set deleted_at = now(), deleted_by = 'runoff check'
+     where t.id in (select f.task_id from public.cult_runoff_flags f where f.runoff_id = new.id and f.note is null) and t.status = 'open' and t.deleted_at is null;
+    update public.cult_runoff_flags set note = 'reading edited' where runoff_id = new.id and note is null;
   end if;
   if cardinality(whats) = 0 then return new; end if;
   insert into public.cult_room_tasks (room_id, due, kind, text, created_by)
-  values (new.room_id, new.day, 'ACTION',
-          left(case when flush then 'Flush ' || case when new.zone is null then 'the room' else 'zone ' || new.zone end
-                    else case when new.zone is null then 'Room' else 'Zone ' || new.zone end end || ': ' || array_to_string(words, '; '), 300),
-          'runoff check')
+  values (new.room_id, new.day, 'ACTION', txt, 'runoff check')
   returning id into tid;
   for i in 1 .. cardinality(whats) loop
     insert into public.cult_runoff_flags (runoff_id, room_id, day, zone, what, value, words, task_id, by_email)
-    values (new.id, new.room_id, new.day, new.zone, whats[i], vals[i], words[i], tid, new.created_by);
+    values (new.id, new.room_id, new.day, new.zone, whats[i], vals[i], wds[i], tid, coalesce(new.edited_by, new.created_by));
   end loop;
   return new;
 end $$;
 revoke all on function public.cult_runoff_flag_tg() from public, anon, authenticated;
 drop trigger if exists cult_runoff_flag on public.cult_runoff;
-create trigger cult_runoff_flag after insert or update of deleted_at on public.cult_runoff
+create trigger cult_runoff_flag after insert or update of deleted_at, runoff_ec, runoff_ph, runoff_ec_over on public.cult_runoff
   for each row execute function public.cult_runoff_flag_tg();
 
 -- every 5 minutes: a room's flags of a day not emailed yet go out together, once the form's saves have landed (2 minutes);

@@ -836,7 +836,7 @@ assert.equal(CM.runoffPct({ cup_ml: 500, tray_ml: 100 }), 20); assert.equal(CM.r
     "the Overview lists the runoff still to log (today's in every room in flower), and its button opens the room's form for that day; the link leaves the address");
 }
 assert.deepEqual(CM.latestRunoff([{ zone: 2, day: '2026-11-24' }, { zone: 1, day: '2026-11-24' }, { zone: 2, day: '2026-11-20' }]).map(r => [r.zone, r.day]), [[1, '2026-11-24'], [2, '2026-11-24']]); n++;
-for (const f of ['cult_task_set', 'cult_room_task_add', 'cult_room_task_set', 'cult_runoff_add', 'cult_runoff_delete'])
+for (const f of ['cult_task_set', 'cult_room_task_add', 'cult_room_task_set', 'cult_runoff_add', 'cult_runoff_delete', 'cult_runoff_set'])
   ok(html.includes(`sb.rpc('${f}'`), `the page uses ${f}`);
 ok(/canWork = !!\(S\.me && \(S\.me\.work \|\| S\.me\.edit\)\)/.test(html), 'the crew (work) can tick, the editors too');
 ok(/list="kind-list"/.test(html) && !/list="ro-zones"/.test(html), 'the new pick-lists are typable (the runoff form has a line per zone, no zone box)');
@@ -1544,7 +1544,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const q1 = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), q2 = readFileSync(new URL('../supabase/cult-runoff-range.sql', import.meta.url), 'utf8');
     const nf = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
     ok(/add column if not exists runoff_ec_over boolean not null default false;/.test(q1) && /'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note'\)\) then/.test(q1)
-      && /create trigger cult_runoff_flag after insert or update of deleted_at on public\.cult_runoff/.test(q2) && /'runoff check'\)\s+returning id into tid;/.test(q2)
+      && /create trigger cult_runoff_flag after insert or update of deleted_at, runoff_ec, runoff_ph, runoff_ec_over on public\.cult_runoff/.test(q2) && /'runoff check'\)\s+returning id into tid;/.test(q2)
       && /revoke all on table public\.cult_runoff_flags from anon, authenticated;/.test(q2) && /if d0 is null then return 0; end if;/.test(q2)
       && /if not public\.cult_is_admin\(\) then raise exception 'Only an admin can change the runoff range'/.test(q2)
       && /if \(body\.job === "runoff"\) return json\(await runoff\(Number\(body\.id\), body\.dry === true, body\.preview === true\)\);/.test(nf),
@@ -1553,6 +1553,27 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\)/.test(html) && /await loadAll\(true, \['runoff', 'oneoffs'\]\);/.test(html)
       && /<div class="rg-w" data-rw aria-live="polite">/.test(html) && /runoff_ec,runoff_ec_over,runoff_pct/.test(html),
       'the runoff form has an OR button and says what is out of range as it is typed; the alert shows whatever the task use');
+  }
+  // runoff edits (2026-12-09, Gianni: "we need to be able to edit stuff after it's been submitted", then "we also need to be able to
+  // see when it was edited and by who")
+  {
+    const roForm = (html.match(/function roFormHTML\(V, canEdit\) \{[\s\S]*?\n\}/) || [''])[0], wire = (html.match(/function wireRunoff\(V\) \{[\s\S]*?\n\}/) || [''])[0];
+    const q1 = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), q2 = readFileSync(new URL('../supabase/cult-runoff-range.sql', import.meta.url), 'utf8');
+    ok(/data-roed="\$\{r\.id\}"/.test(roForm) && /data-rid="\$\{r\.id\}"/.test(roForm) && /if \(E\[r\.id\]\) \{ open\+\+; return typeLine\(z, E\[r\.id\], r\); \}/.test(roForm)
+      && /data-roedx="\$\{r\.id\}">Cancel edit<\/button>/.test(roForm) && /<span class="rg-ed">\$\{esc\(roEdWho\(r\)\)\}<\/span>/.test(roForm)
+      && /<span class="ro-ed">\$\{esc\(roEdWho\(r\)\)\}<\/span>/.test(html) && /data-roed="\$\{r\.id\}" aria-label="Edit this row">Edit<\/button>/.test(html)
+      && /const roEdWho = r => \(r\.edited_at \? `Edited by \$\{whoName\(r\.edited_by\)\} · \$\{whenSaid\(r\.edited_at\)\}` : ''\);/.test(html)
+      && /note,created_by,created_at,edited_by,edited_at'\)/.test(html) && /function roEdit\(V, id\) \{/.test(html),
+      'a logged runoff line has Edit, in the form and in the log, and says who edited it last and when');
+    ok(/await sb\.rpc\('cult_runoff_set', \{ p_id: x\.id, p_row: x\.set \}\)/.test(wire) && /if \(was && roSame\(was, set\)\) \{ delete F\.edits\[rid\]; same\+\+; continue; \}/.test(wire)
+      && /d = r\.dataset\.rid \? \(F\.edits \|\| \{\}\)\[r\.dataset\.rid\] : \(F\.draft\[z\] = F\.draft\[z\] \|\| \{\}\);/.test(wire)
+      && /Object\.keys\(S\.runoffForm\.edits \|\| \{\}\)\.length/.test(html),
+      'an edit is saved only when something changed, and an open edit holds the redraws like typed numbers');
+    ok(/create or replace function public\.cult_runoff_set\(p_id bigint, p_row jsonb\)/.test(q1) && /if not public\.cult_can_work\(\) then raise exception 'not allowed'; end if;\n  select \* into r from public\.cult_runoff where id = p_id and deleted_at is null for update;/.test(q1)
+      && /edited_at = now\(\), edited_by = who/.test(q1) && /insert into public\.cult_runoff_edits \(runoff_id, before, after, edited_by\)/.test(q1)
+      && /revoke all on table public\.cult_runoff_edits from anon, authenticated;/.test(q1) && /x not in \('cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note'\)/.test(q1)
+      && /update public\.cult_runoff_flags set note = 'reading edited' where runoff_id = new\.id and note is null;/.test(q2) && /if was = whats then/.test(q2),
+      'the database: whoever may log runoff edits a line (numbers, OR, note; never the day or zone), each edit kept with the line before it, and the flags follow the new numbers');
   }
   // reminders start with use (2026-12-03, Gianni: "They've just started using the app today so lets not give them alerts for older stuff")
   {

@@ -1165,6 +1165,63 @@ end $$;
 revoke all on function public.cult_runoff_delete(bigint) from public, anon;
 grant execute on function public.cult_runoff_delete(bigint) to authenticated;
 
+-- Edit (Gianni, 2026-12-09, after a grower saved a line with a number left out: "we need to be able to edit stuff after it's
+-- been submitted", then "we also need to be able to see when it was edited and by who"): whoever may log runoff at the room's
+-- facility (cult_scope_guard) changes a logged line's numbers, OR and note. The line keeps who logged it and when, and says who
+-- edited it last and when (edited_by, edited_at); each edit keeps the line as it was before and after in cult_runoff_edits
+-- (read from Gianni's Mac only). The flag trigger (cult-runoff-range.sql) follows the new numbers.
+alter table public.cult_runoff add column if not exists edited_at timestamptz;
+alter table public.cult_runoff add column if not exists edited_by text;
+create table if not exists public.cult_runoff_edits (
+  id         bigserial primary key,
+  runoff_id  bigint not null references public.cult_runoff(id) on delete cascade,
+  before     jsonb not null,
+  after      jsonb not null,
+  edited_at  timestamptz not null default now(),
+  edited_by  text
+);
+create index if not exists cult_runoff_edits_row on public.cult_runoff_edits (runoff_id);
+alter table public.cult_runoff_edits enable row level security;
+revoke all on table public.cult_runoff_edits from anon, authenticated;
+
+create or replace function public.cult_runoff_set(p_id bigint, p_row jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r public.cult_runoff; k text; ov boolean := false; who text := public.cult_jwt_email(); b jsonb; a jsonb;
+begin
+  if not public.cult_can_work() then raise exception 'not allowed'; end if;
+  select * into r from public.cult_runoff where id = p_id and deleted_at is null for update;
+  if r.id is null then raise exception 'That runoff line isn''t there any more (removed?)'; end if;
+  if jsonb_typeof(p_row) is distinct from 'object' then raise exception 'p_row must be an object'; end if;
+  if exists (select 1 from jsonb_object_keys(p_row) x where x not in ('cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec', 'runoff_ec_over', 'note')) then
+    raise exception 'unknown field';
+  end if;
+  if p_row ? 'runoff_ec_over' and jsonb_typeof(p_row->'runoff_ec_over') not in ('boolean', 'null') then raise exception 'runoff_ec_over must be true or false'; end if;
+  ov := coalesce((p_row->>'runoff_ec_over')::boolean, false);
+  if ov and (p_row->>'runoff_ec') is not null then raise exception 'OR means the meter read over range: leave the runoff EC number out'; end if;
+  foreach k in array array['cup_ml', 'feed_ph', 'feed_ec', 'tray_ml', 'runoff_ph', 'runoff_ec'] loop
+    if p_row ? k and jsonb_typeof(p_row->k) not in ('number', 'null') then raise exception '% must be a number', k; end if;
+  end loop;
+  if coalesce(p_row->>'cup_ml', p_row->>'feed_ph', p_row->>'feed_ec', p_row->>'tray_ml', p_row->>'runoff_ph', p_row->>'runoff_ec') is null and not ov then
+    raise exception 'a line needs at least one reading (remove it instead)';
+  end if;
+  if p_row ? 'note' and (jsonb_typeof(p_row->'note') not in ('string', 'null') or length(coalesce(p_row->>'note', '')) > 500) then raise exception 'a note is up to 500 characters'; end if;
+  b := jsonb_build_object('cup_ml', r.cup_ml, 'feed_ph', r.feed_ph, 'feed_ec', r.feed_ec, 'tray_ml', r.tray_ml, 'runoff_ph', r.runoff_ph,
+         'runoff_ec', r.runoff_ec, 'runoff_ec_over', r.runoff_ec_over, 'note', r.note);
+  a := jsonb_build_object('cup_ml', (p_row->>'cup_ml')::numeric, 'feed_ph', (p_row->>'feed_ph')::numeric, 'feed_ec', (p_row->>'feed_ec')::numeric,
+         'tray_ml', (p_row->>'tray_ml')::numeric, 'runoff_ph', (p_row->>'runoff_ph')::numeric, 'runoff_ec', (p_row->>'runoff_ec')::numeric,
+         'runoff_ec_over', ov, 'note', nullif(btrim(coalesce(p_row->>'note', '')), ''));
+  if a = b then return jsonb_build_object('ok', true, 'changed', false); end if;   -- nothing changed: not an edit
+  update public.cult_runoff
+     set cup_ml = (a->>'cup_ml')::numeric, feed_ph = (a->>'feed_ph')::numeric, feed_ec = (a->>'feed_ec')::numeric, tray_ml = (a->>'tray_ml')::numeric,
+         runoff_ph = (a->>'runoff_ph')::numeric, runoff_ec = (a->>'runoff_ec')::numeric, runoff_ec_over = ov, note = a->>'note',
+         edited_at = now(), edited_by = who
+   where id = p_id;
+  insert into public.cult_runoff_edits (runoff_id, before, after, edited_by) values (p_id, b, a, who);
+  return jsonb_build_object('ok', true, 'changed', true);
+end $$;
+revoke all on function public.cult_runoff_set(bigint, jsonb) from public, anon;
+grant execute on function public.cult_runoff_set(bigint, jsonb) to authenticated;
+
 -- The Access list (the crew and the editors, picked from the Wizard Trees accounts) was dropped 2026-11-24 with the
 -- roles: anyone who can open the page can do everything on it (see cult_can_edit above).
 drop function if exists public.cult_crew_list();
