@@ -465,7 +465,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
       && /const done = t\.daily \? dailyDone\.has\(t\.id\) : t\.status === "done" \|\| t\.status === "skipped";/.test(cn),
       'a skipped Notes task is an admin\'s, stops rolling over and is never in the undone-tasks email'); }
   ok(/return `<button class="btn tick" type="button" data-done="1" \$\{data\}>Mark complete<\/button>\$\{t\.status === 'progress' \? '' : `<button class="btn tprogb" type="button" data-prog="1" \$\{data\}>In progress<\/button>`\}`/.test(html)
-    && /const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /const act = !canWork \? '' : taskBtns\(t, null\);/.test(html)
+    && /const act = canWork && !t\.old && !t\.replaced \? taskBtns\(t, room\) : '';/.test(html) && /const act = !canWork \|\| t\.replaced \? '' : taskBtns\(t, null\);/.test(html)
     && /for \(const b of document\.querySelectorAll\('#view-room \.tprogb, #view-room \.tskipb'\)\) b\.addEventListener\('click', e => \{ e\.stopPropagation\(\); progTask\(V, b\); \}\);/.test(html)
     && /if \(room\) progTask\(roomView\(room, CM\.todayLA\(\)\), b\);/.test(html)
     && /data-prog="1" \$\{data\}>In progress<\/button>/.test((html.match(/function vegTaskRow[\s\S]*?\n\}/) || [''])[0]) && /el\.querySelectorAll\('\.vprog'\)/.test(html)
@@ -772,7 +772,7 @@ assert.deepEqual(att.map(a => a.k), ['missed', 'over', 'warn'], 'a task not tick
     && /cult_task_done_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql) && /cult_room_tasks_status_check check \(status in \('open', 'done', 'skipped', 'progress'\)\)/.test(sql),
     'the database takes In progress for calendar tasks and one-offs');
   ok(/id="tm-prog">\$\{t\.status === 'progress' \? 'Not in progress' : 'In progress'\}<\/button>/.test(html) && /send\(\{ status: t\.status === 'progress' \? 'open' : 'progress'/.test(html)
-    && (html.match(/\$\{by\}\$\{taskProgLine\(t, (?:room|null), canWork\)\}/g) || []).length === 2 && /function taskProgLine\(t, room, canWork\) \{\n  if \(t\.status !== 'progress'\) return '';\n  return `<small class="tprog">In progress/.test(html) && /const st = t\.status === 'done' \? 'done' : t\.status === 'late' \? 'late' : '';/.test(html),
+    && (html.match(/\$\{by\}\$\{roReplLine\(t\)\}\$\{taskProgLine\(t, (?:room|null), canWork\)\}/g) || []).length === 2 && /function taskProgLine\(t, room, canWork\) \{\n  if \(t\.status !== 'progress'\) return '';\n  return `<small class="tprog">In progress/.test(html) && /const st = t\.status === 'done' \? 'done' : t\.status === 'late' \? 'late' : '';/.test(html),
     "a task's menu sets In progress; the room page's and the Overview's rows say who and when, and it isn't late");
 }
 const harvestedC = CM.cycle(roomM, Pc, '2026-12-14');
@@ -1523,7 +1523,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/for \(const t of x\.V\.T\) if \(t\.status !== 'past'\) list\.push\(\{ t, x \}\);/.test(html) && /for \(const t of CM\.taskHistory\(x\.room, x\.V\.C, S\.done, S\.oneoffs, today\)\) list\.push\(\{ t, x \}\);/.test(html)
     && /<div class="wrapx ovt-scroll" id="ov-tasks">/.test(html) && /h \+= t\.date === today \? row\.replace\('<tr class="', '<tr class="now '\) : row;/.test(html)
     && /if \(box\) \{ const nw = box\.querySelector\('#ov-now'\); if \(keep != null && nw\) box\.scrollTop = nw\.offsetTop \+ keep; else ovToToday\(box\); \}/.test(html)
-    && /const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /\$\{canWork && !t\.old \? `<button class="btn ghost tmenu"/.test(html) && /\.ovt-scroll thead th\{position:sticky;top:0;z-index:2\}/.test(html)
+    && /const act = canWork && !t\.old && !t\.replaced \? taskBtns\(t, room\) : '';/.test(html) && /\$\{canWork && !t\.old \? `<button class="btn ghost tmenu"/.test(html) && /\.ovt-scroll thead th\{position:sticky;top:0;z-index:2\}/.test(html)
     && /\.in\('status', \['done', 'skipped'\]\)\.lt\('done_day', today\)/.test(html) && /\.\.\.\(O\.past \|\| \[\]\)\.map\(t => \(\{ \.\.\.t, ovDay: t\.done_day \}\)\)/.test(html),
     "the Overview's tasks: one list to scroll, the database's past above today's line (today's rows marked), all to come below; it opens on today and keeps its place");
   {
@@ -1617,12 +1617,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(CM.vegSchedule(vr, run, [], '2026-12-05', '2026-12-03').rows.map(t => [t.text, t.late]), [['X', false], ['Y', true]], 'veg tasks: late only from the first day of use'); n++;
     assert.deepEqual(CM.vegSchedule(vr, run, [], '2026-12-05').rows.map(t => t.late), [true, true], 'veg tasks with no first day: as before'); n++;
     ok(/const TASKS_FROM = '2026-12-03';/.test(html) && /return first && first > TASKS_FROM \? first : TASKS_FROM;/.test(html)
-      && /const T = CM\.tasks\(room, C, S\.done, today, S\.oneoffs, tasksFrom\(room\.site\)\);/.test(html)
+      && /const T = CM\.roReplace\(CM\.tasks\(room, C, S\.done, today, S\.oneoffs, tasksFrom\(room\.site\)\), runoff, S\.roRange\);/.test(html)
       && /CM\.vegSchedule\(x\.room, x\.RN\.next\[0\] \|\| null, S\.done, today, tasksFrom\(x\.room\.site\)\)/.test(html)
       && /cutD < today && !cutTask\.pre\)/.test(html) && /CM\.diff\(t\.date, today\) <= 7 && !t\.pre\)\.length/.test(html),
       "task reminders start on the facility's first day of use (never before 12/3): Alerts, Needs attention, Tasks, the Overview and the clone cut");
   }
-  ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,700}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
+  ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old && !t\.replaced \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,700}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
   ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="photos">Photos<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
     && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     'the top bar has buttons for Overview, Notes, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
@@ -2121,5 +2121,46 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(/for \(const \[id, l\] of \[\['ph-spot', 'ph-spot-l'\], \['ph-kind', 'ph-kind-l'\], \['ph-run', 'ph-run-l'\], \['ph-zone', 'ph-zone-l'\], \['ph-strain', 'ph-strain-l'\]\]\) phCombo\(\$\(id\), l\);/.test(html)
     && /const lab = r => `Run \$\{r\.n\}\$\{span\(r\) \? ` · \$\{span\(r\)\}` : ''\}/.test(html) && /\$r\.placeholder = inRoom \? 'No run' : there \? `No runs in \$\{there\}` : 'Pick a room first';/.test(html),
     "photos: the room, what it is, run, zone and strain are dropdowns that show their whole list and narrow as you type; a run shows when it began and ended");
+}
+// ---- one runoff alert a zone (Gianni, 2026-12-09: "63 alerts is too many ... so they don't build up")
+{
+  const RB = CM.RO_BY, tk = (id, date, text, status = 'late') => ({ src: 'one', id, key: 'one:' + id, date, text, status, createdBy: RB });
+  ok(CM.roZone('Flush zone 3: runoff EC 8.2 is too high') === 3 && CM.roZone('Zone 12: runoff pH 6.3 is high') === 12 && CM.roZone('Flush the room: x') === 0
+    && CM.roZone('Room: runoff pH 5.5 is low') === 0 && CM.roZone('CUT CLONES') === null, 'a runoff task names its zone (the room: zone 0)');
+  const bad = (zone, day) => ({ zone, day, runoff_ec: 8.2, runoff_ph: 5.9 }), good = (zone, day) => ({ zone, day, runoff_ec: 5, runoff_ph: 5.9 });
+  const T = [tk(1, '2026-12-05', 'Flush zone 3: runoff EC 8.2 is too high (keep 3 to 7)'), tk(2, '2026-12-06', 'Flush zone 3: runoff EC 8.2 is too high (keep 3 to 7)'),
+    tk(3, '2026-12-07', 'Flush zone 3: runoff EC 8.2 is too high (keep 3 to 7)'), tk(4, '2026-12-06', 'Flush zone 5: runoff EC 8.2 is too high (keep 3 to 7)'),
+    { key: 'cal', date: '2026-12-06', text: 'IPM', status: 'late' }];
+  const R = [bad(3, '2026-12-05'), bad(3, '2026-12-06'), bad(3, '2026-12-07'), bad(5, '2026-12-06'), good(5, '2026-12-07')];
+  const X = CM.roReplace(T, R, null), by = id => X.find(t => t.id === id);
+  ok(by(1).replaced === '2026-12-06' && by(2).replaced === '2026-12-07' && by(1).status === 'past' && !by(3).replaced && by(3).roSince === '2026-12-05' && by(3).roN === 3,
+    "a zone's older runoff tasks are replaced by its next reading; the newest says since when and how many readings in a row");
+  ok(by(4).replaced === '2026-12-07' && X.find(t => t.key === 'cal') === T[4], 'a reading back in range replaces the open task (it closes itself); other tasks are untouched');
+  const A = CM.attention({ state: 'flower' }, X, '2026-12-08', [], []).filter(a => a.flush);
+  ok(A.length === 1 && A[0].key === 'one:3' && A[0].since === '2026-12-05' && / \(3 readings in a row\)$/.test(A[0].text), 'Alerts list one line for the zone, dated from the first reading out of range');
+  const D = CM.roReplace([{ ...T[0], status: 'done' }, ...T.slice(1)], R, null);
+  ok(D[0].status === 'done' && !D[0].replaced && D.find(t => t.id === 3).roSince === '2026-12-06' && D.find(t => t.id === 3).roN === 2, 'a task marked complete keeps its state and starts the count again after it');
+  { const L = [T[4]]; ok(CM.roReplace(L, R, null) === L, 'no runoff task: the list as it was'); }
+}
+// ---- open alerts where the growers work, and the end-of-day email (supabase/cult-alert-digest.sql)
+{
+  ok(/const CREW_K = k => k === 'missed' \|\| k === 'runoff' \|\| k === 'veg' \|\| \(\/\^gl\/\.test\(String\(k\)\) && k !== 'glsys'\);/.test(html)
+    && /return L\.filter\(a => CREW_K\(a\.k\) && !arAside\(room, a\)\)/.test(html),
+    "the growers' alerts: tasks, runoff, Growlink and veg; never room setup, an app job that stopped, or what was set aside");
+  ok(/if \(!sb \|\| S\.demo \|\| !S\.me \|\| S\.me\.preview \|\| vegAlerts\(\) \|\| !\(S\.me\.work \|\| S\.me\.edit\) \|\| !S\.ovGl\.at \|\| !S\.seen\.at \|\| !rows\.length\) return;/.test(html)
+    && /if \(sig === L\.sig && Date\.now\(\) - L\.at < 30 \* 60e3\) return;/.test(html) && /sb\.rpc\('cult_alert_live_set', \{ p_rows: rows \}\)/.test(html) && /liveKeep\(live\);/.test(html),
+    'the page keeps each room\'s list (cult_alert_live_set) when it changes and every 30 minutes, never from Grower view, a veg-only login or before Growlink is read');
+  ok(/if \(N\.day === today\) h \+= `<div class="ntd-sec ntd-al" data-ntal="\$\{site\}"><\/div>`;/.test(html)
+    && /for \(const b of doc\.querySelectorAll\('\[data-ntal\]'\)\) \{ const html = ntAlertsHTML\(b\.dataset\.ntal\); if \(b\._h !== html\) \{ b\.innerHTML = html; b\._h = html; ovWire\(b\); \} \}/.test(html)
+    && /\$\{alActs\(x, a, canWork\)\}<\/li>`;/.test(html),
+    "Notes: today's list of each facility starts with its open alerts, oldest first, each with its own buttons");
+  const dsql = readFileSync(new URL('../supabase/cult-alert-digest.sql', import.meta.url), 'utf8');
+  ok(/grant execute on function public\.cult_alert_live_set\(jsonb\) to authenticated;/.test(dsql) && /if not \(r->>'room' = any\(mine\)\) then continue; end if;/.test(dsql)
+    && /select cron\.schedule\('cult-alert-digest', '\*\/15 \* \* \* \*'/.test(dsql) && /revoke all on table public\.cult_alert_digest_recipients from anon, authenticated;/.test(dsql)
+    && !/@wizardtrees\.com'\)/.test(dsql),
+    'the digest: the list written only for the caller\'s rooms, the 15-minute check, recipients set from the Mac (no address in the repo)');
+  const fn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
+  ok(/if \(body\.job === "digest"\) return json\(await digest\(/.test(fn) && /cc = \[\.\.\.new Set\(\(rs \|\| \[\]\)\.filter\(\(r: any\) => !r\.late \|\| late\.length\)/.test(fn),
+    'cult-notify sends the digest to the growers, copying the late recipients only when something is open past the limit');
 }
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);

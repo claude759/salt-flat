@@ -45,6 +45,15 @@
 //                     facility's growers (cult_notes_growers()), copying cult_checklist_recipients (Gianni, and Raul copied);
 //                     no growers: to those. Once a submit (cult_rollover_mail_log); nothing undone, nothing sent. dry: true
 //                     answers with the email; preview: true sends it as "Draft:" to cult_invite_cc (Gianni) and marks nothing.
+//   job:'digest'    - from cult_alert_digest_check() (every 15 minutes, from 4:30 PM; supabase/cult-alert-digest.sql; Gianni,
+//                     2026-12-09: "63 alerts is too many, we need to figure out a way to get employees to actually address these so
+//                     they don't build up"): id: a cult_alert_digest_log row (a facility and day). The alerts still open in each of
+//                     the facility's rooms, as the page last kept them (cult_alert_live: the alerts its growers see, the day each
+//                     began, who has it in progress), oldest first, with a link to Alerts. To the facility's growers
+//                     (cult_notes_growers), copying cult_alert_digest_recipients not marked late (Gianni), and those marked late
+//                     too when one has been open more than late_days (Raul); no growers: to those copied. Nothing open: nothing
+//                     sent (the row says so). dry: true answers with the email; preview: true sends it as "Draft:" to
+//                     cult_invite_cc (Gianni) and marks nothing.
 // Sends via Gmail SMTP with the project's GMAIL_USER / GMAIL_APP_PASSWORD (the BA app's mail account). Every subject starts with
 // a leaf (Gianni, 2026-12-02: "a little weedleaf symbol in the Subject line for alerts from this app"), written as an RFC 2047
 // encoded word (LEAF) so the subject stays plain ASCII: denomailer's own encoding of a non-ASCII subject breaks long ones. Callers prove
@@ -309,6 +318,78 @@ async function runoff(id: number, dry: boolean, preview = false) {
   await sendMail(to, subject, html, plain, cc);
   const { error: uErr } = await db.from("cult_runoff_flags").update({ emailed_at: new Date().toISOString() }).in("id", ids);
   return { sent: to.length, cc: cc.length, flags: ids.length, ...(uErr ? { logged: false } : {}) };
+}
+
+// ---- the end-of-day digest of a facility's open alerts (supabase/cult-alert-digest.sql) ----
+const ago = (d: string, today: string) => Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${d}T12:00:00Z`)) / 864e5);
+async function digest(id: number, dry: boolean, preview = false) {
+  if (!Number.isFinite(id)) return { sent: 0, why: "no id" };
+  const { data: L, error } = await db.from("cult_alert_digest_log").select("id,site,day,emailed_at").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!L) return { sent: 0, why: "no such digest" };
+  if (L.emailed_at && !dry && !preview) return { sent: 0, why: "already sent" };
+  const { data: g } = await db.from("cult_alert_digest_settings").select("late_days").maybeSingle();
+  const lateDays = Number(g?.late_days ?? 2);
+  const { data: rooms, error: rErr } = await db.from("cult_rooms").select("id,name").eq("site", L.site).eq("active", true).order("name");
+  if (rErr) throw new Error(rErr.message);
+  const ids = (rooms || []).map((r: any) => r.id);
+  const { data: live, error: lErr } = ids.length ? await db.from("cult_alert_live").select("room_id,items,at").in("room_id", ids) : { data: [], error: null };
+  if (lErr) throw new Error(lErr.message);
+  const by = new Map((live || []).map((x: any) => [x.room_id, x]));
+  const site = SITES[L.site] || L.site, day = L.day;
+  const list: { room: string; id: string; t: string; s: string | null; p: string | null; n: number | null }[] = [];
+  let kept = 0;
+  for (const r of rooms || []) {
+    const x: any = by.get(r.id);
+    if (!x) continue;
+    kept = Math.max(kept, Date.parse(x.at));
+    for (const a of Array.isArray(x.items) ? x.items : []) {
+      const s = typeof a.s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.s) ? a.s : null;
+      list.push({ room: r.name, id: r.id, t: String(a.t || ""), s, p: a.p ? String(a.p) : null, n: s ? ago(s, day) : null });
+    }
+  }
+  if (!list.length) {
+    if (!dry && !preview) await db.from("cult_alert_digest_log").update({ alerts: 0, note: "nothing open" }).eq("id", id);
+    return { sent: 0, why: "nothing open" };
+  }
+  list.sort((a, b) => (b.n ?? -1) - (a.n ?? -1) || a.room.localeCompare(b.room));
+  const late = list.filter((a) => a.n != null && a.n > lateDays && !a.p);
+  let to: string[] = [], cc: string[] = [];
+  const low = (e: unknown) => String(e || "").toLowerCase();
+  if (preview) {
+    const { data: me } = await db.from("cult_invite_cc").select("email");
+    to = (me || []).map((r: any) => low(r.email)).filter((e: string) => e.includes("@"));
+  } else {
+    const { data: gs, error: gErr } = await db.rpc("cult_notes_growers", { p_sites: [L.site] });
+    if (gErr) throw new Error(gErr.message);
+    const { data: rs, error: pErr } = await db.from("cult_alert_digest_recipients").select("email,late");
+    if (pErr) throw new Error(pErr.message);
+    to = [...new Set((gs || []).map((x: any) => low(x.email)))].filter((e) => e.includes("@"));
+    cc = [...new Set((rs || []).filter((r: any) => !r.late || late.length).map((r: any) => low(r.email)))].filter((e) => e.includes("@") && !to.includes(e));
+    if (!to.length) { to = cc; cc = []; }
+  }
+  if (!to.length) return { sent: 0, why: "no recipients" };
+  const dl = dayLabel(day), n = list.length;
+  const subject = `${preview ? "Draft: " : ""}${site}: ${n} alert${n === 1 ? "" : "s"} still open${late.length ? `, ${late.length} for more than ${lateDays} days` : ""}`;
+  const when = (a: any) => (a.s ? (a.n === 0 ? "today" : `since ${dayLabel(a.s)} (${a.n} day${a.n === 1 ? "" : "s"})`) : "");
+  let rows = "", text = "";
+  for (const a of list) {
+    const old = a.n != null && a.n > lateDays && !a.p;
+    rows += `<tr><td style="padding:6px 10px 6px 0;vertical-align:top;font-weight:700;white-space:nowrap">${esc(a.room.replace(/^\S+\s+(?=Room\b)/, ""))}</td>`
+      + `<td style="padding:6px 0;border-bottom:1px solid #f0f0f0">${esc(a.t)}<br><span style="font-size:13px;color:${old ? "#b54708" : "#777"}">${esc(when(a))}${a.p ? ` · in progress, ${esc(a.p)}` : ""}</span></td></tr>`;
+    text += `${a.room}: ${a.t}${a.s ? ` (${when(a)})` : ""}${a.p ? ` [in progress, ${a.p}]` : ""}\n`;
+  }
+  const link = `${PAGE_URL}#alerts`;
+  const lead = `<b>${n} alert${n === 1 ? " is" : "s are"} still open</b> at ${esc(site)} at the end of ${esc(dl)}${late.length ? `, <b style="color:#b54708">${late.length} for more than ${lateDays} days</b>` : ""}. `
+    + `Mark each one complete once it's handled, or In progress if someone is on it.`;
+  const as = kept ? `<p style="margin:12px 0 0;font-size:13px;color:#777">As the app had them at ${esc(clock(new Date(kept).toISOString()))}${dayLabel(new Date(kept).toLocaleDateString("en-CA", { timeZone: TZ })) !== dl ? ` on ${esc(dayLabel(new Date(kept).toLocaleDateString("en-CA", { timeZone: TZ })))}` : ""}. Open it in Safari or Chrome, not the preview inside your email app.</p>` : "";
+  const html = shell(`${site}: alerts still open`, `<p style="margin:0 0 10px">${lead}</p><table style="width:100%;border-collapse:collapse;font-size:14px">${rows}</table>${button(link, "Open Alerts")}${as}`);
+  const plain = `${n} alert${n === 1 ? " is" : "s are"} still open at ${site} at the end of ${dl}${late.length ? `, ${late.length} for more than ${lateDays} days` : ""}.\n\n${text}\nMark each one complete once it's handled, or In progress if someone is on it:\n${link}\n`;
+  if (dry) return { dry: true, to: to.length, cc: cc.length, late: late.length, subject, html };
+  if (preview) { await sendMail(to, subject, html, plain); return { sent: to.length, preview: true }; }
+  await sendMail(to, subject, html, plain, cc);
+  const { error: uErr } = await db.from("cult_alert_digest_log").update({ emailed_at: new Date().toISOString(), alerts: n, sent_to: [...to, ...cc] }).eq("id", id);
+  return { sent: to.length, cc: cc.length, alerts: n, ...(uErr ? { logged: false } : {}) };
 }
 
 // ---- Notes: rollover at a closing checklist (the page's CM.noteRolled and CM.noteShows, the same rule) ----
@@ -609,6 +690,7 @@ Deno.serve(async (req) => {
     if (body.job === "notes") return json(await notes(body));
     if (body.job === "remind") return json(await remind(Number(body.id), body.dry === true));
     if (body.job === "runoff") return json(await runoff(Number(body.id), body.dry === true, body.preview === true));
+    if (body.job === "digest") return json(await digest(Number(body.id), body.dry === true, body.preview === true));
     if (body.job === "rollover") return json(await rollover(Number(body.id), body.dry === true, body.preview === true));
     if (body.job === "photos") {
       const dry = body.dry === true, preview = body.preview === true, work = photos(Number(body.id), dry, preview);

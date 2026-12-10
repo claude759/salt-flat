@@ -185,6 +185,9 @@
   .ntd .ntd-updro{white-space:pre-wrap;margin:2px 0 0 29px;font-size:14px} .ntd #nt-att-ro{font-size:14px}
   .ntd-fac>h3 small{font-weight:500;color:var(--muted)}
   .ntd-sec{margin:2px 0 12px} .ntd-h{font-weight:700;font-size:13.5px;margin:6px 0 2px 14px}
+  .ntd-al .ntd-h{display:flex;gap:10px;align-items:baseline} .ntd-alall{font-weight:500;font-size:12.5px}
+  .ntd-all{margin:2px 0 0 14px;padding:0 0 0 18px;font-size:13.5px} .ntd-all li{margin:3px 0;padding-left:4px} .ntd-all li.inprog{box-shadow:inset 3px 0 0 var(--blue)}
+  .ntd-all .ntd-alr{font-weight:600} .ntd-all small{color:var(--muted)} .ntd-all small.ntd-old{color:var(--amber);font-weight:600}
   .ntd-list{margin-left:30px} .ntd-none{margin:2px 0 0 30px;font-size:13px}
   .ntl{display:grid;grid-template-columns:22px minmax(0,1fr) 148px 98px 32px;grid-template-areas:"n t r s m" ". u u u u";gap:0 8px;align-items:center;padding:1px 0}
   .ntl-n{grid-area:n;text-align:right;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -1417,6 +1420,51 @@ const CM = (() => {
     for (const r of rows || []) { const z = r.zone == null ? 0 : +r.zone; if (!out.has(z)) out.set(z, r); }
     return [...out.entries()].sort((a, b) => a[0] - b[0]).map(([zone, r]) => ({ zone, ...r }));
   }
+  /* one runoff alert a zone (Gianni, 2026-12-09: "63 alerts is too many, we need to figure out a way to get employees to actually
+     address these so they don't build up"; "Yes, build all"): the runoff check makes a task for each reading out of range, so a
+     zone out of range for days was a task a day. Now only the newest task of each zone counts: an older one not marked complete
+     is replaced (status 'past', replaced: the day of the reading after it), and a reading back in range replaces it too, so it
+     closes itself. The newest carries roSince and roN when the zone was out of range on the readings before it as well (back to
+     a reading in range, or a task of the zone marked complete or skipped). The zone comes from the task's words ("Flush zone 3:",
+     "Zone 3:"; "Flush the room:", "Room:" are zone 0, as a reading with no zone); rows: the room's readings; range: the runoff
+     range. */
+  function roZone(text) {
+    const m = /^(?:flush\s+)?(?:zone\s+(\d+)|the\s+room|room)\s*:/i.exec(String(text == null ? '' : text));
+    return m ? (m[1] ? +m[1] : 0) : null;
+  }
+  function roReplace(T, rows, range) {
+    const L = T || [];
+    if (!L.some(t => t.createdBy === RO_BY)) return L;
+    const zOf = r => (r.zone == null ? 0 : +r.zone || 0), days = new Map(), bad = new Map(), good = new Map();
+    for (const r of rows || []) {
+      if (!r || !isDay(r.day)) continue;
+      const z = zOf(r), m = runoffIssues(r, range).length ? bad : good;
+      if (!days.has(z)) days.set(z, new Set());
+      days.get(z).add(r.day);
+      if (!m.has(z)) m.set(z, new Set());
+      m.get(z).add(r.day);
+    }
+    const top = new Map(), shut = new Map();
+    for (const t of L) {
+      if (t.createdBy !== RO_BY) continue;
+      const z = roZone(t.text);
+      if (z == null) continue;
+      const b = top.get(z);
+      if (!b || t.date > b.date || (t.date === b.date && (+t.id || 0) > (+b.id || 0))) top.set(z, t);
+      if (closed(t.status) && (!shut.has(z) || t.date > shut.get(z))) shut.set(z, t.date);
+    }
+    return L.map(t => {
+      const z = t.createdBy === RO_BY ? roZone(t.text) : null;
+      if (z == null || closed(t.status)) return t;
+      const nd = [...(days.get(z) || [])].filter(d => d > t.date).sort()[0], nt = top.get(z);   // the zone's next reading
+      if (nt !== t || nd) return { ...t, status: 'past', replaced: nd || nt.date };
+      const B = [...(bad.get(z) || [])].filter(d => d < t.date).sort().reverse(), G = [...(good.get(z) || [])];
+      const stop = [shut.get(z) || '', ...G.filter(d => d < t.date)].sort().pop();   // the newest reading in range, or task closed, before it
+      let since = t.date, n = 1;
+      for (const d of B) { if (d <= stop) break; since = d; n++; }
+      return n > 1 ? { ...t, roSince: since, roN: n } : t;
+    });
+  }
   /* the daily runoff task (Gianni, 2026-12-02, with the growers' RUN OFF & FEED LOG sheet: "We need to add a runoff task, looks
      like it's daily, for each room each day where the growers can enter these numbers"): each day a room has plants in flower,
      from its flip, one task: every zone's feed and runoff, that day's cult_runoff rows. Done when every zone given (the page's:
@@ -1489,8 +1537,9 @@ const CM = (() => {
   function attention(C, T, today, cap, warnings) {
     const out = [];
     // a reading out of range (the runoff check's task): listed from the day it was logged until it is marked complete or started
-    for (const t of (T || []).filter(x => x.createdBy === RO_BY && !closed(x.status) && x.status !== 'progress' && x.date <= today && diff(x.date, today) <= 7))
-      out.push({ k: 'missed', flush: true, date: t.date, since: t.date, key: t.key, task: t.text, text: t.text });
+    // (CM.roReplace: only each zone's newest, with the day it went out of range and how many readings in a row)
+    for (const t of (T || []).filter(x => x.createdBy === RO_BY && !x.replaced && !closed(x.status) && x.status !== 'progress' && x.date <= today && diff(x.date, today) <= 7))
+      out.push({ k: 'missed', flush: true, date: t.date, since: t.roSince || t.date, key: t.key, task: t.text, text: t.roN > 1 ? `${t.text} (${t.roN} readings in a row)` : t.text });
     for (const t of (T || []).filter(x => x.createdBy !== RO_BY && !closed(x.status) && x.status !== 'progress' && x.date < today && diff(x.date, today) <= 7 && !x.pre))   // pre: from before the facility used the app
       out.push({ k: 'missed', date: t.date, since: t.date, key: t.key, task: t.text, text: `Not marked complete: ${t.text} (${wday(t.date)}${t.day != null ? `, day ${t.day}` : ''})` });
     if (C && (C.state === 'empty' || C.state === 'harvested') && C.lastHarvest && !(C.typed && C.typed > C.lastHarvest.day)) {
@@ -2871,7 +2920,7 @@ const CM = (() => {
       raul: raulHv(hv, mailed) || !!opt.plan || Z.some(z => z.updated_by === 'plan'), due: opt.fresh !== false && metrc > 0 && off.length > 0 };
   }
 
-  return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
@@ -3317,8 +3366,8 @@ function roomView(room, today) {
     pack: null, metrc_strain: null, plan_plants: z.plants ?? null, updated_at: null, updated_by: 'plan' })) : ZL ? [] : all;
   const placed = CM.place(zones, P);
   const col = CM.colors(placed);
-  const T = CM.tasks(room, C, S.done, today, S.oneoffs, tasksFrom(room.site));
   const runoff = S.runoff.filter(r => r.room_id === room.id);
+  const T = CM.roReplace(CM.tasks(room, C, S.done, today, S.oneoffs, tasksFrom(room.site)), runoff, S.roRange);   // one runoff task a zone counts
   return { room, P, C, zones, zonesLast: PZ ? null : ZL, zonesPlan: PZ ? PZ.run_key : null, placed, col, T, runoff, lights: zones.reduce((a, z) => a + (+z.lights || 0), 0) };
 }
 
@@ -4904,6 +4953,7 @@ function ntSuggestHTML(site, day) {
 function renderNotes() {
   const el = $('view-room'), N = S.nt, today = CM.todayLA(), all = N.site === 'all';
   if (!N.at && !N.busy) ntLoad();
+  if (N.day === today) ovGlLoad();   // Growlink's alerts, for the open alerts at the top
   const can = ntCan(), site = SITES.find(x => x.id === N.site), sites = ntSites(), shown = all ? sites : [N.site];
   const shape = `${N.site}|${N.day}|${can}|${ntCanSend()}|${sites.join('')}|${N.rows ? 'rows' : N.err || 'wait'}`;
   const doc = el.querySelector('#nt-doc');
@@ -4936,12 +4986,29 @@ function renderNotes() {
 function ntSiteHTML(site, can, today) {
   const N = S.nt;
   let h = `<div class="panel ntd-fac" data-ntpanel="${site}"><h3><span>${esc(facShort(site))}</span><span class="grow"></span><small data-ntcount="${site}"></small></h3><div class="pbody">`;
+  if (N.day === today) h += `<div class="ntd-sec ntd-al" data-ntal="${site}"></div>`;   // its open alerts, first (ntAlertsHTML)
   for (const [sec, label] of NT_SECT) {
     h += `<div class="ntd-sec"><div class="ntd-h">${esc(label)}</div><div class="ntd-list" data-list="${site}|${sec}"></div>`
       + (can ? `<button class="ntd-plus" type="button" data-ntplus="${site}|${sec}" aria-label="${esc(`Add a task to ${facShort(site)} ${label}`)}">+ Task</button>` : '') + '</div>';
   }
   if (can && N.day === today) h += `<div data-ntsugs="${site}"></div>`;
   return h + `<div class="pickmsg" data-ntmsg="${site}"></div></div></div>`;
+}
+/* a facility's open alerts at the top of today's list (Gianni, 2026-12-09: "Yes, build all", to putting them where the morning
+   meeting already works): what its growers are asked to handle (crewAlerts), oldest first, each with its room, the day it began
+   (amber after 2 days) and its own buttons (Mark complete, In progress); a room opens it. None open: nothing shown. */
+function ntAlertsHTML(site) {
+  const today = CM.todayLA(), now = Date.now(), g = ovRooms(today).find(x => x.site.id === site), canWork = !!(S.me && (S.me.work || S.me.edit));
+  if (!g) return '';
+  const L = g.rooms.flatMap(x => crewAlerts(x.room.id, alertItems(x, today, now)).map(c => ({ x, ...c })))
+    .sort((p, q) => (p.d || '9').localeCompare(q.d || '9') || p.x.room.name.localeCompare(q.x.room.name));
+  if (!L.length) return '';
+  const rows = L.map(({ x, a, d, p }) => {
+    const n = d ? CM.diff(d, today) : null, prog = !!(p || a.auto);
+    return `<li${prog ? ' class="inprog"' : ''}><a class="ntd-alr" href="#${esc(a.go || `room=${x.room.id}`)}">${esc(x.room.name.replace(/^\S+\s+(?=Room\b)/, ''))}</a> ${esc(a.text)}`
+      + `${d ? ` <small class="${n > 2 && !prog ? 'ntd-old' : ''}">${n === 0 ? 'today' : `since ${esc(CM.wday(d))}`}</small>` : ''}${alActs(x, a, canWork)}</li>`;
+  }).join('');
+  return `<div class="ntd-h">Open alerts (${L.length})<a class="ntd-alall" href="#alerts">All alerts</a></div><ul class="ntd-all">${rows}</ul>`;
 }
 // a message under what it is about (a facility, 'meet' or 'send'), with Undo after a delete; it clears itself after 20 s
 function ntSay(text, where, undo) {
@@ -5033,6 +5100,7 @@ function ntPatch(doc) {
     c.textContent = `${rows.filter(t => ntState(t, N.day, N.daily).s === 'done').length} of ${rows.length} done`;
   }
   for (const b of doc.querySelectorAll('[data-ntsugs]')) { const html = ntSuggestHTML(b.dataset.ntsugs, N.day); if (b._h !== html) { b.innerHTML = html; b._h = html; } }
+  for (const b of doc.querySelectorAll('[data-ntal]')) { const html = ntAlertsHTML(b.dataset.ntal); if (b._h !== html) { b.innerHTML = html; b._h = html; ovWire(b); } }
   const sb2 = $('nt-send'); if (sb2) ntSendDraw(sb2);
   for (const m of doc.querySelectorAll('[data-ntmsg]')) ntMsgDraw(m);
 }
@@ -6679,11 +6747,38 @@ function alActs(x, a, canWork) {
 // run): a plan may come, so its plans are read again when 15 minutes old wherever every room's alerts are shown (loadRuns
 // keeps a read that long)
 const plansMatter = V => !!(V.zonesPlan || (V.zonesLast && (V.P.total > 0 || !V.zonesLast.metrc)));
+/* what every grower of a room's facility is asked to handle (Gianni, 2026-12-09: "63 alerts is too many, we need to figure out a
+   way to get employees to actually address these so they don't build up"): tasks not marked complete, runoff out of range or
+   not logged, Growlink, veg; never the room setup items (the next run, Metrc, an empty room, lights), nor a job or read of the
+   app's own that stopped (glsys: not theirs to fix; Alerts still lists it). Set aside: left out. The
+   day each began (d) and who has it in progress (p). The Notes page lists them at the top of each facility's day, and the page
+   keeps them in cult_alert_live for the end-of-day email (supabase/cult-alert-digest.sql). */
+const CREW_K = k => k === 'missed' || k === 'runoff' || k === 'veg' || (/^gl/.test(String(k)) && k !== 'glsys');
+function crewAlerts(room, L) {
+  return L.filter(a => CREW_K(a.k) && !arAside(room, a)).map(a => {
+    const r = arOf(room, a.rk);
+    return { a, d: alSince(room, a) || null, p: r && r.status === 'progress' ? whoName(r.resp_by) : null };
+  });
+}
+// the lists, kept for the end-of-day email when they change and every 30 minutes while the page is open; by those who may check
+// off tasks, once Growlink and the first days are read (never Grower view or a veg-only login, whose lists are partial)
+S.live = { sig: '', at: 0, timer: 0 };
+function liveKeep(rows) {
+  if (!sb || S.demo || !S.me || S.me.preview || vegAlerts() || !(S.me.work || S.me.edit) || !S.ovGl.at || !S.seen.at || !rows.length) return;
+  const sig = JSON.stringify(rows), L = S.live;
+  if (sig === L.sig && Date.now() - L.at < 30 * 60e3) return;
+  clearTimeout(L.timer);
+  L.timer = setTimeout(async () => {
+    let r;
+    try { r = await sb.rpc('cult_alert_live_set', { p_rows: rows }); } catch (e) { r = { error: e }; }
+    L.sig = sig; L.at = r.error ? Date.now() - 25 * 60e3 : Date.now();   // failed: tried again in 5 minutes
+  }, 3000);
+}
 function alertCount() {
   const runsAt = Object.values(S.runsBy).reduce((a, e) => a + (e.at || 0), 0);
   const today = CM.todayLA(), k = `${S.loadedAt}|${S.qs.at}|${S.ovGl.at}|${S.done.length}|${S.hvMail.sig}|${runsAt}|${Math.floor(Date.now() / 6e4)}`;
   if (S.alertK !== k) {
-    const now = Date.now();
+    const now = Date.now(), live = [];
     let n = (qMine(S.qs.rows) || []).filter(q => !q.answer).length;
     for (const x of ovRooms(today).flatMap(g => g.rooms)) {
       // a harvest waiting on its next run counts once that room's plans are read (they are read here for those rooms only);
@@ -6693,8 +6788,10 @@ function alertCount() {
       const L = alertItems(x, today, now);
       for (const a of L) alSince(x.room.id, a);   // notes the first day of an alert that has no start of its own
       n += L.filter(a => !arHeld(x.room.id, a)).length;
+      live.push({ room: x.room.id, items: crewAlerts(x.room.id, L).map(({ a, d, p }) => ({ k: String(a.k).slice(0, 20), t: String(a.text).slice(0, 600), s: d, ...(p ? { p: p.slice(0, 80) } : {}) })) });
     }
     S.alertK = k; S.alertN = n;
+    liveKeep(live);
   }
   return S.alertN;
 }
@@ -7151,13 +7248,13 @@ function ovRunoffRow(r, room, canWork, today, band) {
 function ovTaskRow(t, room, canWork, today, band) {
   const closedRow = t.status === 'done' || t.status === 'skipped';
   const by = closedRow ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
-  const act = canWork && !t.old ? taskBtns(t, room) : '';   // an earlier cycle's row is history: its buttons would act on this cycle
+  const act = canWork && !t.old && !t.replaced ? taskBtns(t, room) : '';   // an earlier cycle's row is history: its buttons would act on this cycle
   const kind = String(t.kind || 'TASK').toUpperCase();
   const st = t.status === 'done' ? 'done' : t.status === 'late' ? 'late' : '';   // late: the last 3 days, from the facility's first day of use
   return `<tr class="b${band}${closedRow ? ' closed' : ''}">${ovDateTd(t.date, st, today)}`
     + `<td class="ov-room">${ovRoomBtn(room, room.name)}</td>`
     + `<td class="ov-day">${t.day != null ? `Day ${t.day}` : ''}</td><td class="ov-k ${kind === 'ACTION' ? 'act' : ''}">${esc(kind)}</td>`
-    + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${taskProgLine(t, room, canWork)}</td>`
+    + `<td class="ov-n">${esc(tidy(t.text))}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${by}${roReplLine(t)}${taskProgLine(t, room, canWork)}</td>`
     + `<td class="tact"><span class="ov-ta">${act}${canWork && !t.old ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" data-room-id="${esc(room.id)}" aria-label="Edit ${esc(t.text)}">&#8943;</button>` : ''}</span></td></tr>`;
 }
 /* ----- places: Growlink's veg and dry rooms (cult_places; Gianni, 2026-12-04: "yes" to the veg rooms' readings on the
@@ -7242,6 +7339,7 @@ async function ovGlLoad(force) {
   ovGlMerge();
   ovGlPaint();
   if (S.alerts && !S.room) alertsSoon();
+  if (S.notes && !S.room) { S.alertK = null; ntPatchDoc(); topNav(); }   // the open alerts at the top of Notes
   if (S.ovOpen) ovLogLoad(S.ovOpen.room, S.ovOpen.m);
 }
 // each room's Growlink row with its AROYA or Grodan probes in it (a row of the probes alone where Growlink has none)
@@ -8935,13 +9033,15 @@ function fmtCO2(c) { if (c == null || c === '') return ''; const n = Number(c); 
 // who did it, by name: the part of their Wizard Trees address before the @ ("gianni" -> "Gianni")
 const whoName = e => { const n = String(e || '').split('@')[0].replace(/[._-]+/g, ' ').trim(); return n ? n.replace(/\b\w/g, c => c.toUpperCase()) : 'someone'; };
 const whenSaid = t => (t ? new Date(t).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', '') : '');
+// an older runoff task of a zone, replaced by the zone's next reading (CM.roReplace)
+const roReplLine = t => (t.replaced ? `<small>Replaced by the ${esc(CM.wday(t.replaced))} reading</small>` : '');
 function taskRow(t, canWork) {
   const k = /SPRAY/.test(t.kind) ? 'spray' : /ACTION/i.test(t.kind) ? 'act' : '';
   const closedRow = t.status === 'done' || t.status === 'skipped';
   const by = closedRow ? `<small class="${t.status === 'done' ? 'tdone' : ''}">${t.status === 'done' ? 'Completed' : 'Skipped'}${t.doneBy ? ` by ${esc(whoName(t.doneBy))}` : ''}${t.doneAt ? ` · ${esc(whenSaid(t.doneAt))}` : ''}</small>` : '';
-  const act = !canWork ? '' : taskBtns(t, null);
+  const act = !canWork || t.replaced ? '' : taskBtns(t, null);
   return `<li class="${t.status}"><div class="d"><b>${esc(CM.wday(t.date))}</b>${t.day != null ? `Day ${t.day}` : ''}</div>
-    <div class="x"><span><span class="kind ${k}">${esc(CM.nice(t.kind || 'Task'))}</span>${esc(tidy(t.text))}${t.src === 'one' ? ' <span class="faint">one-off</span>' : ''}</span>${by}${taskProgLine(t, null, canWork)}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${t.status === 'today' ? '<small>Today</small>' : t.status === 'late' ? '<small style="color:var(--amber)">Not marked complete yet</small>' : ''}</div>
+    <div class="x"><span><span class="kind ${k}">${esc(CM.nice(t.kind || 'Task'))}</span>${esc(tidy(t.text))}${t.src === 'one' ? ' <span class="faint">one-off</span>' : ''}</span>${by}${roReplLine(t)}${taskProgLine(t, null, canWork)}${t.moved ? `<small>Moved from ${esc(CM.wday(t.planned))}</small>` : ''}${t.note ? `<small class="tnote">${esc(t.note)}</small>` : ''}${t.status === 'today' ? '<small>Today</small>' : t.status === 'late' ? '<small style="color:var(--amber)">Not marked complete yet</small>' : ''}</div>
     <span class="tact">${act}</span>${canWork ? `<button class="btn ghost tmenu" type="button" data-tmenu="${esc(t.key)}" aria-label="More for ${esc(t.text)}">&#8943;</button>` : ''}</li>`;
 }
 /* ----- step 2: a task's menu (note, new date, skip; delete a one-off), Add a task, the runoff log and room notes.

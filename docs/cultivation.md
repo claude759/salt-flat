@@ -163,6 +163,26 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   room's new ones for a day in one email, once: to the room's facility's growers (`to_growers`), copying `cult_runoff_recipients`
   (Raul; Gianni, same day: "raul needs to be cc'd on these and the growers at the specific facility"; set from his Mac). Emails
   are on from 2026-12-03 (`cult_runoff_range.emails_from`; null: off).
+- **Alerts that don't build up** (Gianni, 2026-12-09: "63 alerts is too many, we need to figure out a way to get employees to
+  actually address these so they don't build up"; "Yes, build all" to the three parts below). Of the 63, 52 were runoff tasks:
+  the runoff check makes one for each reading out of range, so a zone out of range all week was a task a day.
+  - **One runoff alert a zone** (`CM.roReplace`, applied to every room's tasks in `roomView`): only each zone's newest runoff
+    task counts; an older one not marked complete is replaced (status 'past', "Replaced by the <day> reading", no buttons), and
+    a reading back in range replaces it too, so it closes itself. The alert is dated from the first reading out of range in a
+    row (back to a reading in range, or a task of the zone marked complete or skipped) and says "(N readings in a row)". The
+    zone comes from the task's words (`CM.roZone`). The database's tasks and emails are unchanged.
+  - **Open alerts on Notes**: today's list of each facility starts with its open alerts (`ntAlertsHTML`), oldest first, with
+    the room, since when (amber after 2 days) and the alert's own buttons. Only what its growers handle (`crewAlerts`, `CREW_K`:
+    tasks not marked complete, runoff, Growlink, veg; never room setup items, never `glsys` (an app job or read that stopped),
+    never what was set aside).
+  - **End-of-day email** (`supabase/cult-alert-digest.sql`, applied from Gianni's Mac; cult-notify job 'digest'): the page keeps
+    each room's crew list in `cult_alert_live` (`cult_alert_live_set`, by anyone who may check off tasks there, never Grower view
+    or a veg-only login, once Growlink is read, when it changes and every 30 minutes). Every 15 minutes
+    `cult_alert_digest_check()` sends each facility's day once from 4:30 PM Los Angeles (`cult_alert_digest_settings.at_time`;
+    `emails_from` 2026-12-10, null: off; `cult_alert_digest_log`): to its growers (`cult_notes_growers`), copying
+    `cult_alert_digest_recipients` rows not marked late (Gianni), and the late ones (Raul) when an alert not in progress has been
+    open more than `late_days` (2). Nothing open: nothing sent. Recipients are set from his Mac
+    (`~/claude-sql/pending/cult-alert-digest-people.sql`), never in this repo.
 - **Grower view** (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see what
   the cultivators see when they log in"). The logins in `cult_preview_ok` (his; set from his Mac, never in this repo) get
   Grower view: F, Sl, I, O at the top. A press asks `cult_preview_set` to show him that facility as a grower with Check off
