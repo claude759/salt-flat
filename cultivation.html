@@ -137,7 +137,10 @@
   .ck-i.on .ck-t>span{color:var(--muted)}
   .ck-nb{flex:none;font-size:12px;padding:3px 8px}
   .ck-nf{display:flex;gap:6px;margin-top:6px} .ck-nf input{flex:1;min-width:0}
-  .ck-sub{margin:0 0 6px;font-weight:600;color:var(--accent)}
+  .ck-sub{margin:0 0 6px;font-weight:600;color:var(--accent)} .ck-sub.o{color:var(--muted);font-weight:500} .ck-act{display:block;font-weight:500;color:var(--muted)}
+  .ck-hist{border:1px solid var(--line);border-radius:10px;padding:4px 12px;margin:0 0 10px;max-height:340px;overflow:auto;font-size:13px}
+  .ck-hist ul{list-style:none;margin:0;padding:0} .ck-hist li{padding:6px 0;border-bottom:1px solid var(--line)} .ck-hist li:last-child{border-bottom:0}
+  .ck-hw{color:var(--muted);font-size:12px} .ck-hist .btn{padding:0 8px;font-size:12px}
   .ck-foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px} .ck-foot input{flex:1;min-width:200px}
   .ck-ed td{vertical-align:middle} .ck-ed input[data-c="text"]{width:100%;min-width:240px} .ck-ed .mv{padding:2px 7px}
   .zl{padding:2px 0 4px} .zl-t{margin:0 0 10px;font-weight:600} .zl-b{display:flex;gap:8px;flex-wrap:wrap}
@@ -4239,9 +4242,10 @@ function glRelight() {   // light hours just saved: the copies read already take
    facility a day (supabase/cult-checklists.sql): the day's list copies its template when its first item is checked
    (cult_checklist_open); each check is its own row with who and when (cult_checklist_tick), so people never overwrite each
    other; the page follows changes live (Realtime) and every 20 seconds; Submit locks the list and the cult-notify edge
-   function emails it (cult_checklist_recipients); an editor can reopen it and edit the templates. ----- */
+   function emails it (cult_checklist_recipients); anyone who may check it off reopens it, every change is kept (History,
+   cult_checklist_changes), an editor puts a list back as it was at any earlier point (Restore) and edits the templates. ----- */
 const CK_SITES = ['F', 'S', 'I', 'O'];
-S.ck = { site: null, kind: null, day: null, dayLists: [], list: null, ticks: [], tpls: null, err: null, err2: null, at: 0, busy: false, draft: {}, noteOpen: null, subNote: '', edit: false };
+S.ck = { site: null, kind: null, day: null, dayLists: [], list: null, ticks: [], tpls: null, err: null, err2: null, at: 0, busy: false, draft: {}, noteOpen: null, subNote: '', edit: false, hist: [], histOpen: false, histAll: false };
 const laHour = () => +new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }).format(new Date());
 const ckParam = k => { const m = location.hash.match(new RegExp(`(?:^#|&)${k}=([^&]*)`)); return m ? decodeURIComponent(m[1]) : null; };
 function ckRoute() {   // the facility (the address's, else the last one used on this device), the list (before 2 PM opening), the day
@@ -4253,7 +4257,7 @@ function ckRoute() {   // the facility (the address's, else the last one used on
   if (kind !== 'open' && kind !== 'close') kind = laHour() < 14 ? 'open' : 'close';
   let day = ckParam('day');
   if (!CM.isDay(day) || day > today) day = today;
-  if (C.site !== site || C.kind !== kind || C.day !== day) Object.assign(C, { list: null, ticks: [], at: 0, noteOpen: null, draft: {}, err2: null }, C.day !== day ? { dayLists: [] } : {});
+  if (C.site !== site || C.kind !== kind || C.day !== day) Object.assign(C, { list: null, ticks: [], at: 0, noteOpen: null, draft: {}, err2: null, hist: [], histOpen: false, histAll: false }, C.day !== day ? { dayLists: [] } : {});
   Object.assign(C, { site, kind, day });
   try { localStorage.setItem('cult.ckSite', site); } catch (e) { /* this visit only */ }
 }
@@ -4266,16 +4270,17 @@ async function ckLoad() {
   const want = `${C.site}|${C.kind}|${C.day}`, same = () => `${C.site}|${C.kind}|${C.day}` === want;
   let err = null;
   try {
-    const [t, d] = await Promise.all([sb.from('cult_checklist_templates').select('kind,title,items,updated_at,updated_by'), sb.from('cult_checklists').select('id,site,day,kind,title,items,status,note,submitted_by,submitted_at,created_by').eq('day', C.day)]);
+    const [t, d] = await Promise.all([sb.from('cult_checklist_templates').select('kind,title,items,updated_at,updated_by'), sb.from('cult_checklists').select('id,site,day,kind,title,items,status,note,submitted_by,submitted_at,created_by,created_at').eq('day', C.day)]);
     if (t.error || d.error) throw (t.error || d.error);
     if (same()) {
       C.tpls = t.data || []; C.dayLists = d.data || [];
       C.list = C.dayLists.find(l => l.site === C.site && l.kind === C.kind) || null;
-      if (C.list) {
-        const k = await sb.from('cult_checklist_ticks').select('item_key,done,note,done_by,done_at').eq('list_id', C.list.id);
+      if (C.list) {   // its checks, and its history: the list's own changes, every change while History is open
+        const hq = sb.from('cult_checklist_changes').select('id,item_key,what,before,after,restore_of,at,by').eq('list_id', C.list.id), all = !!C.histOpen;
+        const [k, hc] = await Promise.all([sb.from('cult_checklist_ticks').select('item_key,done,note,done_by,done_at').eq('list_id', C.list.id), (all ? hq : hq.is('item_key', null)).order('id')]);
         if (k.error) throw k.error;
-        if (same()) C.ticks = k.data || [];
-      } else C.ticks = [];
+        if (same()) { C.ticks = k.data || []; C.hist = hc.error ? [] : hc.data || []; C.histAll = all && !hc.error; }
+      } else { C.ticks = []; C.hist = []; C.histAll = false; }
     }
   } catch (e) { err = /does not exist|schema cache|relation/i.test(String(e && e.message || e)) ? 'none' : 'read'; }
   C.err = err; C.busy = false; C.at = Date.now();
@@ -4318,8 +4323,16 @@ function renderChecklist() {
   if (C.edit && canEdit) { el.innerHTML = h + ckEditorHTML(tpl, kindW); ckWire(el); ckEdWire(tpl); return; }
   h += `<div class="panel ck"><h3><span>${esc(L ? L.title : tpl ? tpl.title : `${kindW} checklist`)}</span><span class="grow"></span><small>${done} of ${items.length} checked</small></h3><div class="pbody">`;
   if (C.err) h += '<p class="warn">Couldn\'t read the latest. Showing the last copy read; it is read again in a moment.</p>';
-  if (sub) h += `<p class="ck-sub">${esc(`Submitted by ${whoName(L.submitted_by)} · ${whenSaid(L.submitted_at)}`)}${L.note ? ` <span class="muted">· ${esc(L.note)}</span>` : ''}${canEdit ? ' <button class="btn ghost" type="button" id="ck-reopen">Reopen</button>' : ''}</p>`;
+  // who submitted it (or reopened or restored it last, or started it); Reopen for whoever may check it off (Gianni, 2026-12-09:
+  // "Yes, let them"; editors only until then); History lists every change, Restore for an editor ("we should keep a history of
+  // changes so we can always restore to a previous point")
+  const lastAct = [...(C.hist || [])].reverse().find(c => !c.item_key && c.what !== 'submit');
+  const actW = lastAct ? `${lastAct.what === 'reopen' ? 'Reopened' : 'Restored'} by ${whoName(lastAct.by)} · ${whenSaid(lastAct.at)}` : '';
+  const histB = L ? ` <button class="btn ghost" type="button" id="ck-hist" aria-expanded="${!!C.histOpen}">${C.histOpen ? 'Hide history' : 'History'}</button>` : '';
+  if (sub) h += `<p class="ck-sub">${esc(`Submitted by ${whoName(L.submitted_by)} · ${whenSaid(L.submitted_at)}`)}${L.note ? ` <span class="muted">· ${esc(L.note)}</span>` : ''}${canWork || canEdit ? ' <button class="btn ghost" type="button" id="ck-reopen">Reopen</button>' : ''}${histB}${actW ? `<small class="ck-act">${esc(actW)}</small>` : ''}</p>`;
+  else if (L) h += `<p class="ck-sub o">${esc(actW || `Started by ${whoName(L.created_by)}${L.created_at ? ` · ${whenSaid(L.created_at)}` : ''}`)}${histB}</p>`;
   else if (old) h += '<p class="muted" style="margin:0 0 6px">No checklist was started this day.</p>';
+  if (L && C.histOpen) h += ckHistHTML(L, canEdit);
   let step = null;
   for (const i of items) {
     if ((i.step || '') !== step) { if (step !== null) h += '</ul>'; step = i.step || ''; h += `<h4 class="ck-step">${esc(step)}</h4><ul class="ck-list">`; }
@@ -4341,6 +4354,33 @@ function renderChecklist() {
   el.innerHTML = h;
   ckWire(el);
 }
+// a list's history, newest first: each check, uncheck and note, each submit, reopen and restore, with who and when; an editor
+// puts the list back as it was right after any of them (cult_checklist_restore), or as submitted before the history began
+function ckHistHTML(L, canEdit) {
+  const C = S.ck, rows = C.histAll ? C.hist : null;
+  if (!rows) return '<div class="ck-hist"><p class="muted" style="margin:0">Reading the history…</p></div>';
+  const items = Array.isArray(L.items) ? L.items : [], keys = new Set(items.map(i => i.key)), txt = k => (items.find(i => i.key === k) || {}).text || k;
+  // how many were checked right after each change: the checks now, undone change by change from the newest
+  const st = new Map(C.ticks.map(t => [t.item_key, t])), nDone = () => [...st.entries()].filter(([k, t]) => keys.has(k) && t && t.done).length, after = {};
+  for (let i = rows.length - 1; i >= 0; i--) { const c = rows[i]; after[c.id] = nDone(); if (c.item_key) st.set(c.item_key, c.before || null); }
+  const at = id => (rows.find(c => c.id === id) || {}).at, last = rows.length ? rows[rows.length - 1].id : 0;
+  const first = rows[0], pre = first && !first.item_key && first.before && first.before.status === 'submitted' ? first.before : null;   // submitted before this history began
+  const say = c => {
+    if (c.what === 'submit') return `submitted (${after[c.id]} of ${items.length} checked)${c.after && c.after.note ? ` · “${c.after.note}”` : ''}`;
+    if (c.what === 'reopen') return 'reopened it';
+    if (c.what === 'restore') return c.restore_of ? `put it back as it was ${whenSaid(at(c.restore_of))}` : pre ? `put it back as ${whoName(pre.submitted_by)} submitted it ${whenSaid(pre.submitted_at)}` : 'put it back as it was before this history began';
+    const t = `“${txt(c.item_key)}”`;
+    if (c.what === 'note') return c.after && c.after.note ? `noted on ${t}: ${c.after.note}` : `removed the note on ${t}`;
+    return `${c.what === 'check' ? 'checked' : 'unchecked'} ${t}`;
+  };
+  const rb = (id, when) => (canEdit ? ` <button class="btn ghost" type="button" data-ckrest="${id}" data-ckwhen="${esc(when)}" title="Put the list back as it was right after this">Restore</button>` : '');
+  const shown = rows.filter(c => !(c.item_key && c.what === 'restore')).reverse();   // a restore shows once, not item by item
+  let h = '<div class="ck-hist"><ul>';
+  for (const c of shown) h += `<li><span class="ck-hw">${esc(whenSaid(c.at))}</span> <b>${esc(whoName(c.by))}</b> ${esc(say(c))}${c.id !== last ? rb(c.id, whenSaid(c.at)) : ''}</li>`;
+  if (pre) h += `<li><span class="ck-hw">${esc(whenSaid(pre.submitted_at))}</span> <b>${esc(whoName(pre.submitted_by))}</b> ${esc(`submitted (${nDone()} of ${items.length} checked), before this history began`)}${rb(0, whenSaid(pre.submitted_at))}</li>`;
+  if (!shown.length) h += '<li class="muted">No changes yet.</li>';
+  return h + '</ul></div>';
+}
 function ckWire(el) {
   const C = S.ck, today = CM.todayLA();
   for (const b of el.querySelectorAll('[data-cksite]')) b.addEventListener('click', () => { if (b.dataset.cksite !== C.site) ckGo({ site: b.dataset.cksite }); });
@@ -4356,6 +4396,15 @@ function ckWire(el) {
     ro.disabled = true;
     const r = await sb.rpc('cult_checklist_reopen', { p_list: C.list.id });
     C.err2 = r.error ? "Couldn't reopen it: " + r.error.message : null;
+    await ckLoad();
+  });
+  const hb = $('ck-hist');
+  if (hb) hb.addEventListener('click', () => { C.histOpen = !C.histOpen; C.histAll = false; renderChecklist(); if (C.histOpen) ckLoad(); });
+  for (const b of el.querySelectorAll('[data-ckrest]')) b.addEventListener('click', async () => {
+    if (!confirm(`Put this checklist back as it was ${b.dataset.ckwhen}? Everything changed since stays in its history, so this can be undone the same way.`)) return;
+    b.disabled = true;
+    const r = await sb.rpc('cult_checklist_restore', { p_list: C.list.id, p_change: +b.dataset.ckrest });
+    C.err2 = r.error ? "Couldn't restore it: " + r.error.message : null;
     await ckLoad();
   });
   for (const b of el.querySelectorAll('[data-ck]')) b.addEventListener('click', () => ckTick(b.dataset.ck, { done: b.getAttribute('aria-pressed') !== 'true' }));
@@ -9590,7 +9639,7 @@ $('gate-out').addEventListener('click', signOut);
 function demoClient(D) {
   const T = { cult_rooms: D.rooms || [], cult_zones: D.zones || [], cult_strain_codes: D.codes || [], cult_metrc_plants: D.plants || [],
     cult_metrc_meta: D.meta || [], cult_task_done: D.done || [], cult_room_tasks: D.oneoffs || [], cult_runoff: D.runoff || [],
-    cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_places: D.places || [], cult_substrate_now: D.sub_now || [], cult_substrate_log: D.sub_log || [], cult_substrate_meta: D.sub_meta || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [],
+    cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_places: D.places || [], cult_substrate_now: D.sub_now || [], cult_substrate_log: D.sub_log || [], cult_substrate_meta: D.sub_meta || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [], cult_checklist_changes: D.ck_changes || [],
     cult_notes_tasks: D.nt_tasks || [], cult_notes_daily: D.nt_daily || [], cult_notes_meetings: D.nt_meetings || [], cult_notes_people: D.nt_people || [], cult_notes_sends: D.nt_sends || [],
     cult_alert_responses: D.alert_responses || [], cult_alert_seen: D.alert_seen || [], cult_photos: D.photos || [] };
   const phBlobs = {}, phGone = [];
@@ -9601,9 +9650,12 @@ function demoClient(D) {
     let r = rows.slice();
     const b = { select: () => b, order: (k, o) => { const asc = !o || o.ascending !== false; r.sort((x, y) => (x[k] > y[k] ? 1 : x[k] < y[k] ? -1 : 0) * (asc ? 1 : -1)); return b; }, eq: (k, v) => { r = r.filter(x => x[k] === v); return b; }, in: (k, v) => { r = r.filter(x => v.includes(x[k])); return b; },
       gte: (k, v) => { r = r.filter(x => x[k] >= v); return b; }, gt: (k, v) => { r = r.filter(x => x[k] > v); return b; }, lt: (k, v) => { r = r.filter(x => x[k] < v); return b; }, lte: (k, v) => { r = r.filter(x => x[k] <= v); return b; },
-      or: f => { const m = /^(\w+)\.is\.null,\1\.gte\.(.+)$/.exec(f); if (m) r = r.filter(x => x[m[1]] == null || x[m[1]] >= m[2]); return b; }, limit: () => b, range: (a, z) => { r = r.slice(a, z + 1); return b; }, then: (f, g) => Promise.resolve({ data: r.filter(x => !x.deleted_at), error: null }).then(f, g) };
+      or: f => { const m = /^(\w+)\.is\.null,\1\.gte\.(.+)$/.exec(f); if (m) r = r.filter(x => x[m[1]] == null || x[m[1]] >= m[2]); return b; }, is: (k, v) => { r = r.filter(x => (v === null ? x[k] == null : x[k] === v)); return b; }, limit: () => b, range: (a, z) => { r = r.slice(a, z + 1); return b; }, then: (f, g) => Promise.resolve({ data: r.filter(x => !x.deleted_at), error: null }).then(f, g) };
     return b;
   };
+  // a checklist's history in the preview, as the database's trigger keeps it
+  const ckHead = l => ({ status: l.status, note: l.note || null, submitted_by: l.submitted_by || null, submitted_at: l.submitted_at || null });
+  const ckLog = (list_id, item_key, what, before, after, restore_of = null) => T.cult_checklist_changes.push({ id: ++seq, list_id, item_key, what, before, after, restore_of, at: new Date().toISOString(), by: PV });
   const RPC = {
     cult_photo_add: a => { const row = { id: ++phSeq, ...a.p, uploaded_by: PV, uploaded_at: new Date().toISOString(), updated_by: null, updated_at: null }; T.cult_photos.push(row); return row; },
     cult_photo_set: a => { const r = T.cult_photos.find(x => x.id === a.p_id); if (r) Object.assign(r, a.p, { updated_by: PV, updated_at: new Date().toISOString() }); return r; },
@@ -9644,12 +9696,21 @@ function demoClient(D) {
     cult_checklist_open: a => { let l = T.cult_checklists.find(x => x.site === a.p_site && x.day === a.p_day && x.kind === a.p_kind);
       if (!l) { const t = T.cult_checklist_templates.find(x => x.kind === a.p_kind); T.cult_checklists.push(l = { id: ++seq, site: a.p_site, day: a.p_day, kind: a.p_kind, title: t.title, items: t.items, status: 'open', created_by: PV }); }
       return l.id; },
-    cult_checklist_tick: a => { let k = T.cult_checklist_ticks.find(x => x.list_id === a.p_list && x.item_key === a.p_item);
+    cult_checklist_tick: a => { let k = T.cult_checklist_ticks.find(x => x.list_id === a.p_list && x.item_key === a.p_item); const b = k ? { ...k } : null;
       if (!k) T.cult_checklist_ticks.push(k = { list_id: a.p_list, item_key: a.p_item, done: false, note: null });
       if ('done' in a.p_set) Object.assign(k, { done: a.p_set.done, done_by: PV, done_at: new Date().toISOString() });
-      if ('note' in a.p_set) k.note = a.p_set.note || null; return { ok: true }; },
-    cult_checklist_submit: a => { const l = T.cult_checklists.find(x => x.id === a.p_list); Object.assign(l, { status: 'submitted', submitted_by: PV, submitted_at: new Date().toISOString(), note: a.p_note || null }); return { ok: true }; },
-    cult_checklist_reopen: a => { const l = T.cult_checklists.find(x => x.id === a.p_list); Object.assign(l, { status: 'open', submitted_by: null, submitted_at: null }); return { ok: true }; },
+      if ('note' in a.p_set) k.note = a.p_set.note || null;
+      ckLog(a.p_list, a.p_item, 'done' in a.p_set ? (k.done ? 'check' : 'uncheck') : 'note', b, { ...k }); return { ok: true }; },
+    cult_checklist_submit: a => { const l = T.cult_checklists.find(x => x.id === a.p_list), b = ckHead(l); Object.assign(l, { status: 'submitted', submitted_by: PV, submitted_at: new Date().toISOString(), note: a.p_note || null }); ckLog(l.id, null, 'submit', b, ckHead(l)); return { ok: true }; },
+    cult_checklist_reopen: a => { const l = T.cult_checklists.find(x => x.id === a.p_list), b = ckHead(l); Object.assign(l, { status: 'open', submitted_by: null, submitted_at: null }); ckLog(l.id, null, 'reopen', b, ckHead(l)); return { ok: true }; },
+    cult_checklist_restore: a => { const l = T.cult_checklists.find(x => x.id === a.p_list), was = ckHead(l), later = T.cult_checklist_changes.filter(c => c.list_id === l.id && c.id > a.p_change).sort((x, y) => x.id - y.id);
+      for (const key of new Set(later.filter(c => c.item_key).map(c => c.item_key))) {
+        const b = later.find(c => c.item_key === key).before, now = T.cult_checklist_ticks.find(x => x.list_id === l.id && x.item_key === key) || null;
+        T.cult_checklist_ticks = T.cult_checklist_ticks.filter(x => x !== now); if (b) T.cult_checklist_ticks.push({ ...b });
+        ckLog(l.id, key, 'restore', now && { ...now }, b && { ...b }, a.p_change);
+      }
+      const h = later.find(c => !c.item_key); if (h) Object.assign(l, h.before);
+      ckLog(l.id, null, 'restore', was, ckHead(l), a.p_change); return { ok: true, status: l.status }; },
     cult_checklist_template_set: a => { const t = T.cult_checklist_templates.find(x => x.kind === a.p_kind); Object.assign(t, { title: a.p_title, items: a.p_items }); return { ok: true }; },
     cult_people_list: () => D.people || [],
     cult_note_add: a => { const t = { id: ++seq, site: a.p_site, section: a.p_section, text: a.p_text, room_id: a.p_room || null, place: a.p_place || null, who: a.p_who || [], daily: !!a.p_daily, day: a.p_day, status: 'todo', ref: a.p_ref, sort: a.p_sort != null ? a.p_sort : seq };

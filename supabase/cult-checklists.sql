@@ -9,7 +9,8 @@
 -- never changes a list already started. Each item's tick is its own row (cult_checklist_ticks: who and when), so several
 -- people can work one list at once; the page follows changes live (Supabase Realtime) and every 20 seconds besides.
 -- Submit (cult_checklist_submit) locks the list and asks the cult-notify edge function to email it (its Vault secret is
--- made here); an editor can reopen it.
+-- made here). Anyone who may check it off at its facility can reopen it; every change is kept (cult_checklist_changes), and
+-- an editor can put a list back as it was at any earlier point (cult_checklist_restore).
 
 create table if not exists public.cult_checklist_templates (
   kind       text primary key check (kind in ('open', 'close')),
@@ -224,11 +225,12 @@ end $$;
 revoke all on function public.cult_checklist_submit(bigint, text) from public, anon;
 grant execute on function public.cult_checklist_submit(bigint, text) to authenticated;
 
--- an editor opens a submitted list again (its email is sent again when it is submitted again)
+-- a submitted list opened again: by anyone who may check it off at its facility (cult_scope_guard keeps them to theirs) or an
+-- editor (Gianni, 2026-12-09: "Yes, let them"; until then editors only). Its email goes again when it is submitted again.
 create or replace function public.cult_checklist_reopen(p_list bigint) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.cult_can_lists() then raise exception 'not allowed'; end if;
+  if not (public.cult_can_work() or public.cult_can_lists()) then raise exception 'not allowed'; end if;
   update public.cult_checklists set status = 'open', submitted_by = null, submitted_at = null where id = p_list and status = 'submitted';
   if not found then raise exception 'this checklist is not submitted'; end if;
   delete from public.cult_checklist_mail_log where list_id = p_list;
@@ -236,6 +238,110 @@ begin
 end $$;
 revoke all on function public.cult_checklist_reopen(bigint) from public, anon;
 grant execute on function public.cult_checklist_reopen(bigint) to authenticated;
+
+-- every change to a list kept (Gianni, 2026-12-09, letting growers reopen: "but we should keep a history of changes so we can
+-- always restore to a previous point"): each check, uncheck and note (the item's row before and after), each submit and reopen
+-- (the list's status, note and submit before and after) and each restore, with who and when. Written by triggers, so nothing
+-- that changes a list can skip it; read by whoever sees the list. cult_checklist_restore puts a list back as it was at any
+-- point of it.
+create table if not exists public.cult_checklist_changes (
+  id         bigint generated always as identity primary key,
+  list_id    bigint not null references public.cult_checklists(id) on delete cascade,
+  item_key   text,                -- null: the list itself
+  what       text not null check (what in ('check', 'uncheck', 'note', 'submit', 'reopen', 'restore')),
+  before     jsonb,               -- the row before (null: there was none)
+  after      jsonb,               -- the row after (null: removed by a restore)
+  restore_of bigint,              -- a restore: the change it went back to (0: before this history began)
+  at         timestamptz not null default now(),
+  by         text
+);
+create index if not exists cult_checklist_changes_list on public.cult_checklist_changes (list_id, id);
+alter table public.cult_checklist_changes enable row level security;
+revoke all on table public.cult_checklist_changes from anon, authenticated;
+grant select on table public.cult_checklist_changes to authenticated;
+drop policy if exists cult_checklist_changes_select on public.cult_checklist_changes;
+create policy cult_checklist_changes_select on public.cult_checklist_changes for select to authenticated using (public.cult_can_view()
+  and exists (select 1 from public.cult_checklists l where l.id = list_id and l.site = any((select public.cult_my_sites())::text[])));
+
+create or replace function public.cult_checklist_log_tg() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare b jsonb; a jsonb; lid bigint; w text; r bigint := nullif(current_setting('cult.restore_of', true), '')::bigint;
+begin
+  if tg_op <> 'INSERT' then b := to_jsonb(old); end if;
+  if tg_op <> 'DELETE' then a := to_jsonb(new); end if;
+  if tg_table_name = 'cult_checklist_ticks' then
+    lid := coalesce(a->>'list_id', b->>'list_id')::bigint;
+    if b = a then return null; end if;
+    if a is null and not exists (select 1 from public.cult_checklists where id = lid) then return null; end if;   -- the list itself went
+    w := case when r is not null then 'restore'
+              when a is null then 'uncheck'
+              when coalesce((b->>'done')::boolean, false) <> coalesce((a->>'done')::boolean, false)
+                then case when (a->>'done')::boolean then 'check' else 'uncheck' end
+              when b->>'note' is distinct from a->>'note' then 'note'
+              when (a->>'done')::boolean then 'check' else 'uncheck' end;
+    insert into public.cult_checklist_changes (list_id, item_key, what, before, after, restore_of, by)
+    values (lid, coalesce(a->>'item_key', b->>'item_key'), w, b, a, r, nullif(public.cult_jwt_email(), ''));
+  else
+    if r is not null then return null; end if;   -- a restore writes its own line
+    if b->>'status' is not distinct from a->>'status' and b->>'note' is not distinct from a->>'note'
+       and b->>'submitted_by' is not distinct from a->>'submitted_by' and b->>'submitted_at' is not distinct from a->>'submitted_at' then
+      return null;
+    end if;
+    insert into public.cult_checklist_changes (list_id, item_key, what, before, after, by)
+    values ((a->>'id')::bigint, null, case when a->>'status' = 'submitted' then 'submit' else 'reopen' end,
+            b - 'items' - 'title', a - 'items' - 'title', nullif(public.cult_jwt_email(), ''));
+  end if;
+  return null;
+end $$;
+revoke all on function public.cult_checklist_log_tg() from public, anon, authenticated;
+create or replace trigger cult_checklist_log after insert or update or delete on public.cult_checklist_ticks
+  for each row execute function public.cult_checklist_log_tg();
+create or replace trigger cult_checklist_log after update on public.cult_checklists
+  for each row execute function public.cult_checklist_log_tg();
+
+-- an editor puts a list back as it was right after one of its changes (p_change), or as it was before its history began (0):
+-- each item changed since takes its row from before the first of those changes (who checked it and when included), and the
+-- list its status, note and submit. The restore is itself a change, so it can be undone the same way. No email: a list put
+-- back open emails again when it is submitted.
+create or replace function public.cult_checklist_restore(p_list bigint, p_change bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare l public.cult_checklists; was jsonb; h jsonb; todo jsonb; x jsonb;
+begin
+  if not public.cult_can_lists() then raise exception 'not allowed'; end if;
+  select * into l from public.cult_checklists where id = p_list for update;
+  if l.id is null then raise exception 'no such checklist'; end if;
+  if not (l.site = any(public.cult_my_sites())) then raise exception 'That room or facility isn''t one of yours'; end if;
+  if p_change is null or p_change < 0 or (p_change > 0 and not exists (select 1 from public.cult_checklist_changes where id = p_change and list_id = p_list)) then
+    raise exception 'no such point in this checklist''s history';
+  end if;
+  if not exists (select 1 from public.cult_checklist_changes where list_id = p_list and id > p_change) then raise exception 'nothing has changed since then'; end if;
+  was := to_jsonb(l) - 'items' - 'title';
+  select coalesce(jsonb_agg(jsonb_build_object('k', s.item_key, 'b', s.before)), '[]'::jsonb) into todo
+    from (select distinct on (c.item_key) c.item_key, c.before from public.cult_checklist_changes c
+           where c.list_id = p_list and c.item_key is not null and c.id > p_change order by c.item_key, c.id) s;
+  select c.before into h from public.cult_checklist_changes c where c.list_id = p_list and c.item_key is null and c.id > p_change order by c.id limit 1;
+  perform set_config('cult.restore_of', p_change::text, true);
+  for x in select * from jsonb_array_elements(todo) loop
+    if x->'b' is null or jsonb_typeof(x->'b') = 'null' then
+      delete from public.cult_checklist_ticks where list_id = p_list and item_key = x->>'k';
+    else
+      insert into public.cult_checklist_ticks (list_id, item_key, done, note, done_by, done_at)
+      values (p_list, x->>'k', coalesce((x->'b'->>'done')::boolean, false), x->'b'->>'note', x->'b'->>'done_by', (x->'b'->>'done_at')::timestamptz)
+      on conflict (list_id, item_key) do update set done = excluded.done, note = excluded.note, done_by = excluded.done_by, done_at = excluded.done_at;
+    end if;
+  end loop;
+  if h is not null then
+    update public.cult_checklists set status = h->>'status', note = h->>'note', submitted_by = h->>'submitted_by',
+      submitted_at = (h->>'submitted_at')::timestamptz where id = p_list returning * into l;
+  end if;
+  perform set_config('cult.restore_of', '', true);
+  insert into public.cult_checklist_changes (list_id, item_key, what, before, after, restore_of, by)
+  values (p_list, null, 'restore', was, to_jsonb(l) - 'items' - 'title', p_change, nullif(public.cult_jwt_email(), ''));
+  if l.status = 'open' then delete from public.cult_checklist_mail_log where list_id = p_list; end if;
+  return jsonb_build_object('ok', true, 'status', l.status);
+end $$;
+revoke all on function public.cult_checklist_restore(bigint, bigint) from public, anon;
+grant execute on function public.cult_checklist_restore(bigint, bigint) to authenticated;
 
 -- an editor changes a template: up to 80 items {key, step, text}; lists already started keep theirs
 create or replace function public.cult_checklist_template_set(p_kind text, p_title text, p_items jsonb) returns jsonb

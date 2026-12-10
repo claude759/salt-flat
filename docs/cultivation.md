@@ -118,9 +118,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   them specific privleges and assign them to a specific facility so they can only see that stuff", then "Yes, build it" to
   the mockup; it replaced "No roles yet" of 2026-11-24). Admins (the BA app's admins of every region and `cult_admins`) see
   and do everything. Anyone else needs a `cult_access` row: the facilities they see (one or more) and what they may do there:
-  Check off tasks and checklists (`can_work`: ticks, notes, moves, one-off tasks, runoff, the crew questions), Change room
+  Check off tasks and checklists (`can_work`: ticks, notes, moves, one-off tasks, runoff, the crew questions, reopening a submitted checklist), Change room
   setup (`can_setup`, which includes checking off: targets, task calendar, zones, map, dates, runs, veg schedule, strain
-  names), Edit checklists (`can_lists`: the shared opening and closing templates, and reopening), See Trim Yields
+  names), Edit checklists (`can_lists`: the shared opening and closing templates, and Restore in a checklist's History), See Trim Yields
   (`can_yields`: the page only; room pages still show their own harvests). **A login with neither can't open the app** (the
   gate says to ask an admin); it shows on People once it has opened the app, with "No access". Set with Admin or Pick what
   they can do when adding someone, and Change access on each row (`cult_people_access`, any admin; never your own admin or
@@ -494,8 +494,22 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   `cult_notify_secret` checked by `cult_notify_authorized`, Gmail through the BA app's account, like `crew-hours-notify`),
   which emails `cult_checklist_recipients` (Gianni on 2026-12-01, kept on the server only; else `ADMIN_EMAIL`), copying
   its rows marked `cc` (Raul since 2026-12-02, Gianni: "raul should be cc'd on these"), every
-  item, who checked it and when, and what wasn't checked, once a submit (`cult_checklist_mail_log`). An editor can
-  Reopen a list (its email goes again on the next submit) and Edit checklist (`cult_checklist_template_set`: title,
+  item, who checked it and when, and what wasn't checked, once a submit (`cult_checklist_mail_log`). **Reopen, History and Restore**
+  (Gianni, 2026-12-09: "Yes, let them" to growers reopening their own facility's submitted lists, then "but we should keep a
+  history of changes so we can always restore to a previous point"): anyone who may check off at the list's facility can
+  Reopen it (`cult_checklist_reopen`; editors only before; its email goes again on the next submit). Every change to a list
+  is kept in `cult_checklist_changes` by triggers on the lists and their checks: each check, uncheck and note (the item's
+  row before and after), each submit and reopen (the list's status, note and submit before and after) and each restore,
+  with who and when. Whoever sees the list reads it: History, beside the status line, newest first, with how many were
+  checked at each submit. The status line says who submitted it, and who reopened or restored it last (or who started it).
+  An editor (Edit checklists, and admins) can Restore any point but the latest (`cult_checklist_restore`, their own
+  facilities): each item changed since takes its row from before the first of those changes (who checked it and when
+  included) and the list its status, note and submit, so it looks exactly as it did then; the restore is itself a change,
+  so it can be undone the same way. A restore sends no email; a list put back open emails again on its next submit. A list
+  submitted before the history began (12/9) shows that submit at the bottom of its History, where Restore puts it back as
+  submitted. Applied from Gianni's Mac (`~/claude-sql/pending/cult-checklist-history.sql`, the same text as
+  `supabase/cult-checklists.sql`), checked with a rolled-back run as a 15th St grower, an Olympic grower and an admin
+  (`cult-checklist-history-verify.sql`, 18 of 18). An editor can also Edit checklist (`cult_checklist_template_set`: title,
   items with their step, order). The SOPs' "Close/respect feed lines" is kept as written. **The date opens a month
   calendar** (Gianni, 2026-12-02: "if I click on the date a little calendar should pop up to make it easier to go to more
   distant dates"; `ckCalOpen`, in `#pop`, a bottom sheet on phones): days to come can't be picked, a dot marks the shown list

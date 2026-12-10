@@ -1801,8 +1801,25 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ok(/revoke insert, update, delete on table public\.cult_checklist_templates, public\.cult_checklists, public\.cult_checklist_ticks from anon, authenticated/.test(sql)
       && /revoke all on table public\.cult_checklist_recipients, public\.cult_checklist_mail_log from anon, authenticated/.test(sql)
       && ['cult_checklist_open', 'cult_checklist_tick', 'cult_checklist_submit'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_work\\(\\) then raise exception 'not allowed'`).test(sql))
-      && ['cult_checklist_reopen', 'cult_checklist_template_set'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_lists\\(\\) then raise exception 'not allowed'`).test(sql)),
-      'checklists are written only through their functions (checking and submitting: whoever may check off; reopening and the templates: Edit checklists); who gets the email is the server\'s only');
+      && ['cult_checklist_template_set', 'cult_checklist_restore'].every(f => new RegExp(`function public\\.${f}\\([\\s\\S]*?if not public\\.cult_can_lists\\(\\) then raise exception 'not allowed'`).test(sql))
+      && /function public\.cult_checklist_reopen\([\s\S]*?if not \(public\.cult_can_work\(\) or public\.cult_can_lists\(\)\) then raise exception 'not allowed'/.test(sql),
+      'checklists are written only through their functions (checking, submitting and reopening: whoever may check off; restoring and the templates: Edit checklists); who gets the email is the server\'s only');
+    // reopen by growers, every change kept, restore (2026-12-09, Gianni: "Yes, let them", then "but we should keep a history of
+    // changes so we can always restore to a previous point")
+    {
+      const ckr = (html.match(/function renderChecklist\(\) \{[\s\S]*?\n\}/) || [''])[0], ckh = (html.match(/function ckHistHTML\(L, canEdit\) \{[\s\S]*?\n\}/) || [''])[0];
+      ok(/create table if not exists public\.cult_checklist_changes \(/.test(sql) && /revoke all on table public\.cult_checklist_changes from anon, authenticated;/.test(sql)
+        && /create or replace trigger cult_checklist_log after insert or update or delete on public\.cult_checklist_ticks/.test(sql)
+        && /create or replace trigger cult_checklist_log after update on public\.cult_checklists/.test(sql)
+        && /if not \(l\.site = any\(public\.cult_my_sites\(\)\)\) then raise exception 'That room or facility isn''t one of yours'; end if;/.test(sql)
+        && /if l\.status = 'open' then delete from public\.cult_checklist_mail_log where list_id = p_list; end if;/.test(sql),
+        'every check, note, submit, reopen and restore is kept by triggers; a restore stays in the editor\'s facilities, and a list put back open emails again on its next submit');
+      ok(/\$\{canWork \|\| canEdit \? ' <button class="btn ghost" type="button" id="ck-reopen">Reopen<\/button>' : ''\}/.test(ckr) && /if \(L && C\.histOpen\) h \+= ckHistHTML\(L, canEdit\);/.test(ckr)
+        && /const rb = \(id, when\) => \(canEdit \? ` <button class="btn ghost" type="button" data-ckrest="\$\{id\}"/.test(ckh) && /c\.id !== last \? rb\(c\.id, whenSaid\(c\.at\)\) : ''/.test(ckh)
+        && /await sb\.rpc\('cult_checklist_restore', \{ p_list: C\.list\.id, p_change: \+b\.dataset\.ckrest \}\)/.test(html)
+        && /\(all \? hq : hq\.is\('item_key', null\)\)\.order\('id'\)/.test(html),
+        'whoever may check off sees Reopen on a submitted list; History lists every change; Restore is an editor\'s, on every point but the latest');
+    }
     ok(/perform public\.cult_notify\('checklist', l\.id\);/.test(sql) && /if l\.status <> 'open' then raise exception 'this checklist was already submitted'/.test(sql) && /add table public\.cult_checklist_ticks/.test(sql)
       && (sql.match(/"key": "o\d+"/g) || []).length === 14 && (sql.match(/"key": "c\d+"/g) || []).length === 16,
       'a submit locks the list and asks for the email; checks follow live; the SOPs make 14 opening and 16 closing items');
