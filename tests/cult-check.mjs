@@ -2292,6 +2292,124 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(html.indexOf("document.addEventListener('click', e => { const p = $('pop'); if (!p.hidden && !p.contains(e.target)) closePop(); });") < html.indexOf('function genStrainPop('),
     "the page's clicks are heard after the cards' outside-click closer, so a press that opens a card isn't closed by it");
 }
+// a pheno hunt traced (Gianni, 2026-12-10: "link every seed to mother, every clone to a seed ... Can we make the current pheno
+// hunt page more clear about the order of operation and tracing keeper, reruns, and kills back to the mother plant and clone cut",
+// then "Yes, build it"): the cross's mom and dad, the 11 steps, the list's groups, each pheno's tag, clone cut, runs and call
+{
+  assert.deepEqual(CM.crossParts('Dark Matter x Zangbanger'), { mom: 'Dark Matter', dad: 'Zangbanger', self: false }, 'a cross is mom x dad (the pollen)'); n++;
+  assert.deepEqual(CM.crossParts('Riptide X TB x Zoap'), { mom: 'Riptide X TB', dad: 'Zoap', self: false }, 'the last x splits a cross of a cross'); n++;
+  ok(CM.crossParts('Tide S1').self && CM.crossParts('2424 X 2424').self && CM.crossParts('Tide S1').dad === 'Tide', 'S1, or a strain crossed with itself, is selfed');
+  assert.deepEqual(CM.crossParts('Riptide'), { mom: 'Riptide', dad: null, self: false }, 'a name with no x has no dad'); n++;
+  const rooms = [{ id: 'F1', site: 'F', name: '25th Room 1', license: 'L1', metrc_location: 'FLOWER 1' }, { id: 'F2', site: 'F', name: '25th Room 2', license: 'L1', metrc_location: 'FLOWER 2' }];
+  const strains = [{ id: 1, name: 'Dark Matter', code: '2507', aliases: [] }, { id: 2, name: 'Zangbanger', code: '2504', aliases: [] }, { id: 3, name: 'Gravitide', code: '2560', aliases: [] }];
+  const plants = [
+    { license: 'L1', location: 'FLOWER 1', strain: 'DM X ZB', state: 'left', day: '2026-06-27', plants: 10 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'dm x zb', state: 'left', day: '2026-06-30', plants: 2 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'DM X ZB', state: 'harvested', day: '2026-08-24', plants: 12 },
+    { license: 'L1', location: 'VEG MOM', strain: 'DM X ZB', state: 'flowering', day: '2026-05-20', plants: 1 },
+    { license: 'L1', location: 'VEG MOM', strain: 'DM X ZB', state: 'left', day: '2026-05-20', plants: 2 },
+    { license: 'L1', location: 'VEG MOM', strain: 'DM X ZB', state: 'destroyed', day: '2026-11-03', plants: 2 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'Riptide X TB', state: 'flowering', day: '2026-10-31', plants: 11 },
+    { license: 'L1', location: 'FLOWER 2', strain: 'M8 X BB', state: 'left', day: '2026-08-06', plants: 29 },
+    { license: 'L1', location: 'FLOWER 2', strain: 'M8 X BB', state: 'harvested', day: '2026-10-10', plants: 29 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'M8 X BB', state: 'flowering', day: '2026-11-20', plants: 4 }];
+  const veg = [{ license: 'L1', location: 'Veg', strain: 'Smoothie X TB', planted: '2026-11-02', count: 27 }];
+  const hunt = (id, name, metrc, x) => ({ id, site: 'F', name, metrc, status: 'active', ...x });
+  const ph = (id, hunt_id, num, stage, x) => ({ id, hunt_id, num, stage, ...x });
+  const dm = hunt(1, 'Dark Matter x Zangbanger', ['DM X ZB']);
+  const T = (h, phenos, runs = []) => CM.huntTrace(h, { plants, veg, rooms, strains, phenos, runs, today: '2026-12-10' });
+  const named = [ph(5, 1, 5, 'kill'), ph(6, 1, 6, 'kill'), ph(7, 1, 7, 'keeper', { strain_id: 3 }), ph(8, 1, 8, 'keeper', { deleted_at: 'x' })];
+  const r7 = { id: 70, pheno_id: 7, hunt_id: 1, run: 1, room: '25th Room 1', plants: 1, flowered: '2026-06-27', harvested: '2026-08-24', dry_g: 412.4, thc: 27.46 };
+  const A = T(dm, named, [r7, { id: 71, pheno_id: 7, hunt_id: 1, run: 2, dry_g: 9, deleted_at: 'x' }]);
+  assert.deepEqual(A.runs.map(r => [r.n, r.where, r.day, r.plants, r.now, r.harvested]), [[1, '25th Room 1', '2026-06-27', 12, 0, { n: 12, day: '2026-08-24' }]],
+    "Metrc's runs: one location's plants into flower within a week are one run, with its harvest (names in any case)"); n++;
+  assert.deepEqual([A.seed.plants, A.seed.where, A.moms.now, A.moms.ever, A.moms.where, A.moms.destroyed, A.first, A.unnumbered],
+    [12, '25th Room 1', 1, 3, ['VEG MOM'], { n: 2, last: '2026-11-03' }, '2026-05-20', 9],
+    'the seedling run is the first; a moms location (not a room) holds the moms; the seedlings with no number are counted'); n++;
+  assert.deepEqual([A.group, A.now, A.say, A.momCat.id, A.dadCat.id, A.phenos.map(p => p.num), A.typed.length],
+    ['named', 0, '#7 is Gravitide (2560)', 1, 2, [5, 6, 7], 1], "a hunt whose keeper has a name is done; the cross's mom and dad come from the catalog; removed phenos and runs are left out"); n++;
+  assert.deepEqual(A.steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`), [
+    '1 done Dark Matter × Zangbanger | made here', '2 miss Collected | count not written down', '3 done Popped | in Metrc by 5/20 · 12 seedlings flowered',
+    '4 done 3 of 12 numbered | #5 to #7', '5 done Clones cut | 1 mom in VEG MOM · 2 destroyed 11/3', '6 done Flowered | 25th Room 1 · 6/27',
+    '7 done Harvested | 8/24 · 12 plants', '8 done Trimmed | 1 run weighed', '9 done Tested | 1 run tested', '10 done Calls made | 1 keeper · 2 kills', '11 done #7 is Gravitide | '],
+    'the 11 steps: done from Metrc or what was written down; a step gone past with nothing to show says what is missing'); n++;
+  const W = T(dm, [ph(6, 1, 6, 'rerun'), ph(7, 1, 7, 'keeper', { strain_id: 3 })]);
+  assert.deepEqual([W.group, W.run, W.now, W.say, W.steps[5].status, W.steps[5].say], ['wait', 2, 6, '#6 rerun · #7 keeper · 1 mom in VEG MOM', 'now', 'Run 2 waiting'],
+    'a rerun called and no run in flower: waiting for a room, the next run'); n++;
+  const Wt = T(dm, [ph(6, 1, 6, 'rerun'), ph(7, 1, 7, 'keeper', { strain_id: 3 })], [{ id: 72, pheno_id: 6, hunt_id: 1, run: 2, room: '25th Room 2', flowered: '2026-11-01' }]);
+  assert.deepEqual([Wt.group, Wt.run, Wt.say], ['rerun', 2, 'run 2 in 25th Room 2 since 11/1 · #6 rerun · #7 keeper'], 'a run written down as in flower is in flower'); n++;
+  const rp = T(hunt(2, 'Riptide x Tidebanger', ['Riptide X TB']), [ph(21, 2, 1, 'keeper'), ph(26, 2, 6, 'fast')]);
+  assert.deepEqual([rp.runs.map(r => r.n), rp.seed, rp.group, rp.run, rp.say, rp.steps[5].say, rp.steps[5].sub],
+    [[2], null, 'rerun', 2, '11 in 25th Room 1 since 10/31 · #6 fast track · #1 keeper', 'Run 2 in flower', '25th Room 1 · 10/31'],
+    "calls made and Metrc's first run still in flower: the seedling run was before Metrc's window, so that one is run 2"); n++;
+  const m8 = T(hunt(3, 'M8 x Bluebanger', ['M8 X BB']), [ph(33, 3, 3, 'rerun')]);
+  assert.deepEqual([m8.runs.map(r => `${r.n} ${r.where} ${r.day}`), m8.seed.harvested, m8.group, m8.run, m8.say, m8.unnumbered],
+    [['1 25th Room 2 2026-08-06', '2 25th Room 1 2026-11-20'], { day: '2026-10-10', n: 29 }, 'rerun', 2, '4 in 25th Room 1 since 11/20 · #3 rerun', 28],
+    'a later run of the cross in another room is the rerun'); n++;
+  const pop = T(hunt(4, 'Larry OG x Sour Dub', [], { seeds: 9 }), []);
+  assert.deepEqual([pop.group, pop.say, pop.steps.map(s => s.status).join(' '), pop.steps[2].say, pop.steps[2].sub],
+    ['pop', 'Pop the 9 seeds', 'done done now todo todo todo todo todo todo todo todo', 'Not popped', '9 seeds to pop'], 'seeds and nothing in Metrc: pop them'); n++;
+  const sm = T(hunt(5, 'Smoothie x Tidebanger', ['Smoothie X TB']), []);
+  assert.deepEqual([sm.group, sm.now, sm.say, sm.steps[2].sub], ['seedlings', 4, '27 in veg since 11/2 · none numbered yet', 'in Metrc by 11/2'], 'seedlings in veg: number them'); n++;
+  const grow = [ph(5, 1, 5, 'growing'), ph(6, 1, 6, 'growing')];
+  assert.deepEqual([T(dm, grow).group, T(dm, grow).now, T(dm, grow).say], ['call', 8, 'Harvested 8/24 · 12 plants · no calls yet'], 'harvested with no calls: trim, test and call'); n++;
+  assert.deepEqual([T(dm, [ph(5, 1, 5, 'kill'), ph(6, 1, 6, 'kill')]).group, T(dm, [ph(5, 1, 5, 'kill'), ph(6, 1, 6, 'kill')]).say], ['killed', 'All 2 killed · moms destroyed 11/3'], 'every pheno killed'); n++;
+  assert.deepEqual([T(dm, [ph(7, 1, 7, 'keeper')]).group, T(dm, [ph(7, 1, 7, 'keeper')]).say], ['name', '#7 keeper, not named yet'], 'a keeper with no strain yet'); n++;
+  const fl1 = CM.huntTrace(dm, { plants: [{ license: 'L1', location: 'FLOWER 1', strain: 'DM X ZB', state: 'flowering', day: '2026-11-20', plants: 12 }], veg: [], rooms, strains, phenos: [], runs: [], today: '2026-12-10' });
+  assert.deepEqual([fl1.group, fl1.run, fl1.say], ['flower1', 1, '12 in 25th Room 1 since 11/20 (20 days)'], 'the seedling run in flower'); n++;
+  ok(CM.HUNT_STEPS.length === 11 && CM.HUNT_GROUPS.map(g => g[0]).join() === 'pop,seedlings,flower1,wait,rerun,call,killed,name,named', 'the list groups the hunts in the order of operations');
+  // a change in words, for the History
+  const hc = { phenos: [{ id: 7, num: 7 }], strains, site: s => (s === 'F' ? '25th St' : s) };
+  assert.deepEqual(CM.huntEditSay({ kind: 'pheno', before: { num: 7, stage: 'growing', called: null, tag: null, strain_id: null }, after: { num: 7, stage: 'keeper', called: '2026-12-10', tag: '1A4060200056609000017499', strain_id: 3 } }, hc),
+    { who: '#7', what: 'changed', changes: ['Call Growing → Keeper', 'Called on blank → 12/10', 'Tag blank → …017499', 'Became blank → Gravitide'] }, 'a pheno change: each field before and after'); n++;
+  assert.deepEqual(CM.huntEditSay({ kind: 'run', before: { pheno_id: 7, run: 1, dry_g: 288.6, test: 'a' }, after: { pheno_id: 7, run: 1, dry_g: 301, test: 'b' } }, hc),
+    { who: '#7, run 1', what: 'changed', changes: ['Dry flower 288.6 g → 301 g', 'Test changed'] }, "a run's change names its pheno"); n++;
+  ok(CM.huntEditSay({ kind: 'hunt', before: null, after: { name: 'X' } }, hc).what === 'written down' && CM.huntEditSay({ kind: 'run', before: null, after: { pheno_id: 7, run: 2 } }, hc).what === 'added'
+    && CM.huntEditSay({ kind: 'pheno', before: { num: 7 }, after: { num: 7, deleted_at: 'x' } }, hc).what === 'removed' && CM.huntEditSay({ kind: 'pheno', before: { num: 7, deleted_at: 'x' }, after: { num: 7 } }, hc).what === 'put back'
+    && CM.huntEditSay({ kind: 'hunt', before: { site: 'S' }, after: { site: 'F' } }, hc).changes[0] === 'Facility S → 25th St',
+    'written down, added, removed, put back; a facility by its name');
+  // the database (supabase/cult-hunt-trace.sql): runs read-only to the facility's people, changed only through the functions, every change kept
+  const ht = readFileSync(new URL('../supabase/cult-hunt-trace.sql', import.meta.url), 'utf8');
+  ok(/alter table public\.cult_pheno_runs enable row level security;/.test(ht) && /revoke all on table public\.cult_pheno_runs from anon, authenticated;/.test(ht)
+    && /grant select on table public\.cult_pheno_runs to authenticated;/.test(ht) && !/grant (insert|update|delete|all)[^;]*on table public\.cult_pheno_runs/.test(ht)
+    && /for select to authenticated\s+using \(public\.cult_can_view\(\) and site = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\) and \(deleted_at is null or public\.cult_can_work\(\)\)\);/.test(ht)
+    && /create or replace trigger cult_scope_guard before insert or update or delete on public\.cult_pheno_runs/.test(ht),
+    "cult_pheno_runs: only its facility's people read it (removed ones only those who record hunts), nobody writes it but the functions");
+  ok(/check \(tag is null or tag ~ '\^1A4\[0-9A-Z\]\{21\}\$'\)/.test(ht) && /create unique index if not exists cult_phenos_tag on public\.cult_phenos \(tag\) where deleted_at is null and tag is not null;/.test(ht)
+    && /tagOk = t => \/\^1A4\[0-9A-Z\]\{21\}\$\/\.test\(t\)|!\/\^1A4\[0-9A-Z\]\{21\}\$\/\.test\(tag\)/.test(html),
+    "a pheno's tag is a Metrc plant tag, one pheno's at a time, checked on the page too");
+  ok(/check \(kind in \('strain', 'hunt', 'pheno', 'run'\)\)/.test(ht) && (ht.match(/insert into public\.cult_strain_edits \(kind, row_id, before, after, edited_by\) values \('run'/g) || []).length === 3,
+    'every run added, changed, removed or put back keeps before and after');
+  for (const [f, sig] of [['cult_hunt_save', 'jsonb'], ['cult_pheno_save', 'jsonb'], ['cult_pheno_run_save', 'jsonb'], ['cult_pheno_run_delete', 'bigint, boolean'], ['cult_hunt_history', 'bigint'], ['cult_hunt_restore', 'bigint']]) {
+    const body = (ht.match(new RegExp(`create or replace function public\\.${f}\\([\\s\\S]*?end \\$\\$;`)) || [''])[0];
+    ok(/language plpgsql (stable )?security definer set search_path = public as \$\$/.test(body) && /if not public\.cult_can_work\(\) then raise exception/.test(body)
+      && new RegExp(`revoke all on function public\\.${f}\\(${sig}\\) from public, anon;`).test(ht) && new RegExp(`grant execute on function public\\.${f}\\(${sig}\\) to authenticated;`).test(ht)
+      && new RegExp(`'${f}'`).test(html) && !new RegExp(`GV_READ = new Set\\([^\\n]*'${f}'`).test(html),
+      `${f}: only those who check off tasks, signed in; the page calls it; Grower view refuses it`);
+  }
+  ok(/cult_my_sites\(\)\)\) then raise exception 'No such pheno hunt'; end if;\n  return query/.test(ht) && /z\.kind in \('hunt', 'pheno', 'run'\)/.test(ht)
+    && /return public\.cult_hunt_save\(/.test(ht) && /return public\.cult_pheno_save\(/.test(ht) && /return public\.cult_pheno_run_save\(/.test(ht)
+    && /raise exception 'That change removed it: Put back brings it back'/.test(ht),
+    "a hunt's history only at its facility; a restore goes through the saves (their checks, a change of its own), a removal comes back with Put back");
+  ok(/drop function if exists public\.cult_run_save\(jsonb\);/.test(ht) && /drop function if exists public\.cult_run_delete\(bigint, boolean\);/.test(ht)
+    && !/drop function if exists public\.cult_run_save\(text|drop function if exists public\.cult_run_delete\(text/.test(ht)
+    && /cult_run_save', \{ p_room: V\.room\.id, p_run/.test(html) && !/genRpc\('cult_run_save'/.test(html),
+    "the room runs keep cult_run_save and cult_run_delete; the phenos' runs have their own");
+  // the page
+  ok(/sb\.from\('cult_pheno_runs'\)\.select\('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,/.test(html)
+    && /G\.runs = res\[3\] && !res\[3\]\.error \? res\[3\]\.data \|\| \[\] : G\.runs \|\| \[\];/.test(html) && /const bad = res\.slice\(0, 3\)\.find/.test(html),
+    'the hunts read their runs, and work as before where the runs are not set up');
+  ok(/list="pf-mom-l"/.test(html) && /genPickWire\(mi, locs, msg, 'a location'\)/.test(html) && /list="rf-room-l"/.test(html) && /genPickWire\(ri, rooms, msg, 'a room'\)/.test(html)
+    && /if \(!p\) \{ msg\.textContent = `"\$\{t\}" isn't \$\{what\} on the list\. Kept \$\{inp\.dataset\.ok \|\| 'none'\}\.`; inp\.value = inp\.dataset\.ok \|\| ''; return null; \}/.test(html),
+    "where the mom lives and where a run flowered are typable and keep only a place on the list (anything else refused, the old one kept)");
+  ok(/if \(!confirm\(`Put \$\{s\.who === 'The hunt' \? 'the hunt' : s\.who\} back as it was after this change/.test(html) && /const can = !latest && e\.after && !e\.after\.deleted_at && cur && !cur\.deleted_at;/.test(html),
+    'History: Restore on any version but the latest, asking first; a removal comes back with Put back');
+  ok(/const genDots = T => `<span class="gn-dots" title=/.test(html) && /CM\.HUNT_GROUPS\.filter\(\(\[g\]\) => by\.has\(g\)\)/.test(html) && /function genTreeHTML\(h, T, w\)/.test(html)
+    && /function genStepsHTML\(T\)/.test(html) && /function genPhenoTable\(h, T, w, today\)/.test(html),
+    'the list by step, the family tree, the order of operations and each pheno start to finish');
+  ok(/cult_pheno_runs: D\.pheno_runs \|\| \[\] \};/.test(html) && /cult_pheno_run_save: a => \{/.test(html) && /cult_hunt_history: a => \{/.test(html) && /cult_hunt_restore: a => \{/.test(html),
+    'the preview has the runs, the history and restore');
+}
 // the veg rooms' maps (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can see
 // the shape of the room and what strains are in there", then "Yes, build it"): the crew put strains on tables, the rest fill in
 {

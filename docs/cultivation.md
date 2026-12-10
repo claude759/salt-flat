@@ -79,6 +79,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     before and after, who and when, in `cult_strain_edits` (no rules: read from Gianni's Mac). Seeded from the sheet's
     GENETICS 3.0 tab (59 strains, 30 hunts, 59 phenos, `created_by` 'sheet') by `~/claude-sql/pending/cult-strains-seed.sql`,
     never in this repo.
+  - `cult_phenos`' `tag` (the seedling's Metrc plant tag, `^1A4[0-9A-Z]{21}$`, one live pheno's at a time), `cloned` (the
+    day its clones were cut), `mom_loc` (where its mom lives) and `called` (the day of its call), and `cult_pheno_runs` (each
+    time a pheno flowered: run 1 the seedling run, 2 on its reruns and fast tracks; where, plants, into flower, harvested,
+    `dry_g`, `thc`, `terps`, `test` in words) (`supabase/cult-hunt-trace.sql`, applied from Gianni's Mac 2026-12-10). Read
+    like the phenos; written only through `cult_pheno_save()`, `cult_pheno_run_save()` and `cult_pheno_run_delete(p_id,
+    p_restore)` (check off at that facility). `cult_strain_edits` takes kind 'run'; `cult_hunt_history(p_hunt)` lists a
+    hunt's changes (itself, its phenos, their runs) to those who record hunts there, and `cult_hunt_restore(p_edit)` saves
+    one back through those saves. The room runs keep `cult_run_save(p_room, p_run)` and `cult_run_delete(p_room, p_key)`:
+    the file's first version named the pheno run functions `cult_run_save(jsonb)` and `cult_run_delete(bigint, boolean)`,
+    and drops those two.
   - `cult_veg_maps` and `cult_veg_map_edits` (`supabase/cult-veg-maps.sql`, applied from Gianni's Mac 2026-12-10): a veg
     room's map, one row per room (`<site>-<name>`: 23rd's veg and moms room and its clone room, the veg rooms of 15th, 25th
     and Olympic), with the Metrc locations it holds, its layout in feet (outline, doors, tables, and the floor its clones
@@ -1198,8 +1208,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   by stage, what Metrc has under its names now), then "In Metrc, not written down" (crosses growing that no hunt goes by,
   each with Write it down: a hunt with its name, facility and Metrc name filled in), then Done and Removed, folded. **A
   hunt** (`#strains&hunt=<id>`): Edit (cross, facility, seeds, popped, active or done, Metrc names, notes), Mark done,
-  Remove (Undo); its phenos, each with its stage as buttons, notes saved as typed, the strain a keeper became (Link a
-  strain, or add it to the catalog as "<hunt> #<n>", testing, linked at once), who changed it last and remove (Undo); Add
+  Remove (Undo); its phenos (laid out as in **Pheno hunts traced**, below), the strain a keeper became (Link a
+  strain, or add it to the catalog as "<hunt> #<n>", testing, linked at once), remove (Undo); Add
   phenos #from to #to (up to 300 at a time, only the missing numbers); and what Metrc has under its names (now by place,
   harvested and destroyed). Check-off people at the hunt's facility record hunts and phenos; only room setup people change
   the catalog; Grower view only looks. On phones each strain, hunt and pheno is a card. A pheno hunt, as the sheet ran
@@ -1207,6 +1217,31 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   give the keepers a Metrc code and a name in the catalog, kill the rest. **Nick and Liz run the hunts** (Gianni, 2026-12-10:
   "This pheno hunt thing will primarily be a Nick/Liz thing since they're incharge of veg and this stuff"): both may
   record hunts and phenos and change the catalog at all four facilities.
+- **Pheno hunts traced step by step** (Gianni, 2026-12-10: "link every seed to mother, every clone to a seed (and specific
+  plant in veg->flower->harvest->trim->testing?). Can we make the current pheno hunt page more clear about the order of
+  operation and tracing keeper, reruns, and kills back to the mother plant and clone cut ect?", then "Yes, build it" to the
+  mockup; every cross is made here): a hunt's name is "Mom x Dad" (`CM.crossParts`: the last x splits; S1, or a strain
+  crossed with itself, is selfed) and a hunt runs 11 steps: Cross, Seeds, Pop, Number, Clone, Flower, Harvest, Trim, Test,
+  Call, Keeper; reruns and fast tracks go round again from Flower. `CM.huntTrace` reads what Metrc has under the hunt's
+  names: its runs (one location's plants that went into flower within a week, each with the harvests there after it),
+  numbered from the seedling run (when calls are made and Metrc's first run is still in flower, the seedling run was before
+  Metrc's window and that one is run 2), its moms (a moms location, not a room) and its clones in veg. Each step is done
+  (from Metrc or what was written down), now (where the hunt is), missed (gone past with nothing to show) or to do. The
+  **list** groups the active hunts by the step they are on (Pop; Number and clone; Flower: the seedling run, a rerun or
+  fast track waiting for a room, or one in flower; Trim, test and call; all killed; a keeper not named; named), each with
+  11 dots, the run it is on and a Now line of facts. **A hunt's page**: Family tree (Mom and Dad (pollen) from the catalog,
+  Seeds crossed here, each numbered pheno as a chip by its call, the seedlings with no number, the strain each keeper
+  became), Order of operations (the 11 steps), Each pheno, start to finish (its seedling's tag, the day its clones were cut
+  and where its mom lives, each run: where, into flower, harvest, dry grams, THC, terpenes and the test in words, its call
+  and the day of it, where it is now; run 1 shows the cross's seedling run from Metrc until one is written down; Number
+  them fills Add phenos from #1 to the seedling run's count), In Metrc (now, its runs, moms, harvested and destroyed) and
+  History (every change to the hunt, its phenos and their runs; Restore on any older version, asking first; a removal
+  comes back with Put back). A pheno's card: its call (a new call is dated today unless a day is typed; back to Growing
+  clears it; the Call pill changes it at once), its tag, clones cut on, mom kept in (typable: the facility's Metrc
+  locations, moms first), notes, the strain it became and its runs. A run's card: run, where (typable: the facility's
+  rooms and Metrc flower locations), plants, into flower, harvested, dry flower in grams, THC %, terpenes %, the test in
+  words; a new run starts from the cross's run of that number in Metrc (one plant for the seedling run). The app's copy of
+  Metrc keeps counts by strain, location and day, so each pheno's own facts are written down by Nick and Liz.
 - **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
   see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
   mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,
