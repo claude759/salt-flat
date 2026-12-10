@@ -16,7 +16,10 @@
 //     should be cc'd"), set from his Mac; dry says how many it would copy.
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
 //     emailed and returned once. The email copies cult_invite_cc like an invite, and so does Restore login's (Gianni,
-//     2026-12-02, of a reset: "i should be cced on it").
+//     2026-12-02, of a reset: "i should be cced on it"). The owner (cult_pw_owner_of: an address in cult_pw_owners, set from
+//     Gianni's Mac, while its login is the BA app's admin of every region, who can already set any password there) may reset
+//     anyone's here, admins' and timesheet logins' included, never their own (Gianni, 2026-12-10: "yes" to Reset password on
+//     admin rows, for him only).
 //   action:'delete' {user_id} - Delete login (Gianni, 2026-12-02: "a delete user option as well, that signs them out and
 //     deletes there login credentials so they can't get back in"): any admin of this app ("Let them delete too"), never
 //     yourself or an admin.
@@ -28,7 +31,8 @@
 //     password: the BA app sets one.
 // Invite and reset don't touch someone whose access was removed (cult_removed) or whose login was deleted until an admin
 // restores it. Invite, reset, delete and undelete never set or take away the password of someone with timesheet access
-// (ts_access) or of an admin (the BA app's, any region, or this app's): keepPassword() below.
+// (ts_access) or of an admin (the BA app's, any region, or this app's): keepPassword() below; only the owner's Reset password
+// (above) skips it.
 // Self-contained (no _shared import). Deploy from the repo root (the gateway checks the sign-in token):
 //   supabase functions deploy cult-account --project-ref dhiqhgtmelxwelyoowle --use-api
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -226,23 +230,34 @@ async function invite(by: By, b: any) {
   return json({ ok: true, what, created, temp_password: pw, temp, emailed, listed: !cErr, admin: made, access: given, access_error: accErr, cc: cc.length });
 }
 
-async function reset(b: any) {
+// the owner (Gianni, 2026-12-10: "yes" to "Reset password on admin rows of People, for you only? You can already do this in the
+// BA app"): an address in cult_pw_owners (set from his Mac, never in this repo) while its login is the BA app's admin of every
+// region, who can already set any password there; their Reset password skips keepPassword and the People listing. A failed
+// read says no.
+async function pwOwner(id: string) {
+  const { data, error } = await db.rpc("cult_pw_owner_of", { p_user: id });
+  return !error && data === true;
+}
+
+async function reset(by: By, b: any) {
   const email = String(b.email ?? "").trim().toLowerCase();
   if (!WT.test(email)) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
+  const owner = await pwOwner(by.id);
   const { data: c } = await db.from("cult_people").select("email,name").eq("email", email).maybeSingle();
-  if (!c) return json({ ok: false, error: "not_listed", message: "Add them on the People page first." }, 400);
+  if (!c && !owner) return json({ ok: false, error: "not_listed", message: "Add them on the People page first." }, 400);
   const was = await findLogin(email);
   if (!was) return json({ ok: false, error: "no_login", message: "They have no login yet. Add them again." }, 400);
+  if (was.id.toLowerCase() === by.id.toLowerCase()) return json({ ok: false, error: "self", message: "That's your own login: Reset password is for other people." }, 400);
   if (await removedLogin(was.id)) return json(REMOVED, 400);
   if (await deletedLogin(was.id)) return json(DELETED, 400);
-  { const no = await keepPassword([email, was.email], was.id); if (no) return no; }
+  if (!owner) { const no = await keepPassword([email, was.email], was.id); if (no) return no; }
   const pw = tempPw();
   const { error } = await db.auth.admin.updateUserById(was.id, { password: pw });
   if (error) return json({ ok: false, error: "password_failed", message: error.message }, 400);
   await db.from("profiles").update({ must_change_password: true }).eq("id", was.id);
   let emailed = false;
   const cc = await inviteCc(email);
-  try { const m = resetMail(c.name || was.name || "", email, pw); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
+  try { const m = resetMail(c?.name || was.name || "", email, pw); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
   return json({ ok: true, temp_password: pw, emailed, cc: cc.length });
 }
 
@@ -337,7 +352,7 @@ Deno.serve(async (req) => {
     if (!by) return json({ ok: false, error: "forbidden", message: "Only a Wizard Trees admin can add people." }, 403);
     const b = await req.json().catch(() => ({}));
     if (b.action === "invite") return await invite(by, b);
-    if (b.action === "reset") return await reset(b);
+    if (b.action === "reset") return await reset(by, b);
     if (b.action === "delete") return await del(by, b);
     if (b.action === "undelete") return await undel(by, b);
     return json({ ok: false, error: "unknown action" }, 400);

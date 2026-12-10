@@ -6245,17 +6245,19 @@ document.addEventListener('keydown', e => {
 /* ----- People (#people; admins only: the BA app's admins of every region): the people added here, everyone who has opened
    the app and everyone removed. Add a person (a @wizardtrees.com email and their name) makes their login with a temporary
    password, or tells someone who already has the BA app's password to use it, and emails them (the cult-account edge
-   function); Reset password gives a new temporary one. The temporary password shows here once, to hand over if the email
+   function); Reset password gives a new temporary one (the owner's on admin rows too, 2026-12-10). The temporary password shows here once, to hand over if the email
    doesn't arrive. Sign-ins lists a person's open sign-ins by device; Sign out ends one, Sign out everywhere ends them all
    (Gianni, 2026-12-02: "I need to be able to log other users out"), and Remove access shuts them out of this app until
    Restore access (the cult_people_* functions). ----- */
-S.pp = { rows: null, err: null, busy: false, res: null, open: null, dev: {}, note: '', form: null, accOpen: null, accDraft: null };
+S.pp = { rows: null, err: null, busy: false, res: null, open: null, dev: {}, note: '', form: null, accOpen: null, accDraft: null, owner: false };
 async function ppLoad() {
   const P = S.pp;
   if (!sb || P.busy) return;
   P.busy = true;
-  const r = await sb.rpc('cult_people_list');
+  // with it, whether you're the owner (cult_pw_owner): Reset password on admin rows too (Gianni, 2026-12-10); a failed read says no
+  const [r, o] = await Promise.all([sb.rpc('cult_people_list'), sb.rpc('cult_pw_owner')]);
   P.busy = false;
+  P.owner = !o.error && o.data === true;
   if (r.error) P.err = r.error.message; else { P.err = null; P.rows = r.data || []; }
   if (S.people && !S.room) renderPeople();
 }
@@ -6377,8 +6379,10 @@ function renderPeople() {
       if (id && r.signins && (!r.self || r.signins > 1)) acts.push(`<button class="btn ghost" type="button" data-ppout="${esc(id)}">${r.self ? 'Sign out my other devices' : 'Sign out everywhere'}</button>`);
       if (id && !r.self && !r.admin) acts.push(r.removed_at ? `<button class="btn" type="button" data-pprest="${esc(id)}">Restore access</button>` : `<button class="btn ghost" type="button" data-pprm="${esc(id)}">Remove access</button>`);
       if (!r.admin_ba && !r.removed_at && !r.self) acts.push(`<button class="btn ghost" type="button" data-ppacc="${esc(r.email)}">${P.accOpen === r.email ? 'Close' : 'Change access'}</button>`);
-      // never an admin's (cult-account refuses: signing in as one would reach other apps' admin powers or timesheets)
-      if (r.added && r.login && !r.removed_at && !r.admin) acts.push(`<button class="btn ghost" type="button" data-ppreset="${esc(r.email)}">Reset password</button>`);
+      // never an admin's (cult-account refuses: signing in as one would reach other apps' admin powers or timesheets), except for
+      // the owner (cult_pw_owner: the BA app's admin of every region, who can set any password there anyway; Gianni, 2026-12-10:
+      // "yes" to Reset password on admin rows, for him only); never on your own row
+      if (r.login && !r.removed_at && !r.self && (r.added && !r.admin || P.owner && r.admin)) acts.push(`<button class="btn ghost" type="button" data-ppreset="${esc(r.email)}">Reset password</button>`);
       if (id && !r.self && !r.admin) acts.push(`<button class="btn ghost" type="button" data-ppdel="${esc(id)}">Delete login</button>`);
       }
       h += `<tr><td><b>${esc(r.name || r.email)}</b>${tags}<small>${esc(r.email)}</small></td>`

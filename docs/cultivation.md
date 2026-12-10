@@ -78,6 +78,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   the onboarding letters' `logo.png` with its white background made see-through (its own white outline kept), 312px tall
   and 32 colours, inlined once in the CSS (`.wt-logo`), so it reads in the light and dark looks. The browser tab icon stays
   the leaf: the logo can't be read that small.
+- **The owner resets admins' passwords on People** (Gianni, 2026-12-10, after an admin forgot his password and his row had no
+  Reset password: "yes" to "Reset password on admin rows of People, for you only? You can already do this in the BA app"). An
+  address in `cult_pw_owners` (`supabase/cult-owner-reset.sql`; the address is set from his Mac, never in this repo) counts
+  while its login is the BA app's admin of every region (`profiles.role` 'admin', no region, active), who can already set any
+  password in the BA app, so it adds no power. For them People shows Reset password on admin rows too (`cult_pw_owner()`,
+  asked with `cult_people_list`; a failed read hides it), and cult-account's reset (`cult_pw_owner_of`, asked about the caller)
+  skips `keepPassword` and the People listing, so admins' and timesheet logins' passwords included; never their own row or
+  login. Everyone else's rules are unchanged.
 - **Metrc numbers strains at 23rd, 15th and Olympic** (2504 = Zangbanger). Names come from the sheet's GENETICS 3.0 list
   (source `sheet`); anyone can name or rename a number in the app (`confirmed`). 25th uses names in Metrc.
 - **Metrc has no zones.** Sublocations are switched off at all four licenses (checked 2026-11-24). A plant's zone is its
@@ -245,7 +253,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   claimed by Restore first so two Restores can't both go on), Delete login takes only someone added or given access on People
   (not someone who only opened the page: Delete then Restore would hand their new password to the admin), Add keeps a password an admin set (`cult_login_has_password`,
   service-only: a password set by an admin adds no email identity) and says truly what to sign in with, and Reset password
-  isn't offered on an admin's row. A universal BA-app admin can still set any password (the trade-off he chose). The real off
+  isn't offered on an admin's row, except to the owner (below). A universal BA-app admin can still set any password (the trade-off he chose). The real off
   switches: the Timesheet Admin page's Active (Google), or `app_signin` false from Gianni's Mac. Mark only a login that
   exists and whose password the person set. The button shows when `ts_me` answers active (not in Grower view; asked again on
   Refresh and the poll if that failed). Marked since 2026-12-03 (Gianni: "Yes, deploy it", once `cult-account` version 9 was
