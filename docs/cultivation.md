@@ -1049,7 +1049,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   section", "it should be collapsable as well" and "A's form with cyan color scheme"). The four Next dates columns left the
   facility tables (they keep Air, Root zone and Lights; their minimum width went from 1240px to 900px) and became one panel
   above them (`ovTlHTML` in `#ov-tl`, drawn before `#ov-gl`; not in Veg Only; it follows the site filter). Its line (a cyan
-  dot, Next dates, the chevron) folds it on a press or Enter, kept on the device (`cult.ovTl`, open at first). At the left,
+  dot, Next dates, the chevron) folds it on a press or Enter, kept on the device (`cult.ovTl`, open at first; folded at
+  first since the same evening, below). At the left,
   in view while it scrolls sideways: each facility's name and company once beside its rooms, each room's name (green, a
   button to its page as in the tables) and its state (its week in flower, amber within 3 days of harvest; its run's state
   after a harvest; when it flips; Empty). A lane a room from the Monday of last week, 12 weeks at 20px a day, under a cyan
@@ -1063,4 +1064,21 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   marks' words never overlap. It keeps its place through the 5-minute redraws. Its colours are cyan (`--gx-tl`, `--gx-tl-t`:
   #0891b2 and #155e75 in the light look, #22d3ee in the dark), held to 4.5:1 like the others. No legend (no explanatory
   notes on pages).
+  **A colour a stage** (Gianni, same day: "can we try having more colors to distinguish flower, clone cut, harvest, drying,
+  trim, ect"): flower stays cyan (dashed to come, grey once harvested, red past its day); the harvest is pink (`--gx-hv`,
+  `--gx-hv-t`: #db2777 and #9d174d light, #f472b6 dark; its words on the bar and a pink end on the bar's harvest day); the
+  dry line amber (`--gx-root`); the trim a purple dot and words (`--gx-lit`); the clone cut a green diamond and words
+  (`--gx-cyc`); done faint, overdue red. **Everything opens a card** (Gianni, same day: "everything should be clickable to
+  get more info"), about only what was pressed (`otOpen`, its values in their stage's colour, and Open for a room switched
+  on): a flower bar (its flip, day, harvest, Metrc's plants, the room's strains), its harvest words, pink end or red days
+  (the harvest day, how far off or overdue, Metrc's plants, the cycle), a harvested bar (its harvest days, flip, plants,
+  pounds on the trim sheets, the run's state), a run to come (flip and how it was set, clone cut, transplant, harvest, the
+  plan's strains), a dry line (from, to, days against the room's usual), a trim (its days, done or overdue, where the day
+  came from: the trim sheets, the calendar's TRIM or worked out, pounds from the sheets), a clone cut (cut by, its status,
+  where the day came from, the run's flip and planned strains), a day in the header (every room's dates that day) and a
+  facility's name (its rooms, what is overdue, the next harvest, trim, clone cut and flip). Each bar, dry line and mark
+  knows its run (`ri` in `CM.ovLane`); `ovTrim` says where its day came from (`src`). **Folded at first** (Gianni, same
+  day: "let's make collapsed the default for the next dates section but make the expandableness more obvious"): it opens
+  only on a device where it was opened (`cult.ovTlOpen`; the old `cult.ovTl` is no longer read), and its line is a
+  cyan-tinted panel with a cyan Show button (Hide while open).
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
