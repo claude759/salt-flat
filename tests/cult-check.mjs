@@ -482,7 +482,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /function public\.cult_alert_seen_add\(p_room text, p_keys text\[\]\)[\s\S]{0,200}if not public\.cult_can_view\(\) then raise exception 'not allowed'; end if;[\s\S]{0,600}on conflict \(room_id, akey\) do nothing;/.test(sql)
     && /grant execute on function public\.cult_alert_seen_add\(text, text\[\]\) to authenticated;/.test(sql),
     'the first day an alert was seen: kept once, never changed, read in your own rooms, noted by anyone who can open the room');
-  ok(/<th>Location<\/th><th>Room<\/th><th>Since<\/th><th>What needs attention<\/th>/.test(html) && /<td class="al-d">\$\{d \? esc\(CM\.wday\(d\)\) : ''\}<\/td>/.test(html)
+  ok(/<th>Location<\/th><th>Room<\/th><th>Since<\/th><th>For<\/th><th>What needs attention<\/th>/.test(html) && /<td class="al-d">\$\{d \? esc\(CM\.wday\(d\)\) : ''\}<\/td>/.test(html)
     && /\$\{j \? '' : ovRoomTd\(x\.room, items\.length\)\}/.test(html) && /sb\.from\('cult_alert_seen'\)\.select\('room_id,akey,first_seen'\)/.test(html)
     && /sb\.rpc\('cult_alert_seen_add', \{ p_room: room, p_keys \}\)/.test(html) && /if \(g === undefined\) return null;   \/\/ still being read: nothing noted/.test(html)
     && /\.gt\('temp', -100\)\.order\('hour', \{ ascending: false \}\)\.limit\(1\)/.test(html) && /\.map\(x => \(x\.k === 'warn' \? \{ \.\.\.x, sk: 'warn:' \+ \(wsk\.get\(x\.text\) \|\| CM\.hkey\(x\.text\)\) \} : x\)\)/.test(html)
@@ -2353,4 +2353,11 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /ovVegLoad\(\); ovGlLoad\(\); return; \}/.test(html) && /const vegOvPlaces = \(\) => ovShown\(CM\.todayLA\(\)\)\.flatMap\(g => sitePlaces\(g\.site\.id, 'veg'\)\);/.test(html)
     && /if \(S\.ovf !== 'veg' \|\| \$\('view-rooms'\)\.hidden \|\| S\.places == null\) return;/.test(html),
     "the Overview's Veg Only shows every facility's veg sensors first, read and drawn again like the rest of the Overview");
+// who each alert is for (2026-12-10: "can we make it more clear who these alerts belong to?")
+{ const dg = readFileSync(new URL('../supabase/cult-alert-digest.sql', import.meta.url), 'utf8');
+  ok(/if \(a\.k === 'glsys'\) return 'Gianni';\s+if \(CREW_K\(a\.k\)\) \{ const g = \(D\.growers \|\| \{\}\)\[site\] \|\| \[\]; return g\.length \? ntAnd\(g\) : `\$\{facShort\(site\)\} growers`; \}/.test(html)
+    && /<td class="al-for">\$\{esc\(alFor\(x\.room\.site, t\)\)\}<\/td>/.test(html) && /function public\.cult_alert_owners\(\) returns jsonb/.test(dg)
+    && /from public\.cult_notes_growers\(public\.cult_my_sites\(\)\) g/.test(dg) && dg.includes('grant execute on function public.cult_alert_owners() to authenticated;')
+    && !/'email',|lower\(a\.email\)\)/.test(dg.slice(dg.indexOf('cult_alert_owners'))), "Alerts: a For column, the facility's growers by name, room setup's people, the app's own to Gianni; names only");
+}
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);

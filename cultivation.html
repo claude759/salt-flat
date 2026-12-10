@@ -416,6 +416,7 @@
   .al-acts .btn{padding:2px 9px;font-size:12px;white-space:nowrap}
   .alist li.inprog::before{background:var(--blue)} .al-t td.al-i.inprog{box-shadow:inset 3px 0 0 var(--blue)}
   .al-t td.al-d{white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+  .al-t td.al-for{vertical-align:top;text-align:left;white-space:normal;min-width:90px;max-width:160px;font-weight:600}
   .alist .al-since{color:var(--muted);font-weight:400;font-size:inherit}
   .al-aside{margin-top:10px;font-size:13px}
   .al-ash{display:inline-flex;align-items:center;gap:8px;background:none;border:0;padding:2px 0;font:inherit;font-weight:600;color:var(--muted);cursor:pointer}
@@ -3945,7 +3946,7 @@ document.addEventListener('click', async e => {
   location.reload();
 });
 // in Grower view the page's saves stop here with the reason (the server refuses them too); reads go through
-const GV_READ = new Set(['cult_whoami', 'cult_session_state', 'cult_room_history', 'cult_people_sessions', 'cult_people_list', 'cult_harvest_emailed', 'cult_notes_done_days', 'cult_preview_set']);
+const GV_READ = new Set(['cult_alert_owners', 'cult_whoami', 'cult_session_state', 'cult_room_history', 'cult_people_sessions', 'cult_people_list', 'cult_harvest_emailed', 'cult_notes_done_days', 'cult_preview_set']);
 function gvGuard() {
   const rpc0 = sb.rpc.bind(sb);
   sb.rpc = (fn, ...a) => (S.me && S.me.preview && !GV_READ.has(fn)
@@ -7155,10 +7156,31 @@ function qHTML(q, canWork) {
 /* two pages at the top (Gianni, 2026-12-02: "answered questions are just clutter those should be in a subpage"): Open
    (#alerts: the questions still open and every room's Needs attention) and Answered questions (#alerts&answered, the
    newest answer first, each with Change) */
+/* who each alert is for (Gianni, 2026-12-10: "can we make it more clear who these alerts belong to?"): what a facility's growers
+   handle (CREW_K: tasks, runoff, Growlink, veg) is theirs, by name; an app job or read that stopped (glsys) is Gianni's; the room
+   setup items (the next run, Metrc, an empty room, lights, the trim sheets) go to whoever the harvest emails go to (Raul). Names
+   from cult_alert_owners() (names only), read with the alerts at most every 10 minutes. */
+S.alOwn = { data: null, at: 0, busy: false };
+async function alOwnLoad() {
+  const O = S.alOwn;
+  if (!sb || O.busy || (O.data && Date.now() - O.at < 10 * 60e3)) return;
+  O.busy = true;
+  let r;
+  try { r = await sb.rpc('cult_alert_owners'); } catch (e) { r = { error: e }; }
+  O.busy = false; O.at = Date.now();
+  if (!r.error && r.data) { O.data = r.data; if (S.alerts) alertsSoon(); }
+}
+function alFor(site, a) {
+  const D = S.alOwn.data || {};
+  if (a.k === 'glsys') return 'Gianni';
+  if (CREW_K(a.k)) { const g = (D.growers || {})[site] || []; return g.length ? ntAnd(g) : `${facShort(site)} growers`; }
+  const s = D.setup || [];
+  return s.length ? ntAnd(s) : 'Room setup';
+}
 function renderAlerts() {
   const el = $('view-room'), today = CM.todayLA(), now = Date.now(), Q = S.qs, canWork = !!(S.me && (S.me.work || S.me.edit));
   const ans = /(?:^#|&)answered\b/.test(location.hash);
-  qLoad(); ovGlLoad(); hvMailLoad(); arLoad(); seenLoad();
+  qLoad(); ovGlLoad(); hvMailLoad(); arLoad(); seenLoad(); alOwnLoad();
   for (const r of S.rooms) { if (!S.runsBy[r.id] || !S.runsBy[r.id].at || (setupMine() && plansMatter(roomView(r, today)))) loadRuns(r).then(ok => { if (ok) alertsSoon(); }); loadHistory(r.id); }
   const QR = qMine(Q.rows) || [];
   const open = QR.filter(q => !q.answer);
@@ -7192,10 +7214,10 @@ function renderAlerts() {
     if (!groups.length) h += '<div class="pbody"><p class="muted" style="margin:0">Nothing needs attention.</p></div>';
     else {
       // a row per alert, the day it began beside it (Gianni, 2026-12-03: "like when did these alerts show up?")
-      h += '<div class="wrapx"><table class="ovt al-t"><thead><tr><th>Location</th><th>Room</th><th>Since</th><th>What needs attention</th></tr></thead><tbody>';
+      h += '<div class="wrapx"><table class="ovt al-t"><thead><tr><th>Location</th><th>Room</th><th>Since</th><th>For</th><th>What needs attention</th></tr></thead><tbody>';
       const cells = (x, t) => {
         const r = arOf(x.room.id, t.rk), prog = !!(t.auto || (r && r.status === 'progress')), d = alSince(x.room.id, t);
-        return `<td class="al-d">${d ? esc(CM.wday(d)) : ''}</td><td class="al-i${prog ? ' inprog' : ''}">${t.go ? `<a class="al-go" href="#${esc(t.go)}">${esc(t.text)}</a>` : esc(t.text)}${alActs(x, t, canWork)}</td>`;
+        return `<td class="al-d">${d ? esc(CM.wday(d)) : ''}</td><td class="al-for">${esc(alFor(x.room.site, t))}</td><td class="al-i${prog ? ' inprog' : ''}">${t.go ? `<a class="al-go" href="#${esc(t.go)}">${esc(t.text)}</a>` : esc(t.text)}${alActs(x, t, canWork)}</td>`;
       };
       for (const { g, rooms } of groups) {
         const n = rooms.reduce((a, y) => a + y.items.length, 0);

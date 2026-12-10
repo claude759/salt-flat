@@ -105,4 +105,18 @@ end $$;
 revoke all on function public.cult_alert_digest_check() from public, anon, authenticated;
 select cron.schedule('cult-alert-digest', '*/15 * * * *', $cron$select public.cult_alert_digest_check()$cron$);
 
+-- who each alert is for, by name (Gianni, 2026-12-10: "can we make it more clear who these alerts belong to?"): each of the
+-- caller's facilities' growers (cult_notes_growers) for what they handle, and the people the harvest emails go to
+-- (cult_harvest_recipients) for room setup. Names only, never addresses; for anyone who can open the app.
+create or replace function public.cult_alert_owners() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not public.cult_can_view() then null else jsonb_build_object(
+    'growers', coalesce((select jsonb_object_agg(x.site, x.names) from (select g.site, jsonb_agg(g.name order by g.name) names
+        from public.cult_notes_growers(public.cult_my_sites()) g group by g.site) x), '{}'::jsonb),
+    'setup', coalesce((select jsonb_agg(initcap(btrim(regexp_replace(split_part(r.email, '@', 1), '[._-]+', ' ', 'g'))) order by r.email)
+        from public.cult_harvest_recipients r where r.active), '[]'::jsonb)) end;
+$$;
+revoke all on function public.cult_alert_owners() from public, anon;
+grant execute on function public.cult_alert_owners() to authenticated;
+
 notify pgrst, 'reload schema';

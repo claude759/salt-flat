@@ -527,6 +527,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   run's plan, or that has none saved since its harvest (in flower, or waiting on Raul's next run), has its plans read again
   when 15 minutes old on Alerts, the count and Refresh, for those who set up rooms (`plansMatter`), so a plan saved
   elsewhere counts without a reload; a plans read under way is shared by every caller.
+  **Who each alert is for** (Gianni, 2026-12-10: "can we make it more clear who these alerts belong to?"): a For column on
+  Alerts' table (`alFor`). What the growers handle (`CREW_K`: tasks, runoff, Growlink, veg) names that facility's growers;
+  room setup items name the people the harvest emails go to (Raul); an app job or read that stopped (`glsys`) is Gianni's.
+  Names come from `cult_alert_owners()` (`supabase/cult-alert-digest.sql`, applied from Gianni's Mac: `cult_notes_growers` of
+  the caller's facilities and the active `cult_harvest_recipients`, names only), read at most every 10 minutes; unread, it
+  says "25th growers" or "Room setup".
   **Answers to alerts** (Gianni, 2026-12-02: "we need to add some obvious response options to the alerts", e.g. an empty
   room's "no readings are expected"): under each alert, for people who may check off tasks, In progress and the kind's
   "not an issue" (No readings expected for Growlink with no readings; Not an issue for the rest). In progress keeps it listed
