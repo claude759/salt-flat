@@ -940,7 +940,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   `com.wizardtrees.cult-grosens` every 5 minutes (about 300 requests a day; it stops itself at 900). Each probe is a row
   (Probe 1, 2 ... per room, its section as the zone when a room has several; no serial numbers sent): VWC = waterContent x
   100, EC in mS/cm, temperature °C to °F; dead (0) and out of the media (under 2%) as AROYA's. Sections are filed under
-  15th Rooms A, B and the 6 Lighter by facility and section name (`SECTION_MAP`), shown to Gianni before the first save. Built and tested 2026-12-09; not scheduled until Gianni's first refresh token is saved and the map is checked.
+  15th Rooms A, B and the 6 Lighter by facility and section name (`SECTION_MAP`), shown to Gianni before the first save:
+  Imperial Room A to IA, Imperial Room B to IB, Breeding Room to IC (Gianni, 2026-12-09: "1 yes"), and Veg to 15th St's veg
+  place `I-veg` (`cult_places`, no Growlink room; "2 yes": shown on the Overview and the 15th Veg page like 23rd's and
+  Olympic's). Dry Room imperial's one sensor is temperature and humidity, which the API doesn't carry, so it has no place
+  until it sends root-zone readings. Built and tested 2026-12-09; not scheduled until Gianni's first refresh token is saved and the map is checked.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and

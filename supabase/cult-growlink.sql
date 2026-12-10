@@ -37,6 +37,7 @@ alter table public.cult_places alter column growlink drop not null;
 insert into public.cult_places (id, site, kind, name, growlink, sort) values
   ('S-veg', 'S', 'veg', 'Veg', '23rd Veg', 0),
   ('F-veg', 'F', 'veg', 'Veg', null, 0),
+  ('I-veg', 'I', 'veg', 'Veg', null, 0),   -- 15th St's veg room: Grodan GroSens probes only (Gianni, 2026-12-09: "2 yes")
   ('O-veg', 'O', 'veg', 'Veg', 'veg room olympic', 0),
   ('O-dry1', 'O', 'dry', 'Dry room', 'Olympic dry room', 1),
   ('O-dry2', 'O', 'dry', 'Big dry room', 'olympic big dryroom', 2)
