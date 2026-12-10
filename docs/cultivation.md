@@ -67,6 +67,18 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     `lib/aroya.mjs`; live since 2026-12-04 for Olympic Rooms 1-3). The job files each system's room under an app room by
     facility and room name (`ROOM_MAP` in the job), so no AROYA or Grodan ids are stored; a run never touches the other
     system's rooms.
+  - `cult_strains`, `cult_hunts`, `cult_phenos` and `cult_strain_edits` (`supabase/cult-strains.sql`, applied from Gianni's
+    Mac 2026-12-10): the strain catalog (name, Metrc code, cross, finish weeks, status: heavy or light rotation, seasonal,
+    breeding, testing or kill, other names, notes), the pheno hunts (a cross popped from seed at a facility: seeds, popped
+    day, the Metrc names its plants go by, active or done, notes) and their phenos (a numbered seedling: growing, rerun,
+    fast track, keeper or kill, notes, the catalog strain a keeper became). Read-only tables (the catalog for any viewer, a
+    hunt and its phenos only at the reader's facilities, removed rows only for those who may put them back), written only
+    through `cult_strain_save()` and `cult_strain_delete(p_id, p_restore)` (room setup, `cult_can_edit`), and
+    `cult_hunt_save()`, `cult_hunt_delete()`, `cult_pheno_save()`, `cult_pheno_number(p_hunt, p_from, p_to)` and
+    `cult_pheno_delete()` (check off at that facility, `cult_can_work`). Every add, change, removal and put-back keeps
+    before and after, who and when, in `cult_strain_edits` (no rules: read from Gianni's Mac). Seeded from the sheet's
+    GENETICS 3.0 tab (59 strains, 30 hunts, 59 phenos, `created_by` 'sheet') by `~/claude-sql/pending/cult-strains-seed.sql`,
+    never in this repo.
   - The seed (rooms, targets, tasks and zones from the sheet's room tabs, strain names from its GENETICS 3.0 tab) and the
     traced maps live in `~/claude-sql/pending/cult-seed.sql` and `cult-layouts.sql`, never in this repo: no floor plans,
     emails or tokens in the public repo or page.
@@ -1126,4 +1138,29 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   day: "let's make collapsed the default for the next dates section but make the expandableness more obvious"): it opens
   only on a device where it was opened (`cult.ovTlOpen`; the old `cult.ovTl` is no longer read), and its line is a
   cyan-tinted panel with a cyan Show button (Hide while open).
+- **Strains and Pheno hunts** (Gianni, 2026-12-10, of Scotti's "Can we have a area for strain catalog and pheno hunts
+  that are actively going on": "add a page called strains (it should show all strains currently growing whether that's in
+  flower or veg). But we also need to do something to track pheno hunts [sub page on strain page]"): a Strains button at
+  the top (`#strains`; a room's own `#room=..&strains` link still opens its Strains panel). **Strains** lists every strain
+  growing now at the reader's facilities from Metrc (`CM.strainsNow`): flowering plants in a room's Metrc location are in
+  flower there, in a location named for moms they are moms (as on the Veg pages), and `cult_metrc_veg` is veg. One row a
+  catalog strain (matched by Metrc code, else by its name or other names), else a hunt (a cross whose Metrc name a hunt
+  lists: every spelling in one row under the hunt's name), else a Metrc name ("Not in the catalog", or "Hunt not written
+  down" for a cross). Columns: status, flower, veg and moms (sortable), and where (each facility's rooms, then Veg and
+  Moms). A typable Facility filter (kept on the device, `cult.genSite`) and Find (name, code, cross, other names, Metrc
+  names); below, folded, the catalog's strains not growing now and the removed ones with Put back. A strain's card: code,
+  status, cross, finish, other names, its Metrc spellings, the hunt and pheno it came from, and where it grows (in flower
+  since, planted). Room setup people add and edit strains (typable status), remove them (Undo, Put back), add a name Metrc
+  has to the catalog, or say it is a strain on the list ("Same as": Metrc's name becomes one of its other names, a Metrc
+  code nobody has becomes its code). **Pheno hunts** (`#strains&hunts`): the active hunts (facility, popped, seeds, phenos
+  by stage, what Metrc has under its names now), then "In Metrc, not written down" (crosses growing that no hunt goes by,
+  each with Write it down: a hunt with its name, facility and Metrc name filled in), then Done and Removed, folded. **A
+  hunt** (`#strains&hunt=<id>`): Edit (cross, facility, seeds, popped, active or done, Metrc names, notes), Mark done,
+  Remove (Undo); its phenos, each with its stage as buttons, notes saved as typed, the strain a keeper became (Link a
+  strain, or add it to the catalog as "<hunt> #<n>", testing, linked at once), who changed it last and remove (Undo); Add
+  phenos #from to #to (up to 300 at a time, only the missing numbers); and what Metrc has under its names (now by place,
+  harvested and destroyed). Check-off people at the hunt's facility record hunts and phenos; only room setup people change
+  the catalog; Grower view only looks. On phones each strain, hunt and pheno is a card. A pheno hunt, as the sheet ran
+  them: pop a cross's seeds, number each seedling, rerun the promising ones from clones, fast-track the best (moms kept),
+  give the keepers a Metrc code and a name in the catalog, kill the rest.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

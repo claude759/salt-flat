@@ -606,8 +606,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /const ok = !r\.error && !!\(r\.data && r\.data\.active\);/.test(html) && /if \(!sb \|\| \(S\.me && S\.me\.preview\)\) return;/.test(html),
     'the Timesheets button shows only when ts_me lets this sign-in in, never in Grower view');
   ok(/const src = S\.demo \? 'timesheets\.html\?demo' : 'timesheets\.html\?app=cult';/.test(html) && /<iframe title="Timesheets" src="\$\{src\}"><\/iframe>/.test(html)
-    && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.photos && !S\.ts;/.test(html)
-    && /@media \(max-width:640px\)\{ \.seg\.topnav\{max-width:100%;overflow-x:auto;/.test(html) && /S\.ts = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && !S\.photos && \/\(\?:\^#\|&\)timesheets\\b\/\.test\(location\.hash\) && !!S\.tsOk;/.test(html)
+    && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.photos && !S\.strainsPg && !S\.ts;/.test(html)
+    && /@media \(max-width:640px\)\{ \.seg\.topnav\{max-width:100%;overflow-x:auto;/.test(html) && /S\.ts = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && !S\.photos && !S\.strainsPg && \/\(\?:\^#\|&\)timesheets\\b\/\.test\(location\.hash\) && !!S\.tsOk;/.test(html)
     && /tsShow\(ts\);/.test(html) && /else if \(!ts\) renderRooms\(\);/.test(html),
     'the page is the Timesheet app (?app=cult: this sign-in) in a frame kept for the visit, at #timesheets');
   const sql = readFileSync(new URL('../supabase/ts-app-signin.sql', import.meta.url), 'utf8');
@@ -1642,9 +1642,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       "task reminders start on the facility's first day of use (never before 12/3): Alerts, Needs attention, Tasks, the Overview and the clone cut");
   }
   ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old && !t\.replaced \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,700}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
-  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="photos">Photos<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
+  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="photos">Photos<\/button><button type="button" data-pg="strains">Strains<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
     && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
-    'the top bar has buttons for Overview, Notes, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
+    'the top bar has buttons for Overview, Notes, Photos, Strains, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /\[\['once', 'Once'\], \['every', 'Every cycle'\]\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
@@ -2181,5 +2181,83 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const fn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
   ok(/if \(body\.job === "digest"\) return json\(await digest\(/.test(fn) && /cc = \[\.\.\.new Set\(\(rs \|\| \[\]\)\.filter\(\(r: any\) => !r\.late \|\| late\.length\)/.test(fn),
     'cult-notify sends the digest to the growers, copying the late recipients only when something is open past the limit');
+}
+// Strains and Pheno hunts (Gianni, 2026-12-10: "add a page called strains (it should show all strains currently growing whether
+// that's in flower or veg). But we also need to do something to track pheno hunts"): every strain growing now from Metrc, named
+// by the catalog; each hunt with its numbered phenos and what Metrc has under its names
+{
+  const rooms = [{ id: 'F1', site: 'F', name: '25th Room 1', license: 'L1', metrc_location: 'FLOWER 1' }, { id: 'IA', site: 'I', name: '15th Room A', license: 'L2', metrc_location: 'ROOM A' }];
+  const codes = { 'L2|2565': { name: 'Trichew 8', source: 'confirmed' } };
+  const plants = [
+    { license: 'L1', location: 'FLOWER 1', strain: 'Tidebanger', state: 'flowering', day: '2026-11-03', plants: 24 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'Riptide X TB', state: 'flowering', day: '2026-11-03', plants: 6 },
+    { license: 'L1', location: 'MOMS', strain: 'Tidebanger', state: 'flowering', day: '2026-01-05', plants: 3 },
+    { license: 'L2', location: 'ROOM A', strain: '5324', state: 'flowering', day: '2026-11-20', plants: 10 },
+    { license: 'L2', location: 'ROOM A', strain: '2565', state: 'flowering', day: '2026-11-20', plants: 5 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'RIPTIDE X TB', state: 'harvested', day: '2026-10-01', plants: 20 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'Riptide X TB', state: 'destroyed', day: '2026-09-12', plants: 2 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'Gone Strain', state: 'harvested', day: '2026-10-01', plants: 40 }];
+  const veg = [{ license: 'L1', location: 'Veg', kind: 'clone', strain: 'Tidebanger', planted: '2026-11-12', count: 36 },
+    { license: 'L1', location: 'Veg', kind: 'clone', strain: 'ZB X BB', planted: '2026-11-20', count: 93 },
+    { license: 'L1', location: 'Veg', kind: 'clone', strain: 'Larry David', planted: '2026-11-02', count: 9 }];
+  const strains = [{ id: 1, name: 'Tidebanger', code: '5324', cross_of: 'Zangbanger x Tide #4', status: 'heavy', aliases: [] },
+    { id: 2, name: 'Trichew 8', code: '2565', aliases: ['Trichew'] }, { id: 3, name: 'Old Gone', code: '1111', aliases: [], deleted_at: '2026-12-01T00:00:00Z' },
+    { id: 4, name: 'Brain Freeze', code: '3000', status: 'heavy', aliases: [] }];
+  const hunts = [{ id: 10, site: 'F', name: 'Riptide x Tidebanger', metrc: ['Riptide X TB'], status: 'active' },
+    { id: 11, site: 'F', name: 'Zangbanger x Bluebanger', metrc: ['ZB X BB'], status: 'active', deleted_at: '2026-12-01T00:00:00Z' }];
+  const ctx = { plants, veg, rooms };
+  const rows = CM.strainsNow({ ...ctx, codes, strains, hunts });
+  assert.deepEqual(rows.map(R => [R.name, R.flower, R.veg, R.moms]), [['ZB x BB', 0, 93, 0], ['Tidebanger', 34, 36, 3], ['Larry David', 0, 9, 0], ['Riptide x Tidebanger', 6, 0, 0], ['Trichew 8', 5, 0, 0]],
+    'Strains: one row per strain growing, flower, veg and moms, most plants first; harvested and destroyed plants are not growing'); n++;
+  const tb = rows.find(R => R.name === 'Tidebanger');
+  assert.deepEqual([tb.key, tb.code, tb.metrc, tb.places.map(P => [P.site, P.kind, P.where, P.n, P.days.map(d => d.day).join()])],
+    ['c1', '5324', ['5324', 'Tidebanger'], [['F', 'flower', '25th Room 1', 24, '2026-11-03'], ['F', 'veg', 'Veg', 36, '2026-11-12'], ['F', 'moms', 'MOMS', 3, '2026-01-05'], ['I', 'flower', '15th Room A', 10, '2026-11-20']]],
+    "a catalog strain gathers its Metrc name and its code across facilities, a room's plants in flower, a moms location's as moms"); n++;
+  const rt = rows.find(R => R.key === 'h10'), zb = rows.find(R => R.key === 'kZBXBB'), ld = rows.find(R => R.name === 'Larry David');
+  ok(rt.cross && rt.hunt && rt.hunt.id === 10 && !rt.cat && zb.cross && !zb.hunt && !ld.cross && !ld.cat && rows.find(R => R.name === 'Trichew 8').cat.id === 2,
+    'a cross Metrc has is the hunt that lists its name, under the hunt\'s name (a removed hunt claims nothing); a name nobody has is not in the catalog');
+  assert.deepEqual(CM.huntsUntracked(rows).map(R => R.key), ['kZBXBB'], 'Pheno hunts lists the crosses in Metrc no hunt goes by'); n++;
+  const two = CM.strainsNow({ plants: [], rooms, codes: {}, strains: [], hunts: [{ id: 20, site: 'F', name: 'Wizzy x Tide', metrc: ['Wizzy X Tide', 'Wizzy X 2424'], status: 'active' }],
+    veg: [{ license: 'L1', location: 'Veg', strain: 'Wizzy X Tide', planted: '2026-11-01', count: 12 }, { license: 'L1', location: 'Clone Rack', strain: 'wizzy x 2424', planted: '2026-11-02', count: 3 }] });
+  assert.deepEqual(two.map(R => [R.key, R.name, R.veg, R.metrc.length, R.places.length]), [['h20', 'Wizzy x Tide', 15, 2, 2]], "a hunt's Metrc spellings are one row, under the hunt's name"); n++;
+  assert.deepEqual(CM.genFilter(rows, 'I', '').map(R => [R.name, R.flower, R.veg, R.moms, R.places.length]), [['Tidebanger', 10, 0, 0, 1], ['Trichew 8', 5, 0, 0, 1]],
+    "a facility's strains count only its own plants"); n++;
+  ok(CM.genFilter(rows, '', 'zangbanger').map(R => R.name).join() === 'Tidebanger' && CM.genFilter(rows, '', 'trichew').map(R => R.name).join() === 'Trichew 8'
+    && CM.genFilter(rows, '', '2565').map(R => R.name).join() === 'Trichew 8' && CM.genFilter(rows, '', 'tide').length === 2,
+    'Find matches the name, code, cross, other names and Metrc names');
+  const M = CM.huntMetrc(hunts[0], ctx);
+  assert.deepEqual([M.flower, M.veg, M.moms, M.places.map(P => [P.where, P.n]), M.harvested, M.destroyed],
+    [6, 0, 0, [['25th Room 1', 6]], { n: 20, last: '2026-10-01' }, { n: 2, last: '2026-09-12' }],
+    "a hunt's plants in Metrc under its names (any case): now, and harvested and destroyed"); n++;
+  assert.deepEqual(CM.huntMetrc({ metrc: [] }, ctx).places, [], 'a hunt with no Metrc name has nothing in Metrc'); n++;
+  const phenos = [{ hunt_id: 10, stage: 'keeper' }, { hunt_id: 10, stage: 'growing' }, { hunt_id: 10, stage: 'kill' }, { hunt_id: 10, stage: 'kill', deleted_at: 'x' }, { hunt_id: 11, stage: 'rerun' }];
+  assert.deepEqual(CM.phenoCounts(phenos, 10), [['growing', 1], ['keeper', 1], ['kill', 1]], "a hunt's phenos by stage, removed ones aside"); n++;
+  ok(CM.isCross('Riptide X TB') && CM.isCross('Wizzy x Zoap') && CM.isCross('TP X 2424') && !CM.isCross('Xmas Tree') && !CM.isCross('Max X') && !CM.isCross('Larry David') && !CM.isCross(null),
+    'a cross is a name with an x between two names');
+  const idx = CM.genIndex(strains);
+  ok(CM.genMatch(idx, 'TRICHEW', null).id === 2 && CM.genMatch(idx, '#3000', '3000').id === 4 && !CM.genMatch(idx, 'Old Gone', '1111'),
+    'the catalog matches by code and by every name, removed strains aside');
+  assert.deepEqual(CM.GEN_STAGE.map(x => x[0]), ['growing', 'rerun', 'fast', 'keeper', 'kill'], 'the stages, as the database keeps them'); n++;
+  // the page
+  ok(/<button type="button" data-pg="strains">Strains<\/button>/.test(html) && /S\.strainsPg = !S\.room && [^\n]*\/\^#strains\\b\/\.test\(location\.hash\);/.test(html)
+    && /strains \? 'Strains · Cultivation'/.test(html) && /else if \(strains\) renderStrains\(\);/.test(html) && /S\.strainsPg \? 'strains' :/.test(html),
+    "Strains is a page at the top (#strains; a room's own #room=..&strains link still opens the room's panel)");
+  const sql = readFileSync(new URL('../supabase/cult-strains.sql', import.meta.url), 'utf8');
+  for (const f of ['cult_strain_save', 'cult_strain_delete', 'cult_hunt_save', 'cult_hunt_delete', 'cult_pheno_save', 'cult_pheno_number', 'cult_pheno_delete']) {
+    ok(new RegExp(`'${f}'`).test(html) && new RegExp(`grant execute on function public\\.${f}\\(`).test(sql) && !new RegExp(`GV_READ = new Set\\([^\\n]*'${f}'`).test(html),
+      `${f}: the page saves through it, the server lets signed-in people call it, Grower view refuses it`);
+  }
+  ok(/revoke all on table public\.cult_strains from anon, authenticated;/.test(sql) && /grant select on table public\.cult_strains to authenticated;/.test(sql)
+    && /revoke all on table public\.cult_strain_edits from anon, authenticated;/.test(sql) && /insert into public\.cult_strain_edits \(kind, row_id, before, after, edited_by\)/.test(sql)
+    && /site = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\)/.test(sql),
+    'the catalog, hunts and phenos are read-only tables (saves only through the functions), every change keeps before and after, a hunt shows only at its facility');
+  ok(/list="gf-st-l"/.test(html) && /const p = pickFrom\(stL, t\);/.test(html) && /list="hf-site-l"/.test(html) && /list="gn-sites"/.test(html) && /list="gl-l"/.test(html),
+    'the status, facility and strain picks are typable and save only a value on the list');
+  ok(/const genCat = \(\) => !!\(S\.me && S\.me\.edit && !S\.me\.preview\);/.test(html) && /const genWork = \(\) => !!\(S\.me && S\.me\.work && !S\.me\.preview\);/.test(html),
+    'those who set up rooms change the catalog; those who check off tasks record hunts; Grower view only looks');
+  ok(/\|\| \(S\.strainsPg && !S\.room && document\.activeElement/.test(html) && /else if \(S\.strainsPg && !S\.room\) genSoon\(\);/.test(html) && /if \(S\.strainsPg\) genLoad\(true\);/.test(html),
+    'a read landing never redraws the page under a box being typed in; Refresh reads the list again');
+  ok(html.indexOf("document.addEventListener('click', e => { const p = $('pop'); if (!p.hidden && !p.contains(e.target)) closePop(); });") < html.indexOf('function genStrainPop('),
+    "the page's clicks are heard after the cards' outside-click closer, so a press that opens a card isn't closed by it");
 }
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);
