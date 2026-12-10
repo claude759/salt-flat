@@ -41,6 +41,10 @@ ok(/list="strain-list"/.test(html) && /function pickFrom\(/.test(html), 'the zon
   ok(!/\b(?:2504|2548|5324)\b[^\n]{0,20}(?:Zangbanger|Bluebanger|Tidebanger)/i.test(html), 'strain names come from the database, not the page');
 }
 ok(/storageKey: 'wt-cultivation-auth'/.test(html), "the app keeps its own sign-in, apart from the other apps on this address (2026-12-02)");
+ok(/\.wt-logo\{display:block;flex:none;background:url\("data:image\/png;base64,[A-Za-z0-9+\/=]{2000,}"\) center\/contain no-repeat\}/.test(html)
+  && /<div class="brand" id="home" role="link" tabindex="0" title="Overview">\n\s*<span class="wt-logo" role="img" aria-label="Wizard Trees"><\/span>/.test(html)
+  && /<div id="gate" class="gate">\n\s*<span class="wt-logo" role="img" aria-label="Wizard Trees"><\/span>\n\s*<h1>Cultivation<\/h1>/.test(html)
+  && (html.match(/data:image\/png;base64,/g) || []).length === 1, "the Wizard Trees logo in the top bar and on the sign-in card, one copy of it in the page (2026-12-10)");
 // sign-in and reads: Google -> Supabase, then cult_whoami; the page reads the cult_* tables only, writes only through the RPCs
 ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ email, password \}\)/.test(html) && !/signInWithIdToken|accounts\.google\.com\/gsi/.test(html)
   && /if \(data\.must_change\) \{ gateShow\('gate-setpw'\)/.test(html) && /await sb\.rpc\('cult_password_changed'\);/.test(html),

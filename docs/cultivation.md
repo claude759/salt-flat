@@ -73,6 +73,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 
 ## Decisions already made (add new ones here)
 
+- **The Wizard Trees logo** (Gianni, 2026-12-10: "can we add our wizard trees logo somwhere? Show me a mockup first", then
+  "both"): in the top bar in place of the green leaf, and above "Cultivation" on the sign-in card (every gate screen). It is
+  the onboarding letters' `logo.png` with its white background made see-through (its own white outline kept), 312px tall
+  and 32 colours, inlined once in the CSS (`.wt-logo`), so it reads in the light and dark looks. The browser tab icon stays
+  the leaf: the logo can't be read that small.
 - **Metrc numbers strains at 23rd, 15th and Olympic** (2504 = Zangbanger). Names come from the sheet's GENETICS 3.0 list
   (source `sheet`); anyone can name or rename a number in the app (`confirmed`). 25th uses names in Metrc.
 - **Metrc has no zones.** Sublocations are switched off at all four licenses (checked 2026-11-24). A plant's zone is its
