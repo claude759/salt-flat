@@ -924,8 +924,23 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   separate rooms.
   **Grodan** (15th St): the GroSens API comes with Imperial's subscription at no cost (Nicholas Ray Flores, Grodan, 2026-12-03),
   but works only on Grodan's bridgeless setup: Imperial still has the old bridge (the new LTE gateway was shipped to Raul in
-  September), and Akram Krayem is updating the agreement for the data sharing. A reply putting Raul and Misty on the
-  migration day went into Gianni's Drafts 2026-12-04. Not built until then.
+  September), and Akram Krayem is updating the agreement for the data sharing. Migrated to bridgeless 2026-12-08, agreement
+  signed, API on 2026-12-09 (Nicholas's email that day: base https://grosens-api.egro.grodan.com, docs /swagger-ui; e-Gro
+  moved to https://grosens.iq.grodan.com; 1,000 requests a day, 100 sensors a request, burst 2, 5 a second; only each
+  probe's last reading, no history; only bridgeless probes mapped to a room or section). Gianni's own e-Gro login is the
+  facility's one API user (his answer 12/9: "1 mine, 2 yes, 3 yes": his login, every 5 minutes, built in the substrate
+  session). **The job never holds the e-Gro password** (Claude may not authenticate with a password, and a script it writes
+  counts the same): Gianni takes the first refresh token himself (the Swagger page, Access token acquisition, POST
+  /data-api/v1/access-token with his username and password, Try it out, then copy `refreshToken`), Claude saves it from the
+  clipboard unseen (`node cult-grosens-sync.mjs --token`) into `data/cult/grosens-token.json` (mode 600), and the job takes
+  each new access token from the refresh token, saving the next refresh token first. If GroSens ever refuses the refresh
+  token, the meta note says so and Gianni takes a new one the same way. Job: `~/ar-automation/cult-grosens-sync.mjs`
+  (`lib/grosens.mjs` allow-list: the token call with a refresh token only, GET facilities, sensors, sensor-mappings,
+  rootzone-data; never rootzone-data-averages, which counts dead probes), tests `test-cult-grosens.mjs`, launchd
+  `com.wizardtrees.cult-grosens` every 5 minutes (about 300 requests a day; it stops itself at 900). Each probe is a row
+  (Probe 1, 2 ... per room, its section as the zone when a room has several; no serial numbers sent): VWC = waterContent x
+  100, EC in mS/cm, temperature °C to °F; dead (0) and out of the media (under 2%) as AROYA's. Sections are filed under
+  15th Rooms A, B and the 6 Lighter by facility and section name (`SECTION_MAP`), shown to Gianni before the first save. Built and tested 2026-12-09; not scheduled until Gianni's first refresh token is saved and the map is checked.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and
