@@ -1629,6 +1629,10 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // (2026-12-09, Gianni: "why is 23rd showing overdue trim I can see it in the google drive and the distro pipeline app?")
   ok(/if \(r && r\.trim && r\.trim\.src === 'sheet'\) return \{ d: r\.trim\.a, st: r\.trim\.z < CM\.todayLA\(\) \? 'done' : '' \};\n  const t = V\.T\.find\(x => x\.src === 'cal' && \/\^TRIM/.test(html),
     "a room's trim on the Overview follows the trim sheets once the run is on them, before the calendar's TRIM");
+  // (2026-12-09, Gianni: "it's still marked overdue?") the Overview reads a harvested room's history itself, not only its page
+  ok(/for \(const x of views\) if \(x\.V\.C\.state === 'harvested' && !\(S\.hist\[x\.room\.id\] && S\.hist\[x\.room\.id\]\.data\)\) loadHistory\(x\.room\.id\);/.test(html)
+    && /if \(S\.alerts && !S\.room\) alertsSoon\(\);\n  if \(ovOn\(\)\) ovSoon\(\);\n\}/.test(html) && /const ovSoon = \(\) => \{ clearTimeout\(ovTimer\); ovTimer = setTimeout\(\(\) => \{ if \(ovOn\(\) && S\.ovf !== 'veg' && !formOpen\(\)\) render\(\); \}, 150\); \};/.test(html),
+    "the Overview reads each harvested room's history (its trim sheets) and draws again with each answer, so a fresh visit shows the sheets' trim");
   { // its text colours keep 4.5:1 in the light look, on the page, the panels and the tinted group heads
     const root = (html.match(/:root\{(--gx-cyc:[^}]*)\}/) || [])[1] || '', V = Object.fromEntries(root.split(';').map(x => x.split(':')));
     const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };

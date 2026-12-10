@@ -1006,5 +1006,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   its run read Trimmed, but nobody marked its calendar TRIM (12/1), so its date cell and its facility's pill said overdue.
   The Overview's trim (`ovTrim`: the date cells, the facility pills, Next trims) now follows the trim sheets once the run is
   on them: the sheets' first day, done after their last (as the harvest follows Metrc); else the calendar's TRIM, else the
-  run's worked-out trim. The calendar task itself is unchanged in the task lists.
+  run's worked-out trim. The calendar task itself is unchanged in the task lists. The Overview reads each harvested room's
+  history itself (`loadHistory` from `renderRooms`, an hour's cache; each answer draws it again, `ovSoon`), so this holds on
+  a fresh visit too (Gianni, same day: "it's still marked overdue?": until then only a room's page read the history, so the
+  Overview showed the sheets' trim only after that room's page had been opened).
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
