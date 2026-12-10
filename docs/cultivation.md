@@ -79,6 +79,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     before and after, who and when, in `cult_strain_edits` (no rules: read from Gianni's Mac). Seeded from the sheet's
     GENETICS 3.0 tab (59 strains, 30 hunts, 59 phenos, `created_by` 'sheet') by `~/claude-sql/pending/cult-strains-seed.sql`,
     never in this repo.
+  - `cult_veg_maps` and `cult_veg_map_edits` (`supabase/cult-veg-maps.sql`, applied from Gianni's Mac 2026-12-10): a veg
+    room's map, one row per room (`<site>-<name>`: 23rd's veg and moms room and its clone room, the veg rooms of 15th, 25th
+    and Olympic), with the Metrc locations it holds, its layout in feet (outline, doors, tables, and the floor its clones
+    fill when no tables are drawn) and which strains the crew put on which table (`placements`, `[{t, s}]`, `s` 'Moms' for
+    a moms table). Read only at the reader's facilities, written only through `cult_veg_map_set(p_id, p_tables,
+    p_placements)` and `cult_veg_map_restore(p_id, p_edit)` (room setup, `cult_can_edit`, at that facility by
+    `cult_scope_guard`); the outline and doors never change from the page, and a table keeps the lights traced for it.
+    Every save and restore keeps the tables and placements before and after, who and when, in `cult_veg_map_edits`.
+    Traced from the premises diagrams (23rd: 9/23/26; 15th: 10/30/26, page 2; 25th: approved 10/30/26; Olympic: the
+    lighting sheet E4.12, 11/10/26) into `~/claude-sql/pending/cult-veg-maps-seed.sql`, never in this repo.
   - The seed (rooms, targets, tasks and zones from the sheet's room tabs, strain names from its GENETICS 3.0 tab) and the
     traced maps live in `~/claude-sql/pending/cult-seed.sql` and `cult-layouts.sql`, never in this repo: no floor plans,
     emails or tokens in the public repo or page.
@@ -1187,4 +1197,19 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   the catalog; Grower view only looks. On phones each strain, hunt and pheno is a card. A pheno hunt, as the sheet ran
   them: pop a cross's seeds, number each seedling, rerun the promising ones from clones, fast-track the best (moms kept),
   give the keepers a Metrc code and a name in the catalog, kill the rest.
+- **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
+  see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
+  mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,
+  Veg Mom; Olympic: Veg Room 1, Mom), and the API user sees no sublocations, so a Veg page shows each veg room's map
+  (`cult_veg_maps`) beside its Strains, like a flower room's Room map and Strains, with Clone cuts and the veg schedule
+  below. The strains the crew put on a table stand there (a strain on several tables splits its plants evenly; 'Moms'
+  makes a table the mothers'); the strains nobody placed fill the tables nobody set, in the order they go to flower (the
+  earliest planned flip first, then the most plants), each table's share by its floor area (`CM.vegPlace`); a room with no
+  tables drawn fills its floor; what no table is left for shows under the map as Not on a table; moms with no moms table
+  stay off the map (counted in the panel's line). **Edit tables** (room setup, never in Grower view): lines of a typable
+  table box and a typable strain box (a refused entry keeps the old value), and the tables themselves: drag one on the map
+  to move it (a quarter foot at a time; arrow keys half a foot, Shift two), its length and width, Turn, remove, Add a
+  table (the room's most common size, the way most of its tables run, at the first free spot). It opens on what the map
+  shows. Save keeps every change; History says each in words (tables added, removed, moved, turned or resized, the strains
+  on tables changed) with Restore on each, and the map as first traced, asking first.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

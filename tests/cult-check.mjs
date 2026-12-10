@@ -1059,7 +1059,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(!/renderRoom/.test((html.match(/function foldToggle[\s\S]*?\n\}/) || [''])[0]), 'a fold never redraws the page (nothing typed is lost)');
   ok(/S\.peek = \/\[#&\]zone=\\d\/\.test\(location\.hash\) \? \{ map: 1 \} : S\.toStrains \? \{ zones: 1 \} : S\.toPlan \|\| S\.toCheck \? \{ runs: 1 \} : S\.toRunoff \? \{ runoff: 1 \} : \{\}/.test(html), "a zone link opens the map for the visit (the harvest link and Alerts' Metrc check, Runs and plans; the Overview's runoff, the Runoff log)");
   ok(/<button type="button" class="ago" data-ai="\$\{i\}">/.test(html) && /function attGo\(i\)/.test(html), 'a Needs attention item opens what it is about');
-  ok(/const formIn = k => \(k === 'map' && !!S\.arrange\) \|\| \(k === 'zones' && !!S\.editZones\) \|\| \(k === 'env' && !!S\.editEnv\) \|\| \(k === 'tasks' && !!S\.editCal\) \|\| \(k === 'runoff' && !!S\.runoffForm\) \|\| \(k === 'notes' && !!S\.editNotes\) \|\| \(k === 'runs' && !!S\.planEdit\);/.test(html), 'a panel with a form open stays open');
+  ok(/const formIn = k => \(k === 'map' && !!\(S\.arrange \|\| S\.vmEdit\)\) \|\| \(k === 'zones' && !!S\.editZones\) \|\| \(k === 'env' && !!S\.editEnv\) \|\| \(k === 'tasks' && !!S\.editCal\) \|\| \(k === 'runoff' && !!S\.runoffForm\) \|\| \(k === 'notes' && !!S\.editNotes\) \|\| \(k === 'runs' && !!S\.planEdit\);/.test(html), 'a panel with a form open stays open');
   // from the review of the folded page
   ok(/\.ptog \.ptt\{white-space:nowrap\}/.test(html) && !/^\s*\.pt\{white-space:nowrap\}/m.test(html), "a panel title's no-wrap rule leaves the door sheet's tables (table.pt) alone");
   ok(/if \(a\) \{ e\.stopPropagation\(\); closePop\(\); attGo\(\+a\.dataset\.ai\); \}/.test(html), 'a Needs attention press keeps the card it opens open');
@@ -2291,5 +2291,62 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     'a read landing never redraws the page under a box being typed in; Refresh reads the list again');
   ok(html.indexOf("document.addEventListener('click', e => { const p = $('pop'); if (!p.hidden && !p.contains(e.target)) closePop(); });") < html.indexOf('function genStrainPop('),
     "the page's clicks are heard after the cards' outside-click closer, so a press that opens a card isn't closed by it");
+}
+// the veg rooms' maps (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can see
+// the shape of the room and what strains are in there", then "Yes, build it"): the crew put strains on tables, the rest fill in
+{
+  const L2 = { w: 20, h: 10, tables: [{ n: 1, x: 0, y: 0, w: 2, h: 5 }, { n: 2, x: 3, y: 0, w: 6, h: 5 }] };
+  const sl = r => r.slots.map(z => `${z.zone}:${z.name}:${z.plants}${z.mom ? 'm' : ''}`).join(' ');
+  const list = [{ name: 'A', plants: 40 }, { name: 'B', plants: 40 }];
+  assert.equal(sl(CM.vegPlace(L2, list, [], [])), '1:A:20 2:A:20 2:B:40', 'nobody set any: the strains fill the tables in order, each its share by floor area'); n++;
+  assert.equal(sl(CM.vegPlace(L2, list, [], [{ t: 2, s: 'a' }])), '1:B:40 2:A:40', "a strain the crew put on a table is there (named any way); the rest fill the tables nobody set"); n++;
+  assert.equal(sl(CM.vegPlace(L2, [{ name: 'A', plants: 41 }], [], [{ t: 1, s: 'A' }, { t: 2, s: 'A' }])), '1:A:21 2:A:20', 'a strain on two tables shares its plants evenly'); n++;
+  const pm = CM.vegPlace(L2, list, [{ name: 'C', plants: 6 }, { name: 'A', plants: 2 }], [{ t: 1, s: 'Moms' }, { t: 2, s: 'B' }]);
+  assert.equal(sl(pm), '1:C:6m 1:A:2m 2:B:40', "the moms fill the moms tables; a strain no table is left for is said"); n++;
+  assert.deepEqual(pm.unplaced, [{ name: 'A', plants: 40 }], 'the clones no table is left for are the map key\'s Not on a table'); n++;
+  assert.equal(sl(CM.vegPlace(L2, list, [{ name: 'C', plants: 6 }], [])), '1:A:20 2:A:20 2:B:40', 'with no moms table the moms stay off the map (the panel counts them)'); n++;
+  assert.equal(sl(CM.vegPlace(L2, list, [], [{ t: 2, s: 'Gone' }, { t: 7, s: 'A' }])), '1:A:20 2:A:20 2:B:40', 'a line for a strain not in the room now, or a table not on the map, is passed over'); n++;
+  const fl = { w: 10, h: 20, tables: [{ n: 1, x: 1, y: 1, w: 4, h: 17, floor: true }] };
+  assert.equal(sl(CM.vegPlace(fl, list, [], [{ t: 1, s: 'B' }])), '1:A:40 1:B:40', 'a room with no tables drawn fills its floor, crew lines aside'); n++;
+  const b = { tables: [{ n: 1, x: 0, y: 0, w: 2, h: 5 }, { n: 2, x: 3, y: 0, w: 6, h: 5 }, { n: 3, x: 10, y: 0, w: 2, h: 5 }], placements: [] };
+  const a = { tables: [{ n: 1, x: 1, y: 0, w: 2, h: 5 }, { n: 2, x: 3, y: 0, w: 5, h: 6 }, { n: 4, x: 14, y: 0, w: 2, h: 5 }], placements: [{ t: 1, s: 'A' }, { t: 3, s: 'B' }] };
+  assert.equal(CM.vegEditSay(b, a), 'added table 4; removed table 3; moved table 1; turned table 2; changed the strains on table 1', 'a change in words, for the History'); n++;
+  assert.equal(CM.vegEditSay(b, { ...b, tables: b.tables.map(t => (t.n === 2 ? { ...t, w: 8 } : t)) }), 'resized table 2'); n++;
+  assert.equal(CM.vegEditSay(b, JSON.parse(JSON.stringify(b))), 'saved with no change'); n++;
+  // the database: read-only tables at each facility, changed only through the two functions, every change kept
+  const vm = readFileSync(new URL('../supabase/cult-veg-maps.sql', import.meta.url), 'utf8');
+  for (const t of ['cult_veg_maps', 'cult_veg_map_edits']) {
+    ok(new RegExp(`alter table public\\.${t} enable row level security;`).test(vm) && new RegExp(`revoke all on table public\\.${t} from anon, authenticated;`).test(vm)
+      && new RegExp(`grant select on table public\\.${t} to authenticated;`).test(vm) && !new RegExp(`grant (insert|update|delete|all)[^;]*on table public\\.${t}`).test(vm)
+      && new RegExp(`create policy ${t}_select on public\\.${t} for select to authenticated\\s+using \\(public\\.cult_can_view\\(\\) and site = any\\(\\(select public\\.cult_my_sites\\(\\)\\)::text\\[\\]\\)\\);`).test(vm)
+      && new RegExp(`create or replace trigger cult_scope_guard before insert or update or delete on public\\.${t}`).test(vm),
+      `${t}: only its facility's people read it, nobody writes it but the functions, and the facility guard stands on it`);
+  }
+  for (const f of ['cult_veg_map_set', 'cult_veg_map_restore']) {
+    const body = (vm.match(new RegExp(`create or replace function public\\.${f}\\([\\s\\S]*?end \\$\\$;`)) || [''])[0];
+    ok(/language plpgsql security definer set search_path = public as \$\$/.test(body) && /if not public\.cult_can_edit\(\) then raise exception/.test(body)
+      && /insert into public\.cult_veg_map_edits \(map_id, site, what, [^)]*before, after, edited_by\)/.test(body) && / for update;/.test(body)
+      && new RegExp(`revoke all on function public\\.${f}\\([^)]*\\) from public, anon;`).test(vm) && new RegExp(`grant execute on function public\\.${f}\\([^)]*\\) to authenticated;`).test(vm)
+      && new RegExp(`'${f}'`).test(html) && !new RegExp(`GV_READ = new Set\\([^\\n]*'${f}'`).test(html),
+      `${f}: only people who set up rooms, the row locked, the change kept with before and after; Grower view refuses it`);
+  }
+  ok(/revoke all on function public\.cult_veg_tables_ok\(jsonb, jsonb\) from public, anon, authenticated;/.test(vm) && /revoke all on function public\.cult_veg_places_ok\(jsonb, jsonb\) from public, anon, authenticated;/.test(vm),
+    'the checks are called only by the two functions');
+  ok(!/"outline"|'outline'|insert into public\.cult_veg_maps/.test(vm) && !/"outline"\s*:\s*\[\[/.test(html),
+    'no floor plan in the public repo or page: the traced maps are seeded from Gianni\'s Mac');
+  // the page
+  ok(/const act = L && !E && S\.me && S\.me\.edit && !S\.me\.preview \? `<button class="btn" type="button" data-vmedit=/.test(html),
+    'Edit tables shows only to people who set up rooms, never in Grower view');
+  ok(/list="vm-tl-\$\{id\}"/.test(html) && /list="vm-sl-\$\{id\}"/.test(html) && /const lab = pickFrom\(ctx\.opts\.map\(o => o\.label\), typed\)/.test(html)
+    && /inp\.value = prev; if \(pressing\) refusedNow = true; return false;/.test(html),
+    "the table and strain boxes are typable and keep only a table on the map or a strain in the room (anything else is refused, the old value kept)");
+  ok(/\|\| S\.vegEdit \|\| S\.vmEdit \|\| /.test(html) && /S\.vegEdit = null; S\.vmEdit = null;/.test(html),
+    'an open Edit tables holds off redraws, and leaving the page lets go of it');
+  ok(/rpc\('cult_veg_map_restore', \{ p_id: ctx\.id, p_edit: edit \}\)/.test(html) && /if \(!E \|\| !confirm\(`Put \$\{ctx\.M\.name\}'s tables and strains back/.test(html)
+    && /h \+= rows\.length \? `<li><b>As first traced<\/b>\$\{rb\(0, ''\)\}<\/li>`/.test(html),
+    "History lists every change with Restore (and the map as first traced), asking first");
+  ok(/sb\.from\('cult_veg_maps'\)\.select\('id,site,name,sort,metrc_locations,layout,placements,updated_by,updated_at'\)/.test(html)
+    && /else if \(\/does not exist\|schema cache\|relation\/i\.test\(error\.message\)\) S\.vegMaps = \[\];/.test(html),
+    'the Veg page reads the maps, and works as before where they are not set up');
 }
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);
