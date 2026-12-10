@@ -387,6 +387,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   `cult_growlink_log` for the range (only the rows since when over 5 minutes old; 1,000 rows a request, so 7 days, about
   2,000 rows, comes in pages); 24 hours on the room page uses its own log copy. Ticks: every 3 hours for 24 hours, every
   6 for 3 days (the day's name at midnight), each midnight for 7 days. Time off plan counts over the range shown.
+  **A reading with none now still opens its history** (Gianni, 2026-12-09: "even if 25th room 2 substrt ec sensor is
+  offline, I should be able to click it for historical data and see when it went off"): on the Overview and the Veg
+  page a "–" (no live value: a dead probe, one out of the media, or no sensor listed) opens the graph like any reading,
+  for a sensor the room lists or a kind one of its systems reads (Growlink, or the room's AROYA or Grodan for a
+  substrate kind, `ovOwn`); the room page's "--" tiles already opened it. When the reading isn't coming in now, the graph
+  says when it stopped (`lastOf`): its last good value (`CM.glLast`: a substrate 0 is a dead probe, VWC under 2% out of
+  the media) from the log already read, else one read of the room's newest good row (`S.ovLast`, again after 5 minutes).
+  In the range: a red dashed line marked stopped, "No reading since ..." in the key and "last" in place of "now". Before
+  it: "Last reading Tue 12/8 11:49 AM (0.42 mS/cm)", or that the system has logged none there. 25th Room 2's EC stopped
+  12/8 at 11:49 AM, when its VWC fell from 27% to under 5% in 15 minutes (the probes out of the media).
   **Time off plan** (Gianni, same day: "a number that shows how often the growlink actual not aligned with the planned
   number. like some sort of average"): over the last 24 hours' readings that had a plan, the share off it (beyond
   `GL.TOL`) and the average gap above or below it (`CM.glDay`'s `offPct`, `avgGap`). The graph's key says "Off plan 38%
@@ -945,6 +955,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   place `I-veg` (`cult_places`, no Growlink room; "2 yes": shown on the Overview and the 15th Veg page like 23rd's and
   Olympic's). Dry Room imperial's one sensor is temperature and humidity, which the API doesn't carry, so it has no place
   until it sends root-zone readings. Live since 2026-12-09 7:26 PM (launchd `com.wizardtrees.cult-grosens`): 15th Rooms A (7 probes), B (6), the 6 Lighter (4) and 15th Veg (4).
+  Their graphs start then (Gianni, same evening: "is past data not avaialbe?"): GroSens gives no history and 15th St has
+  no Growlink, so nothing before the first run can be read in.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and

@@ -798,6 +798,7 @@
   svg.ovch .pl{fill:none;stroke:var(--gl-plan);stroke-width:2.6;stroke-dasharray:9 5;stroke-linecap:round}
   svg.ovch .pl-c{fill:none;stroke:var(--gl-plan-case);stroke-width:6;stroke-linejoin:round}
   svg.ovch .vl{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round} svg.ovch .vl-d{fill:var(--accent)}
+  svg.ovch .st{stroke:var(--gx-neg);stroke-width:1.5;stroke-dasharray:4 3} svg.ovch text.st{fill:var(--gx-neg-t);stroke:none;font-size:11px}
   .ovch-k{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin-top:4px;align-items:center}
   .ovch-k i{display:inline-block;width:14px;height:0;border-top:2px solid var(--accent);vertical-align:middle;margin-right:5px}
   .ovch-k i.kp{border-top:2.5px dashed var(--gl-plan)} .ovch-k i.kd{height:10px;border:0;background:var(--panel2);border:1px solid var(--line)}
@@ -1945,6 +1946,17 @@ const CM = (() => {
       judged, offPct: judged ? Math.round(off / judged * 100) : null, avgGap: judged ? gap / judged : null,
       min: pts.length ? Math.min(...pts.map(p => p[1])) : null, max: pts.length ? Math.max(...pts.map(p => p[1])) : null };
   }
+  // a reading's last good value in log rows, to say when it stopped coming in (a substrate one at 0 is a dead probe, a VWC one
+  // under GL.VWC_MIN out of the media): { t, v }, or null
+  function glLast(rows, m) {
+    let best = null;
+    for (const r of rows || []) {
+      const t = Date.parse(r && r.at), v = r ? r[m] : null;
+      if (!isFinite(t) || v == null || !isFinite(+v) || (GL.DEAD0.includes(m) && +v === 0) || (m === 'vwc' && +v < GL.VWC_MIN)) continue;
+      if (!best || t > best.t) best = { t, v: +v };
+    }
+    return best;
+  }
   // a license's veg for the Overview (Gianni, 2026-11-25: "Yes, add veg"): each Metrc veg location with its strains, the
   // clones (untagged batch plants) and tagged plants by planted day, and the mothers (flowering plants in a location named
   // for moms, from the plant rows). rows: cult_metrc_veg; plants: cult_metrc_plants. Locations with the most plants first;
@@ -2860,7 +2872,7 @@ const CM = (() => {
   }
 
   return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
-    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
+    GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device };
 })();
 /* ===== CULT MODEL END ===== */
@@ -3248,7 +3260,7 @@ function glHTML(room, V) {
       const days = S.glSpanDays, L = (own ? S.subSpan : S.glSpan)[room.id];
       const rows = days === 1 ? (own ? (S.gl.sub ? S.gl.sub.log : []) : S.gl.log) : L && L.rows && L.days >= days ? L.rows : null;
       h += `<div class="gl-graph"><div class="gl-gh"><span>Last ${esc(glSpanWord(days))}</span>${glSpanSel()}</div>`
-        + (rows ? dayGraphHTML(room, rows, M.lights, o.m, o.unit, now, days, src)
+        + (rows ? dayGraphHTML(room, rows, M.lights, o.m, o.unit, now, days, src, o.v != null && !o.stale ? undefined : lastOf(room.id, o.m, own, rows, glRefresh))
           : `<p class="muted">${L && L.err && !L.busy ? `Couldn't read ${esc(src)}'s log just now. Choose the range again to retry.` : `Reading the last ${esc(glSpanWord(days))}…`}</p>`) + '</div>';
       if (!rows) (own ? subSpanLoad : glSpanLoad)(room.id, days).then(ok => { if (ok) glRefresh(); });
     }
@@ -6882,9 +6894,31 @@ function glSpanSel() {
    it), over the range chosen. */
 S.ovOpen = null;
 // m: the reading opened; the room's AROYA or Grodan probes have their own log
-const ovOwn = (roomId, m) => { const row = S.ovGl.rows && S.ovGl.rows[roomId]; return !!(row && row.sub && Array.isArray(row.sensors) && row.sensors.some(s => s && s.m === m && s.src && s.src !== 'growlink')); };
+const ovOwn = (roomId, m) => { const row = S.ovGl.rows && S.ovGl.rows[roomId]; return !!(row && row.sub && (CM.GL.DEAD0.includes(m) || (Array.isArray(row.sensors) && row.sensors.some(s => s && s.m === m && s.src && s.src !== 'growlink')))); };
 async function ovLogLoad(roomId, m) {
   if (await (ovOwn(roomId, m) ? subSpanLoad : glSpanLoad)(roomId, S.glSpanDays)) ovGlPaint();
+}
+/* When a reading that isn't coming in now last did (Gianni, 2026-12-09: "even if 25th room 2 substrt ec sensor is offline, I
+   should be able to click it for historical data and see when it went off"): from the log already read, else one read of
+   its last good row (S.ovLast, again after 5 minutes), then `then` draws it. { t, v }; false: never logged; undefined: not
+   known yet. */
+S.ovLast = {};
+function lastOf(roomId, m, own, rows, then) {
+  const got = CM.glLast(rows, m);
+  if (got) return got;
+  const k = `${own ? 's' : 'g'}|${roomId}|${m}`, X = S.ovLast[k];
+  if (sb && (!X || (!X.busy && Date.now() - X.when > 5 * 60e3))) lastLoad(k, roomId, m, own).then(() => then());
+  return X && X.when && !X.err ? X.last || false : undefined;
+}
+async function lastLoad(k, roomId, m, own) {
+  S.ovLast[k] = { ...(S.ovLast[k] || { when: 0 }), busy: true };
+  let r;
+  try {
+    let q = sb.from(own ? 'cult_substrate_log' : 'cult_growlink_log').select(`at,${m}`).eq('room_id', roomId);
+    q = m === 'vwc' ? q.gte(m, CM.GL.VWC_MIN) : CM.GL.DEAD0.includes(m) ? q.gt(m, 0) : q.not(m, 'is', null);
+    r = await q.order('at', { ascending: false }).limit(1).then(x => x, e => ({ error: e }));
+  } catch (e) { r = { error: e }; }
+  S.ovLast[k] = r.error ? { ...S.ovLast[k], busy: false, err: true, when: Date.now() } : { busy: false, err: false, when: Date.now(), last: CM.glLast(r.data || [], m) };
 }
 function ovGlPaint() {
   if (S.room) return;
@@ -6898,7 +6932,9 @@ function ovChartHTML(room, gv, m, now) {
   const t = gv.tiles.find(x => x.m === m), unit = t ? t.unit : GL.UNIT[m], src = own && row.sub ? GL.SRC[row.sub.source] : 'Growlink';
   const head = `<div class="ovch-h"><b>${esc(room.name)} · ${esc(GL.LABEL[m])}, last ${esc(glSpanWord(days))}</b>${glSpanSel()}<button class="btn ghost" type="button" data-ovclose aria-label="Close">×</button></div>`;
   if (!L || !L.rows || L.days < days) return head + `<p class="muted">${L && L.err && !L.busy ? `Couldn't read ${esc(src)}'s log. Press the reading again to retry.` : `Reading the last ${esc(glSpanWord(days))}…`}</p>`;
-  return head + dayGraphHTML(room, L.rows, row ? row.lights : null, m, unit, now, days, src);
+  // a reading not coming in now: when it last did
+  const last = t && t.v != null && !t.stale ? undefined : lastOf(room.id, m, own, L.rows, ovGlPaint);
+  return head + dayGraphHTML(room, L.rows, row ? row.lights : null, m, unit, now, days, src, last);
 }
 // one reading's last 24 hours as a graph, with the plan and the lights-off hours: the Overview's cells and the room page's
 // tiles both open it (Gianni, 2026-11-25: "these should show the same 24 hour view when clicked")
@@ -6907,16 +6943,20 @@ function offWords(m, D, unit) {
   const g = D.avgGap, dir = g > 1e-9 ? 'above' : g < -1e-9 ? 'below' : null;
   return `Off plan ${D.offPct}% of the time${dir ? ` · ${CM.glVal(m, Math.abs(g), unit)} ${dir} it on average` : ''}`;
 }
-// src: the system that logged it (Growlink, AROYA or Grodan)
-function dayGraphHTML(room, rows, lights, m, unit, now, days, src) {
+// src: the system that logged it (Growlink, AROYA or Grodan); last: for a reading not coming in now, its last one ({ t, v },
+// false if never: lastOf), shown as when it stopped
+function dayGraphHTML(room, rows, lights, m, unit, now, days, src, last) {
   const n = days > 0 ? days : 1, word = glSpanWord(n), who = src || 'Growlink';
   // a place (a veg or dry room, cult_places) has no plan
   const D = CM.glDay(rows, m, lights, room.place ? [] : CM.envRows(room, roomView(room, CM.todayLA()).C), now, n);
-  if (D.pts.length < 2) return `<p class="muted">${esc(who)} logged no readings of this in the last ${esc(word)}.</p>`;
-  return graphHTML(D, m, unit, { label: `${CM.GL.LABEL[m]} over the last ${word}`, gap: CM.GL.GAP * 6e4, days: n === 7, six: n === 3, src: who });
+  if (D.pts.length < 2) return `<p class="muted">${last === false ? `${esc(who)} has logged no readings of this here.` : `${esc(who)} logged no readings of this in the last ${esc(word)}.`}`
+    + `${last ? ` Last reading ${esc(CM.glClock(last.t, now))} (${esc(CM.glVal(m, last.v, unit))}).` : ''}</p>`;
+  return graphHTML(D, m, unit, { label: `${CM.GL.LABEL[m]} over the last ${word}`, gap: CM.GL.GAP * 6e4, days: n === 7, six: n === 3, src: who,
+    stop: last && now - last.t > CM.GL.STALE * 6e4 ? last : null });
 }
 // a reading against its plan as a graph: D in glDay's shape; o: { label, gap (ms between points that breaks the line),
-// days (a tick a day, not every 3 hours), week (no "now"; the hours above and below) }
+// days (a tick a day, not every 3 hours), week (no "now"; the hours above and below), stop (the last reading of one that
+// stopped coming in: a red line there, and since when in the key) }
 function graphHTML(D, m, unit, o) {
   const GL = CM.GL;
   const W = 900, H = 190, pl = 52, pr = 12, pt = 10, pb = 24, iw = W - pl - pr, ih = H - pt - pb;
@@ -6938,6 +6978,10 @@ function graphHTML(D, m, unit, o) {
     const lab = o.days || (o.six && /^12 AM/.test(ap)) ? CM.wday(CM.todayLA(new Date(tt))) : ap;
     svg += `<line class="tk" x1="${f(X(tt))}" x2="${f(X(tt))}" y1="${pt}" y2="${pt + ih}"/><text class="ax" x="${f(X(tt))}" y="${H - 6}" text-anchor="${o.days ? 'start' : 'middle'}">${esc(lab.replace(' ', ' '))}</text>`;
   }
+  if (o.stop && o.stop.t >= D.t0) {
+    const x = X(o.stop.t), r = x > W - pr - 60;
+    svg += `<line class="st" x1="${f(x)}" x2="${f(x)}" y1="${pt}" y2="${pt + ih}"/><text class="st" x="${f(r ? x - 4 : x + 4)}" y="${pt + 11}" text-anchor="${r ? 'end' : 'start'}">stopped</text>`;
+  }
   const path = (pts, gap) => { let d = '', prev = null; for (const [tt, v] of pts) { if (v == null) { prev = null; continue; } d += `${!d || prev == null || tt - prev > gap ? 'M' : 'L'}${f(X(tt))} ${f(Y(v))}`; prev = tt; } return d; };
   const pd = path(D.plan, o.gap);
   svg += `<path class="vl" d="${path(D.pts, o.gap)}"/>`;
@@ -6947,7 +6991,7 @@ function graphHTML(D, m, unit, o) {
   const last = D.pts[D.pts.length - 1];
   svg += `<circle class="vl-d" cx="${f(X(last[0]))}" cy="${f(Y(last[1]))}" r="3.5"/></svg>`;
   const key = `<div class="ovch-k"><span><i class="kv"></i>${esc(o.src || 'Growlink')}</span>${pd ? '<span><i class="kp"></i>Plan</span>' : ''}${D.dark.length ? '<span><i class="kd"></i>Lights off</span>' : ''}`
-    + `<span class="ovch-r">${D.offPct != null ? `<b class="${D.offPct > GL_OFF_WARN ? 'w' : ''}">${esc(offWords(m, D, unit))}</b> · ` : ''}Low ${esc(CM.glVal(m, D.min, unit))} · high ${esc(CM.glVal(m, D.max, unit))}${o.week ? '' : ` · now ${esc(CM.glVal(m, last[1], unit))}`}</span></div>`;
+    + `<span class="ovch-r">${o.stop ? `<b class="w">No reading since ${esc(CM.glClock(o.stop.t, D.t1))}</b> · ` : ''}${D.offPct != null ? `<b class="${D.offPct > GL_OFF_WARN ? 'w' : ''}">${esc(offWords(m, D, unit))}</b> · ` : ''}Low ${esc(CM.glVal(m, D.min, unit))} · high ${esc(CM.glVal(m, D.max, unit))}${o.week ? '' : ` · ${o.stop ? 'last' : 'now'} ${esc(CM.glVal(m, last[1], unit))}`}</span></div>`;
   return svg + key;
 }
 // the box a pressed reading or range button sits in (the Overview's, or a Veg page's), found again after the repaint
@@ -7243,11 +7287,16 @@ function ovxRoomPill(V, RN) {
 function ovxCells(id, name, gv, air, root, now) {
   const one = (m, g, gs) => {
     const t = gv.tiles.find(x => x.m === m), cls = `c ${g}${gs ? ' gs' : ''}`;
-    if (!t || t.v == null) return `<td class="${cls} dash">–</td>`;
+    const open = !!(S.ovOpen && S.ovOpen.room === id && S.ovOpen.m === m);
+    if (!t || t.v == null) {
+      // no reading now: it still opens its history, to see when it stopped (lastOf), for a sensor the room lists or a kind
+      // one of its systems reads
+      if (!t && !gv.gl && !(gv.sub && CM.GL.DEAD0.includes(m))) return `<td class="${cls} dash">–</td>`;
+      return `<td class="${cls} dash ovc${open ? ' on' : ''}" data-ovr="${esc(id)}" data-ovm="${m}" role="button" tabindex="0" aria-expanded="${open}" aria-label="${esc(`${name} ${CM.GL.LABEL[m]}: no reading now, its history`)}" title="No reading now">–</td>`;
+    }
     const off = !t.stale && (t.state === 'high' || t.state === 'low' || !!t.odd);
     // CO2 is held to the plan only with the lights on
     const sub = t.plan != null ? `plan ${CM.glVal(m, t.plan, t.unit)}` : m === 'co2' && gv.lights && !gv.lights.on ? 'lights off' : t.set != null ? `set ${CM.glVal(m, t.set, t.unit)}` : '';
-    const open = !!(S.ovOpen && S.ovOpen.room === id && S.ovOpen.m === m);
     return `<td class="${cls} ovc${off ? ' off' : ''}${t.stale ? ' old' : ''}${open ? ' on' : ''}" data-ovr="${esc(id)}" data-ovm="${m}" role="button" tabindex="0" aria-expanded="${open}" aria-label="${esc(`${name} ${CM.GL.LABEL[m]}: the last 24 hours`)}"><b>${esc(CM.glVal(m, t.v, t.unit))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</td>`;
   };
   let h = air.map((m, i) => one(m, 'gx2', !i)).join('') + root.map((m, i) => one(m, 'gx3', !i)).join('');
@@ -10121,7 +10170,7 @@ function demoClient(D) {
     let r = rows.slice();
     const b = { select: () => b, order: (k, o) => { const asc = !o || o.ascending !== false; r.sort((x, y) => (x[k] > y[k] ? 1 : x[k] < y[k] ? -1 : 0) * (asc ? 1 : -1)); return b; }, eq: (k, v) => { r = r.filter(x => x[k] === v); return b; }, in: (k, v) => { r = r.filter(x => v.includes(x[k])); return b; },
       gte: (k, v) => { r = r.filter(x => x[k] >= v); return b; }, gt: (k, v) => { r = r.filter(x => x[k] > v); return b; }, lt: (k, v) => { r = r.filter(x => x[k] < v); return b; }, lte: (k, v) => { r = r.filter(x => x[k] <= v); return b; },
-      or: f => { const m = /^(\w+)\.is\.null,\1\.gte\.(.+)$/.exec(f); if (m) r = r.filter(x => x[m[1]] == null || x[m[1]] >= m[2]); return b; }, is: (k, v) => { r = r.filter(x => (v === null ? x[k] == null : x[k] === v)); return b; }, limit: () => b, range: (a, z) => { r = r.slice(a, z + 1); return b; }, then: (f, g) => Promise.resolve({ data: r.filter(x => !x.deleted_at), error: null }).then(f, g) };
+      or: f => { const m = /^(\w+)\.is\.null,\1\.gte\.(.+)$/.exec(f); if (m) r = r.filter(x => x[m[1]] == null || x[m[1]] >= m[2]); return b; }, is: (k, v) => { r = r.filter(x => (v === null ? x[k] == null : x[k] === v)); return b; }, not: (k, op, v) => { if (op === 'is' && v === null) r = r.filter(x => x[k] != null); return b; }, limit: () => b, range: (a, z) => { r = r.slice(a, z + 1); return b; }, then: (f, g) => Promise.resolve({ data: r.filter(x => !x.deleted_at), error: null }).then(f, g) };
     return b;
   };
   // a checklist's history in the preview, as the database's trigger keeps it

@@ -1711,6 +1711,24 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     }
     assert.deepEqual([D2.offPct, D2.avgGap], [50, 2.5], 'one of two off (80 against 76), 2.5°F above the plan on average'); n++;
   }
+  { // (2026-12-09, Gianni: "even if 25th room 2 substrt ec sensor is offline, I should be able to click it for historical data
+    // and see when it went off") a reading's last good value in its log: a substrate 0 is a dead probe, VWC under 2% out of
+    // the media, a blank no reading; a temperature or light at 0 is a reading
+    const L = [{ at: '2026-12-08T19:44:00Z', ec: 0.6, vwc: 12.4 }, { at: '2026-12-08T19:49:00Z', ec: 0.42, vwc: 7.8 }, { at: '2026-12-08T19:54:00Z', ec: null, vwc: 1.3 },
+      { at: '2026-12-08T19:59:00Z', ec: 0, vwc: 0 }];
+    assert.deepEqual([CM.glLast(L, 'ec'), CM.glLast(L, 'vwc'), CM.glLast(L, 'sub_temp'), CM.glLast([], 'ec'), CM.glLast([{ at: '2026-12-08T19:00:00Z', light: 0 }], 'light')],
+      [{ t: Date.parse('2026-12-08T19:49:00Z'), v: 0.42 }, { t: Date.parse('2026-12-08T19:49:00Z'), v: 7.8 }, null, null, { t: Date.parse('2026-12-08T19:00:00Z'), v: 0 }],
+      'a reading stopped at its last good value'); n++;
+  }
+  ok(/if \(!t && !gv\.gl && !\(gv\.sub && CM\.GL\.DEAD0\.includes\(m\)\)\) return `<td class="\$\{cls\} dash">–<\/td>`;/.test(html)
+    && /<td class="\$\{cls\} dash ovc\$\{open \? ' on' : ''\}" data-ovr="\$\{esc\(id\)\}" data-ovm="\$\{m\}" role="button" tabindex="0"[^>]*title="No reading now">–<\/td>/.test(html)
+    && /q = m === 'vwc' \? q\.gte\(m, CM\.GL\.VWC_MIN\) : CM\.GL\.DEAD0\.includes\(m\) \? q\.gt\(m, 0\) : q\.not\(m, 'is', null\);/.test(html)
+    && /r = await q\.order\('at', \{ ascending: false \}\)\.limit\(1\)/.test(html)
+    && /const last = t && t\.v != null && !t\.stale \? undefined : lastOf\(room\.id, m, own, L\.rows, ovGlPaint\);/.test(html)
+    && /stop: last && now - last\.t > CM\.GL\.STALE \* 6e4 \? last : null/.test(html) && /<b class="w">No reading since \$\{esc\(CM\.glClock\(o\.stop\.t, D\.t1\)\)\}<\/b>/.test(html)
+    && /Last reading \$\{esc\(CM\.glClock\(last\.t, now\)\)\} \(\$\{esc\(CM\.glVal\(m, last\.v, unit\)\)\}\)\./.test(html)
+    && /return !!\(row && row\.sub && \(CM\.GL\.DEAD0\.includes\(m\) \|\|/.test(html),
+    "a reading with no value now still opens its history (its own system's log for a substrate one), which says when it stopped: a red line and since when, or its last reading before the range");
   ok(/m === 'co2' && gv\.lights && !gv\.lights\.on \? 'lights off'/.test(html) && /data-ovm="\$\{m\}" role="button" tabindex="0"/.test(html), "the Overview's Growlink readings open their 24-hour graph; CO2 says lights off in the dark");
   ok(/V\.placed\.slots\.filter\(z => z\.name && z\.plants > 0\)[\s\S]{0,200}V\.placed\.unplaced\.filter\(x => x\.plants > 0\)/.test(html), "the Overview's next trims list the strains Metrc has in flower in the room, with their plants");
   ok(/data-tmenu="\$\{esc\(t\.key\)\}" data-room-id="\$\{esc\(room\.id\)\}"/.test(html) && /taskMenu\(roomView\(room, CM\.todayLA\(\)\), b\.dataset\.tmenu, b\)/.test(html)
@@ -1747,7 +1765,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(!/ov-lon|ov-loff/.test(html) && /<th class="gx4 gs" colspan="2"><i class="dot"><\/i>Lights<\/th><\/tr><tr class="sh">/.test(html), "the Veg page's lights: in the Lights group, as on the Overview");
   ok(/id="tm-kind" list="tm-kinds"/.test(html) && /id="tm-text" maxlength="200"/.test(html) && /pickFrom\(KINDS, kd\.value\)/.test(html) && /cal\[i\] = \{ \.\.\.cal\[i\], kind, text, key: t\.key \}/.test(html),
     "a task's editor changes its kind (typable) and words too; a calendar task keeps its key");
-  ok(/<div class="gl-graph"><div class="gl-gh">/.test(html) && /dayGraphHTML\(room, rows, M\.lights, o\.m, o\.unit, now, days, src\)/.test(html) && /return head \+ dayGraphHTML\(room, L\.rows, row \? row\.lights : null, m, unit, now, days, src\)/.test(html), "the room page's tiles open the same graph as the Overview, over the range chosen, naming the system that logged it");
+  ok(/<div class="gl-graph"><div class="gl-gh">/.test(html) && /dayGraphHTML\(room, rows, M\.lights, o\.m, o\.unit, now, days, src, o\.v != null && !o\.stale \? undefined : lastOf\(room\.id, o\.m, own, rows, glRefresh\)\)/.test(html) && /return head \+ dayGraphHTML\(room, L\.rows, row \? row\.lights : null, m, unit, now, days, src, last\)/.test(html), "the room page's tiles open the same graph as the Overview, over the range chosen, naming the system that logged it");
   // the graph's range (Gianni, 2026-12-02: "24hr, 3days (default), 7days"): one choice for both graphs, 3 days at first,
   // 7 days read in pages past the server's 1,000 rows
   ok(/const GL_SPANS = \[\[1, '24 h'\], \[3, '3 days'\], \[7, '7 days'\]\];/.test(html) && /S\.glSpanDays = 3;/.test(html), 'the graph offers 24 h, 3 days (the default) and 7 days');
