@@ -46,6 +46,20 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     `test-cult-veg.mjs`) through the token-gated `cult_metrc_veg_save()`. A tagged veg plant counts until the plant job
     has a newer copy of it (in flower, harvested or destroyed). Mothers are flowering plants in a mom location, so they
     come from `cult_metrc_plants`.
+  - `cult_metrc_tags`, `cult_metrc_pbatches` and `cult_metrc_trace_meta` (`supabase/cult-hunt-metrc.sql`, applied from
+    Gianni's Mac 2026-12-10): every tagged plant the jobs have seen at the four licenses (tag, strain, location, phase,
+    planted, flowering, harvested and destroyed days, its plant batch, Metrc's harvest Id, its wet grams, its destroy note)
+    and every plant batch (name, strain, type, location, planted, `src`: the source plant the crew entered, untagged,
+    tagged and destroyed counts). Row security on, no policies, revoked from everyone: nobody reads them directly. Written
+    every 3 hours by `~/ar-automation/cult-trace-sync.mjs` (third in cult-metrc-sync.sh; its own store
+    `data/cult/trace-store.json`, windows and sent signatures; read-only, the shared Metrc lock, at most 100 calls a run;
+    tests `test-cult-trace.mjs`) through the token-gated `cult_metrc_trace_save()` (an older copy never overwrites a newer
+    one). The plant and veg jobs keep a pheno's harvest Id, wet grams, destroy note, batch and the batch's source plant for
+    it. Read only through `cult_hunt_metrc(p_hunt)` (signed in, the hunt's facility): the plants under the hunt's Metrc
+    names (600 at most) and each live pheno's own plants, and for each pheno's tag and mom's tag the clone batches cut from
+    it 4 deep (with the batch its source plant was in), their plants grouped by batch, location, flowering day and state,
+    and the harvests they went into (`pipeline_harvests` by Metrc Id). History back to 2026-03-01 at 25th and 15th was
+    read once on 2026-12-10 (about 1,350 Metrc calls).
   - Each room's harvests and trims come through `cult_room_history(p_room)` (end of `supabase/cultivation.sql`, owned by
     postgres): the room's Metrc harvests from `pipeline_harvests` (the pipeline's 3-hourly copy) and its trim sheet lines
     from `pipeline_trims` (hourly), plus what places lines (Olympic's other lines, lines that name the room, the license's
@@ -79,7 +93,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     before and after, who and when, in `cult_strain_edits` (no rules: read from Gianni's Mac). Seeded from the sheet's
     GENETICS 3.0 tab (59 strains, 30 hunts, 59 phenos, `created_by` 'sheet') by `~/claude-sql/pending/cult-strains-seed.sql`,
     never in this repo.
-  - `cult_phenos`' `tag` (the seedling's Metrc plant tag, `^1A4[0-9A-Z]{21}$`, one live pheno's at a time), `cloned` (the
+  - `cult_phenos`' `tag` (the seedling's Metrc plant tag, `^1A4[0-9A-Z]{21}$`), `mom_tag` (its mom's Metrc tag; a plant is
+    one live pheno's seedling or mom, never two), `cloned` (the
     day its clones were cut), `mom_loc` (where its mom lives) and `called` (the day of its call), and `cult_pheno_runs` (each
     time a pheno flowered: run 1 the seedling run, 2 on its reruns and fast tracks; where, plants, into flower, harvested,
     `dry_g`, `thc`, `terps`, `test` in words) (`supabase/cult-hunt-trace.sql`, applied from Gianni's Mac 2026-12-10). Read
@@ -1242,6 +1257,24 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   rooms and Metrc flower locations), plants, into flower, harvested, dry flower in grams, THC %, terpenes %, the test in
   words; a new run starts from the cross's run of that number in Metrc (one plant for the seedling run). The app's copy of
   Metrc keeps counts by strain, location and day, so each pheno's own facts are written down by Nick and Liz.
+- **Each pheno filled in from Metrc** (Gianni, 2026-12-10: "For the pheno hunt, let's try to device a simple workflow for
+  nick and liz, see how much can be automated by pulling from METRC and how much will need to be entered by hand by
+  liz/nick", then "Yes, build it"): Nick and Liz type two things a pheno needs, its seedling's tag and its mom's tag (on
+  its card: typable, the last digits pick the one plant on the list that ends in them, flower plants under the hunt's
+  names for the seedling, plants in a mom location for the mom; a whole tag is taken too; anything else is refused and
+  the old tag kept), plus its call, dry weight and test. From the tags `CM.phenoMetrc` fills in the rest in Metrc's grey
+  wherever nothing is written down: planted day; its mom, where she is and when she was destroyed; its clone batches and
+  the first cut day; run 1 (its own plant: room, into flower, harvest day, wet grams); each later run (its clones' plants
+  by room and week: plants, harvest, wet grams, destroyed with the note), each with "Write down run n" that opens a run
+  card filled from it; and, when a run all went into one finished harvest, about how much of that harvest's packaged
+  weight its wet weight makes ("≈ 250 g packaged, est.", the hover says how; packaged is flower and trim, not dry
+  flower). What is written down always wins. **The crew's Metrc source tags are often another plant's** (25th's Dark
+  Matter x Zangbanger mom …017278 is the source of record for Riptide, Bluebanger, Pool Party and six more batches), so a
+  batch counts only when its strain fits the pheno: one of the hunt's names, or the catalog strain the pheno became or
+  whose cross is "<hunt> #<num>" (Metrc's name for it or the start of it: "King Tide" for King Tide 23), and nothing below
+  a batch that doesn't fit counts; the others show as "+n batches of other strains". A keeper's runs after its call are
+  production and stay off its rows. The hunt's Order of operations counts these too (clones cut, flowered, harvested, a
+  rerun in flower).
 - **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
   see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
   mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,

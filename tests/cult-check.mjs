@@ -2287,8 +2287,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     'the status, facility and strain picks are typable and save only a value on the list');
   ok(/const genCat = \(\) => !!\(S\.me && S\.me\.edit && !S\.me\.preview\);/.test(html) && /const genWork = \(\) => !!\(S\.me && S\.me\.work && !S\.me\.preview\);/.test(html),
     'those who set up rooms change the catalog; those who check off tasks record hunts; Grower view only looks');
-  ok(/\|\| \(S\.strainsPg && !S\.room && document\.activeElement/.test(html) && /else if \(S\.strainsPg && !S\.room\) genSoon\(\);/.test(html) && /if \(S\.strainsPg\) genLoad\(true\);/.test(html),
-    'a read landing never redraws the page under a box being typed in; Refresh reads the list again');
+  ok(/\|\| \(S\.strainsPg && !S\.room && document\.activeElement/.test(html) && /else if \(S\.strainsPg && !S\.room\) genSoon\(\);/.test(html) && /if \(S\.strainsPg\) \{ genLoad\(true\); genMtSoon\(\); \}/.test(html),
+    "a read landing never redraws the page under a box being typed in; Refresh reads the list and the open hunt's Metrc again");
   ok(html.indexOf("document.addEventListener('click', e => { const p = $('pop'); if (!p.hidden && !p.contains(e.target)) closePop(); });") < html.indexOf('function genStrainPop('),
     "the page's clicks are heard after the cards' outside-click closer, so a press that opens a card isn't closed by it");
 }
@@ -2376,8 +2376,13 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /create or replace trigger cult_scope_guard before insert or update or delete on public\.cult_pheno_runs/.test(ht),
     "cult_pheno_runs: only its facility's people read it (removed ones only those who record hunts), nobody writes it but the functions");
   ok(/check \(tag is null or tag ~ '\^1A4\[0-9A-Z\]\{21\}\$'\)/.test(ht) && /create unique index if not exists cult_phenos_tag on public\.cult_phenos \(tag\) where deleted_at is null and tag is not null;/.test(ht)
-    && /tagOk = t => \/\^1A4\[0-9A-Z\]\{21\}\$\/\.test\(t\)|!\/\^1A4\[0-9A-Z\]\{21\}\$\/\.test\(tag\)/.test(html),
-    "a pheno's tag is a Metrc plant tag, one pheno's at a time, checked on the page too");
+    && /check \(mom_tag is null or mom_tag ~ '\^1A4\[0-9A-Z\]\{21\}\$'\)/.test(ht) && /create unique index if not exists cult_phenos_mom_tag on public\.cult_phenos \(mom_tag\) where deleted_at is null and mom_tag is not null;/.test(ht)
+    && /where tg in \(y\.tag, y\.mom_tag\)/.test(ht) && /where mt in \(y\.tag, y\.mom_tag\)/.test(ht) && /The mom''s tag is the seedling''s own tag/.test(ht)
+    && /'mom_tag', a->'mom_tag'/.test(ht)
+    && /const m = \/\^1A4\[0-9A-Z\]\{21\}\$\/\.test\(t\) \? \[t\] : t\.length >= 3 \? list\.filter\(x => x\.tag\.endsWith\(t\)\)\.map\(x => x\.tag\) : \[\];/.test(html)
+    && /if \(m\.length === 1\) \{ inp\.value = m\[0\]; inp\.dataset\.ok = m\[0\];/.test(html) && /inp\.value = was; return null;/.test(html)
+    && /genPickWire\(ti, seedL, msg, 'seedling', genTagIn\);/.test(html) && /genPickWire\(mti, momL, msg, 'mom', genTagIn\);/.test(html),
+    "a pheno's tag and its mom's tag are Metrc plant tags, each one pheno's (never two), picked by typing its last digits or the whole tag (else refused, the last one kept), and a put back version brings its mom's tag back");
   ok(/check \(kind in \('strain', 'hunt', 'pheno', 'run'\)\)/.test(ht) && (ht.match(/insert into public\.cult_strain_edits \(kind, row_id, before, after, edited_by\) values \('run'/g) || []).length === 3,
     'every run added, changed, removed or put back keeps before and after');
   for (const [f, sig] of [['cult_hunt_save', 'jsonb'], ['cult_pheno_save', 'jsonb'], ['cult_pheno_run_save', 'jsonb'], ['cult_pheno_run_delete', 'bigint, boolean'], ['cult_hunt_history', 'bigint'], ['cult_hunt_restore', 'bigint']]) {
@@ -2405,10 +2410,75 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(/if \(!confirm\(`Put \$\{s\.who === 'The hunt' \? 'the hunt' : s\.who\} back as it was after this change/.test(html) && /const can = !latest && e\.after && !e\.after\.deleted_at && cur && !cur\.deleted_at;/.test(html),
     'History: Restore on any version but the latest, asking first; a removal comes back with Put back');
   ok(/const genDots = T => `<span class="gn-dots" title=/.test(html) && /CM\.HUNT_GROUPS\.filter\(\(\[g\]\) => by\.has\(g\)\)/.test(html) && /function genTreeHTML\(h, T, w\)/.test(html)
-    && /function genStepsHTML\(T\)/.test(html) && /function genPhenoTable\(h, T, w, today\)/.test(html),
+    && /function genStepsHTML\(T\)/.test(html) && /function genPhenoTable\(h, T, w, today, PM\)/.test(html),
     'the list by step, the family tree, the order of operations and each pheno start to finish');
   ok(/cult_pheno_runs: D\.pheno_runs \|\| \[\] \};/.test(html) && /cult_pheno_run_save: a => \{/.test(html) && /cult_hunt_history: a => \{/.test(html) && /cult_hunt_restore: a => \{/.test(html),
     'the preview has the runs, the history and restore');
+}
+// each pheno filled in from Metrc (Gianni, 2026-12-10: "For the pheno hunt, let's try to device a simple workflow for nick and
+// liz, see how much can be automated by pulling from METRC and how much will need to be entered by hand by liz/nick", then "Yes,
+// build it"): its seedling's and its mom's tags trace its clone batches, moms and runs; only the batches whose strain fits it count
+{
+  const rooms = [{ id: 'F1', site: 'F', name: '25th Room 1', license: 'L1', metrc_location: 'Flower 1' }, { id: 'F3', site: 'F', name: '25th Room 3', license: 'L1', metrc_location: 'Flower 3' }];
+  const strains = [{ id: 3, name: 'Gravitide', code: '2560', cross_of: 'Dark Matter x Zangbanger #7', aliases: [] }, { id: 9, name: 'King Tide 23', code: '2559', cross_of: 'Wizzy x Tide #23', aliases: [] },
+    { id: 8, name: 'Pool Party', code: '2558', cross_of: 'Tea Party x Tide #23', aliases: [] }, { id: 11, name: 'Zangbanger', code: '2504', aliases: [] }];
+  const codes = { 'L1|2504': { license: 'L1', code: '2504', name: 'Zangbanger' } };
+  const h = { id: 3, site: 'F', name: 'Dark Matter x Zangbanger', metrc: ['DM X ZB'] };
+  const T1 = '1A4000000000000000000001', T2 = '1A4000000000000000000002', K = i => `1A40000000000000000001${String(i).padStart(2, '0')}`;
+  const g = (batch, location, flowering, phase, cnt, x) => ({ root: T2, gen: 1, batch, location, flowering, phase, n: cnt, harvested: null, harvested_to: null, destroyed: null, wet: null, hids: [], mom: false, tags: null, note: null, ...x });
+  const cut = (gen, name, strain, planted, sb) => ({ root: T2, gen, src: gen === 1 ? T2 : K(gen), sb: sb || 'SEED', license: 'L1', name, strain, planted });
+  const mt = { licenses: ['L1'], names: ['dm x zb'], synced: '2026-12-10T21:00:00Z',
+    plants: [{ tag: T1, strain: 'DM X ZB', location: 'Flower 1', phase: 'harvested', planted: '2026-05-19', flowering: '2026-06-27', harvested: '2026-08-24', destroyed: null, batch: 'SEED', hid: 500, wet: 870, note: null },
+      { tag: T2, strain: 'DM X ZB', location: 'Veg Mom', phase: 'destroyed', planted: '2026-05-19', flowering: '2026-05-20', harvested: null, destroyed: '2026-11-03', batch: 'SEED', hid: null, wet: null, note: 'old mom' }],
+    cuts: [cut(1, 'B-GRAV', 'Gravitide', '2026-10-15'), cut(1, 'B-POOL', 'Pool Party', '2026-08-05'), cut(1, 'B-ZB', '2504', '2026-06-30'), cut(1, 'B-DM', 'dm x zb', '2026-06-20'),
+      cut(2, 'B-UNDER-POOL', 'Gravitide', '2026-11-01', 'B-POOL'), cut(2, 'B-GRAV2', 'Gravitide', '2026-11-20', 'B-GRAV')],
+    groups: [g('B-DM', 'Flower 3', '2026-07-10', 'harvested', 6, { harvested: '2026-09-05', harvested_to: '2026-09-06', wet: 3000, hids: [600] }),
+      g('B-DM', 'Flower 3', '2026-07-12', 'destroyed', 1, { destroyed: '2026-08-01', note: 'hermie' }), g('B-DM', 'Veg Mom', '2026-07-01', 'flowering', 1, { mom: true, tags: [K(3)] }),
+      g('B-GRAV', 'Flower 3', '2026-11-27', 'flowering', 36), g('B-POOL', 'Flower 1', '2026-09-01', 'flowering', 20), g('B-UNDER-POOL', 'Flower 1', '2026-11-25', 'flowering', 9, { gen: 2 })],
+    harvests: { 500: { name: 'F1-DM X ZB', plants: 12, wet: 8127, waste: 1524, packaged: 2332.41, unit: 'Grams', finished: '2026-09-07' }, 600: { name: 'F3-DM', plants: 6, wet: 6, packaged: 1.5, unit: 'Kilograms', finished: null } } };
+  const o = { rooms, hunt: h, strains, codes };
+  const p7 = { id: 7, hunt_id: 3, num: 7, stage: 'rerun', tag: T1, mom_tag: T2, strain_id: null, called: '2026-08-30' };
+  const R = CM.phenoMetrc(p7, mt, o);
+  assert.deepEqual(R.cuts.map(c => c.name), ['B-DM', 'B-GRAV', 'B-GRAV2'],
+    "its clone batches: under the cross's name, or the keeper whose cross is this pheno's (Gravitide, Dark Matter x Zangbanger #7), and a batch cut from one of those"); n++;
+  assert.deepEqual(R.odd.map(c => c.name), ['B-ZB', 'B-POOL'], "batches of other strains that name its mom as their source (Zangbanger by its Metrc code, Pool Party) are only listed, and nothing cut from them counts"); n++;
+  assert.deepEqual(R.runs.map(r => [r.run, r.where, r.day, r.plants, r.now, r.destroyed, r.harvested, r.wet, r.est && r.est.g, r.after]),
+    [[1, '25th Room 1', '2026-06-27', 1, 0, 0, '2026-08-24', 870, 250, false], [2, '25th Room 3', '2026-07-10', 7, 0, 1, '2026-09-05', 3000, null, false], [3, '25th Room 3', '2026-11-27', 36, 36, 0, null, 0, null, false]],
+    "its runs: its own plant is the seedling run; its clones' plants by room and week, numbered on; a finished harvest's packaged weight shared by wet weight (2,332 g × 870 / 8,127)"); n++;
+  assert.deepEqual([R.runs[1].note, R.runs[1].destroyedDay, R.runs[1].harvested_to, R.moms.map(m => m.tag), R.own.tag, R.mom.tag], ['hermie', '2026-08-01', '2026-09-06', [T2, K(3)], T1, T2],
+    'a run keeps its destroy note; its moms are its own mom and its clones kept in a mom location'); n++;
+  assert.deepEqual(CM.phenoMetrc({ ...p7, stage: 'keeper' }, mt, o).runs.map(r => r.after), [false, false, true], "a keeper's runs after its call are production, not the hunt's"); n++;
+  assert.deepEqual([CM.phenoMetrc({ ...p7, tag: null, mom_tag: null }, mt, o).runs.length, CM.phenoMetrc(p7, null, o).cuts.length, CM.phenoMetrc({ ...p7, tag: null }, mt, o).runs.map(r => r.run)],
+    [0, 0, [2, 3]], 'no tags, nothing from Metrc; with only its mom tagged the runs it has start at 2 (the seedling run is its own plant)'); n++;
+  assert.equal(CM.harvestShare({ ...mt.harvests[600], finished: '2026-09-10' }, 3000).g, 750, 'a harvest weighed in kilograms is shared in grams'); n++;
+  ok(CM.harvestShare(mt.harvests[600], 3000) === null && CM.harvestShare(mt.harvests[500], 9000) === null && CM.harvestShare(mt.harvests[500], 0) === null,
+    'no share from a harvest not finished, from more wet weight than the harvest had, or from no weight');
+  const wt = { id: 26, site: 'F', name: 'Wizzy x Tide', metrc: ['Wizzy X Tide'] }, kt = { ...mt, cuts: [{ ...cut(1, 'B-KT', 'King Tide', '2026-09-01') }], groups: [] };
+  ok(CM.phenoMetrc({ ...p7, hunt_id: 26, num: 23 }, kt, { ...o, hunt: wt }).cuts.length === 1 && CM.phenoMetrc({ ...p7, hunt_id: 26, num: 3 }, kt, { ...o, hunt: wt }).odd.length === 1,
+    "Metrc's short name for a keeper (King Tide for King Tide 23, Wizzy x Tide #23) fits #23 and no other pheno");
+  const TR = CM.huntTrace(h, { plants: [], veg: [], rooms, strains, phenos: [p7], runs: [], today: '2026-12-10', pm: { 7: R } });
+  assert.deepEqual([TR.group, TR.run, TR.steps[4].status, TR.steps[6].status, TR.say], ['rerun', 3, 'done', 'done', '36 in 25th Room 3 since 11/27 · #7 rerun'],
+    "the hunt's order of operations counts its phenos' own clones, harvests and runs in flower from Metrc"); n++;
+  // the database (supabase/cult-hunt-metrc.sql): the job's copy of Metrc read by nobody directly, saved only with the job's token
+  const hm = readFileSync(new URL('../supabase/cult-hunt-metrc.sql', import.meta.url), 'utf8');
+  ok(['cult_metrc_tags', 'cult_metrc_pbatches', 'cult_metrc_trace_meta'].every(t => hm.includes(`alter table public.${t} enable row level security;`) && hm.includes(`revoke all on table public.${t} from public, anon, authenticated;`))
+    && !/create policy/.test(hm), "the Metrc copy's tables: row security on, no policies, nobody reads or writes them directly");
+  ok(/where token_hash = encode\(sha256\(convert_to\(coalesce\(p_token, ''\), 'utf8'\)\), 'hex'\)/.test(hm) && /where t\.lm is null or excluded\.lm is null or excluded\.lm >= t\.lm;/.test(hm),
+    "only the job (its token) saves, and an older copy of a plant or batch never overwrites a newer one");
+  ok(/if not public\.cult_can_view\(\) then raise exception 'Not allowed'; end if;/.test(hm) && /not \(h\.site = any\(public\.cult_my_sites\(\)\)\)/.test(hm)
+    && /revoke all on function public\.cult_hunt_metrc\(bigint\) from public, anon;/.test(hm) && /grant execute on function public\.cult_hunt_metrc\(bigint\) to authenticated;/.test(hm),
+    "a hunt's Metrc is read only by those signed in who may see the hunt's facility");
+  ok(/union\s+select t\.\* from public\.cult_metrc_tags t where t\.license = any\(lics\) and t\.label = any\(roots\)\)/.test(hm) && /sp\.batch as sb/.test(hm) && /where tr\.gen < 4\)/.test(hm),
+    "a pheno's own plants always come back (past the 600 under its names); each batch says the batch its source plant was in; 4 deep at most");
+  // the page
+  ok(/try \{ r = await sb\.rpc\('cult_hunt_metrc', \{ p_hunt: id \}\); \}/.test(html) && !/from\('cult_metrc_(?:tags|pbatches|trace_meta)'\)/.test(html)
+    && /out\[p\.id\] = CM\.phenoMetrc\(p, M, o\);/.test(html) && /if \(!force && X && \(X\.data \|\| X\.err\) && Date\.now\(\) - X\.at < 2 \* 60e3\) return;/.test(html),
+    "the hunt page reads its Metrc in one call (again after 2 minutes, on Refresh or when a tag changes), never the tables");
+  ok(/<td data-h="Flower">\$\{flowerC\(r1\) \|\| genMtFlower\(m1\) \|\| seedF\}<\/td><td data-h="Harvest">\$\{harvestC\(r1\) \|\| genMtHarvest\(m1\) \|\| seedH\}<\/td>/.test(html)
+    && /const genMtFlower = m => \(m \? `<span class="gn-mt"/.test(html) && /Write down run \$\{m\.run\}/.test(html),
+    "what is written down comes first; Metrc fills the rest in grey; a run Metrc has and nobody wrote down can be written down from it");
+  ok(/const pr = !r && PM\[p\.id\] \? PM\[p\.id\]\.runs\.find\(x => x\.run === next\) : null/.test(html) && /cult_hunt_metrc: a => \{/.test(html),
+    "a new run starts from the pheno's own Metrc run; the preview answers the Metrc read");
 }
 // the veg rooms' maps (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can see
 // the shape of the room and what strains are in there", then "Yes, build it"): the crew put strains on tables, the rest fill in

@@ -5,8 +5,10 @@
 -- Applied from Gianni's Mac (node ~/claude-sql/run-sql-ca.mjs supabase/cult-hunt-trace.sql), never by the Pipeline deploy, after
 -- supabase/cult-strains.sql. Safe to run again.
 --
--- cult_phenos gains its seedling's Metrc plant tag, the day its clones were cut, where its mom (the clone kept) lives, and the
---   day its call (rerun, fast track, keeper, kill) was made (set by the save when the call changes, or as typed).
+-- cult_phenos gains its seedling's Metrc plant tag, the day its clones were cut, where its mom (the clone kept) lives and that
+--   mom's Metrc tag (added 2026-12-10 with the Metrc fill-in, supabase/cult-hunt-metrc.sql), and the day its call (rerun, fast
+--   track, keeper, kill) was made (set by the save when the call changes, or as typed). A plant is one live pheno's seedling
+--   or mom, never two.
 -- cult_pheno_runs: each time a pheno flowered, run 1 the seedling run, 2 on its reruns and fast tracks: where, how many plants,
 --   the days it went into flower and was harvested, its dry flower in grams, its test (THC and terpene percents, the lab or
 --   smoke test in words). Read by the people of its facility; changed by those who check off tasks there (cult_can_work),
@@ -26,6 +28,10 @@ alter table public.cult_phenos add constraint cult_phenos_tag_ok check (tag is n
 alter table public.cult_phenos drop constraint if exists cult_phenos_mom_loc_ok;
 alter table public.cult_phenos add constraint cult_phenos_mom_loc_ok check (mom_loc is null or length(mom_loc) between 1 and 80);
 create unique index if not exists cult_phenos_tag on public.cult_phenos (tag) where deleted_at is null and tag is not null;
+alter table public.cult_phenos add column if not exists mom_tag text;
+alter table public.cult_phenos drop constraint if exists cult_phenos_mom_tag_ok;
+alter table public.cult_phenos add constraint cult_phenos_mom_tag_ok check (mom_tag is null or mom_tag ~ '^1A4[0-9A-Z]{21}$');
+create unique index if not exists cult_phenos_mom_tag on public.cult_phenos (mom_tag) where deleted_at is null and mom_tag is not null;
 
 -- ---------------------------------------------------------------- runs
 create table if not exists public.cult_pheno_runs (
@@ -127,7 +133,7 @@ language plpgsql security definer set search_path = public as $$
 declare
   who text := public.cult_jwt_email(); la date := (now() at time zone 'America/Los_Angeles')::date;
   v_id bigint; x public.cult_phenos; h public.cult_hunts; m jsonb; saved public.cult_phenos;
-  nb numeric; st text; nt text; sid bigint; tg text; cl date; ml text; cd date; o public.cult_phenos;
+  nb numeric; st text; nt text; sid bigint; tg text; mt text; cl date; ml text; cd date; o public.cult_phenos;
 begin
   if not public.cult_can_work() then raise exception 'Only people who check off tasks record pheno hunts'; end if;
   if p is null or jsonb_typeof(p) <> 'object' then raise exception 'Nothing to save'; end if;
@@ -137,7 +143,7 @@ begin
     select * into x from public.cult_phenos where id = v_id and deleted_at is null for update;
     if x.id is null then raise exception 'No such pheno (it may have been removed)'; end if;
     m := jsonb_build_object('hunt_id', x.hunt_id, 'num', x.num, 'stage', x.stage, 'notes', x.notes, 'strain_id', x.strain_id,
-      'tag', x.tag, 'cloned', x.cloned, 'mom_loc', x.mom_loc, 'called', x.called) || (p - 'id' - 'hunt_id');
+      'tag', x.tag, 'cloned', x.cloned, 'mom_loc', x.mom_loc, 'mom_tag', x.mom_tag, 'called', x.called) || (p - 'id' - 'hunt_id');
   else
     m := p - 'id';
   end if;
@@ -162,9 +168,22 @@ begin
   tg := nullif(upper(regexp_replace(coalesce(m->>'tag', ''), '\s', '', 'g')), '');
   if tg is not null and tg !~ '^1A4[0-9A-Z]{21}$' then raise exception 'A Metrc tag is 24 letters and numbers, starting 1A4'; end if;
   if tg is not null then
-    select * into o from public.cult_phenos y where y.tag = tg and y.deleted_at is null and y.id is distinct from v_id limit 1;
+    select * into o from public.cult_phenos y where tg in (y.tag, y.mom_tag) and y.deleted_at is null and y.id is distinct from v_id limit 1;
     if o.id is not null then
-      raise exception 'Tag % is #% of %', right(tg, 6), o.num, (select z.name from public.cult_hunts z where z.id = o.hunt_id);
+      raise exception 'Tag % is #%''s % in %', right(tg, 6), o.num, case when o.tag = tg then 'seedling' else 'mom' end,
+        (select z.name from public.cult_hunts z where z.id = o.hunt_id);
+    end if;
+  end if;
+  -- its mom's Metrc plant tag: the same, and not its own seedling's
+  mt := nullif(upper(regexp_replace(coalesce(m->>'mom_tag', ''), '\s', '', 'g')), '');
+  if mt is not null and mt !~ '^1A4[0-9A-Z]{21}$' then raise exception 'A Metrc tag is 24 letters and numbers, starting 1A4'; end if;
+  if mt is not null and mt = tg then raise exception 'The mom''s tag is the seedling''s own tag'; end if;
+  if mt is not null then
+    o := null;
+    select * into o from public.cult_phenos y where mt in (y.tag, y.mom_tag) and y.deleted_at is null and y.id is distinct from v_id limit 1;
+    if o.id is not null then
+      raise exception 'Tag % is #%''s % in %', right(mt, 6), o.num, case when o.tag = mt then 'seedling' else 'mom' end,
+        (select z.name from public.cult_hunts z where z.id = o.hunt_id);
     end if;
   end if;
   if coalesce(m->>'cloned', '') <> '' and m->>'cloned' !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'Not a day'; end if;
@@ -180,11 +199,11 @@ begin
   end if;
   if cd is not null and (cd > la + 1 or cd < la - 3650) then raise exception 'The day of the call is in the last 10 years'; end if;
   if v_id is null then
-    insert into public.cult_phenos (hunt_id, site, num, stage, notes, strain_id, tag, cloned, mom_loc, called, created_by)
-    values (h.id, h.site, nb::int, st, nt, sid, tg, cl, ml, cd, who) returning * into saved;
+    insert into public.cult_phenos (hunt_id, site, num, stage, notes, strain_id, tag, cloned, mom_loc, mom_tag, called, created_by)
+    values (h.id, h.site, nb::int, st, nt, sid, tg, cl, ml, mt, cd, who) returning * into saved;
     insert into public.cult_strain_edits (kind, row_id, before, after, edited_by) values ('pheno', saved.id, null, public.cult_strain_snap(to_jsonb(saved)), who);
   else
-    update public.cult_phenos set num = nb::int, stage = st, notes = nt, strain_id = sid, tag = tg, cloned = cl, mom_loc = ml, called = cd,
+    update public.cult_phenos set num = nb::int, stage = st, notes = nt, strain_id = sid, tag = tg, cloned = cl, mom_loc = ml, mom_tag = mt, called = cd,
       updated_by = who, updated_at = now()
      where id = v_id returning * into saved;
     if public.cult_strain_snap(to_jsonb(saved)) <> public.cult_strain_snap(to_jsonb(x)) then
@@ -337,7 +356,7 @@ begin
       'name', a->'name', 'seeds', a->'seeds', 'popped', a->'popped', 'metrc', coalesce(a->'metrc', '[]'::jsonb), 'status', a->'status', 'notes', a->'notes'));
   elsif e.kind = 'pheno' then
     return public.cult_pheno_save(jsonb_build_object('id', e.row_id, 'num', a->'num', 'stage', a->'stage', 'notes', a->'notes', 'strain_id', a->'strain_id',
-      'tag', a->'tag', 'cloned', a->'cloned', 'mom_loc', a->'mom_loc', 'called', a->'called'));
+      'tag', a->'tag', 'cloned', a->'cloned', 'mom_loc', a->'mom_loc', 'mom_tag', a->'mom_tag', 'called', a->'called'));
   else
     return public.cult_pheno_run_save(jsonb_build_object('id', e.row_id, 'run', a->'run', 'room', a->'room', 'plants', a->'plants', 'flowered', a->'flowered',
       'harvested', a->'harvested', 'dry_g', a->'dry_g', 'thc', a->'thc', 'terps', a->'terps', 'test', a->'test'));
