@@ -1440,6 +1440,17 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const Lh = CM.ovLane({ runs: [hr], cur: hr, C: { state: 'harvested', flip: '2026-10-29', H: 63, lastHarvest: { day: '2026-12-30' } }, trim: { d: '2027-01-08', st: 'done' }, today: '2027-01-12', W0: '2026-12-28', W1: '2027-03-22' });
     assert.deepEqual([Lh.bars.map(b => [b.k, b.z, b.txt[0][1]]), Lh.dry, Lh.marks.map(m => m.txt[0])], [[['hd', '2026-12-31', '\u2713 harvested 12/30']], [{ a: '2026-12-31', z: '2027-01-08', done: true, ri: 0 }], ['\u2713 trimmed 1/8']],
       'a harvested run: grey through its harvest, its trim done as the Overview has it'); n++;
+    // (2026-12-10, Gianni: "there should be more historical data as well", "Trim, drying, clone cuts need to stand out more")
+    // further back, the past runs: their drying, their trims over their days on the sheets, and every run's clone cut
+    const Lp = CM.ovLane({ runs: R.runs, cur: R.cur, C, trim: { d: '2027-01-09', st: '', z: '2027-01-10' }, today, W0: '2026-05-04', W1: '2027-02-08' });
+    assert.deepEqual(Lp.bars.map(b => [b.k, b.ri]), [['hd', 0], ['hd', 1], ['hd', 2], ['fl', 3], ['pl', 4]], 'the past runs harvested (grey) before the run in flower'); n++;
+    assert.deepEqual(Lp.dry.map(d => [d.a, d.z, d.done]), [['2026-06-23', '2026-07-02', true], ['2026-08-25', '2026-09-03', true], ['2026-10-30', '2026-11-06', true], ['2026-12-31', '2027-01-09', false]],
+      "each run's drying, from the day after its harvest to its trim"); n++;
+    assert.deepEqual(Lp.marks.filter(m => m.k === 'trim').map(m => [m.d, m.z, m.st]), [['2026-07-02', '2026-07-03', 'done'], ['2026-09-03', '2026-09-05', 'done'], ['2026-11-06', '2026-11-07', 'done'], ['2027-01-09', '2027-01-10', '']],
+      "each trim over its days: the sheets' first to last, the one to come its worked-out days"); n++;
+    assert.deepEqual(Lp.marks.filter(m => m.k === 'cut').map(m => [m.d, m.st, m.ri, m.txt[0]]),
+      [['2026-05-19', 'done', 1, '\u2713 clones cut 5/19'], ['2026-07-18', 'done', 2, '\u2713 clones cut 7/18'], ['2026-09-28', 'done', 3, '\u2713 clones cut 9/28'], ['2026-11-21', 'late', 4, 'clone cut Sat 11/21 \u00b7 overdue']],
+      "every run's clone cut: Metrc's for the runs in the room or past, the next run's as the calendar has it"); n++;
   }
   const old = CM.runs({ room, C, crops: [crop('2026-03-01', '2026-03-01', null, null, '2026-03-30')], cropsKnown: true, batches: [], plans: [], T, today });
   assert.deepEqual(CM.runStages(old.past[0], today).map(s => s.k), ['flower'], 'a past run the trim sheets lack: no dry or trim drawn'); n++;
@@ -1672,7 +1683,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // section", "it should be collapsable as well")
   ok(/h \+= `<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today\)\}<\/div>`;\n  h \+= `<div id="ov-gl" class="ovx-all">/.test(html)
     && /<div class="ovx-f ovtl gx5\$\{shut \? ' shut' : ''\}"><div class="ovx-h" role="button" tabindex="0" data-ovtl aria-expanded="\$\{!shut\}">/.test(html)
-    && /localStorage\.setItem\('cult\.ovTlOpen', S\.ovTlShut \? '0' : '1'\)/.test(html) && /const OT_DW = 20, OT_DAYS = 84;/.test(html)
+    && /localStorage\.setItem\('cult\.ovTlOpen', S\.ovTlShut \? '0' : '1'\)/.test(html) && /const OT_DW = 20, OT_DAYS = 84, OT_BACK = 52;/.test(html)
     && /--gx-tl:#0891b2;--gx-tl-t:#155e75;/.test(html) && /--gx-tl:#22d3ee;--gx-tl-t:#22d3ee;/.test(html)
     && /CM\.ovLane\(\{ runs: RN\.runs, cur: RN\.cur, C: V\.C, trim: ovTrim\(V, RN\), today, W0, W1 \}\)/.test(html)
     && !/ovxDate\(|ovxDay\(|>Day of flower</.test(html),
@@ -1681,7 +1692,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // "everything should be clickable to get more info", "let's make collapsed the default for the next dates section but make
   // the expandableness more obvious")
   ok(/--gx-hv:#db2777;--gx-hv-t:#9d174d\}/.test(html) && /--gx-hv:#f472b6;--gx-hv-t:#f472b6\}/.test(html)
-    && /\.ot-b\.fl b,\.ot-b\.pl b\{color:var\(--gx-hv-t\)\}/.test(html) && /\.ot-dry\{[^}]*background:var\(--gx-root\)/.test(html)
+    && /\.ot-b\.fl b,\.ot-b\.pl b\{color:var\(--gx-hv-t\)\}/.test(html) && /\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html)
     && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-m\.cut\{[^}]*background:var\(--gx-cyc\)\}/.test(html),
     "the timeline's stages each in a colour: flower cyan, the harvest pink, the dry line amber, the trim purple, the clone cut green");
   ok(/S\.ovTlShut = localStorage\.getItem\('cult\.ovTlOpen'\) !== '1';/.test(html) && /<span class="ot-tg"><span>\$\{shut \? 'Show' : 'Hide'\}<\/span>/.test(html)
@@ -1691,6 +1702,21 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && ['otFlowerHTML', 'otHvHTML', 'otDoneHTML', 'otPlanHTML', 'otDryHTML', 'otMarkHTML', 'otDayPop', 'otFacPop'].every(f => html.includes(`function ${f}(`))
     && /data-otday="\$\{d\}"/.test(html) && /data-otfac="\$\{esc\(g\.site\.id\)\}"/.test(html) && /data-otr="\$\{esc\(room\.id\)\}"/.test(html),
     "every bar, harvest, dry line and mark on the timeline, each day and each facility opens a card about only that");
+  // (2026-12-10, Gianni: "I want the on click trim popup to look more like these. Trim, drying, clone cuts need to stand out
+  // more", "there should be more historical data as well")
+  ok(/\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html) && /\.ot-m\{position:absolute;top:31px;height:18px;[^}]*background:var\(--gx-lit\)/.test(html)
+    && /\.ot-m\.cut\{top:34px;width:12px;height:12px;/.test(html) && /\.ot-ml\{[^}]*border-radius:9px;color:var\(--gx-lit-t\);background:color-mix\(in srgb,var\(--gx-lit\) 16%,var\(--bg\)\)/.test(html)
+    && /grid-auto-rows:54px/.test(html) && /h \+= m\.k === 'trim' \? `<div class="ot-m trim\$\{k\}" style="left:\$\{m\.s\[0\]\}px;width:\$\{m\.s\[1\] - m\.s\[0\]\}px"/.test(html),
+    "the drying, trims and clone cuts in a track of their own under the flower: an amber bar with its days, a purple block over the trim's days, a green diamond, each one's words in a pill");
+  ok(/function otCard\(o\)/.test(html) && /<button class="nm" type="button" data-otgo="\$\{esc\(o\.room\.id\)\}"/.test(html) && /showPop\(h, t, \{ card: true \}\);/.test(html)
+    && /p\.classList\.toggle\('otp', !!\(o && o\.card\)\);/.test(html) && /const tr = ovTrim\(V, RN\), rows = ovNowRows\(V\);/.test(html)
+    && /const otNow = \(V, sw\) => ovNowRows\(V\)\.map\(z => \(\{ name: z\.name, sw: sw\(z\.name\), right: ovPlantsWords\(z\) \}\)\);/.test(html)
+    && /total: full \? otCropTotal\(c\) : P && P\.total != null \? \['Expected', `\u2248 \$\{lbFmt\(P\.total, 1\)\} lb`\] : null,/.test(html),
+    "the timeline's cards in the Next trims cards' look: the room's name (it opens the room), the day in bold, a row a strain with its plants and lights, or its pounds once trimmed; a trim to come, its expected pounds");
+  ok(/const W0 = otFirst\(groups, today\), W1 = CM\.addDays\(otStart\(today\), OT_DAYS\)/.test(html) && /<div class="ot-g" data-w0="\$\{W0\}"/.test(html)
+    && /otKeep\(\);   \/\/ the timeline keeps its place too\n  el\.innerHTML = h;\n  otPlace\(\);/.test(html)
+    && /otHist\(\);   \/\/ and every room's, for the timeline's past, while it is open/.test(html) && /if \(!S\.ovTlShut\) \{ otPlace\(\); otHist\(\); \}/.test(html),
+    "the timeline reaches back to the rooms' earliest run on record (up to a year), opens on last week, keeps its place by its days, and reads each room's history while open");
   // (2026-12-09, Gianni: "Yes, restyle them" to the room pages, Veg, Alerts and Trim Yields matching the Overview)
   ok(/<table class="ovx ovx-v">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody><\/table>/.test(html) && /\.panel \.ovx\{--bg:var\(--panel\)\}/.test(html)
     && /<th class="gx1 gs" colspan="\$\{maxPast\}"><i class="dot"><\/i>Trims<\/th>/.test(html) && /<th class="gx4 gs" colspan="2"><i class="dot"><\/i>To come<\/th>/.test(html)

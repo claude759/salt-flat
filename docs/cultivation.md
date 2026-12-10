@@ -1138,6 +1138,26 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   day: "let's make collapsed the default for the next dates section but make the expandableness more obvious"): it opens
   only on a device where it was opened (`cult.ovTlOpen`; the old `cult.ovTl` is no longer read), and its line is a
   cyan-tinted panel with a cyan Show button (Hide while open).
+  **The stages stand out; the cards look like Next trims** (Gianni, 2026-12-10: "I want the on click trim popup to look
+  more like these. Trim, drying, clone cuts need to stand out more"). Under the flower each lane has a track of its own
+  (lanes 54px): each dry an amber bar with its days in it (dried N days, drying · day k of n, drying N days), each trim a
+  purple block over its days (the sheets' first to last day; to come, the calendar's or worked-out days), each clone cut a
+  12px green diamond; a trim's and a cut's words in a pill of its colour beside it (right, else left, never over
+  another's); done paler, overdue red. The cards (`otCard`, `#pop.otp`) take the Next trims cards' look: a bar in the
+  stage's colour with the room's name in green (a press opens the room; the separate Open button is gone) and what it is
+  (Trim · Run 7), the day in bold in the stage's colour with when at the right, a row a strain (its swatch, its name, its
+  plants and lights in flower, plants and pounds once trimmed, plants and wet pounds once harvested; the rows come from
+  `ovNowRows` and `ovPlantsWords`, shared with Next trims), a total, then small rows. A trim to come shows Trim Yields'
+  expected pounds (`CM.roomTrims`; when they are held to the room's last trim or average, what the strains add to), the
+  last trim and the usual days; a past trim its bigs, smalls, pounds per light and the change from the last. A run just
+  harvested whose harvests have not reached the history yet lists the strains Metrc moved into flower for it (`V.P.went`).
+  **More history** (Gianni, same day: "there should be more historical data as well", taken as both the timeline's past
+  and each card's numbers): the timeline starts on the Monday before the earliest clone cut or flip of a run on record
+  (Metrc's harvests and clones, the trim sheets), at most 52 weeks back (`otFirst`), and still opens on the Monday of last
+  week; it keeps its place by its days through redraws while its first day moves back (`otKeep`, `otPlace`, `data-w0`).
+  While it is open every room's history is read for it (`otHist`, cached an hour). Every run's clone cut shows (Metrc's
+  day the clones were entered for the runs in the room and before; the next run's from the calendar or the plan), and
+  each past run's drying and trim.
 - **Strains and Pheno hunts** (Gianni, 2026-12-10, of Scotti's "Can we have a area for strain catalog and pheno hunts
   that are actively going on": "add a page called strains (it should show all strains currently growing whether that's in
   flower or veg). But we also need to do something to track pheno hunts [sub page on strain page]"): a Strains button at
