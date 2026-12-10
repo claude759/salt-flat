@@ -1594,11 +1594,11 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // (2026-12-09, Gianni: "I kind of like the UI look of this, could we do something similar for the overview", "Yes, build it"
   // to the mockup, then "what about this section?" of the Tasks) the Overview in the Olympic tracker's look
   ok(/<div class="ovx-f\$\{shut \? ' shut' : ''\}"><div class="ovx-h" role="button" tabindex="0" data-ovxf="\$\{esc\(g\.site\.id\)\}" aria-expanded="\$\{!shut\}">/.test(html)
-    && /localStorage\.setItem\('cult\.ovShut', JSON\.stringify\(\[\.\.\.S\.ovxShut\]\)\)/.test(html) && /<table class="ovx">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody>\$\{foot\}<\/table>/.test(html)
-    && /<tfoot><tr><td class="rm">Facility<\/td>/.test(html) && /const OVX_ROOT = \['vwc', 'ec', 'sub_temp'\];/.test(html) && /const AIR = GL\.ORDER\.filter\(m => !OVX_ROOT\.includes\(m\)\);/.test(html)
+    && /localStorage\.setItem\('cult\.ovShut', JSON\.stringify\(\[\.\.\.S\.ovxShut\]\)\)/.test(html) && /<table class="ovx">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody><\/table>/.test(html)
+    && !/<tfoot>|\.ovx tfoot/.test(html) && /const OVX_ROOT = \['vwc', 'ec', 'sub_temp'\];/.test(html) && /const AIR = GL\.ORDER\.filter\(m => !OVX_ROOT\.includes\(m\)\);/.test(html)
     && !/\.panel\.ov>h3\{background/.test(html) && /\.ovt thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html)
     && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid var\(--line2\)\}/.test(html),
-    "the Overview in the tracker's look: a block per facility that folds (kept on the device), its column groups in colour, a Facility row, and its Tasks, Veg Only and Next trims to match");
+    "the Overview in the tracker's look: a block per facility that folds (kept on the device), its column groups in colour, no Facility row (Gianni, 2026-12-09), and its Tasks, Veg Only and Next trims to match");
   // (2026-12-09, Gianni: "Yes, restyle them" to the room pages, Veg, Alerts and Trim Yields matching the Overview)
   ok(/<table class="ovx ovx-v">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody><\/table>/.test(html) && /\.panel \.ovx\{--bg:var\(--panel\)\}/.test(html)
     && /<th class="gx1 gs" colspan="\$\{maxPast\}"><i class="dot"><\/i>Trims<\/th>/.test(html) && /<th class="gx4 gs" colspan="2"><i class="dot"><\/i>To come<\/th>/.test(html)

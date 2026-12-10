@@ -844,7 +844,7 @@
   /* the Overview in the Olympic tracker's look (Gianni, 2026-12-09: "I kind of like the UI look of this, could we do something
      similar for the overview", then "Yes, build it" to the mockup and "what about this section?" of the Tasks): a block per
      facility that its chevron folds (kept on the device, cult.ovShut), colour-banded column groups (Next dates, Air, Root zone,
-     Lights), each room's name in green with a status pill, a Facility row at the foot; the Tasks, Veg Only tables and Next
+     Lights), each room's name in green with a status pill; the Tasks, Veg Only tables and Next
      trims in the same look. In the light look text takes each colour's darker ink (4.5:1 or better). */
   :root{--gx-cyc:#14b377;--gx-air:#3987e5;--gx-root:#e09a19;--gx-lit:#7b6fe0;--gx-neg:#e0612b;--gx-cyc-t:#0f6e48;--gx-air-t:#1d5fb5;--gx-root-t:#8f5600;--gx-lit-t:#5444c4;--gx-neg-t:#b3261e}
   :root[data-look="dark"]{--gx-cyc:#25cf90;--gx-air:#4d9bf5;--gx-root:#f0a825;--gx-lit:#a197f5;--gx-neg:#f0703a;--gx-cyc-t:#25cf90;--gx-air-t:#4d9bf5;--gx-root-t:#f0a825;--gx-lit-t:#a197f5;--gx-neg-t:#f0703a}
@@ -890,9 +890,7 @@
   .ovx td.ovc{cursor:pointer} .ovx td.ovc:hover{background:color-mix(in srgb,var(--sc) 19%,var(--bg))}
   .ovx td.ovc:focus-visible{outline:2px solid var(--sc);outline-offset:-2px} .ovx td.ovc.on{box-shadow:inset 0 0 0 2px var(--sc)}
   .ovx tr.ov-chart td{background:var(--panel);text-align:left;white-space:normal;padding:10px 14px}
-  .ovx tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:none}
   .panel .ovx{--bg:var(--panel)} table.ovx.ovx-v{min-width:0}
-  .ovx tfoot td.rm{color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase;vertical-align:top}
 </style>
 </head>
 <body>
@@ -6978,8 +6976,8 @@ function ovGlMerge() {
    do something similar for the overview", then "Yes, build it" to the mockup): a block per facility with its name, its
    company, a summary pill and what is due today or overdue, which its chevron folds (kept on the device, cult.ovShut); the
    column groups Next dates, Air, Root zone and Lights, each in its colour; each room's name in green with a status pill under
-   it, then the facility's Veg room and dry rooms; a Facility row at the foot with the next date in each column and each
-   reading's range across the rooms in flower. Drawn again whole with each read of the readings (ovGlPaint). ----- */
+   it, then the facility's Veg room and dry rooms (no Facility row at the foot since the same day: Gianni, "i don't think
+   this bottom row is necessary"). Drawn again whole with each read of the readings (ovGlPaint). ----- */
 S.ovxShut = new Set();
 try { const a = JSON.parse(localStorage.getItem('cult.ovShut') || '[]'); if (Array.isArray(a)) for (const k of a) if (SITES.some(s => s.id === k)) S.ovxShut.add(k); } catch (e) { /* every facility open */ }
 const OVX_ROOT = ['vwc', 'ec', 'sub_temp'];   // the Root zone group; every other reading is Air
@@ -7071,13 +7069,13 @@ function ovRoomsHTML(groups, today) {
     const shut = S.ovxShut.has(g.site.id), veg = places.find(x => x.p.kind === 'veg'), dry = places.filter(x => x.p.kind === 'dry');
     const VG = S.ovVeg.rows ? CM.vegView(S.ovVeg.rows, S.plants, siteLicense(g.site.id), today) : null;
     let body = '', off = 0;
-    const dues = [], next = { cut: [], hv: [], trim: [] };
+    const dues = [], hvs = [];
     for (const { room, V, RN, gv } of rooms) {
       const C = V.C, nx = RN.next[0], tr = ovTrim(V, RN), nm = ovxShort(room);
       const cut = nx && nx.cut ? { d: nx.cut.d, st: nx.cut.done ? 'done' : nx.cut.late ? 'late' : '' } : { d: null, st: '' };
       const hv = C.state === 'harvested' && C.lastHarvest ? { d: C.lastHarvest.day, st: 'done' } : C.flip ? { d: C.harvestDate, st: C.harvestDate < today ? 'late' : '' } : { d: null, st: '' };
       for (const [k, x, what] of [['cut', cut, 'clone cut'], ['hv', hv, 'harvest'], ['trim', tr, 'trim']]) {
-        if (x.d && x.st !== 'done' && x.d >= today) next[k].push({ d: x.d, nm });
+        if (k === 'hv' && x.d && x.st !== 'done' && x.d >= today) hvs.push(x.d);
         if (x.d === today && x.st !== 'done') dues.push(`${nm} ${what} today`);
         if (x.st === 'late') dues.push(`${nm} ${what} overdue`);
       }
@@ -7095,28 +7093,15 @@ function ovRoomsHTML(groups, today) {
       + sensors(veg ? veg.p.id : '', veg ? placeName(veg.p) : '', veg && veg.gv, veg ? noRead : S.places == null ? '' : 'No veg sensors connected') + '</tr>'
       + (veg ? chart(placeRoom(veg.p), veg.p.id, veg.gv) : '');
     for (const x of dry) body += `<tr><td class="rm"><span class="nm plain">${esc(x.p.name)}</span></td>${dashes}` + sensors(x.p.id, placeName(x.p), x.gv, noRead) + '</tr>' + chart(placeRoom(x.p), x.p.id, x.gv);
-    // the Facility row: how many rooms flower, the next date in each column, each reading's range over the rooms in flower
-    const fl = rooms.filter(x => x.V.C.state === 'flower'), plants = rooms.reduce((a, x) => a + (x.V.P.total || 0), 0);
-    const nxt = L => { const n = L.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0))[0]; return n ? `<td class="c gx1"><b>${esc(CM.wday(n.d))}</b><small>${esc(n.nm)}</small></td>` : '<td class="c gx1 dash">–</td>'; };
-    const rng = (m, g, gs) => {
-      const ts = fl.map(x => x.gv && x.gv.tiles.find(t => t.m === m && !t.stale && t.v != null)).filter(Boolean);
-      if (!ts.length) return `<td class="c ${g}${gs ? ' gs' : ''} dash">–</td>`;
-      const lo = ts.reduce((a, t) => (t.v < a.v ? t : a)), hi = ts.reduce((a, t) => (t.v > a.v ? t : a)), u = hi.unit;
-      const numOf = T => (/^-?[\d.,]+/.exec(T) || [T])[0], hiT = CM.glVal(m, hi.v, u), unit = hiT.slice(numOf(hiT).length).trim();
-      return `<td class="c ${g}${gs ? ' gs' : ''}"><b>${esc(lo.v === hi.v ? numOf(hiT) : `${numOf(CM.glVal(m, lo.v, u))}–${numOf(hiT)}`)}</b><small>${esc(unit)}</small></td>`;
-    };
-    const lit = fl.filter(x => x.gv && x.gv.lights && x.gv.schedule), on = lit.filter(x => x.gv.lights.on).length;
-    const foot = `<tfoot><tr><td class="rm">Facility</td><td class="c gx1 gs"><b>${fl.length} in flower</b><small>${num(plants)} plants</small></td>${nxt(next.cut)}${nxt(next.hv)}${nxt(next.trim)}`
-      + (G.rows ? air.map((m, i) => rng(m, 'gx2', !i)).join('') + root.map((m, i) => rng(m, 'gx3', !i)).join('')
-        + (lit.length ? `<td class="c gx4 gs"><b>${on} on · ${lit.length - on} off</b></td>` : '<td class="c gx4 gs dash">–</td>') + '<td class="c gx4"></td>' : `<td colspan="${sCols}"></td>`) + '</tr></tfoot>';
+    const fl = rooms.filter(x => x.V.C.state === 'flower');
     // the facility's line: its name, its company, a summary pill, what is due today or overdue, readings off plan
-    const nh = next.hv.slice().sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0))[0];
-    const sum = [`${rooms.length} room${rooms.length === 1 ? '' : 's'}`, fl.length ? `${fl.length} in flower` : 'none in flower', nh ? `next harvest ${CM.wday(nh.d)}` : ''].filter(Boolean).join(' · ');
+    const nh = hvs.sort()[0];
+    const sum = [`${rooms.length} room${rooms.length === 1 ? '' : 's'}`, fl.length ? `${fl.length} in flower` : 'none in flower', nh ? `next harvest ${CM.wday(nh)}` : ''].filter(Boolean).join(' · ');
     const pills = `<span class="hpill fl">${esc(sum)}</span>` + dues.slice(0, 2).map(t => `<span class="hpill due">${esc(t)}</span>`).join('') + (dues.length > 2 ? `<span class="hpill due">+${dues.length - 2} more</span>` : '')
       + (off ? `<span class="hpill bad">${off} reading${off === 1 ? '' : 's'} off plan</span>` : '');
     h += `<div class="ovx-f${shut ? ' shut' : ''}"><div class="ovx-h" role="button" tabindex="0" data-ovxf="${esc(g.site.id)}" aria-expanded="${!shut}">${esc(g.site.short || g.site.name)}`
       + `<span class="sub">${esc(g.site.sub || '')}</span>${pills}<svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3"/></svg></div>`
-      + `<div class="ovx-w"><table class="ovx">${col}${head}<tbody>${body}</tbody>${foot}</table></div></div>`;
+      + `<div class="ovx-w"><table class="ovx">${col}${head}<tbody>${body}</tbody></table></div></div>`;
   }
   return h;
 }

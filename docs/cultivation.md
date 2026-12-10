@@ -952,8 +952,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   switched off) with a pill under it: in flower its week, plants and strains (blue; amber within 3 days of harvest), after a
   harvest its run's state and the next flip (green), else when it flips or Empty (grey). A date reads done (green, with a
   check), overdue or today (red), tomorrow (amber), else how far off ("in 20 days", "18 days ago"). Then the Veg row (its
-  pill is `vegSum`) and the dry rooms, then a Facility row: how many rooms flower and their plants, the next clone cut,
-  harvest and trim with the room, each reading's range over the rooms in flower, and how many lights are on and off.
+  pill is `vegSum`) and the dry rooms. **No Facility row** (Gianni, same day: "i don't think this bottom row is necessary"):
+  the foot row it had at first (how many rooms flower and their plants, the next clone cut, harvest and trim, each
+  reading's range over the rooms in flower, lights on and off) is gone; the facility's line still counts the rooms in flower
+  and names the next harvest.
   Readings off plan are red here (and on the room page's tiles since the restyle below); a press still opens the reading's graph (`ovxCells`,
   `ovChartHTML`). In the light look text takes each colour's darker ink (`--gx-*-t`, 4.5:1 or better on the page, the panels
   and the group heads; the check measures it); the dark look uses the bright colours. **Tasks, the Veg Only tables and Next
