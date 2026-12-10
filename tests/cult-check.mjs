@@ -1402,6 +1402,25 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ['flower', '2026-10-29', '2026-11-24', true], ['flower', '2026-11-24', '2026-12-30', false], ['dry', '2026-12-30', '2027-01-09', false], ['trim', '2027-01-09', '2027-01-11', false]],
     'the current run: clones, veg and flower so far happened; the rest of its flower, its dry and its trim are planned'); n++;
   assert.ok(sc[0].est && sc[1].est && !sc[2].est, 'the transplant day is worked out (Metrc has none), the flip is not'); n++;
+  // (2026-12-09, Gianni: "A's form with cyan color scheme") the Overview's Next dates timeline: a room's lane, by the rules its
+  // date columns had
+  {
+    const L = CM.ovLane({ runs: R.runs, cur: R.cur, C, trim: { d: '2027-01-09', st: '' }, today, W0: '2026-11-16', W1: '2027-02-08' });
+    assert.deepEqual(L.bars.map(b => [b.k, b.a, b.z, b.run]), [['fl', '2026-10-29', '2026-12-31', 4], ['pl', '2027-01-01', '2027-03-05', 5]],
+      'the run in flower through its harvest day, then the next run (dashed) from its flip; the runs before it end before the window'); n++;
+    assert.deepEqual([L.bars[0].txt[0], L.bars[1].txt[0]], [['Run 4 \u00b7 day 27 of 63', 'harvest Wed 12/30'], ['Run 5 \u00b7 flip Fri 1/1', 'harvest 3/4']], 'their words, longest first'); n++;
+    assert.deepEqual(L.dry, [{ a: '2026-12-31', z: '2027-01-09', done: false }], 'a dry line from the day after the harvest to the trim'); n++;
+    assert.deepEqual(L.marks.map(m => [m.k, m.d, m.st, m.txt[0]]), [['trim', '2027-01-09', '', 'trim Sat 1/9'], ['cut', '2026-11-21', 'late', 'clone cut Sat 11/21 \u00b7 overdue']],
+      "the trim, and the next run's clone cut overdue as the Overview had it"); n++;
+    const Ll = CM.ovLane({ runs: R.runs, cur: R.cur, C, trim: { d: '2027-01-09', st: '' }, today: '2027-01-01', W0: '2026-12-21', W1: '2027-03-15' });
+    assert.deepEqual([Ll.bars.filter(b => b.k !== 'pl').map(b => [b.k, b.a, b.z]), Ll.bars[0].txt[0][1], Ll.dry, Ll.marks.map(m => m.k)],
+      [[['fl', '2026-10-29', '2026-12-31'], ['late', '2026-12-31', '2027-01-02']], 'harvest Wed 12/30 \u00b7 overdue', [{ a: '2027-01-02', z: '2027-01-09', done: false }], ['trim']],
+      'still in flower past its harvest day: a red stretch through today, the harvest overdue, the dry from tomorrow, the cut before the window'); n++;
+    const hr = { n: 4, kind: 'cur', state: 'drying', flip: { d: '2026-10-29' }, harvest: { d: '2026-12-30', last: '2026-12-30' }, trim: { a: '2027-01-09', z: '2027-01-10', src: 'est' } };
+    const Lh = CM.ovLane({ runs: [hr], cur: hr, C: { state: 'harvested', flip: '2026-10-29', H: 63, lastHarvest: { day: '2026-12-30' } }, trim: { d: '2027-01-08', st: 'done' }, today: '2027-01-12', W0: '2026-12-28', W1: '2027-03-22' });
+    assert.deepEqual([Lh.bars.map(b => [b.k, b.z, b.txt[0][1]]), Lh.dry, Lh.marks.map(m => m.txt[0])], [[['hd', '2026-12-31', '\u2713 harvested 12/30']], [{ a: '2026-12-31', z: '2027-01-08', done: true }], ['\u2713 trimmed 1/8']],
+      'a harvested run: grey through its harvest, its trim done as the Overview has it'); n++;
+  }
   const old = CM.runs({ room, C, crops: [crop('2026-03-01', '2026-03-01', null, null, '2026-03-30')], cropsKnown: true, batches: [], plans: [], T, today });
   assert.deepEqual(CM.runStages(old.past[0], today).map(s => s.k), ['flower'], 'a past run the trim sheets lack: no dry or trim drawn'); n++;
   // review fixes (2026-11-24): a part cut early stays with the run in flower; plans keep their own run; the history's
@@ -1485,7 +1504,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/data-done="1" \$\{data\}>Mark complete<\/button>/.test(html) && /'Completed' : 'Skipped'\}\$\{t\.doneBy \? ` by \$\{esc\(whoName\(t\.doneBy\)\)\}`/.test(html) && /whenSaid\(t\.doneAt\)/.test(html), 'Mark complete, then who completed it and when');
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
-  ok(/<h1>Overview<\/h1>/.test(html) && /<th class="gx1 gs" colspan="4"><i class="dot"><\/i>Next dates<\/th>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates, tasks, next trims');
+  ok(/<h1>Overview<\/h1>/.test(html) && /<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today\)\}<\/div>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates (its timeline), tasks, next trims');
   // between the opening and closing lists, a day's tasks are grouped by facility (2026-12-04), a line where it changes
   ok(/\|\| ntSiteN\(siteOf\(a\)\) - ntSiteN\(siteOf\(b\)\) \|\| \(a\.t\.nt \? 1 : 0\) - \(b\.t\.nt \? 1 : 0\)/.test(html)
     && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid/.test(html),
@@ -1629,6 +1648,15 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && !/\.panel\.ov>h3\{background/.test(html) && /\.ovt thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html)
     && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid var\(--line2\)\}/.test(html),
     "the Overview in the tracker's look: a block per facility that folds (kept on the device), its column groups in colour, no Facility row (Gianni, 2026-12-09), and its Tasks, Veg Only and Next trims to match");
+  // (2026-12-09, Gianni: "A's form with cyan color scheme", "this is being pushed into a timeline up above the room api monitor
+  // section", "it should be collapsable as well")
+  ok(/h \+= `<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today\)\}<\/div>`;\n  h \+= `<div id="ov-gl" class="ovx-all">/.test(html)
+    && /<div class="ovx-f ovtl gx5\$\{shut \? ' shut' : ''\}"><div class="ovx-h" role="button" tabindex="0" data-ovtl aria-expanded="\$\{!shut\}">/.test(html)
+    && /localStorage\.setItem\('cult\.ovTl', S\.ovTlShut \? 'shut' : 'open'\)/.test(html) && /const OT_DW = 20, OT_DAYS = 84;/.test(html)
+    && /--gx-tl:#0891b2;--gx-tl-t:#155e75\}/.test(html) && /--gx-tl:#22d3ee;--gx-tl-t:#22d3ee\}/.test(html)
+    && /CM\.ovLane\(\{ runs: RN\.runs, cur: RN\.cur, C: V\.C, trim: ovTrim\(V, RN\), today, W0, W1 \}\)/.test(html)
+    && !/ovxDate\(|ovxDay\(|>Day of flower</.test(html),
+    "the Overview's next dates are a cyan timeline above the readings, a lane a room under its facility, that folds shut (kept on the device); the readings' tables lost their date columns");
   // (2026-12-09, Gianni: "Yes, restyle them" to the room pages, Veg, Alerts and Trim Yields matching the Overview)
   ok(/<table class="ovx ovx-v">\$\{col\}\$\{head\}<tbody>\$\{body\}<\/tbody><\/table>/.test(html) && /\.panel \.ovx\{--bg:var\(--panel\)\}/.test(html)
     && /<th class="gx1 gs" colspan="\$\{maxPast\}"><i class="dot"><\/i>Trims<\/th>/.test(html) && /<th class="gx4 gs" colspan="2"><i class="dot"><\/i>To come<\/th>/.test(html)
@@ -1647,7 +1675,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
     const L = h => { const [r, g, b] = hex(h).map(lin); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, cr = (a, b) => (Math.max(L(a), L(b)) + 0.05) / (Math.min(L(a), L(b)) + 0.05);
     const mix = (a, b, p) => '#' + hex(a).map((x, i) => Math.round(x * p + hex(b)[i] * (1 - p)).toString(16).padStart(2, '0')).join('');
-    ok(['cyc', 'air', 'root', 'lit', 'neg'].every(k => /^#[0-9a-f]{6}$/.test(V[`--gx-${k}-t`] || '') && ['#ffffff', '#f6f7f4', mix(V[`--gx-${k}`], '#f6f7f4', 0.17)].every(bg => cr(V[`--gx-${k}-t`], bg) >= 4.5)),
+    ok(['cyc', 'air', 'root', 'lit', 'neg', 'tl'].every(k => /^#[0-9a-f]{6}$/.test(V[`--gx-${k}-t`] || '') && ['#ffffff', '#f6f7f4', mix(V[`--gx-${k}`], '#f6f7f4', 0.17)].every(bg => cr(V[`--gx-${k}-t`], bg) >= 4.5)),
       "the tracker look's text colours read 4.5:1 or better in the light look");
   }
   {   // the Overview's 24-hour graph: values, the plan each was held to (CO2 none in the dark), the dark hours
@@ -1964,7 +1992,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/showPop\(trimDetailHTML\(M\), c, \{ wide: true \}\)/.test(html) && /p\.classList\.toggle\('wide', !!\(o && o\.wide\)\)/.test(html) && !/id="ty-detail"/.test(html), "a trim's strains open in a bubble beside it");
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
     ok(/k not in \('status', 'note', 'due', 'delete', 'kind', 'text'\)/.test(sql), "a one-off task's kind and words can be saved"); }
-  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /for \(const x of dry\) body \+= `<tr><td class="rm"><span class="nm plain">\$\{esc\(x\.p\.name\)\}<\/span><\/td>\$\{dashes\}` \+ sensors\(x\.p\.id, placeName\(x\.p\), x\.gv, noRead\)/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
+  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /for \(const x of dry\) body \+= `<tr><td class="rm"><span class="nm plain">\$\{esc\(x\.p\.name\)\}<\/span><\/td>` \+ sensors\(x\.p\.id, placeName\(x\.p\), x\.gv, noRead\)/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
   // (2026-12-04, Gianni: "yes" to the veg rooms' Growlink readings on the Veg rows and pages, "yes" to Olympic's two dry rooms
   // on the Overview) places: Growlink's veg and dry rooms, read with the rooms' readings, shown in the same cells and graph
   { const gsql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');

@@ -1007,8 +1007,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   to the mockup and "what about this section?" of the Tasks). Rooms is a block per facility (`ovRoomsHTML` in `#ov-gl`, no
   panel): a line with its name, its company, a pill (rooms, how many flower, the next harvest), up to two pills for what is
   due today or overdue (then "+N more"), one for readings off plan, and a chevron; a press or Enter on the line folds the
-  facility, kept on the device (`cult.ovShut`). Its table has four column groups, each in its colour: Next dates (green: day
-  of flower, clone cut, harvest, trim), Air (blue: temp, humidity, VPD, CO2, light), Root zone (amber: VWC, substrate EC,
+  facility, kept on the device (`cult.ovShut`). Its table had four column groups, each in its colour: Next dates (green: day
+  of flower, clone cut, harvest, trim; the cyan timeline above since the same day, below), Air (blue: temp, humidity, VPD, CO2, light), Root zone (amber: VWC, substrate EC,
   substrate temp, `OVX_ROOT`) and Lights (purple: on in green or off in red with when they switch, and the read time); a
   reading's column shows only when some room shown has it. Each room's name is green (a button to its page, plain for a room
   switched off) with a pill under it: in flower its week, plants and strains (blue; amber within 3 days of harvest), after a
@@ -1037,10 +1037,30 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **A trim on the sheets is done on the Overview** (Gianni, 2026-12-09: "why is 23rd showing overdue trim I can see it in
   the google drive and the distro pipeline app?"). 23rd Room 1's trim was on the sheets (SLANE's Dec 1-2 tab, 107.8 lb) and
   its run read Trimmed, but nobody marked its calendar TRIM (12/1), so its date cell and its facility's pill said overdue.
-  The Overview's trim (`ovTrim`: the date cells, the facility pills, Next trims) now follows the trim sheets once the run is
+  The Overview's trim (`ovTrim`: the date cells, now the timeline's trim, the facility pills, Next trims) now follows the trim sheets once the run is
   on them: the sheets' first day, done after their last (as the harvest follows Metrc); else the calendar's TRIM, else the
   run's worked-out trim. The calendar task itself is unchanged in the task lists. The Overview reads each harvested room's
   history itself (`loadHistory` from `renderRooms`, an hour's cache; each answer draws it again, `ovSoon`), so this holds on
   a fresh visit too (Gianni, same day: "it's still marked overdue?": until then only a room's page read the history, so the
   Overview showed the sheets' trim only after that room's page had been opened).
+- **Next dates as a timeline** (Gianni, 2026-12-09: "I kind of want to take this next date section and turn into into a
+  horizontally scrollable (but not with runs separated vertically) just each facility get's a row for it's runs", then, of
+  the mockups, "A is the closest", "cyan but remember this is being pushed into a timeline up above the room api monitor
+  section", "it should be collapsable as well" and "A's form with cyan color scheme"). The four Next dates columns left the
+  facility tables (they keep Air, Root zone and Lights; their minimum width went from 1240px to 900px) and became one panel
+  above them (`ovTlHTML` in `#ov-tl`, drawn before `#ov-gl`; not in Veg Only; it follows the site filter). Its line (a cyan
+  dot, Next dates, the chevron) folds it on a press or Enter, kept on the device (`cult.ovTl`, open at first). At the left,
+  in view while it scrolls sideways: each facility's name and company once beside its rooms, each room's name (green, a
+  button to its page as in the tables) and its state (its week in flower, amber within 3 days of harvest; its run's state
+  after a harvest; when it flips; Empty). A lane a room from the Monday of last week, 12 weeks at 20px a day, under a cyan
+  band: the months (the name kept in view), each day's weekday and date, today boxed with a line down the lanes, weekends
+  shaded, a line each Monday, facilities split by lines. In a lane (`CM.ovLane`, by the rules the date columns had): the run
+  in flower a cyan bar from its flip through its harvest day, its run and day of flower at the left and the harvest at the
+  right; overdue, the harvest red and a red stretch through today; a harvested run grey through its harvest with a check
+  (its words after it when it is too short); a run to come dashed from its flip, with its planned harvest; a dry line from
+  the day after the harvest to the trim (`ovTrim`; done faint with a check, overdue red); the next run's clone cut a hollow
+  diamond (done faint, overdue red). Each bar and mark shows the longest words that fit and all of them in its tooltip; the
+  marks' words never overlap. It keeps its place through the 5-minute redraws. Its colours are cyan (`--gx-tl`, `--gx-tl-t`:
+  #0891b2 and #155e75 in the light look, #22d3ee in the dark), held to 4.5:1 like the others. No legend (no explanatory
+  notes on pages).
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
