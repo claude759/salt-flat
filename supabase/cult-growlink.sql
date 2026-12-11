@@ -38,6 +38,7 @@ insert into public.cult_places (id, site, kind, name, growlink, sort) values
   ('S-veg', 'S', 'veg', 'Veg', '23rd Veg', 0),
   ('F-veg', 'F', 'veg', 'Veg', null, 0),
   ('I-veg', 'I', 'veg', 'Veg', null, 0),   -- 15th St's veg room: Grodan GroSens probes only (Gianni, 2026-12-09: "2 yes")
+  ('I-dry1', 'I', 'dry', 'Dry room', null, 1),   -- 15th St's dry room: GroSens IQ's air only (Gianni, 2026-12-11: "We'll need to create a scraper")
   ('O-veg', 'O', 'veg', 'Veg', 'veg room olympic', 0),
   ('O-dry1', 'O', 'dry', 'Dry room', 'Olympic dry room', 1),
   ('O-dry2', 'O', 'dry', 'Big dry room', 'olympic big dryroom', 2)

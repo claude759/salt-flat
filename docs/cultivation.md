@@ -1049,10 +1049,26 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   15th Rooms A, B and the 6 Lighter by facility and section name (`SECTION_MAP`), shown to Gianni before the first save:
   Imperial Room A to IA, Imperial Room B to IB, Breeding Room to IC (Gianni, 2026-12-09: "1 yes"), and Veg to 15th St's veg
   place `I-veg` (`cult_places`, no Growlink room; "2 yes": shown on the Overview and the 15th Veg page like 23rd's and
-  Olympic's). Dry Room imperial's one sensor is temperature and humidity, which the API doesn't carry, so it has no place
-  until it sends root-zone readings. Live since 2026-12-09 7:26 PM (launchd `com.wizardtrees.cult-grosens`): 15th Rooms A (7 probes), B (6), the 6 Lighter (4) and 15th Veg (4).
-  Their graphs start then (Gianni, same evening: "is past data not avaialbe?"): GroSens gives no history and 15th St has
-  no Growlink, so nothing before the first run can be read in.
+  Olympic's). Live since 2026-12-09 7:26 PM (launchd `com.wizardtrees.cult-grosens`): 15th Rooms A (7 probes), B (6), the 6 Lighter (4) and 15th Veg (4).
+  Their probe graphs start then (Gianni, same evening: "is past data not avaialbe?"): the API gives no history and 15th St
+  has no Growlink, so nothing before the first run can be read in.
+  **The air, from GroSens IQ** (Gianni, 2026-12-11: "grodan's api doesn't offer everything we need. We'll need to create a
+  scraper"): the API carries root-zone readings only, but GroSens IQ, Grodan's web app, also shows the air (temperature,
+  humidity, VPD, CO2) of each room with a climate sensor: Veg, Breeding Room (the 6 Lighter) and Dry Room imperial; Rooms
+  A and B have none, and a room is read as soon as GroSens IQ shows it reading the air. `~/ar-automation/cult-grosens-iq-sync.mjs`
+  (tests `test-cult-grosens-iq.mjs`, launchd `com.wizardtrees.cult-grosens-iq` every 5 minutes, about 15 seconds a run)
+  opens GroSens IQ in a hidden browser on its own profile (`data/cult/grosens-iq-profile`), which Gianni signs into
+  himself in the window `login-grosens-iq.mjs` opens (Claude opens it when he asks): the job never sees, types or keeps a
+  password, and when the sign-in runs out the Grodan job's note says "GroSens IQ needs Gianni to sign in again". Read
+  only: it opens My grow-op (which rooms read the air) and Conditions, picks each air room in the page's room list, and
+  keeps the 3-minute readings the page itself asks Grodan for, narrowed to what it hasn't kept; the page's 100-day hourly
+  request goes through only for a room's first read (34 days of it, so the air graphs reach back to 2026-11-07) and is
+  stopped after that. Every reading goes to `cult_substrate_log` (source grodan, half a second after GroSens IQ's own
+  time, so it never lands on a probe row or overwrites one); the newest of each kind goes to `data/cult/grosens-iq-air.json`,
+  which the Grodan job puts on the room's live row (`mergeAir`, per room as AROYA's climate), so one job writes a room's
+  live row. °C to °F, Pa to kPa; light intensity is left out (its unit is unclear). Dry Room imperial is 15th St's dry room
+  place `I-dry1` ('Dry room' in `cult_places`), listed on the Overview under 15th St like Olympic's dry rooms. Live since
+  2026-12-11 7:40 AM.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and
