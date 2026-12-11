@@ -1368,6 +1368,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   keeper whose name it carries. **The seed count is never asked for** (Gianni, 2026-12-10: "not sure the count for #2
   really matters since if they don't pop/flower they aren't going anywhere ... what we're really tracing back to is the
   clone cuts right?"): Seeds is done once the hunt is written down; the trace runs mom, clone cuts, runs.
+- **Each step card shows its day** (Gianni, 2026-12-11, of Tidebanger x Bluebanger's cards: "dates on these would be real
+  nice"), top right, and the card's words leave that day out: Pop the popped day written down, else the cross's first batch
+  in Metrc (`cult_metrc_batches.planted`, read with the hunts: its seeds, since every clone batch is cut after them; "seed
+  batch in Metrc"), never a day Metrc only shows the plants by (that stays "in Metrc by 11/2" under it, no corner day);
+  Clone the clones-cut days written down, else its first clone batch in veg or its first mom in Metrc; Flower and Harvest
+  the run's days; Trim the trim sheet tab's days (11/6-7); Test the lab result's day; Call the days the calls were made;
+  Keeper its call's day. A step with nothing to show has no day. On a narrow screen the day drops under the step's name.
 - **Germination, and which runs are reruns** (Nick and Liz, 2026-12-10, in a chat Gianni sent: "if we pop 30 seeds and only
   20 pop it could be useful for germination which 66% would be good to maybe note that data each time" and "It would be
   nice to see when it's first run from seed and if it's being rerun"): a hunt's Edit takes Seeds popped and Sprouted, both

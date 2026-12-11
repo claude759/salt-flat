@@ -2369,8 +2369,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     ['named', 0, '#7 is Gravitide (2560)', 1, 2, [5, 6, 7], 1], "a hunt whose keeper has a name is done; the cross's mom and dad come from the catalog; removed phenos and runs are left out"); n++;
   assert.deepEqual(A.steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`), [
     '1 done Dark Matter × Zangbanger | made here', '2 done Collected | ', '3 done Popped | in Metrc by 5/20 · 12 seedlings flowered',
-    '4 done 3 of 12 numbered | #5 to #7', '5 done Clones cut | 1 mom in VEG MOM · 2 destroyed 11/3', '6 done Flowered | 25th Room 1 · 6/27',
-    '7 done Harvested | 8/24 · 12 plants', '8 done Trimmed | 1 run weighed', '9 done Tested | 1 run tested', '10 done Calls made | 1 keeper · 2 kills', '11 done #7 is Gravitide | '],
+    '4 done 3 of 12 numbered | #5 to #7', '5 done Clones cut | 1 mom in VEG MOM · 2 destroyed 11/3', '6 done Flowered | 25th Room 1',
+    '7 done Harvested | 12 plants', '8 done Trimmed | 1 run weighed', '9 done Tested | 1 run tested', '10 done Calls made | 1 keeper · 2 kills', '11 done #7 is Gravitide | '],
     'the 11 steps: done from Metrc or what was written down; a step gone past with nothing to show says what is missing'); n++;
   const W = T(dm, [ph(6, 1, 6, 'rerun'), ph(7, 1, 7, 'keeper', { strain_id: 3 })]);
   assert.deepEqual([W.group, W.run, W.now, W.say, W.steps[5].status, W.steps[5].say], ['wait', 2, 6, '#6 rerun · #7 keeper · 1 mom in VEG MOM', 'now', 'Run 2 waiting'],
@@ -2378,8 +2378,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const Wt = T(dm, [ph(6, 1, 6, 'rerun'), ph(7, 1, 7, 'keeper', { strain_id: 3 })], [{ id: 72, pheno_id: 6, hunt_id: 1, run: 2, room: '25th Room 2', flowered: '2026-11-01' }]);
   assert.deepEqual([Wt.group, Wt.run, Wt.say], ['rerun', 2, 'run 2 in 25th Room 2 since 11/1 · #6 rerun · #7 keeper'], 'a run written down as in flower is in flower'); n++;
   const rp = T(hunt(2, 'Riptide x Tidebanger', ['Riptide X TB']), [ph(21, 2, 1, 'keeper'), ph(26, 2, 6, 'fast')]);
-  assert.deepEqual([rp.runs.map(r => r.n), rp.seed, rp.group, rp.run, rp.say, rp.steps[5].say, rp.steps[5].sub],
-    [[2], null, 'rerun', 2, '11 in 25th Room 1 since 10/31 · #6 fast track · #1 keeper', 'Run 2 in flower', '25th Room 1 · 10/31'],
+  assert.deepEqual([rp.runs.map(r => r.n), rp.seed, rp.group, rp.run, rp.say, rp.steps[5].say, rp.steps[5].sub, rp.steps[5].when],
+    [[2], null, 'rerun', 2, '11 in 25th Room 1 since 10/31 · #6 fast track · #1 keeper', 'Run 2 in flower', '25th Room 1', '10/31'],
     "calls made and Metrc's first run still in flower: the seedling run was before Metrc's window, so that one is run 2"); n++;
   const m8 = T(hunt(3, 'M8 x Bluebanger', ['M8 X BB']), [ph(33, 3, 3, 'rerun')]);
   assert.deepEqual([m8.runs.map(r => `${r.n} ${r.where} ${r.day}`), m8.seed.harvested, m8.group, m8.run, m8.say, m8.unnumbered],
@@ -2429,7 +2429,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const B1 = BF(bfLabs), st = w => w.steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`);
   assert.deepEqual([B1.group, B1.rows.map(w => `${w.n} ${w.label}`), st(B1.rows[0]), st(B1.rows[1])],
     ['wait', ['1 seedling run', '2 #2, #9 rerun'],
-      ['6 done 25th Room 1 | 9/1 · seedling run · 11 plants', '7 done Harvested | 10/29 · 11 plants', '8 done 1,347 g flower | Nov 6-7 · Brain Freeze line · 590 g trim',
+      ['6 done 25th Room 1 | seedling run · 11 plants', '7 done Harvested | 11 plants', '8 done 1,347 g flower | Brain Freeze line · 590 g trim',
         '9 miss No flower test | Vape 77.1% THC 11/13', '10 done Calls made | 1 keeper · 2 reruns'],
       ['6 now Run 2 waiting | 3 moms in VEG MOM', '7 todo Not harvested | ', '8 todo Not weighed | ', '9 todo Not tested | ', '10 todo No calls | ']],
     "a row per run: the seedling run's own harvest, trim (a keeper's name on the trim sheet, the whole run) and calls; a vape made under the keeper's name is shown, never as the flower's test; the rerun waits at Flower"); n++;
@@ -2438,7 +2438,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const B2 = BF([...bfLabs, { id: 'x1', strain: 'SMOOTHIE X ZB', type: 'Bulk Flower', batch: 'F1-SZ-102926-F', collected: '2026-11-16', completed: '2026-11-19', result: 'Pass', thc: 27.2 },
     { id: 'x2', strain: 'SMOOTHIE X ZB', type: 'Bulk Flower', batch: 'F2-SZ-102926-F', collected: '2026-11-16', completed: '2026-11-19', result: 'Pass', thc: 30 },
     { id: 'x3', strain: 'SMOOTHIE X ZB #9', type: 'Bulk Flower', batch: 'F1-102926-SZ9-F', collected: '2026-11-16', completed: '2026-11-20', result: 'Pass', thc: 29.1 }]);
-  assert.deepEqual([st(B2.rows[0])[3], B2.rows[0].labs.flower.map(L => `${L.id} ${L.own ? '#' + L.p.num : 'run'}`)], ['9 done THC 27.2% to 29.1% | lab 11/20 · passed', ['x3 #9', 'x1 run']],
+  assert.deepEqual([st(B2.rows[0])[3], B2.rows[0].steps[3].when, B2.rows[0].labs.flower.map(L => `${L.id} ${L.own ? '#' + L.p.num : 'run'}`)], ['9 done THC 27.2% to 29.1% | lab result · passed', '11/20', ['x3 #9', 'x1 run']],
     "the lab's flower result of the run's room and harvest day is its test (another room's is not); one the lab named by number is that pheno's"); n++;
   const B3 = BF(bfLabs, [ph(2, 28, 2, 'rerun', { called: '2026-11-20' }), ph(9, 28, 9, 'kill', { called: '2026-11-20' }), ph(16, 28, 16, 'keeper', { strain_id: 9 })]);
   ok(st(B3.rows[0])[4] === '10 done Calls made | 1 keeper · 1 rerun · 1 kill', "a call's day puts it on the run harvested last before it");
@@ -2490,10 +2490,30 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const byNum2 = CM.runTrim(CM.history({ ...bfH, trims: [bfH.trims[0], { ...bfH.trims[1], line: 2, strain: 'Smoothie X ZB 9', code: '', bigs_g: 300, littles_g: 20, trim_g: 80 },
     { ...bfH.trims[1], line: 3, strain: 'SMOOTHIE x ZB #2', code: '', bigs_g: 400, littles_g: 50, trim_g: 100 }] }, { license: 'L1', codes: {}, today: '2026-12-10', room: '1', site: 'F' }).crops[0], CM.huntNames(bf, bfP, bfS, [bf]));
   ok(byNum2.kind === 'own' && !byNum2.whole && byNum2.by[9].flower === 320 && byNum2.by[2].flower === 450 && byNum2.flower === 770, "a seedling run weighed pheno by pheno gives each pheno its own trim");
+  { // a date on each step card (Gianni, 2026-12-11: "dates on these would be real nice")
+    assert.deepEqual([CM.span(['2026-11-30', '2026-12-02', '2026-11-30']), CM.span(['2026-11-27', '2026-11-28']), CM.span(['2026-11-27', null]), CM.span([])],
+      ['11/30-12/2', '11/27-28', '11/27', ''], 'the days a step took, short'); n++;
+    const wn = w => w.steps.map(s => s.when).concat(w.keeper.when);
+    assert.deepEqual(wn(B1.rows[0]), ['9/1', '10/29', '11/6-7', '', '', ''], "a run: into flower, harvested and the days of its trim sheet tabs"); n++;
+    assert.deepEqual([B1.steps[2].when, B1.steps[2].sub, B1.steps[4].when], ['', 'in Metrc by 8/20 · 11 seedlings flowered', '8/20'],
+      "popped: no day when Metrc only shows the plants by then; clones: its moms in Metrc"); n++;
+    const Bb = CM.huntTrace(bf, { plants: bfPl, veg: [{ license: 'L1', location: 'Veg', strain: 'SMOOTHIE X ZB', planted: '2026-08-12', count: 9, kind: 'clones' }], rooms, strains: bfS, phenos: bfP, runs: [],
+      today: '2026-12-10', rows: true, crops: { F1: bfC }, hunts: [bf], batches: [{ license: 'L1', location: 'VEG MOM', strain: 'Smoothie X ZB', planted: '2026-06-05' },
+        { license: 'L1', location: 'FLOWER 1', strain: 'Smoothie X ZB', planted: '2026-07-21' }, { license: 'L1', location: 'FLOWER 1', strain: 'Tide x TB', planted: '2026-05-01' }] });
+    assert.deepEqual([Bb.steps[2].when, Bb.steps[2].say, Bb.steps[2].sub, Bb.steps[4].when], ['6/5', 'Popped', 'seed batch in Metrc · 11 seedlings flowered', '8/12'],
+      "popped: the cross's first batch in Metrc, its seeds (not another cross's); clones: its first clone batch"); n++;
+    ok(CM.huntTrace({ ...bf, popped: '2026-06-01' }, { plants: bfPl, veg: [], rooms, strains: bfS, phenos: bfP, runs: [], today: '2026-12-10', batches: [{ license: 'L1', strain: 'Smoothie X ZB', planted: '2026-06-05' }] }).steps[2].when === '6/1',
+      'a popped day written down is the one shown');
+    const Bc = BF(bfLabs, bfP.map(p => (p.num === 16 ? { ...p, called: '2026-11-12' } : p.num === 2 ? { ...p, called: '2026-11-10' } : p)));
+    assert.deepEqual([Bc.rows[0].steps[4].when, Bc.rows[0].keeper.when], ['11/10-12', '11/12'], 'the calls: the days they were made; the keeper: its call'); n++;
+    ok(B1.rows[1].steps.every(s => !s.when) && !B1.rows[1].keeper.when, 'a run waiting for a room has none');
+    ok(/<span class="dt">\$\{esc\(s\.when\)\}<\/span>/.test(html), 'each card shows its date top right');
+  }
   const m8r = CM.huntTrace(hunt(3, 'M8 x Bluebanger', ['M8 X BB']), { plants, veg, rooms, strains, phenos: [ph(33, 3, 3, 'rerun')], runs: [], today: '2026-12-10', rows: true });
   assert.deepEqual([m8r.rows.map(w => `${w.n} ${w.label}`), m8r.rows[1].steps[0], m8r.rows[0].steps.map(s => s.status).join(' ')],
-    [['1 seedling run', '2 #3 rerun'], { k: 'flower', step: 6, title: 'Flower', status: 'now', say: 'Run 2 in flower', sub: '25th Room 1 · 11/20' }, 'done done miss miss done'],
+    [['1 seedling run', '2 #3 rerun'], { k: 'flower', step: 6, title: 'Flower', status: 'now', say: 'Run 2 in flower', sub: '25th Room 1', when: '11/20' }, 'done done miss miss done'],
     "a rerun in flower is its own row at Flower; the run before it gone past, a step with nothing to show says what is missing"); n++;
+  ok(m8r.rows[1].fact.flowered.v === '11/20' && m8r.rows[1].fact.where.v === '25th Room 1', "the hunts list keeps the day a rerun went into flower in its own column");
   const nr = CM.huntTrace(hunt(40, 'Frog x Sour Dub', ['FROG X SD']), { plants, veg, rooms, strains, phenos: [ph(60, 40, 1, 'keeper')], runs: [], today: '2026-12-10', rows: true });
   assert.deepEqual(nr.rows[0].steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`),
     ['6 miss Flowered | not in Metrc or written down', '7 miss Harvested | not in Metrc or written down', '8 miss Trimmed | no weights written down',

@@ -1068,7 +1068,8 @@
   .gn-to{font-size:13px;color:var(--muted);line-height:1.6}
   .gn-steps{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:6px;padding:4px 14px}
   .gn-step{border:1px solid var(--line);border-radius:10px;padding:7px 8px 8px;background:var(--panel2);min-width:0}
-  .gn-step .n{font-size:11px;color:var(--faint);font-weight:700}
+  .gn-step .n{font-size:11px;color:var(--faint);font-weight:700;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;column-gap:6px}
+  .gn-step .n .dt{margin-left:auto;color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
   .gn-step b{display:block;font-size:13px;margin:1px 0 2px;overflow-wrap:anywhere}
   .gn-step .d{font-size:11.5px;color:var(--muted);line-height:1.3;overflow-wrap:anywhere}
   .gn-step.done{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))} .gn-step.done .n{color:var(--accent)}
@@ -1195,6 +1196,8 @@ const CM = (() => {
   };
   const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const short = s => isDay(s) ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : '';
+  // the days a step took, short: "11/27", "11/27-28", "11/30-12/2" (the first and last of a list; '' with none)
+  const span = a => { const d = [...new Set((a || []).filter(isDay))].sort(); return !d.length ? '' : d.length === 1 ? short(d[0]) : d[0].slice(0, 7) === d[d.length - 1].slice(0, 7) ? `${short(d[0])}-${+d[d.length - 1].slice(8, 10)}` : `${short(d[0])}-${short(d[d.length - 1])}`; };
   const wday = s => isDay(s) ? `${WD[new Date(ms(s)).getUTCDay()]} ${short(s)}` : '';
   const key = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
   // "BLUE BANGER" -> "Blue Banger", "BB X TB #2" -> "BB x TB #2" (two-letter abbreviations stay in capitals); names
@@ -3397,14 +3400,17 @@ const CM = (() => {
     const S1 = runs.filter(r => r.n === 1), S1h = S1.filter(r => r.harvested);
     const seed = S1.length ? { where: [...new Set(S1.map(r => r.where))].join(', '), site: S1[0].site, day: S1[0].day, plants: S1.reduce((a, r) => a + r.plants, 0),
       now: S1.reduce((a, r) => a + r.now, 0), harvested: S1h.length ? { day: S1h.map(r => r.harvested.day).sort()[0], n: S1h.reduce((a, r) => a + r.harvested.n, 0) } : null } : null;
-    const veg = { n: 0, first: null, last: null };
+    const veg = { n: 0, first: null, last: null, cut: null };
     for (const v of o.veg || []) {
       const n = +(v && v.count) || 0;
       if (!mine(v) || !(n > 0)) continue;
       veg.n += n;
+      if (v.kind === 'clones' && isDay(v.planted) && (!veg.cut || v.planted < veg.cut)) veg.cut = v.planted;
       if (isDay(v.planted)) { if (!veg.first || v.planted < veg.first) veg.first = v.planted; if (!veg.last || v.planted > veg.last) veg.last = v.planted; }
     }
-    const first = [runs.length ? runs[0].day : null, moms.first, veg.first].filter(Boolean).sort()[0] || null;
+    // the day the seeds were planted: the cross's first batch in Metrc (its seedlings; every clone batch is cut after them)
+    const sown = (o.batches || []).filter(b => mine(b) && isDay(b.planted)).map(b => b.planted).sort()[0] || null;
+    const first = [runs.length ? runs[0].day : null, moms.first, veg.first, sown].filter(Boolean).sort()[0] || null;
     // the phenos and the calls
     const c = { growing: 0, rerun: 0, fast: 0, keeper: 0, kill: 0 };
     for (const p of P) if (p.stage in c) c[p.stage]++;
@@ -3440,18 +3446,23 @@ const CM = (() => {
     const D = d => (isDay(d) ? short(d) : '');
     const momWhere = moms.where.length ? moms.where : [...new Set([...P.map(p => p.mom_loc), ...P.flatMap(p => (PM[p.id] ? PM[p.id].moms.filter(m => m.phase !== 'destroyed').map(m => m.where) : []))].filter(Boolean))];
     const callW = [c.keeper ? plural(c.keeper, 'keeper') : '', c.rerun ? plural(c.rerun, 'rerun') : '', c.fast ? plural(c.fast, 'fast track') : '', c.kill ? plural(c.kill, 'kill') : ''].filter(Boolean).join(' · ');
-    const flowerW = [seed ? `${seed.where} · ${D(seed.day)}` : !lateNow.length && runs.length ? `run ${runs[0].n} ${runs[0].where} · ${D(runs[0].day)}` : '',
+    const flowerW = [seed ? seed.where : !lateNow.length && runs.length ? `run ${runs[0].n} ${runs[0].where}` : '',
       lateNow.length ? `run ${lateNow[0].n} since ${D(lateNow[0].day)}` : ''].filter(Boolean).join(' · ');
     const hvW = seed && seed.harvested ? `${D(seed.harvested.day)} · ${plural(seed.harvested.n, 'plant')}` : hvRun ? `run ${hvRun.n} · ${D(hvRun.harvested.day)}` : hvTyped ? `run ${hvTyped.run} · ${D(hvTyped.harvested)}`
       : hvMt ? `run ${hvMt.run} · ${D(hvMt.harvested)}` : '';
+    const hvCard = seed && seed.harvested ? plural(seed.harvested.n, 'plant') : hvRun ? `run ${hvRun.n}` : hvTyped ? `run ${hvTyped.run}` : hvMt ? `run ${hvMt.run}` : '';
+    // the day each step happened, where one is known (Gianni, 2026-12-11: "dates on these would be real nice")
+    const calledOn = P.filter(p => ['keeper', 'rerun', 'fast', 'kill'].includes(p.stage)).map(p => p.called);
+    const WHEN = ['', '', D(h.popped || (sown && first === sown ? sown : null)), '', span(P.map(p => p.cloned)) || D([veg.cut, moms.first].filter(isDay).sort()[0]), D(seed ? seed.day : runs.length ? runs[0].day : null),
+      D(seed && seed.harvested ? seed.harvested.day : hvRun ? hvRun.harvested.day : hvTyped ? hvTyped.harvested : hvMt ? hvMt.harvested : null), '', '', span(calledOn), span(keepers.map(p => p.called))];
     const steps = [
       [true, parts.dad ? (parts.self ? `${parts.mom} selfed` : `${parts.mom} × ${parts.dad}`) : String(h.name || ''), 'made here'],
       [true, h.seeds ? plural(h.seeds, 'seed') : 'Collected', ''],   // the count doesn't matter (Gianni, 2026-12-10: "if they don't pop/flower they aren't going anywhere")
-      [popped, h.popped ? `Popped ${D(h.popped)}` : popped ? 'Popped' : 'Not popped', [gm && gm.up != null ? gm.say : '', h.popped || !first ? '' : `in Metrc by ${D(first)}`, seed ? `${plural(seed.plants, 'seedling')} flowered` : ''].filter(Boolean).join(' · ')],
+      [popped, popped ? 'Popped' : 'Not popped', [gm && gm.up != null ? gm.say : '', h.popped || !first ? '' : first === sown ? 'seed batch in Metrc' : `in Metrc by ${D(first)}`, seed ? `${plural(seed.plants, 'seedling')} flowered` : ''].filter(Boolean).join(' · ')],
       [P.length > 0, P.length ? (seed && seed.plants >= P.length ? `${P.length} of ${seed.plants} numbered` : `${P.length} numbered`) : 'None numbered', P.length ? `#${P[0].num} to #${P[P.length - 1].num}` : ''],
       [cloned, cloned ? 'Clones cut' : 'No clones', [momWhere.length ? `${moms.now ? plural(moms.now, 'mom') : 'moms'} in ${momWhere.join(', ')}` : '', moms.destroyed.n ? `${moms.destroyed.n} destroyed ${D(moms.destroyed.last)}` : ''].filter(Boolean).join(' · ')],
       [flowered, flowered ? 'Flowered' : 'Not in flower', flowerW],
-      [harvested, harvested ? 'Harvested' : 'Not harvested', hvW],
+      [harvested, harvested ? 'Harvested' : 'Not harvested', hvCard],
       [weighed.length > 0, weighed.length ? 'Trimmed' : 'Not weighed', weighed.length ? `${plural(weighed.length, 'run')} weighed` : harvested ? 'no weights written down' : ''],
       [tested.length > 0, tested.length ? 'Tested' : 'Not tested', tested.length ? `${plural(tested.length, 'run')} tested` : harvested ? 'no results written down' : ''],
       [!!callW, callW ? 'Calls made' : 'No calls', callW],
@@ -3466,18 +3477,19 @@ const CM = (() => {
     const NOWW = {
       pop: ['Not popped', h.seeds ? `${plural(h.seeds, 'seed')} to pop` : ''],
       seedlings: [P.length ? (cloned ? 'Not in flower' : 'No clones yet') : 'None numbered', veg.n ? `${veg.n} in veg since ${D(veg.first)}` : ''],
-      flower1: ['In flower', seed ? `${seed.where} · ${D(seed.day)}` : ''],
+      flower1: ['In flower', seed ? seed.where : ''],
       wait: [`Run ${run} waiting`, [moms.now ? `${plural(moms.now, 'mom')} in ${moms.whereNow.join(', ')}` : '', veg.n ? `${veg.n} in veg` : ''].filter(Boolean).join(' · ') || 'for a room'],
-      rerun: [`Run ${run} in flower`, lateNow[0] ? `${lateNow[0].where} · ${D(lateNow[0].day)}` : typedNow[0] ? [typedNow[0].room, D(typedNow[0].flowered)].filter(Boolean).join(' · ')
-        : mtNow[0] ? `${mtNow[0].where} · ${D(mtNow[0].day)}` : ''],
+      rerun: [`Run ${run} in flower`, lateNow[0] ? lateNow[0].where : typedNow[0] ? typedNow[0].room || '' : mtNow[0] ? mtNow[0].where : ''],
       call: [!weighed.length ? 'Not weighed' : !tested.length ? 'Not tested' : 'No calls', hvW ? `harvested ${hvW}` : 'harvested'],
       name: [`${pnums(unnamed)} keeper`, 'not named yet'],
     };
     const reach = Math.max(nowStep, ...steps.map((s, i) => (s[0] ? i + 1 : 0)));
+    // the day on the card where the hunt is now
+    const NOWD = { flower1: D(seed && seed.day), rerun: D(lateNow[0] ? lateNow[0].day : typedNow[0] ? typedNow[0].flowered : mtNow[0] ? mtNow[0].day : null), name: span(keepers.filter(p => p.strain_id == null).map(p => p.called)) };
     const out = steps.map(([done, say, sub], i) => {
       const status = i + 1 === nowStep ? 'now' : done ? 'done' : i + 1 < reach ? 'miss' : 'todo';
       const w = status === 'now' ? NOWW[group] : status === 'miss' ? [DID[i], MISS[i]] : [say, sub];
-      return { k: HUNT_STEPS[i][0], step: i + 1, title: HUNT_STEPS[i][1], status, say: w[0], sub: w[1] || '' };
+      return { k: HUNT_STEPS[i][0], step: i + 1, title: HUNT_STEPS[i][1], status, say: w[0], sub: w[1] || '', when: status === 'done' ? WHEN[i] : status === 'now' ? NOWD[group] || '' : '' };
     });
     // where it is, in words: facts only
     const stg = [c.rerun ? `${pnums(P.filter(p => p.stage === 'rerun'))} rerun` : '', c.fast ? `${pnums(P.filter(p => p.stage === 'fast'))} fast track` : '', keepers.length ? `${pnums(keepers)} keeper` : ''].filter(Boolean).join(' · ');
@@ -3690,10 +3702,11 @@ const CM = (() => {
     for (const T of c.tabs || []) for (const x of T.lines || []) {
       if (!x.counted) continue;
       let g = groups.get(x.k);
-      if (!g) groups.set(x.k, g = { k: x.k, sk: x.sk, strain: x.strain, code: x.code, bigs: 0, littles: 0, trim: 0, tabs: [] });
+      if (!g) groups.set(x.k, g = { k: x.k, sk: x.sk, strain: x.strain, code: x.code, bigs: 0, littles: 0, trim: 0, tabs: [], days: [] });
       if (!g.code && x.code) g.code = x.code;
       g.bigs += x.bigs; g.littles += x.littles; g.trim += x.trim;
       if (!g.tabs.includes(T.tab)) g.tabs.push(T.tab);
+      for (const d of [T.start, T.end]) if (isDay(d) && !g.days.includes(d)) g.days.push(d);
     }
     const G = [...groups.values()], own = [];
     for (const g of G) {
@@ -3701,7 +3714,7 @@ const CM = (() => {
       const yk = ykey(g.strain), pp = nm.pheno.get(yk) || null, kp = pp ? null : nm.keeper.get(yk) || (g.code ? nm.codes.get(g.code) : null) || null;
       if (pp || kp || nm.cross.has(g.sk)) own.push({ ...g, p: pp || kp, num: !!pp, flower: g.bigs + g.littles });
     }
-    const sum = (L, f) => L.reduce((a, x) => a + (+x[f] || 0), 0), tabs = L => [...new Set(L.flatMap(x => x.tabs))];
+    const sum = (L, f) => L.reduce((a, x) => a + (+x[f] || 0), 0), tabs = L => [...new Set(L.flatMap(x => x.tabs))], days = L => L.flatMap(x => x.days);
     if (own.length) {
       const by = {};
       for (const x of own) {
@@ -3710,7 +3723,7 @@ const CM = (() => {
         b.flower += x.flower; b.bigs += x.bigs; b.littles += x.littles; b.trim += x.trim; b.names.push(x.strain);
       }
       return { kind: 'own', flower: sum(own, 'flower'), bigs: sum(own, 'bigs'), littles: sum(own, 'littles'), trim: sum(own, 'trim'),
-        names: own.map(x => x.strain), tabs: tabs(own), whole: !Object.keys(by).length, by };
+        names: own.map(x => x.strain), tabs: tabs(own), days: days(own), whole: !Object.keys(by).length, by };
     }
     const mine = (c.harvests || []).filter(hv => (hv.keys || []).some(k => nm.cross.has(k)) || (hv.vkey && nm.cross.has(hv.vkey)));
     const ph = G.filter(g => /^PHENOS?$/.test(g.sk));
@@ -3722,7 +3735,7 @@ const CM = (() => {
       const wet = sum(mine, 'wet'), all = sum(pool, 'wet'), f = all > 0 && wet > 0 ? Math.min(1, wet / all) : 1;
       const flower = sum(ph, 'bigs') + sum(ph, 'littles'), trim = sum(ph, 'trim');
       return { kind: 'share', f, est: f < 0.999, flower: Math.round(flower * f), bigs: Math.round(sum(ph, 'bigs') * f), littles: Math.round(sum(ph, 'littles') * f),
-        trim: Math.round(trim * f), line: { flower, trim }, crosses: Math.max(1, pool.length), names: ph.map(g => g.strain), tabs: tabs(ph), whole: true, by: {} };
+        trim: Math.round(trim * f), line: { flower, trim }, crosses: Math.max(1, pool.length), names: ph.map(g => g.strain), tabs: tabs(ph), days: days(ph), whole: true, by: {} };
     }
     if (c.state === 'drying' || c.state === 'waiting') return { kind: c.state, dryDay: c.dryDay, waitDays: c.waitDays };
     return { kind: 'none', trimmed: c.state === 'trimmed' || c.state === 'partly' };
@@ -3819,10 +3832,10 @@ const CM = (() => {
       const s = [];
       // 6 flower
       const fd = !!(w.day || w.plants || w.where);
-      s.push([fd, w.where || (fd ? 'Flowered' : 'Not in flower'), [D(w.day), w.n === 1 ? 'seedling run' : '', w.plants ? plural(w.plants, 'plant') : ''].filter(Boolean).join(' · '), 'not in Metrc or written down']);
+      s.push([fd, w.where || (fd ? 'Flowered' : 'Not in flower'), [w.n === 1 ? 'seedling run' : '', w.plants ? plural(w.plants, 'plant') : ''].filter(Boolean).join(' · '), 'not in Metrc or written down', false, D(w.day)]);
       // 7 harvest
       const hd = isDay(w.harvested);
-      s.push([hd, hd ? 'Harvested' : 'Not harvested', hd ? [D(w.harvested), w.hvPlants ? plural(w.hvPlants, 'plant') : ''].filter(Boolean).join(' · ') : '', 'not in Metrc or written down']);
+      s.push([hd, hd ? 'Harvested' : 'Not harvested', hd && w.hvPlants ? plural(w.hvPlants, 'plant') : '', 'not in Metrc or written down', false, D(w.harvested)]);
       // 8 trim: written down, else the trim sheet
       const t = w.trim;
       let td = false, tSay = 'Not weighed', tSub = '', tMiss = 'no weights written down', tWait = false;
@@ -3832,7 +3845,9 @@ const CM = (() => {
       else if (t && (t.kind === 'drying' || t.kind === 'waiting')) { tWait = true; tSay = t.kind === 'drying' ? 'Drying' : 'Not trimmed yet'; tSub = t.kind === 'drying' ? `day ${t.dryDay}` : `${t.waitDays} days since harvest`; }
       else if (t && t.kind === 'check') tMiss = 'trim sheet to check';
       else if (t) tMiss = 'not on the trim sheet';
-      s.push([td, tSay, tSub, tMiss, tWait]);
+      const tCard = dry.length || !t ? tSub : t.kind === 'own' ? [`${t.names.join(', ')} line${t.names.length === 1 ? '' : 's'}`, t.trim ? `${gr(t.trim)} trim` : ''].filter(Boolean).join(' · ')
+        : t.kind === 'share' ? (t.est ? `share of the Phenos line (${gr(t.line.flower)}, ${plural(t.crosses, 'cross', 'crosses')})` : 'the Phenos line') : tSub;
+      s.push([td, tSay, tCard, tMiss, tWait, !dry.length && t && (t.kind === 'own' || t.kind === 'share') ? span(t.days) : '']);
       // 9 test: written down, else the lab's flower result; a product under its name is only shown
       const fl = w.labs ? w.labs.flower : [], ot = w.labs ? w.labs.other : [];
       let ed = false, eSay = 'Not tested', eSub = '';
@@ -3843,26 +3858,27 @@ const CM = (() => {
         eSay = v.length ? `THC ${a === b ? pct(a) : `${pct(a)} to ${pct(b)}`}` : 'Tested';
         eSub = [`lab ${D(fl.map(y => y.completed).filter(isDay).sort().pop())}`, fl.some(y => /fail/i.test(y.result || '')) ? 'failed' : fl.every(y => /pass/i.test(y.result || '')) ? 'passed' : ''].filter(Boolean).join(' · ');
       } else if (ot.length) { eSay = 'No flower test'; eSub = ot.map(y => `${labType(y.type)} ${pct(y.thc)} THC ${D(y.completed)}`).join(' · '); }
-      s.push([ed, eSay, eSub, ot.length ? eSub : 'no lab result or written down']);
+      const eCard = !typedT.length && fl.length ? ['lab result', fl.some(y => /fail/i.test(y.result || '')) ? 'failed' : fl.every(y => /pass/i.test(y.result || '')) ? 'passed' : ''].filter(Boolean).join(' · ') : eSub;
+      s.push([ed, eSay, eCard, ot.length ? eSub : 'no lab result or written down', false, !typedT.length && fl.length ? D(fl.map(y => y.completed).filter(isDay).sort().pop()) : '']);
       // 10 the calls made on it
       const cc = { keeper: 0, rerun: 0, fast: 0, kill: 0 };
       for (const p of w.calls) cc[p.stage]++;
       const cw = [cc.keeper ? plural(cc.keeper, 'keeper') : '', cc.rerun ? plural(cc.rerun, 'rerun') : '', cc.fast ? plural(cc.fast, 'fast track') : '', cc.kill ? plural(cc.kill, 'kill') : ''].filter(Boolean).join(' · ');
-      s.push([!!cw, cw ? 'Calls made' : 'No calls', cw, 'none written down']);
+      s.push([!!cw, cw ? 'Calls made' : 'No calls', cw, 'none written down', false, span(w.calls.map(p => p.called))]);
       // where it is: the run the hunt is on (its now step), the runs before it gone past
       const DIDR = ['Flowered', 'Harvested', 'Trimmed', 'Tested', 'Calls made'];
       const nowI = i !== ci ? 0 : group === 'call' ? (!s[2][0] ? 8 : !s[3][0] ? 9 : 10) : 6;
       const reach = i < ci ? 10 : Math.max(nowI, ...s.map((y, j) => (y[0] ? 6 + j : 0)));
-      w.steps = s.map(([done, say, sub, miss, wait], j) => {
+      w.steps = s.map(([done, say, sub, miss, wait, when], j) => {
         const st = 6 + j, status = st === nowI ? 'now' : done ? 'done' : wait ? 'todo' : st < reach ? 'miss' : 'todo';
         // gone past with nothing to show: it happened, nothing says when (a product under its name is still shown)
         const ww = status === 'now' && j === 0 && x.nowSay ? x.nowSay : status === 'miss' ? [j === 3 && ot.length ? say : DIDR[j], miss] : status === 'now' ? [say, sub || miss] : [say, sub];
-        return { k: HUNT_STEPS[st - 1][0], step: st, title: HUNT_STEPS[st - 1][1], status, say: ww[0], sub: ww[1] || '' };
+        return { k: HUNT_STEPS[st - 1][0], step: st, title: HUNT_STEPS[st - 1][1], status, say: ww[0], sub: ww[1] || '', when: status === 'done' || status === 'now' ? when || '' : '' };
       });
       // 11 the keepers called on this run, beside it: a keeper sits on the run it came from (Gianni, 2026-12-11, of one keeper
       // drawn down beside every run: "not sure brainfreeze should extend vertically like this")
       const kp = w.calls.filter(p => p.stage === 'keeper'), kn = kp.filter(p => p.strain_id != null), kNo = kp.filter(p => p.strain_id == null);
-      w.keeper = { k: 'keeper', step: 11, title: HUNT_STEPS[10][1], status: kNo.length && group === 'name' ? 'now' : kn.length ? 'done' : 'todo',
+      w.keeper = { k: 'keeper', step: 11, title: HUNT_STEPS[10][1], status: kNo.length && group === 'name' ? 'now' : kn.length ? 'done' : 'todo', when: span(kp.map(p => p.called)),
         say: kn.length ? `#${kn[0].num} is ${kName(kn[0])}` : kp.length ? `${pnums(kp)} keeper` : w.calls.length ? 'No keeper' : 'No keeper yet',
         sub: [kn.length > 1 ? `and ${kn.slice(1).map(p => `#${p.num} ${kName(p)}`).join(', ')}` : '', kNo.length ? (kn.length ? `${pnums(kNo)} not named yet` : 'not named yet') : ''].filter(Boolean).join(' · ') };
       // the run in plain words, for the hunts list's table (Gianni, 2026-12-11, of its steps with dots: "the drop down isn't very
@@ -3877,7 +3893,7 @@ const CM = (() => {
       }).filter(Boolean).join(' · ');
       const nw = x.nowSay && x.nowSay[1] && x.nowSay[1] !== 'for a room' ? x.nowSay[1] : '';
       w.fact = {
-        wait: fd || w.steps[0].status !== 'now' ? '' : group === 'wait' ? ['Waiting for a room', nw].filter(Boolean).join(' · ') : [w.steps[0].say, w.steps[0].sub].filter(Boolean).join(' · '),
+        wait: fd || w.steps[0].status !== 'now' ? '' : group === 'wait' ? ['Waiting for a room', nw].filter(Boolean).join(' · ') : [w.steps[0].say, w.steps[0].sub, w.steps[0].when].filter(Boolean).join(' · '),
         where: { v: w.where, h: gone(0) ? NO_MT : '' },
         flowered: { v: D(w.day), n: w.plants ? plural(w.plants, 'plant') : '', h: gone(0) ? NO_MT : '' },
         harvested: hd ? { v: D(w.harvested), n: w.hvPlants && w.hvPlants !== w.plants ? plural(w.hvPlants, 'plant') : '' }
@@ -3900,7 +3916,7 @@ const CM = (() => {
     return L;
   }
 
-  return { isDay, addDays, diff, todayLA, short, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, span, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
@@ -11632,12 +11648,13 @@ async function genLoad(force) {
       genAll(() => sb.from('cult_strains').select('id,name,code,cross_of,finish_weeks,status,aliases,notes,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
       genAll(() => sb.from('cult_hunts').select('id,site,name,seeds,sprouted,popped,metrc,status,notes,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
       genAll(() => sb.from('cult_phenos').select('id,hunt_id,site,num,stage,notes,strain_id,tag,cloned,mom_loc,mom_tag,called,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
-      genAll(() => sb.from('cult_pheno_runs').select('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id'))]);
+      genAll(() => sb.from('cult_pheno_runs').select('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
+      genAll(() => sb.from('cult_metrc_batches').select('license,location,batch,strain,planted').order('batch').order('location'))]);
   } catch (e) { res = [{ error: { message: String(e && e.message || e) } }]; }
   G.busy = false; G.at = Date.now();
   const bad = res.slice(0, 3).find(x => !x || x.error);
   if (bad) G.err = /does not exist|schema cache|relation/i.test(bad.error ? bad.error.message : '') ? 'none' : 'read';
-  else { G.err = null; [G.strains, G.hunts, G.phenos] = res.map(r => r.data || []); G.runs = res[3] && !res[3].error ? res[3].data || [] : G.runs || []; }
+  else { G.err = null; [G.strains, G.hunts, G.phenos] = res.map(r => r.data || []); G.runs = res[3] && !res[3].error ? res[3].data || [] : G.runs || []; G.batches = res[4] && !res[4].error ? res[4].data || [] : G.batches || []; }
   if (G.again) { genLoad(true); return; }
   genSoon();
 }
@@ -11872,7 +11889,7 @@ function huntsParts(today) {
   return { sub, list, more };
 }
 // a hunt traced: CM.huntTrace with the page's copy of everything
-const genTrace = (h, pm, rows) => CM.huntTrace(h, { ...genCtx(), phenos: S.gen.phenos || [], runs: S.gen.runs || [], strains: S.gen.strains || [], today: CM.todayLA(), pm: pm || genPM(h),
+const genTrace = (h, pm, rows) => CM.huntTrace(h, { ...genCtx(), batches: S.gen.batches || [], phenos: S.gen.phenos || [], runs: S.gen.runs || [], strains: S.gen.strains || [], today: CM.todayLA(), pm: pm || genPM(h),
   ...(rows ? { rows: true, crops: genCrops(), labs: S.gen.labs && S.gen.labs.data, hunts: S.gen.hunts || [] } : {}) });
 // the 11 steps as dots (done, where it is, gone past with nothing written down) and the run it is on
 const genDots = T => `<span class="gn-dots" title="${esc(T.now ? `Step ${T.now} of 11: ${CM.HUNT_STEPS[T.now - 1][1]}` : 'Every step done')}">${T.steps.map(s => `<i class="${s.status}"></i>`).join('')}</span>${T.run > 1 ? `<span class="gn-run">run ${T.run}</span>` : ''}`;
@@ -11993,7 +12010,7 @@ function genTreeHTML(h, T, w) {
 // the order of operations, a row per run (T.rows): the seedling run's row holds the cross, seeds, pop, numbers and clones, then its
 // own flower to call; each rerun or fast track starts again at Flower; each row ends in the keepers called on that run
 function genStepsHTML(T) {
-  const cell = (s, at) => `<div class="gn-step ${s.status}" style="${at}"><div class="n">${s.step} ${esc(s.title)}</div><b>${esc(s.say)}</b><div class="d">${esc(s.sub)}</div></div>`;
+  const cell = (s, at) => `<div class="gn-step ${s.status}" style="${at}"><div class="n"><span>${s.step} ${esc(s.title)}</span>${s.when ? `<span class="dt">${esc(s.when)}</span>` : ''}</div><b>${esc(s.say)}</b><div class="d">${esc(s.sub)}</div></div>`;
   const R = T.rows && T.rows.length ? T.rows : null, first = R ? R[0].steps : T.steps.slice(5, 10);
   let x = T.steps.slice(0, 5).map((s, i) => cell(s, `grid-column:${i + 1};grid-row:1`)).join('')
     + first.map((s, i) => cell(s, `grid-column:${i + 6};grid-row:1`)).join('')
