@@ -1252,7 +1252,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   (from Metrc or what was written down), now (where the hunt is), missed (gone past with nothing to show) or to do. The
   **list** groups the active hunts by the step they are on (Pop; Number and clone; Flower: the seedling run, a rerun or
   fast track waiting for a room, or one in flower; Trim, test and call; all killed; a keeper not named; named), each with
-  11 dots, the run it is on and a Now line of facts. **A hunt's page**: Family tree (Mom and Dad (pollen) from the catalog,
+  11 dots, the run it is on and a Now line of facts. Each cross opens (its arrow) to a line per run, the seedling run then each
+  rerun or fast track, with its steps 6 to 10 as its page works them out (where it flowered, the harvest, the trim from the
+  trim sheets, the test from the lab, the calls made on it); Open every run opens them all. Gianni, 2026-12-11: "we should
+  probably have separate lines or dropdowns per cross, so we can better track each run". Which crosses are open is kept in
+  that browser. Opening one reads what its page reads: the trim sheets of its runs' rooms, the lab's results and, only when a
+  pheno has a tag typed, that hunt's Metrc trace (up to 600 plants, so never for every cross at once). **A hunt's page**: Family tree (Mom and Dad (pollen) from the catalog,
   Seeds crossed here, each numbered pheno as a chip by its call, the seedlings with no number, the strain each keeper
   became), Order of operations (the 11 steps), Each pheno, start to finish (its seedling's tag, the day its clones were cut
   and where its mom lives, each run: where, into flower, harvest, dry grams, THC, terpenes and the test in words, its call
@@ -1316,6 +1321,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   "20 of 30 sprouted (67%)" (a Sprouted count also marks the seeds popped); with only the seeds, "30 seeds popped". Each
   change shows in the History and can be put back. In Each pheno, start to finish, run 1 is the seedling run (from seed)
   and each later run says "rerun" (or "fast track") under its number.
+- **How a pheno is recorded** (Gianni, 2026-12-11: "yes" to the trimmers weighing each seedling pheno on its own line, and
+  "just tags" to whether Nick and Liz also make a Metrc harvest per pheno): the trim sheets weigh each numbered seedling of
+  a seed run on its own line, "<cross> #<number>" (the cross by its own or Metrc's name; "DM x ZB 7" without its # is
+  Dark Matter x Zangbanger #7 too), so a pheno's seed run can be set against its reruns; the room's Phenos line is left
+  for seedlings with no number. Nick and Liz type each pheno's seedling tag and its mom's tag, nothing more: no Metrc
+  harvest of its own.
 - **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
   see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
   mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,

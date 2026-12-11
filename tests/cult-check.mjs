@@ -2428,6 +2428,13 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const byNum = CM.runTrim(CM.history({ ...bfH, trims: [...bfH.trims, { ...bfH.trims[1], line: 3, strain: 'Smoothie x ZB #2', code: '', bigs_g: 400, littles_g: 50, trim_g: 100 }] },
     { license: 'L1', codes: {}, today: '2026-12-10', room: '1', site: 'F' }).crops[0], CM.huntNames(bf, bfP, bfS, [bf]));
   ok(!byNum.whole && byNum.by[2].flower === 450 && byNum.by[16].flower === 1347 && byNum.flower === 1797, 'lines split by pheno are each its own');
+  // the trimmers weigh each seedling pheno on its own line (Gianni, 2026-12-11: "yes"), with or without its #
+  ok(CM.ykey('DM x ZB 7') === CM.ykey('Dark Matter x Zangbanger #7') && CM.ykey('Smoothie X ZB 9') === CM.ykey('Smoothie x Zangbanger #9')
+    && CM.ykey('#9 Smoothie x ZB') === CM.ykey('Smoothie X ZB #9') && CM.skey('Zoza x Tide 17') === 'ZOZAXTIDE17' && CM.skey('Wizzy X 2424') === 'WIZZYX2424' && CM.skey('M8 X BB') === 'VOODOOXBB',
+    "a pheno's number after the cross, with or without its # and under the cross's short names, is that pheno");
+  const byNum2 = CM.runTrim(CM.history({ ...bfH, trims: [bfH.trims[0], { ...bfH.trims[1], line: 2, strain: 'Smoothie X ZB 9', code: '', bigs_g: 300, littles_g: 20, trim_g: 80 },
+    { ...bfH.trims[1], line: 3, strain: 'SMOOTHIE x ZB #2', code: '', bigs_g: 400, littles_g: 50, trim_g: 100 }] }, { license: 'L1', codes: {}, today: '2026-12-10', room: '1', site: 'F' }).crops[0], CM.huntNames(bf, bfP, bfS, [bf]));
+  ok(byNum2.kind === 'own' && !byNum2.whole && byNum2.by[9].flower === 320 && byNum2.by[2].flower === 450 && byNum2.flower === 770, "a seedling run weighed pheno by pheno gives each pheno its own trim");
   const m8r = CM.huntTrace(hunt(3, 'M8 x Bluebanger', ['M8 X BB']), { plants, veg, rooms, strains, phenos: [ph(33, 3, 3, 'rerun')], runs: [], today: '2026-12-10', rows: true });
   assert.deepEqual([m8r.rows.map(w => `${w.n} ${w.label}`), m8r.rows[1].steps[0], m8r.rows[0].steps.map(s => s.status).join(' ')],
     [['1 seedling run', '2 #3 rerun'], { k: 'flower', step: 6, title: 'Flower', status: 'now', say: 'Run 2 in flower', sub: '25th Room 1 · 11/20' }, 'done done miss miss done'],
@@ -2438,8 +2445,19 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
       '9 miss Tested | no lab result or written down', '10 done Calls made | 1 keeper'],
     'a run with calls made but nothing recorded: it was flowered, harvested, trimmed and tested, nothing says when or how much'); n++;
   ok(T(dm, named).rows === null && /const genTrace = \(h, pm, rows\) => CM\.huntTrace/.test(html) && /T = genTrace\(h, PM, true\)/.test(html) && /setTimeout\(\(\) => genFactsLoad\(T\), 0\);/.test(html)
-    && /if \(S\.strainsPg && !S\.room && genPg\(\)\.hunt\) genSoon\(\);/.test(html) && /sb\.rpc\('cult_lab_results'\)/.test(html),
-    "only a hunt's page works out its runs, reading the trim sheets of the rooms they were harvested in and the lab's results, and draws again with each answer");
+    && /if \(S\.strainsPg && !S\.room && \(genPg\(\)\.hunt \|\| \(genPg\(\)\.hunts && S\.gen\.open\.size\)\)\) genSoon\(\);/.test(html) && /sb\.rpc\('cult_lab_results'\)/.test(html),
+    "a hunt's page (or a cross opened on the list) works out its runs, reading the trim sheets of the rooms they were harvested in and the lab's results, and draws again with each answer");
+  // the hunts list: a dropdown per cross with a line per run (Gianni, 2026-12-11: "separate lines or dropdowns per cross, so we can better track each run")
+  const grl = (html.match(/function genRunLines\(h\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/data-gop="\$\{h\.id\}" aria-expanded="\$\{op\}"/.test(html) && /\(op \? `<tr class="gn-rw"><td colspan="\$\{one \? 5 : 6\}">\$\{genRunLines\(h\)\}<\/td><\/tr>` : ''\)/.test(html)
+    && /localStorage\.getItem\('cult\.huntRuns'\)/.test(html) && /localStorage\.setItem\('cult\.huntRuns', JSON\.stringify\(\[\.\.\.S\.gen\.open\]\)\)/.test(html)
+    && /data-gop="all" data-ids="\$\{act\.map\(h => h\.id\)\.join\(','\)\}"/.test(html) && /\[data-gh\],\[data-gop\]/.test(html) && /genOpenSave\(\); genPatch\(\); return;/.test(html)
+    && /T = genTrace\(h, PM, true\), R = T\.rows \|\| \[\]/.test(grl) && /genFactsLoad\(T\); if \(tagged\) genMetrcLoad\(h\.id\);/.test(grl) && /CM\.HUNT_STEPS\.slice\(5, 10\)/.test(grl)
+    && /\? 'Reading…' : s\.say/.test(grl) && /w\.n > 1 \? `↺ Run \$\{w\.n\}` : 'Run 1'/.test(grl),
+    "each cross on the hunts list opens to a line per run (its page's rows, steps 6 to 10), remembered in this browser, all at once from the header; opening one reads its trim sheets, the lab's results and its tagged phenos' Metrc");
+  ok(!/G\.mt\b/.test(html) && /const Y = G\.mts\[id\] = \{/.test(html) && /if \(G\.mts\[id\] !== Y\) return;/.test(html) && (html.match(/G\.mts\[h\.id\] \? G\.mts\[h\.id\]\.data : null/g) || []).length === 2
+    && /else if \(pg\.hunts\) for \(const h of genOpenHunts\(\)\) if \(genTagged\(h\.id\)\) genMetrcLoad\(h\.id, true\);/.test(html) && /else if \(pg\.hunts\) for \(const x of genOpenHunts\(\)\) genFactsLoad\(genTrace\(x, genPM\(x\), true\), true\);/.test(html),
+    "Metrc's tags are kept by hunt, so a hunt's page and the crosses open on the list each keep theirs; Refresh reads the open crosses again");
   ok(/grid-row:1 \/ span \$\{R \? R\.length : 1\}/.test(html) && /<b>↺ Run \$\{w\.n\}<\/b>/.test(html) && /\.gn-steps > \*\{grid-column:auto !important;grid-row:auto !important\}/.test(html)
     && /genSheetTrimHTML\(F1\.trim, F1\.w\) \|\| genMtEst\(m1\)/.test(html) && /genLabHTML\(F1\.test\)/.test(html) && /const F0 = genRunFacts\(T, 1, null\);/.test(html),
     "Order of operations shows a row per run with the keeper beside them all (stacked on a phone); each pheno's Trim and Test fill in from the trim sheets and the lab, in grey, until written down");
