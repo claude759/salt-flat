@@ -1670,19 +1670,20 @@ const CM = (() => {
     return out;
   }
   // a room's lights, beside its name on the Overview and the timeline (Gianni, 2026-12-11: "Can we show the number of lights
-  // to the right of each room button?"): its tables' lights (the diagram's fixtures, else typed under Arrange zones) when every
-  // table has them, else the last trim sheet's for the room, else the lights its zones give this run. tabs: CM.history's tabs
-  // (null while the trim sheets are still being read); zl: the zones' lights. { n, src: diagram | typed | sheet | zones,
-  // sheet: the last trim sheet's { n, day } } or null
+  // to the right of each room button?"): the last trim sheet's count for the room (Gianni, same day, of 23rd Room 2's 60 on
+  // the diagram and 54 on the sheets: "Use the trim sheets"), else its tables' lights (the diagram's fixtures, else typed
+  // under Arrange zones) when every table has them, else the lights its zones give this run. tabs: CM.history's tabs (null
+  // while the trim sheets are still being read: nothing then, so a count never changes under the reader); zl: the zones'
+  // lights. { n, src: sheet | diagram | typed | zones, day: the trim sheet's, plan: the tables' { n, src } } or null
   function roomLights(layout, tabs, zl) {
+    if (!Array.isArray(tabs)) return null;
     const tb = (layout && Array.isArray(layout.tables) ? layout.tables : []).filter(t => t && typeof t === 'object' && !t.floor);
     const has = tb.map(tableLights);
-    const T = Array.isArray(tabs) ? [...tabs].reverse().find(x => x && x.lights > 0 && !x.repeatOf && isDay(x.start)) : null;
-    const sheet = T ? { n: T.lights, day: T.start } : null;
-    if (tb.length && has.every(n => n != null)) return { n: has.reduce((a, n) => a + n, 0), src: tb.every(t => Array.isArray(t.light_spots) && t.light_spots.length) ? 'diagram' : 'typed', sheet };
-    if (sheet) return { n: sheet.n, src: 'sheet', sheet };
-    if (!Array.isArray(tabs)) return null;
-    return +zl > 0 ? { n: +zl, src: 'zones', sheet: null } : null;
+    const plan = tb.length && has.every(n => n != null) ? { n: has.reduce((a, n) => a + n, 0), src: tb.every(t => Array.isArray(t.light_spots) && t.light_spots.length) ? 'diagram' : 'typed' } : null;
+    const T = [...tabs].reverse().find(x => x && x.lights > 0 && !x.repeatOf && isDay(x.start));
+    if (T) return { n: T.lights, src: 'sheet', day: T.start, plan };
+    if (plan) return { n: plan.n, src: plan.src, day: null, plan };
+    return +zl > 0 ? { n: +zl, src: 'zones', day: null, plan: null } : null;
   }
   // what is coming up over the next `days` days, today included: the room's calendar (harvest and trim are on it) and a
   // flip typed for the next cycle
@@ -4855,8 +4856,8 @@ function renderRooms() {
   // sheets but overdue until its page had been opened); cached an hour, each answer draws the Overview again (ovSoon)
   for (const x of views) if (x.V.C.state === 'harvested' && !(S.hist[x.room.id] && S.hist[x.room.id].data)) loadHistory(x.room.id);
   otHist();   // and every room's, for the timeline's past, while it is open
-  // and a room's whose tables have no lights, for the lights beside its name (its last trim sheet's)
-  for (const x of views) if (S.rooms.some(r => r.id === x.room.id) && !CM.roomLights(x.room.layout, [], 0) && !(S.hist[x.room.id] && S.hist[x.room.id].data)) loadHistory(x.room.id);
+  // and every room's, for the lights beside its name (its last trim sheet's; all 12 rooms are about 206K, cached an hour)
+  for (const x of views) if (S.rooms.some(r => r.id === x.room.id) && !(S.hist[x.room.id] && S.hist[x.room.id].data)) loadHistory(x.room.id);
   // every room's tasks as one list to scroll (Gianni, 2026-12-03: "a scroller (were we can scroll down for future stuff and up
   // for all past tasks[saved in the database]) with today kind of highlighted"): above today what the database holds (marked
   // complete, skipped or in progress, in this cycle and earlier ones, one-offs, runoff logged or skipped) and the last 3
@@ -8798,15 +8799,15 @@ const ovxPill = (k, t) => `<span class="pill ${k}">${esc(t)}</span>`;
 const ovxShort = room => { const s = SITES.find(x => x.id === room.site), w = s ? `${s.name.split(' ')[0]} ` : ''; return w && room.name.startsWith(w) && room.name.length > w.length ? room.name.slice(w.length) : room.name; };
 const ovxDays = n => `${n} day${n === 1 ? '' : 's'}`;
 // a room's lights beside its name (CM.roomLights), with where the count comes from on a hover; nothing while its trim sheets
-// are still being read
+// are still being read (a room this person can't open, or whose read failed, goes by its tables and zones)
 const RL_SRC = { diagram: 'on the lighting diagram', typed: 'typed under Arrange zones', zones: "given to this run's strains" };
 function roomLtHTML(room, V, today) {
-  const { e, R } = histOf(room, today);
-  const L = CM.roomLights(room.layout, R ? R.tabs : e && e.err ? [] : null, V ? V.lights : 0);
+  const { e, R } = histOf(room, today), can = S.rooms.some(r => r.id === room.id);
+  const L = CM.roomLights(room.layout, R ? R.tabs : (e && e.err) || !can ? [] : null, V ? V.lights : 0);
   if (!L) return '';
   const w = n => `${num(n)} light${n === 1 ? '' : 's'}`;
-  const t = L.src === 'sheet' ? `${w(L.n)} on the ${CM.short(L.sheet.day)} trim sheet`
-    : `${w(L.n)} ${RL_SRC[L.src]}${L.sheet && L.sheet.n !== L.n ? ` · the ${CM.short(L.sheet.day)} trim sheet says ${num(L.sheet.n)}` : ''}`;
+  const t = L.src !== 'sheet' ? `${w(L.n)} ${RL_SRC[L.src]}` : `${w(L.n)} on the ${CM.short(L.day)} trim sheet`
+    + (L.plan && L.plan.n !== L.n ? ` · ${L.plan.src === 'diagram' ? 'the lighting diagram' : 'Arrange zones'} has ${num(L.plan.n)}` : '');
   return `<span class="lt" title="${esc(t)}">${esc(w(L.n))}</span>`;
 }
 // the pill under a room's name: its week, plants and strains in flower (amber within 3 days of harvest); after a harvest its

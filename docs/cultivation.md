@@ -1255,12 +1255,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   today sits in the middle of what is in view (`otToday`; smoothly, unless the device asks for less motion). The timeline
   still opens on the Monday of last week.
 - **Each room's lights beside its name** (Gianni, 2026-12-11: "Can we show the number of lights to the right of each room
-  button?"), on the Overview's room cells and the timeline's (`roomLtHTML`, `CM.roomLights`): the room's tables' lights (the
-  diagram's fixtures, else typed under Arrange zones) when every table has them, else the last trim sheet's count for the room
-  (not a copied tab), else the lights its zones give this run; nothing while its trim sheets are still being read. A hover
-  says where the count comes from, and the last trim sheet's when it differs (23rd Room 2: 60 on the diagram, 54 on the
-  sheets). The Overview reads the history of a room whose tables have no lights (25th and 15th St). A room's name under its
-  facility drops the facility's first word, so "15th 6 Lighter" reads 6 Lighter and fits the timeline's column with its lights.
+  button?"), on the Overview's room cells and the timeline's (`roomLtHTML`, `CM.roomLights`): the last trim sheet's count for
+  the room (not a copied tab; Gianni, same day, of 23rd Room 2's 60 on the diagram and 54 on the sheets: "Use the trim
+  sheets"), else the room's tables' lights (the diagram's fixtures, else typed under Arrange zones) when every table has them,
+  else the lights its zones give this run. Nothing shows until the room's history is read, so a count never changes under the
+  reader; a room the person can't open, or whose read failed, goes by its tables and zones. The Overview reads every room's
+  history for it (about 206K for all 12 rooms, cached an hour). A hover says where the count comes from, and the diagram's (or
+  Arrange zones') count when it differs. The room maps still draw the diagram's fixtures. A room's name under its facility
+  drops the facility's first word, so "15th 6 Lighter" reads 6 Lighter and fits the timeline's column with its lights.
 - **Strains and Pheno hunts** (Gianni, 2026-12-10, of Scotti's "Can we have a area for strain catalog and pheno hunts
   that are actively going on": "add a page called strains (it should show all strains currently growing whether that's in
   flower or veg). But we also need to do something to track pheno hunts [sub page on strain page]"): a Strains button at
