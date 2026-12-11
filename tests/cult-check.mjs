@@ -2453,6 +2453,32 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && CM.huntEditSay({ kind: 'pheno', before: { num: 7 }, after: { num: 7, deleted_at: 'x' } }, hc).what === 'removed' && CM.huntEditSay({ kind: 'pheno', before: { num: 7, deleted_at: 'x' }, after: { num: 7 } }, hc).what === 'put back'
     && CM.huntEditSay({ kind: 'hunt', before: { site: 'S' }, after: { site: 'F' } }, hc).changes[0] === 'Facility S → 25th St',
     'written down, added, removed, put back; a facility by its name');
+  // the germination rate (Nick, 2026-12-10, through Gianni: "if we pop 30 seeds and only 20 pop it could be useful for germination
+  // which 66% would be good to maybe note that data each time"): of the seeds popped, how many sprouted
+  assert.deepEqual([CM.germ({ seeds: 30, sprouted: 20 }), CM.germ({ seeds: '31', sprouted: '0' }), CM.germ({ seeds: 30 }), CM.germ({ sprouted: 5 }), CM.germ(null)],
+    [{ n: 30, up: 20, pct: 67, say: '20 of 30 sprouted (67%)' }, { n: 31, up: 0, pct: 0, say: '0 of 31 sprouted (0%)' }, { n: 30, up: null, pct: null, say: '30 seeds popped' }, null, null],
+    'germination: of the seeds popped, how many sprouted'); n++;
+  const gp = T(hunt(4, 'Larry OG x Sour Dub', [], { seeds: 30, sprouted: 20 }), []), gq = T(hunt(4, 'Larry OG x Sour Dub', [], { seeds: 30 }), []);
+  ok(gp.steps[2].status === 'done' && gp.steps[2].sub === '20 of 30 sprouted (67%)' && gp.steps[1].say === '30 seeds' && gp.group === 'seedlings'
+    && gq.steps[2].status === 'now' && gq.steps[2].sub === '30 seeds to pop', 'the Pop step shows how many sprouted, which also says they were popped');
+  assert.deepEqual(CM.huntEditSay({ kind: 'hunt', before: { seeds: 30, sprouted: null }, after: { seeds: 31, sprouted: 20 } }, hc).changes,
+    ['Seeds popped 30 → 31', 'Sprouted blank → 20'], 'the counts in the History'); n++;
+  ok(/<label>Sprouted<input type="number" id="hf-up" value="\$\{v\.sprouted != null \? v\.sprouted : ''\}" min="0" max="5000" step="1"><\/label>/.test(html)
+    && /if \(up && \+up > \+seeds\) \{ msg\.textContent = 'More sprouted than seeds popped\.'; return; \}/.test(html)
+    && /if \(up && !seeds\) \{ msg\.textContent = 'Sprouted needs how many seeds were popped\.'; return; \}/.test(html)
+    && /sprouted: up \? \+up : null/.test(html) && /select\('id,site,name,seeds,sprouted,popped,/.test(html)
+    && /seeds: x\.seeds, sprouted: x\.sprouted != null \? x\.sprouted : null,/.test(html) && /if \(up != null && up > \+v\.seeds\) throw new Error\('More sprouted than seeds popped'\);/.test(html)
+    && (html.match(/CM\.germ\(h\) \? CM\.germ\(h\)\.say : ''/g) || []).length === 2,
+    "the hunt's Edit takes how many sprouted (a whole number, only with the seeds popped and never more); the page and the preview read, show and restore it");
+  { const htg = readFileSync(new URL('../supabase/cult-hunt-trace.sql', import.meta.url), 'utf8');
+    ok(/alter table public\.cult_hunts add column if not exists sprouted int;/.test(htg)
+      && /add constraint cult_hunts_sprouted_ok check \(sprouted is null or \(seeds is not null and sprouted between 0 and seeds\)\);/.test(htg)
+      && /'seeds', x\.seeds, 'sprouted', x\.sprouted,/.test(htg) && /if up is not null and sd is null then raise exception 'Sprouted needs how many seeds were popped'; end if;/.test(htg)
+      && /if up > sd then raise exception 'More sprouted than seeds popped'; end if;/.test(htg) && /seeds = sd::int, sprouted = up::int,/.test(htg)
+      && /values \(s, nm, sd::int, up::int, pd,/.test(htg) && /'seeds', a->'seeds', 'sprouted', a->'sprouted',/.test(htg),
+      'cult_hunts.sprouted: saved only with the seeds popped and never more, kept in every change and put back by restore'); }
+  ok(/const rr = p\.stage === 'fast' \? 'fast track' : 'rerun';/.test(html) && (html.match(/<td class="gn-pn">run \$\{[rm]\.run\}<small>\$\{rr\}<\/small><\/td>/g) || []).length === 2,
+    "each pheno's later runs say rerun (or fast track) under their number; run 1 is the seedling run");
   // the database (supabase/cult-hunt-trace.sql): runs read-only to the facility's people, changed only through the functions, every change kept
   const ht = readFileSync(new URL('../supabase/cult-hunt-trace.sql', import.meta.url), 'utf8');
   ok(/alter table public\.cult_pheno_runs enable row level security;/.test(ht) && /revoke all on table public\.cult_pheno_runs from anon, authenticated;/.test(ht)

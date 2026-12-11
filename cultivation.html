@@ -3295,6 +3295,15 @@ const CM = (() => {
   }
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
   const pnums = L => L.map(p => '#' + p.num).join(', ');
+  // a hunt's seeds popped (seeds) and how many of them sprouted, as its germination rate (Nick, 2026-12-10, through Gianni: "if we
+  // pop 30 seeds and only 20 pop it could be useful for germination which 66% would be good to maybe note that data each time")
+  function germ(h) {
+    const n = Math.round(+(h && h.seeds) || 0), v = h ? h.sprouted : null, up = v == null || v === '' || !Number.isFinite(+v) ? null : Math.round(+v);
+    if (!(n > 0)) return null;
+    if (up == null) return { n, up: null, pct: null, say: `${plural(n, 'seed')} popped` };
+    const pct = Math.round((up / n) * 100);
+    return { n, up, pct, say: `${up} of ${n} sprouted (${pct}%)` };
+  }
   // a hunt traced (o: plants, cult_metrc_plants rows; veg, cult_metrc_veg rows; rooms; phenos and runs, every hunt's; strains, the
   // catalog; today; pm, each tagged pheno's phenoMetrc by its id; rows, crops, labs, hunts: a row per run, huntRows). What Metrc has under its names: its runs (one location's flowering plants gone into flower within a week,
   // each with its harvest), numbered in order from the seedling run (the first; when calls are made and the first is still in
@@ -3361,7 +3370,7 @@ const CM = (() => {
     const nm = p => { const s = cat.get(p.strain_id); return s ? s.name : 'a strain'; };
     // what happened
     const PM = o.pm || {}, mtR = P.flatMap(p => (PM[p.id] ? PM[p.id].runs.filter(r => !r.after) : []));   // the phenos' own runs in Metrc
-    const popped = !!(h.popped || runs.length || moms.ever || veg.n || P.length || R.length);
+    const gm = germ(h), popped = !!(h.popped || (gm && gm.up != null) || runs.length || moms.ever || veg.n || P.length || R.length);
     const cloned = moms.ever > 0 || P.some(p => p.cloned || p.mom_loc || (PM[p.id] && (PM[p.id].cuts.length || PM[p.id].moms.length)));
     const flowered = runs.length > 0 || R.some(r => r.flowered || r.room) || mtR.length > 0;
     const hvRun = runs.find(r => r.harvested), hvTyped = R.filter(r => isDay(r.harvested)).sort((a, b) => (a.harvested < b.harvested ? -1 : 1))[0];
@@ -3395,7 +3404,7 @@ const CM = (() => {
     const steps = [
       [true, parts.dad ? (parts.self ? `${parts.mom} selfed` : `${parts.mom} × ${parts.dad}`) : String(h.name || ''), 'made here'],
       [true, h.seeds ? plural(h.seeds, 'seed') : 'Collected', ''],   // the count doesn't matter (Gianni, 2026-12-10: "if they don't pop/flower they aren't going anywhere")
-      [popped, h.popped ? `Popped ${D(h.popped)}` : popped ? 'Popped' : 'Not popped', [h.popped || !first ? '' : `in Metrc by ${D(first)}`, seed ? `${plural(seed.plants, 'seedling')} flowered` : ''].filter(Boolean).join(' · ')],
+      [popped, h.popped ? `Popped ${D(h.popped)}` : popped ? 'Popped' : 'Not popped', [gm && gm.up != null ? gm.say : '', h.popped || !first ? '' : `in Metrc by ${D(first)}`, seed ? `${plural(seed.plants, 'seedling')} flowered` : ''].filter(Boolean).join(' · ')],
       [P.length > 0, P.length ? (seed && seed.plants >= P.length ? `${P.length} of ${seed.plants} numbered` : `${P.length} numbered`) : 'None numbered', P.length ? `#${P[0].num} to #${P[P.length - 1].num}` : ''],
       [cloned, cloned ? 'Clones cut' : 'No clones', [momWhere.length ? `${moms.now ? plural(moms.now, 'mom') : 'moms'} in ${momWhere.join(', ')}` : '', moms.destroyed.n ? `${moms.destroyed.n} destroyed ${D(moms.destroyed.last)}` : ''].filter(Boolean).join(' · ')],
       [flowered, flowered ? 'Flowered' : 'Not in flower', flowerW],
@@ -3448,7 +3457,7 @@ const CM = (() => {
   // a change to a hunt, a pheno or a run (a cult_hunt_history row) in words (o: phenos and strains, removed ones too; site, a
   // facility's name): who it is about, what happened, and each field before and after
   const HUNT_FIELDS = {
-    hunt: [['name', 'Cross'], ['site', 'Facility'], ['seeds', 'Seeds'], ['popped', 'Popped'], ['status', 'Status'], ['metrc', 'Metrc names'], ['notes', 'Notes']],
+    hunt: [['name', 'Cross'], ['site', 'Facility'], ['seeds', 'Seeds popped'], ['sprouted', 'Sprouted'], ['popped', 'Popped'], ['status', 'Status'], ['metrc', 'Metrc names'], ['notes', 'Notes']],
     pheno: [['num', 'Number'], ['stage', 'Call'], ['called', 'Called on'], ['tag', 'Tag'], ['cloned', 'Clones cut'], ['mom_loc', 'Mom kept in'], ['mom_tag', "Mom's tag"], ['strain_id', 'Became'], ['notes', 'Notes']],
     run: [['run', 'Run'], ['room', 'Where'], ['plants', 'Plants'], ['flowered', 'Into flower'], ['harvested', 'Harvested'], ['dry_g', 'Dry flower'], ['thc', 'THC'], ['terps', 'Terpenes'], ['test', 'Test']],
   };
@@ -3817,7 +3826,7 @@ const CM = (() => {
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
-    HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows };
+    HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, germ };
 })();
 /* ===== CULT MODEL END ===== */
 
@@ -11463,7 +11472,7 @@ async function genLoad(force) {
   try {
     res = await Promise.all([
       genAll(() => sb.from('cult_strains').select('id,name,code,cross_of,finish_weeks,status,aliases,notes,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
-      genAll(() => sb.from('cult_hunts').select('id,site,name,seeds,popped,metrc,status,notes,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
+      genAll(() => sb.from('cult_hunts').select('id,site,name,seeds,sprouted,popped,metrc,status,notes,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
       genAll(() => sb.from('cult_phenos').select('id,hunt_id,site,num,stage,notes,strain_id,tag,cloned,mom_loc,mom_tag,called,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
       genAll(() => sb.from('cult_pheno_runs').select('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id'))]);
   } catch (e) { res = [{ error: { message: String(e && e.message || e) } }]; }
@@ -11707,7 +11716,7 @@ function huntPageHTML(id, today) {
   setTimeout(() => genFactsLoad(T), 0);   // its runs' trim sheets and the lab's results (each read again only when stale)
   const gone = w ? P.filter(p => p.deleted_at).sort((a, b) => a.num - b.num) : [], goneR = w ? (G.runs || []).filter(r => r.hunt_id === id && r.deleted_at) : [];
   const pts = T.parts, cross = pts.dad ? (pts.self ? `${pts.mom} selfed` : `Mom ${pts.mom} × Dad ${pts.dad}`) : '';
-  let x = `<div class="rhead"><div>${crumb}<h1>${esc(h.name)}</h1><div class="sub">${esc([siteName(h.site), h.status === 'active' ? 'Active' : 'Done', cross, h.popped ? `popped ${CM.wday(h.popped)}` : '', h.seeds ? `${num(h.seeds)} seeds` : '', T.seed ? `${T.seed.plants} seedlings flowered` : ''].filter(Boolean).join(' · '))}</div></div><span class="grow"></span>`
+  let x = `<div class="rhead"><div>${crumb}<h1>${esc(h.name)}</h1><div class="sub">${esc([siteName(h.site), h.status === 'active' ? 'Active' : 'Done', cross, h.popped ? `popped ${CM.wday(h.popped)}` : '', CM.germ(h) ? CM.germ(h).say : '', T.seed ? `${T.seed.plants} seedlings flowered` : ''].filter(Boolean).join(' · '))}</div></div><span class="grow"></span>`
     + (w ? `<button class="btn" type="button" data-gact="hedit" data-id="${h.id}">Edit</button><button class="btn" type="button" data-gact="hstatus" data-id="${h.id}">${h.status === 'active' ? 'Mark done' : 'Mark active'}</button><button class="btn" type="button" data-gact="hdel" data-id="${h.id}">Remove</button>` : '') + '</div>';
   x += genTreeHTML(h, T, w) + genStepsHTML(T);
   // each pheno, start to finish
@@ -11764,7 +11773,7 @@ function genTreeHTML(h, T, w) {
   const A = '<span class="gn-ar" aria-hidden="true">→</span>';
   let t = pts.dad && !pts.self ? card('Mom', pts.mom, T.momCat) + '<span class="gn-xx" aria-hidden="true">×</span>' + card('Dad (pollen)', pts.dad, T.dadCat)
     : pts.dad ? card('Mom and dad (selfed)', pts.mom, T.momCat) : card('Cross', h.name, null, 'no mom x dad in the name');
-  t += A + card('Seeds', 'Crossed here', null, [h.seeds ? `${num(h.seeds)} seeds` : '', h.popped ? `popped ${CM.short(h.popped)}` : T.first ? `in Metrc ${CM.short(T.first)}` : 'not popped yet', T.seed ? `${T.seed.plants} seedlings flowered` : ''].filter(Boolean).join(' · '));
+  t += A + card('Seeds', 'Crossed here', null, [CM.germ(h) ? CM.germ(h).say : '', h.popped ? `popped ${CM.short(h.popped)}` : T.first ? `in Metrc ${CM.short(T.first)}` : 'not popped yet', T.seed ? `${T.seed.plants} seedlings flowered` : ''].filter(Boolean).join(' · '));
   const chips = T.phenos.map(p => {
     const lab = `#${p.num} ${genStageWord(p.stage, 1)}`;
     return w ? `<button type="button" class="gn-chip ${p.stage}" data-gact="pform" data-id="${p.id}">${esc(lab)}</button>` : `<span class="gn-chip ${p.stage}">${esc(lab)}</span>`;
@@ -11899,13 +11908,14 @@ function genPhenoTable(h, T, w, today, PM) {
     // its later runs: written down, else Metrc's (up to 6 of them)
     const typedN = new Set(rs.map(r => r.run)), later = [...rs.filter(y => y.run >= 2).map(r => ({ r })), ...mts.filter(m => m.run >= 2 && !typedN.has(m.run)).slice(0, 6).map(m => ({ m }))]
       .sort((a, b) => (a.r ? a.r.run : a.m.run) - (b.r ? b.r.run : b.m.run));
+    const rr = p.stage === 'fast' ? 'fast track' : 'rerun';   // run 1 is from seed; every later run is its clones again
     for (const { r, m } of later) {
       const Fx = genRunFacts(T, r ? r.run : m.run, p);
       if (r) {
-        x += `<tr class="gn-rr"><td class="gn-pn">run ${r.run}</td><td></td><td></td><td data-h="Flower">${flowerC(r)}</td><td data-h="Harvest">${harvestC(r)}</td>`
+        x += `<tr class="gn-rr"><td class="gn-pn">run ${r.run}<small>${rr}</small></td><td></td><td></td><td data-h="Flower">${flowerC(r)}</td><td data-h="Harvest">${harvestC(r)}</td>`
           + `<td data-h="Trim">${trimC(r) || genSheetTrimHTML(Fx.trim, Fx.w)}</td><td data-h="Test">${testC(r) || genLabHTML(Fx.test)}</td><td colspan="2">${w ? `<button type="button" class="lnk2" style="margin:0" data-gact="rform" data-id="${r.id}">Edit run ${r.run}</button>` : ''}</td></tr>`;
       } else {
-        x += `<tr class="gn-rr"><td class="gn-pn">run ${m.run}</td><td></td><td></td><td data-h="Flower">${genMtFlower(m)}</td><td data-h="Harvest">${genMtHarvest(m)}</td>`
+        x += `<tr class="gn-rr"><td class="gn-pn">run ${m.run}<small>${rr}</small></td><td></td><td></td><td data-h="Flower">${genMtFlower(m)}</td><td data-h="Harvest">${genMtHarvest(m)}</td>`
           + `<td data-h="Trim">${genSheetTrimHTML(Fx.trim, Fx.w) || genMtEst(m)}</td><td data-h="Test">${genLabHTML(Fx.test)}</td><td colspan="2">${w ? `<button type="button" class="lnk2" style="margin:0" data-gact="rform" data-p="${p.id}" data-run="${m.run}">Write down run ${m.run}</button>` : ''}</td></tr>`;
       }
     }
@@ -12116,6 +12126,7 @@ function genHuntForm(h, pre, anchor) {
       <label class="w">Cross<input type="text" id="hf-name" value="${esc(v.name || '')}" maxlength="80" autocomplete="off"></label>
       ${mine.length > 1 ? `<label>Facility<input type="text" id="hf-site" list="hf-site-l" value="${esc(siteName(site0))}" data-ok="${esc(siteName(site0))}" autocomplete="off"></label><datalist id="hf-site-l">${sN.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>` : ''}
       <label>Seeds popped<input type="number" id="hf-seeds" value="${v.seeds || ''}" min="1" max="5000" step="1"></label>
+      <label>Sprouted<input type="number" id="hf-up" value="${v.sprouted != null ? v.sprouted : ''}" min="0" max="5000" step="1"></label>
       <label>Popped on<input type="date" id="hf-pop" value="${esc(v.popped || '')}"></label>
       ${h ? `<label>Status<span class="seg" role="group" aria-label="Status"><button type="button" data-hfst="active" aria-pressed="${status === 'active'}">Active</button><button type="button" data-hfst="done" aria-pressed="${status !== 'active'}">Done</button></span></label>` : ''}
       <label class="w">Metrc names, with commas between<input type="text" id="hf-metrc" value="${esc((v.metrc || []).join(', '))}" autocomplete="off"></label>
@@ -12139,10 +12150,13 @@ function genHuntForm(h, pre, anchor) {
     e.stopPropagation();
     const b = e.currentTarget, site = sitePick();
     if (!site) return;
-    const seeds = $('hf-seeds').value.trim(), pop = $('hf-pop').value;
+    const seeds = $('hf-seeds').value.trim(), up = $('hf-up').value.trim(), pop = $('hf-pop').value;
     if (!$('hf-name').value.trim()) { msg.textContent = 'Name the cross.'; return; }
     if (seeds && !(Number.isInteger(+seeds) && +seeds >= 1 && +seeds <= 5000)) { msg.textContent = 'Seeds is a whole number, 1 to 5,000.'; return; }
-    const p = { name: $('hf-name').value, site, seeds: seeds ? +seeds : null, popped: CM.isDay(pop) ? pop : null, status,
+    if (up && !(Number.isInteger(+up) && +up >= 0 && +up <= 5000)) { msg.textContent = 'Sprouted is a whole number, 0 to 5,000.'; return; }
+    if (up && !seeds) { msg.textContent = 'Sprouted needs how many seeds were popped.'; return; }
+    if (up && +up > +seeds) { msg.textContent = 'More sprouted than seeds popped.'; return; }
+    const p = { name: $('hf-name').value, site, seeds: seeds ? +seeds : null, sprouted: up ? +up : null, popped: CM.isDay(pop) ? pop : null, status,
       metrc: $('hf-metrc').value.split(',').map(x => x.trim()).filter(Boolean), notes: $('hf-notes').value };
     if (h) p.id = h.id;
     b.disabled = true;
@@ -12875,9 +12889,12 @@ function demoClient(D) {
       if (p.id && !h) throw new Error('That hunt was removed');
       const v = { ...(h || {}), ...p }, nm = String(v.name || '').trim(), was = h ? { ...h } : null;
       if (!nm) throw new Error('Name the cross');
+      const up = v.sprouted == null || v.sprouted === '' ? null : +v.sprouted;
+      if (up != null && !v.seeds) throw new Error('Sprouted needs how many seeds were popped');
+      if (up != null && up > +v.seeds) throw new Error('More sprouted than seeds popped');
       if (!h) { h = { id: ++seq, created_by: PV, created_at: now }; L.push(h); } else Object.assign(h, { updated_by: PV, updated_at: now });
       if (h.site && v.site !== h.site) { for (const x of T.cult_phenos) if (x.hunt_id === h.id) x.site = v.site; for (const x of T.cult_pheno_runs) if (x.hunt_id === h.id) x.site = v.site; }
-      Object.assign(h, { name: nm, site: v.site, seeds: v.seeds || null, popped: v.popped || null, status: v.status || 'active', metrc: [...new Set((v.metrc || []).map(x => String(x).trim()).filter(Boolean))], notes: String(v.notes || '').trim() || null });
+      Object.assign(h, { name: nm, site: v.site, seeds: v.seeds || null, sprouted: up, popped: v.popped || null, status: v.status || 'active', metrc: [...new Set((v.metrc || []).map(x => String(x).trim()).filter(Boolean))], notes: String(v.notes || '').trim() || null });
       hLog('hunt', was, h); return { ...h }; },
     cult_hunt_delete: a => { const h = T.cult_hunts.find(x => x.id === a.p_id), was = h && { ...h }; if (h) { Object.assign(h, a.p_restore ? { deleted_at: null, deleted_by: null, updated_by: PV, updated_at: new Date().toISOString() } : { deleted_at: new Date().toISOString(), deleted_by: PV }); hLog('hunt', was, h); } return h ? { ...h } : null; },
     cult_pheno_save: a => { const p = a.p || {}, now = new Date().toISOString(), L = T.cult_phenos, today = new Date().toISOString().slice(0, 10);
@@ -12962,7 +12979,7 @@ function demoClient(D) {
     cult_hunt_restore: a => { const e = hEd.find(y => y.id === a.p_edit), x = e && e.after;
       if (!e) throw new Error('No such change');
       if (x.deleted_at) throw new Error('That change removed it: Put back brings it back');
-      if (e.kind === 'hunt') return RPC.cult_hunt_save({ p: { id: e.row_id, name: x.name, site: x.site, seeds: x.seeds, popped: x.popped, metrc: x.metrc || [], status: x.status, notes: x.notes } });
+      if (e.kind === 'hunt') return RPC.cult_hunt_save({ p: { id: e.row_id, name: x.name, site: x.site, seeds: x.seeds, sprouted: x.sprouted != null ? x.sprouted : null, popped: x.popped, metrc: x.metrc || [], status: x.status, notes: x.notes } });
       if (e.kind === 'pheno') return RPC.cult_pheno_save({ p: { id: e.row_id, num: x.num, stage: x.stage, notes: x.notes, strain_id: x.strain_id, tag: x.tag, cloned: x.cloned, mom_loc: x.mom_loc, mom_tag: x.mom_tag || null, called: x.called } });
       return RPC.cult_pheno_run_save({ p: { id: e.row_id, run: x.run, room: x.room, plants: x.plants, flowered: x.flowered, harvested: x.harvested, dry_g: x.dry_g, thc: x.thc, terps: x.terps, test: x.test } }); },
     cult_photo_add: a => { const row = { id: ++phSeq, ...a.p, uploaded_by: PV, uploaded_at: new Date().toISOString(), updated_by: null, updated_at: null }; T.cult_photos.push(row); return row; },

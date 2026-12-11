@@ -83,8 +83,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     system's rooms.
   - `cult_strains`, `cult_hunts`, `cult_phenos` and `cult_strain_edits` (`supabase/cult-strains.sql`, applied from Gianni's
     Mac 2026-12-10): the strain catalog (name, Metrc code, cross, finish weeks, status: heavy or light rotation, seasonal,
-    breeding, testing or kill, other names, notes), the pheno hunts (a cross popped from seed at a facility: seeds, popped
-    day, the Metrc names its plants go by, active or done, notes) and their phenos (a numbered seedling: growing, rerun,
+    breeding, testing or kill, other names, notes), the pheno hunts (a cross popped from seed at a facility: seeds popped,
+    how many sprouted (`sprouted`, added 2026-12-10 in `supabase/cult-hunt-trace.sql`: only with the seeds popped, never
+    more), popped day, the Metrc names its plants go by, active or done, notes) and their phenos (a numbered seedling: growing, rerun,
     fast track, keeper or kill, notes, the catalog strain a keeper became). Read-only tables (the catalog for any viewer, a
     hunt and its phenos only at the reader's facilities, removed rows only for those who may put them back), written only
     through `cult_strain_save()` and `cult_strain_delete(p_id, p_restore)` (room setup, `cult_can_edit`), and
@@ -1229,7 +1230,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   code nobody has becomes its code). **Pheno hunts** (`#strains&hunts`): the active hunts (facility, popped, seeds, phenos
   by stage, what Metrc has under its names now), then "In Metrc, not written down" (crosses growing that no hunt goes by,
   each with Write it down: a hunt with its name, facility and Metrc name filled in), then Done and Removed, folded. **A
-  hunt** (`#strains&hunt=<id>`): Edit (cross, facility, seeds, popped, active or done, Metrc names, notes), Mark done,
+  hunt** (`#strains&hunt=<id>`): Edit (cross, facility, seeds popped, sprouted, popped, active or done, Metrc names, notes), Mark done,
   Remove (Undo); its phenos (laid out as in **Pheno hunts traced**, below), the strain a keeper became (Link a
   strain, or add it to the catalog as "<hunt> #<n>", testing, linked at once), remove (Undo); Add
   phenos #from to #to (up to 300 at a time, only the missing numbers); and what Metrc has under its names (now by place,
@@ -1307,6 +1308,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   keeper whose name it carries. **The seed count is never asked for** (Gianni, 2026-12-10: "not sure the count for #2
   really matters since if they don't pop/flower they aren't going anywhere ... what we're really tracing back to is the
   clone cuts right?"): Seeds is done once the hunt is written down; the trace runs mom, clone cuts, runs.
+- **Germination, and which runs are reruns** (Nick and Liz, 2026-12-10, in a chat Gianni sent: "if we pop 30 seeds and only
+  20 pop it could be useful for germination which 66% would be good to maybe note that data each time" and "It would be
+  nice to see when it's first run from seed and if it's being rerun"): a hunt's Edit takes Seeds popped and Sprouted, both
+  optional (the Seeds step still never asks; Metrc keeps no seed batches here, only clone batches, so neither comes from
+  it). Sprouted needs the seeds popped and is never more. With both, the hunt's heading, its Seeds card and its Pop step say
+  "20 of 30 sprouted (67%)" (a Sprouted count also marks the seeds popped); with only the seeds, "30 seeds popped". Each
+  change shows in the History and can be put back. In Each pheno, start to finish, run 1 is the seedling run (from seed)
+  and each later run says "rerun" (or "fast track") under its number.
 - **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
   see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
   mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,

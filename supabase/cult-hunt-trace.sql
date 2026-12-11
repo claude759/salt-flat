@@ -9,6 +9,9 @@
 --   mom's Metrc tag (added 2026-12-10 with the Metrc fill-in, supabase/cult-hunt-metrc.sql), and the day its call (rerun, fast
 --   track, keeper, kill) was made (set by the save when the call changes, or as typed). A plant is one live pheno's seedling
 --   or mom, never two.
+-- cult_hunts gains how many of its seeds sprouted (added 2026-12-10, Nick via Gianni: "if we pop 30 seeds and only 20 pop it
+--   could be useful for germination which 66% would be good to maybe note that data each time"): with seeds (the seeds
+--   popped) it gives the germination rate. Only with seeds, never more than seeds.
 -- cult_pheno_runs: each time a pheno flowered, run 1 the seedling run, 2 on its reruns and fast tracks: where, how many plants,
 --   the days it went into flower and was harvested, its dry flower in grams, its test (THC and terpene percents, the lab or
 --   smoke test in words). Read by the people of its facility; changed by those who check off tasks there (cult_can_work),
@@ -32,6 +35,11 @@ alter table public.cult_phenos add column if not exists mom_tag text;
 alter table public.cult_phenos drop constraint if exists cult_phenos_mom_tag_ok;
 alter table public.cult_phenos add constraint cult_phenos_mom_tag_ok check (mom_tag is null or mom_tag ~ '^1A4[0-9A-Z]{21}$');
 create unique index if not exists cult_phenos_mom_tag on public.cult_phenos (mom_tag) where deleted_at is null and mom_tag is not null;
+
+-- ---------------------------------------------------------------- the hunt's seeds that sprouted (of seeds, the seeds popped)
+alter table public.cult_hunts add column if not exists sprouted int;
+alter table public.cult_hunts drop constraint if exists cult_hunts_sprouted_ok;
+alter table public.cult_hunts add constraint cult_hunts_sprouted_ok check (sprouted is null or (seeds is not null and sprouted between 0 and seeds));
 
 -- ---------------------------------------------------------------- runs
 create table if not exists public.cult_pheno_runs (
@@ -67,14 +75,14 @@ create or replace trigger cult_scope_guard before insert or update or delete on 
 alter table public.cult_strain_edits drop constraint if exists cult_strain_edits_kind_check;
 alter table public.cult_strain_edits add constraint cult_strain_edits_kind_check check (kind in ('strain', 'hunt', 'pheno', 'run'));
 
--- ---------------------------------------------------------------- a hunt saved (as before; moved to another facility, its phenos
--- and their runs go with it)
+-- ---------------------------------------------------------------- a hunt saved (as before, plus how many sprouted; moved to another
+-- facility, its phenos and their runs go with it)
 create or replace function public.cult_hunt_save(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   who text := public.cult_jwt_email(); la date := (now() at time zone 'America/Los_Angeles')::date;
   v_id bigint; x public.cult_hunts; m jsonb; saved public.cult_hunts;
-  s text; nm text; sd numeric; pd date; mt text[]; st text; nt text; taken text;
+  s text; nm text; sd numeric; up numeric; pd date; mt text[]; st text; nt text; taken text;
 begin
   if not public.cult_can_work() then raise exception 'Only people who check off tasks record pheno hunts'; end if;
   if p is null or jsonb_typeof(p) <> 'object' then raise exception 'Nothing to save'; end if;
@@ -83,7 +91,7 @@ begin
   if v_id is not null then
     select * into x from public.cult_hunts where id = v_id and deleted_at is null for update;
     if x.id is null or not (x.site = any(public.cult_my_sites())) then raise exception 'No such pheno hunt (it may have been removed)'; end if;
-    m := jsonb_build_object('site', x.site, 'name', x.name, 'seeds', x.seeds, 'popped', x.popped, 'metrc', to_jsonb(x.metrc), 'status', x.status, 'notes', x.notes) || (p - 'id');
+    m := jsonb_build_object('site', x.site, 'name', x.name, 'seeds', x.seeds, 'sprouted', x.sprouted, 'popped', x.popped, 'metrc', to_jsonb(x.metrc), 'status', x.status, 'notes', x.notes) || (p - 'id');
   else
     m := p - 'id';
   end if;
@@ -94,6 +102,11 @@ begin
   if m ? 'seeds' and jsonb_typeof(m->'seeds') not in ('number', 'null') then raise exception 'Seeds is a number'; end if;
   sd := (m->>'seeds')::numeric;
   if sd is not null and (sd <> trunc(sd) or sd < 1 or sd > 5000) then raise exception 'Seeds is a whole number, 1 to 5,000'; end if;
+  if m ? 'sprouted' and jsonb_typeof(m->'sprouted') not in ('number', 'null') then raise exception 'Sprouted is a number'; end if;
+  up := (m->>'sprouted')::numeric;
+  if up is not null and (up <> trunc(up) or up < 0 or up > 5000) then raise exception 'Sprouted is a whole number, 0 to 5,000'; end if;
+  if up is not null and sd is null then raise exception 'Sprouted needs how many seeds were popped'; end if;
+  if up > sd then raise exception 'More sprouted than seeds popped'; end if;
   if coalesce(m->>'popped', '') <> '' and m->>'popped' !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'Not a day'; end if;
   pd := nullif(m->>'popped', '')::date;
   if pd is not null and (pd > la + 1 or pd < la - 3650) then raise exception 'The day they were popped is in the last 10 years'; end if;
@@ -107,11 +120,11 @@ begin
     if taken is not null then raise exception '%', taken; end if;
   end if;
   if v_id is null then
-    insert into public.cult_hunts (site, name, seeds, popped, metrc, status, notes, created_by)
-    values (s, nm, sd::int, pd, mt, st, nt, who) returning * into saved;
+    insert into public.cult_hunts (site, name, seeds, sprouted, popped, metrc, status, notes, created_by)
+    values (s, nm, sd::int, up::int, pd, mt, st, nt, who) returning * into saved;
     insert into public.cult_strain_edits (kind, row_id, before, after, edited_by) values ('hunt', saved.id, null, public.cult_strain_snap(to_jsonb(saved)), who);
   else
-    update public.cult_hunts set site = s, name = nm, seeds = sd::int, popped = pd, metrc = mt, status = st, notes = nt, updated_by = who, updated_at = now()
+    update public.cult_hunts set site = s, name = nm, seeds = sd::int, sprouted = up::int, popped = pd, metrc = mt, status = st, notes = nt, updated_by = who, updated_at = now()
      where id = v_id returning * into saved;
     if s <> x.site then
       update public.cult_phenos set site = s where hunt_id = v_id;
@@ -353,7 +366,7 @@ begin
   if a->>'deleted_at' is not null then raise exception 'That change removed it: Put back brings it back'; end if;
   if e.kind = 'hunt' then
     return public.cult_hunt_save(jsonb_build_object('id', e.row_id) || jsonb_strip_nulls(jsonb_build_object('site', a->'site')) || jsonb_build_object(
-      'name', a->'name', 'seeds', a->'seeds', 'popped', a->'popped', 'metrc', coalesce(a->'metrc', '[]'::jsonb), 'status', a->'status', 'notes', a->'notes'));
+      'name', a->'name', 'seeds', a->'seeds', 'sprouted', a->'sprouted', 'popped', a->'popped', 'metrc', coalesce(a->'metrc', '[]'::jsonb), 'status', a->'status', 'notes', a->'notes'));
   elsif e.kind = 'pheno' then
     return public.cult_pheno_save(jsonb_build_object('id', e.row_id, 'num', a->'num', 'stage', a->'stage', 'notes', a->'notes', 'strain_id', a->'strain_id',
       'tag', a->'tag', 'cloned', a->'cloned', 'mom_loc', a->'mom_loc', 'mom_tag', a->'mom_tag', 'called', a->'called'));
