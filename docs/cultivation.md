@@ -1148,6 +1148,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   trims match**: a plain title bar, a green-banded header row, rows split by lines and banded
   by date, dates in colour with no fills, room names as green links (the Undo buttons keep theirs), DAILY in blue; Next
   trims cards have a green top band and fit their content. Scoped to `#view-rooms` at first; the base rules since the restyle below.
+- **The Read column fits and opens a card** (Gianni, 2026-12-11, of 25th St Room 2's cut-off "Thu 12/10 1:2…": "this read
+  cuttoff makes it unreadable, let us click for more info"). The Read cell of the Overview's and the Veg tables shows the
+  time, with the day under it when it isn't today. A press opens a card about that room only (`ovReadHTML`): each system
+  reading it (Growlink, AROYA or Grodan) with its newest reading and how long ago, each reading's newest time and how many of
+  its probes or sensors read, then, while that system still reads, each probe or sensor that doesn't (stopped at a time, out
+  of the media, or reading 0), and a job that stopped, with its note.
 - **Every page in the tracker's look** (Gianni, 2026-12-09: "Yes, restyle them", to the room pages, Veg, Alerts and Trim
   Yields still in the sheet's lavender). The Overview's table rules are the base rules of `.ovt`, `.ovk` and the cards (no
   `#view-rooms` scope, no `--ov-*` left), and every `table.t` header has the green band. A room's page: each reading's tile

@@ -452,6 +452,8 @@
   #pop .ty-sub{margin:-2px 0 8px;font-size:12px;color:var(--muted)}
   #pop .rows{display:grid;grid-template-columns:auto 1fr;gap:3px 12px}
   #pop .rows span{color:var(--muted)}
+  #pop .ovrd span.sys{color:var(--text);font-weight:700} #pop .ovrd span.sys:not(:first-child),#pop .ovrd span.sys:not(:first-child)+b{margin-top:6px}
+  #pop .ovrd span.sub{padding-left:10px} #pop p.warn,#pop p.muted{margin:8px 0 0}
   @media (max-width:640px){#pop{left:8px!important;right:8px!important;bottom:8px!important;top:auto!important;max-width:none}}
 
   .ed{display:grid;gap:6px}
@@ -8144,6 +8146,13 @@ function ovWire(el) {
     x.addEventListener('click', t);
     x.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); t(e); } });
   }
+  // a room's Read cell opens its card
+  for (const c of el.querySelectorAll('[data-ovread]')) if (!c.dataset.w) {
+    c.dataset.w = '1';
+    const open = e => { e.stopPropagation(); const h = ovReadHTML(c.dataset.ovread); if (h) showPop(h, c); };
+    c.addEventListener('click', open);
+    c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } });
+  }
   for (const c of el.querySelectorAll('[data-ovm]')) if (!c.dataset.w) {
     c.dataset.w = '1';
     const go_ = e => {
@@ -8776,6 +8785,12 @@ function ovxRoomPill(V, RN) {
 }
 // a room's or place's readings: Air, Root zone, then its lights (on or off, and when they switch) and when it was read; a
 // reading opens its graph, as before
+// the Read cell's card (Gianni, 2026-12-11, of 25th St Room 2's cut-off "Thu 12/10 1:2…": "this read cuttoff makes it
+// unreadable, let us click for more info"): when each system reading the room, and each of its readings, last came in, the
+// probes that stopped while the rest read, and a job that stopped. OV_READ: the rooms the tables last drew, by id.
+const OV_READ = new Map();
+// a time as the Read cell shows it: "1:05 PM", with the day under it when it isn't today
+const ovWhen = (t, now) => { const c = CM.glClock(t, now), m = /^(.*\S)\s+(\d{1,2}:\d{2}\s*[AP]M)$/.exec(c); return m ? { day: m[1], time: m[2] } : { day: '', time: c }; };
 function ovxCells(id, name, gv, air, root, now) {
   const one = (m, g, gs) => {
     const t = gv.tiles.find(x => x.m === m), cls = `c ${g}${gs ? ' gs' : ''}`;
@@ -8796,7 +8811,53 @@ function ovxCells(id, name, gv, air, root, now) {
   const L = gv.lights && gv.schedule;
   h += L ? `<td class="c gx4 gs ${gv.lights.on ? 'lon' : 'loff'}"><b>${gv.lights.on ? 'On' : 'Off'}</b><small>${esc(gv.lights.on ? `off at ${glHM(gv.schedule.off)}` : `on at ${glHM(gv.schedule.on)}`)}</small></td>` : '<td class="c gx4 gs dash">–</td>';
   const old = gv.readAt == null || now - gv.readAt > CM.GL.STALE * 6e4;
-  return h + `<td class="c gx4${old ? ' late' : ''}"><b>${gv.readAt != null ? esc(CM.glClock(gv.readAt, now)) : 'No reading'}</b></td>`;
+  OV_READ.set(id, { name, gv });
+  const w = gv.readAt != null ? ovWhen(gv.readAt, now) : null;
+  return h + `<td class="c gx4 ovc${old ? ' late' : ''}" data-ovread="${esc(id)}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(`${name}: when its sensors last read`)}">${w ? `<b>${esc(w.time)}</b>${w.day ? `<small>${esc(w.day)}</small>` : ''}` : '<b>No reading</b>'}</td>`;
+}
+function ovReadHTML(id) {
+  const x = OV_READ.get(id);
+  if (!x) return '';
+  const { name, gv } = x, G = S.ovGl, GL = CM.GL, now = Date.now();
+  const ago = t => { const m = Math.max(0, Math.round((now - t) / 6e4)); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const late = t => t == null || now - t > GL.STALE * 6e4;
+  const ran = sm => sm && sm.synced_at && isFinite(Date.parse(sm.synced_at)) ? Date.parse(sm.synced_at) : null;
+  const sys = [];
+  if (gv.gl) sys.push({ label: 'Growlink', src: 'growlink', at: gv.at, note: gv.note, job: ran(G.meta), jobNote: G.meta && G.meta.note });
+  if (gv.sub) { const sm = (G.subMeta || []).find(q => q && q.source === gv.sub.source); sys.push({ label: gv.sub.label, src: gv.sub.source, at: gv.sub.at, note: gv.sub.note, job: ran(sm), jobNote: sm && sm.note }); }
+  let h = `<h4><span>${esc(name)}</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4><div class="rows ovrd">`;
+  for (const s of sys) {
+    h += `<span class="sys">${esc(s.label)}</span><b${late(s.at) ? ' class="late"' : ''}>${esc(s.at == null ? 'No reading' : `${CM.glClock(s.at, now)}, ${ago(s.at)}`)}</b>`;
+    for (const t of gv.tiles.filter(q => (q.src || 'growlink') === s.src)) {
+      const of = t.sensors.length > 1 && t.at != null ? `, ${t.n} of ${t.sensors.length} reading` : '';
+      h += `<span>${esc(t.label)}</span><b${t.stale ? ' class="late"' : ''}>${esc(t.at == null ? 'No reading' : CM.glClock(t.at, now) + of)}</b>`;
+    }
+    // while the system reads, each of its probes or sensors that doesn't, once: stopped, out of the media, or reading 0
+    const row = G.rows && G.rows[id];
+    if (!late(s.at) && row && Array.isArray(row.sensors)) {
+      const by = new Map();
+      const all = row.sensors.filter(q => q && GL.LABEL[q.m] && (q.src || 'growlink') === s.src)
+        .flatMap(q => Array.isArray(q.parts) && q.parts.length ? q.parts.map(x => ({ ...x, m: q.m })) : [q]);
+      for (const x of all) {
+        const k = `${x.name || ''}\u0000${x.module || ''}`, a = x.at && isFinite(Date.parse(x.at)) ? Date.parse(x.at) : null;
+        const o = by.get(k) || { name: x.name || '', at: null, out: false, zero: true, sub: false };
+        if (a != null && (o.at == null || a > o.at)) o.at = a;
+        if (x.out === true || (x.m === 'vwc' && typeof x.v === 'number' && x.v < GL.VWC_MIN)) o.out = true;
+        if (GL.DEAD0.includes(x.m)) { o.sub = true; if (x.v !== 0) o.zero = false; }
+        by.set(k, o);
+      }
+      for (const o of by.values()) {
+        const say = o.at == null ? 'No reading' : s.at - o.at > GL.STALE * 6e4 ? `Stopped ${CM.glClock(o.at, now)}` : o.out ? 'Out of the media' : o.sub && o.zero ? 'Reads 0' : '';
+        if (say) h += `<span class="sub">${esc(o.name || 'A sensor')}</span><b class="late">${esc(say)}</b>`;
+      }
+    }
+  }
+  h += '</div>';
+  for (const s of sys) {
+    if (s.job != null && late(s.job)) h += `<p class="warn">The ${esc(s.label)} job last ran ${esc(CM.glClock(s.job, now))}${s.jobNote ? `: ${esc(s.jobNote)}` : ''}</p>`;
+    if (s.note) h += `<p class="muted">${esc(s.note)}</p>`;
+  }
+  return h;
 }
 function ovRoomsHTML(groups, today) {
   const G = S.ovGl, now = Date.now(), GL = CM.GL;
