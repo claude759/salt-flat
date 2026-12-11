@@ -773,6 +773,21 @@ const capZ = CM.place([{ zone: 1, strain: 'A', lights: 9 }, { zone: 2, strain: '
 const cap = CM.capacity(capL, capZ);
 assert.deepEqual(cap.map(c => [c.letter, c.zone, c.has, c.used, c.over]), [['A', 1, 3, 9, true], ['B', 0, 8, 0, false], ['C', 3, null, 0, false]],
   'traced fixtures, else typed lights; zone 1 sits on its first table (A), as the map draws it; over when given more than it has'); n++;
+{ // a room's lights beside its name (Gianni, 2026-12-11: "Can we show the number of lights to the right of each room button?")
+  const tabsRL = [{ start: '2026-10-02', lights: 48 }, { start: '2026-11-08', lights: 54 }, { start: '2026-12-01', lights: 45, repeatOf: 'Room 1 (2)' }];
+  const tr = { tables: [{ n: 1, light_spots: [[1, 1], [1, 2]] }, { n: 2, light_spots: [[2, 1]] }] }, ty = { tables: [{ n: 1, light_spots: [[1, 1]] }, { n: 2, lights: 8 }] };
+  assert.deepEqual(CM.roomLights(tr, tabsRL, 40), { n: 3, src: 'diagram', sheet: { n: 54, day: '2026-11-08' } }, 'every table traced: the diagram, with the last trim sheet that is not a copy'); n++;
+  assert.deepEqual(CM.roomLights(ty, null, 40), { n: 9, src: 'typed', sheet: null }, 'traced or typed on every table: no trim sheets needed'); n++;
+  assert.deepEqual(CM.roomLights(capL, tabsRL, 40), { n: 54, src: 'sheet', sheet: { n: 54, day: '2026-11-08' } }, 'a table with none: the last trim sheet'); n++;
+  assert.equal(CM.roomLights(capL, null, 40), null, 'nothing while its trim sheets are still being read'); n++;
+  assert.deepEqual(CM.roomLights(capL, [], 6), { n: 6, src: 'zones', sheet: null }, 'no trim sheet: what the zones give this run'); n++;
+  assert.equal(CM.roomLights({ tables: [] }, [], 0), null, 'nothing known: nothing shown'); n++;
+  assert.deepEqual(CM.roomLights({ tables: [{ n: 1, lights: 4 }, { n: 2, floor: true }] }, [], 0), { n: 4, src: 'typed', sheet: null }, 'a floor spot needs no lights'); n++;
+  ok(/<td class="rm">\$\{btn\}\$\{roomLtHTML\(room, V, today\)\}\$\{ovxRoomPill\(V, RN\)\}<\/td>/.test(html), 'the Overview shows the lights beside each room');
+  ok(/<div class="ot-c ot-rm\$\{f\}"><div class="rl">\$\{btn\}\$\{roomLtHTML\(room, V, today\)\}<\/div>/.test(html), 'and so does the timeline');
+  ok(/!CM\.roomLights\(x\.room\.layout, \[\], 0\) && !\(S\.hist\[x\.room\.id\] && S\.hist\[x\.room\.id\]\.data\)\) loadHistory\(x\.room\.id\)/.test(html), 'the Overview reads the trim sheets of a room whose tables have no lights');
+  ok(/trim sheet says \$\{num\(L\.sheet\.n\)\}/.test(html) && /class="lt" title="\$\{esc\(t\)\}"/.test(html), 'the hover says where the count comes from, and a trim sheet that differs');
+}
 const Cn = CM.cycle(room, P, today), Tn = CM.tasks(room, Cn, [], today);
 assert.deepEqual(CM.comingUp(Cn, Tn, today, 30).map(x => [x.date, x.text]), [['2026-11-24', 'FINAL LEAF PULL'], ['2026-12-08', 'HARVEST'], ['2026-12-18', 'TRIM']].filter(x => x[0] <= CM.addDays(today, 30))); n++;
 assert.deepEqual(CM.comingUp(Cn, Tn, today, 0).map(x => x.text), ['FINAL LEAF PULL'], 'Today: only today'); n++;
