@@ -16,6 +16,11 @@
 --   the days it went into flower and was harvested, its dry flower in grams, its test (THC and terpene percents, the lab or
 --   smoke test in words). Read by the people of its facility; changed by those who check off tasks there (cult_can_work),
 --   only through cult_pheno_run_save and cult_pheno_run_delete (cult_run_save and cult_run_delete are the room runs').
+--   Its smoke test too (added 2026-12-11, Gianni of Carlos's pheno log: "carlos sent me this, we should save the data, this is
+--   what the call section will look like"; Victoria: "Testing=smoking all of them. Different from lab testing"): after the run
+--   is trimmed each pheno is rolled up and smoked and scored 1 to 5 in half points on its nose, grind, taste, smoothness and
+--   uniqueness (out of 25), with notes on its look, its terpenes and its traits and a star; scored_by and scored_at say who
+--   scored it and when (set by the save when a score changes). Its weight is dry_g; the call it led to is the pheno's (stage).
 -- Every add, change, removal and put back keeps the row before and after in cult_strain_edits (kind 'run' joins 'strain',
 --   'hunt' and 'pheno'); cult_hunt_history reads a hunt's (itself, its phenos, their runs) to those who record hunts there, and
 --   cult_hunt_restore puts any of them back as it was after one of those edits, through the same saves (their checks, a new
@@ -61,6 +66,25 @@ create table if not exists public.cult_pheno_runs (
   deleted_by text, deleted_at timestamptz
 );
 create unique index if not exists cult_pheno_runs_num on public.cult_pheno_runs (pheno_id, run) where deleted_at is null;
+-- the smoke test (added 2026-12-11)
+alter table public.cult_pheno_runs add column if not exists nose numeric(2,1);
+alter table public.cult_pheno_runs add column if not exists grind numeric(2,1);
+alter table public.cult_pheno_runs add column if not exists taste numeric(2,1);
+alter table public.cult_pheno_runs add column if not exists smooth numeric(2,1);
+alter table public.cult_pheno_runs add column if not exists uniq numeric(2,1);
+alter table public.cult_pheno_runs add column if not exists look text;
+alter table public.cult_pheno_runs add column if not exists terp_notes text;
+alter table public.cult_pheno_runs add column if not exists traits text;
+alter table public.cult_pheno_runs add column if not exists starred boolean not null default false;
+alter table public.cult_pheno_runs add column if not exists scored_by text;
+alter table public.cult_pheno_runs add column if not exists scored_at timestamptz;
+alter table public.cult_pheno_runs drop constraint if exists cult_pheno_runs_scores_ok;
+alter table public.cult_pheno_runs add constraint cult_pheno_runs_scores_ok check (
+  (nose is null or (nose between 1 and 5 and nose * 2 = trunc(nose * 2))) and (grind is null or (grind between 1 and 5 and grind * 2 = trunc(grind * 2)))
+  and (taste is null or (taste between 1 and 5 and taste * 2 = trunc(taste * 2))) and (smooth is null or (smooth between 1 and 5 and smooth * 2 = trunc(smooth * 2)))
+  and (uniq is null or (uniq between 1 and 5 and uniq * 2 = trunc(uniq * 2))));
+alter table public.cult_pheno_runs drop constraint if exists cult_pheno_runs_notes_ok;
+alter table public.cult_pheno_runs add constraint cult_pheno_runs_notes_ok check (length(look) <= 500 and length(terp_notes) <= 500 and length(traits) <= 500);
 create index if not exists cult_pheno_runs_hunt on public.cult_pheno_runs (hunt_id);
 alter table public.cult_pheno_runs enable row level security;
 revoke all on table public.cult_pheno_runs from anon, authenticated;
@@ -236,6 +260,7 @@ declare
   who text := public.cult_jwt_email(); la date := (now() at time zone 'America/Los_Angeles')::date;
   v_id bigint; x public.cult_pheno_runs; ph public.cult_phenos; h public.cult_hunts; m jsonb; saved public.cult_pheno_runs;
   rn numeric; rm text; pl numeric; fd date; hd date; dg numeric; th numeric; tp numeric; ts text; k text;
+  sc numeric[]; lk text; tn text; tr text; st boolean; sby text; sat timestamptz;
 begin
   if not public.cult_can_work() then raise exception 'Only people who check off tasks record pheno hunts'; end if;
   if p is null or jsonb_typeof(p) <> 'object' then raise exception 'Nothing to save'; end if;
@@ -245,7 +270,9 @@ begin
     select * into x from public.cult_pheno_runs where id = v_id and deleted_at is null for update;
     if x.id is null then raise exception 'No such run (it may have been removed)'; end if;
     m := jsonb_build_object('pheno_id', x.pheno_id, 'run', x.run, 'room', x.room, 'plants', x.plants, 'flowered', x.flowered,
-      'harvested', x.harvested, 'dry_g', x.dry_g, 'thc', x.thc, 'terps', x.terps, 'test', x.test) || (p - 'id' - 'pheno_id');
+      'harvested', x.harvested, 'dry_g', x.dry_g, 'thc', x.thc, 'terps', x.terps, 'test', x.test)
+      || jsonb_build_object('nose', x.nose, 'grind', x.grind, 'taste', x.taste, 'smooth', x.smooth, 'uniq', x.uniq, 'look', x.look,
+        'terp_notes', x.terp_notes, 'traits', x.traits, 'starred', x.starred) || (p - 'id' - 'pheno_id');
   else
     m := p - 'id';
   end if;
@@ -253,11 +280,29 @@ begin
   if ph.id is null then raise exception 'No such pheno (it may have been removed)'; end if;
   select * into h from public.cult_hunts where id = ph.hunt_id and deleted_at is null;
   if h.id is null or not (h.site = any(public.cult_my_sites())) then raise exception 'No such pheno hunt'; end if;
-  foreach k in array array['run', 'plants', 'dry_g', 'thc', 'terps'] loop
+  foreach k in array array['run', 'plants', 'dry_g', 'thc', 'terps', 'nose', 'grind', 'taste', 'smooth', 'uniq'] loop
     if m ? k and jsonb_typeof(m->k) not in ('number', 'null') then
-      raise exception '% is a number', case k when 'run' then 'The run' when 'plants' then 'Plants' when 'dry_g' then 'Dry flower' when 'thc' then 'THC' else 'Terpenes' end;
+      raise exception '% is a number', case k when 'run' then 'The run' when 'plants' then 'Plants' when 'dry_g' then 'Dry flower' when 'thc' then 'THC'
+        when 'terps' then 'Terpenes' when 'nose' then 'Nose' when 'grind' then 'Grind' when 'taste' then 'Taste' when 'smooth' then 'Smoothness' else 'Uniqueness' end;
     end if;
   end loop;
+  if m ? 'starred' and jsonb_typeof(m->'starred') not in ('boolean', 'null') then raise exception 'The star is on or off'; end if;
+  -- the smoke test: each score 1 to 5 in half points, all five or none
+  sc := array[(m->>'nose')::numeric, (m->>'grind')::numeric, (m->>'taste')::numeric, (m->>'smooth')::numeric, (m->>'uniq')::numeric];
+  if exists (select 1 from unnest(sc) v where v is not null and (v < 1 or v > 5 or v * 2 <> trunc(v * 2))) then
+    raise exception 'A score is 1 to 5, in half points';
+  end if;
+  if (select count(*) from unnest(sc) v where v is not null) not in (0, 5) then
+    raise exception 'Score all five (nose, grind, taste, smoothness, uniqueness), or none';
+  end if;
+  lk := nullif(btrim(coalesce(m->>'look', '')), ''); tn := nullif(btrim(coalesce(m->>'terp_notes', '')), ''); tr := nullif(btrim(coalesce(m->>'traits', '')), '');
+  if length(lk) > 500 or length(tn) > 500 or length(tr) > 500 then raise exception 'Each note is up to 500 characters'; end if;
+  st := coalesce((m->>'starred')::boolean, false);
+  -- who scored it and when: kept until a score changes
+  sby := x.scored_by; sat := x.scored_at;
+  if sc is distinct from array[x.nose, x.grind, x.taste, x.smooth, x.uniq] then
+    if sc[1] is null then sby := null; sat := null; else sby := who; sat := now(); end if;
+  end if;
   rn := (m->>'run')::numeric;
   if rn is null then
     select coalesce(max(r.run), 0) + 1 into rn from public.cult_pheno_runs r where r.pheno_id = ph.id and r.deleted_at is null;
@@ -283,12 +328,15 @@ begin
   ts := nullif(btrim(coalesce(m->>'test', '')), '');
   if length(ts) > 500 then raise exception 'The test notes are up to 500 characters'; end if;
   if v_id is null then
-    insert into public.cult_pheno_runs (pheno_id, hunt_id, site, run, room, plants, flowered, harvested, dry_g, thc, terps, test, created_by)
-    values (ph.id, h.id, h.site, rn::int, rm, pl::int, fd, hd, round(dg, 1), round(th, 2), round(tp, 2), ts, who) returning * into saved;
+    insert into public.cult_pheno_runs (pheno_id, hunt_id, site, run, room, plants, flowered, harvested, dry_g, thc, terps, test,
+      nose, grind, taste, smooth, uniq, look, terp_notes, traits, starred, scored_by, scored_at, created_by)
+    values (ph.id, h.id, h.site, rn::int, rm, pl::int, fd, hd, round(dg, 1), round(th, 2), round(tp, 2), ts,
+      sc[1], sc[2], sc[3], sc[4], sc[5], lk, tn, tr, st, sby, sat, who) returning * into saved;
     insert into public.cult_strain_edits (kind, row_id, before, after, edited_by) values ('run', saved.id, null, public.cult_strain_snap(to_jsonb(saved)), who);
   else
     update public.cult_pheno_runs set run = rn::int, room = rm, plants = pl::int, flowered = fd, harvested = hd, dry_g = round(dg, 1),
-      thc = round(th, 2), terps = round(tp, 2), test = ts, updated_by = who, updated_at = now()
+      thc = round(th, 2), terps = round(tp, 2), test = ts, nose = sc[1], grind = sc[2], taste = sc[3], smooth = sc[4], uniq = sc[5],
+      look = lk, terp_notes = tn, traits = tr, starred = st, scored_by = sby, scored_at = sat, updated_by = who, updated_at = now()
      where id = v_id returning * into saved;
     if public.cult_strain_snap(to_jsonb(saved)) <> public.cult_strain_snap(to_jsonb(x)) then
       insert into public.cult_strain_edits (kind, row_id, before, after, edited_by) values ('run', v_id, public.cult_strain_snap(to_jsonb(x)), public.cult_strain_snap(to_jsonb(saved)), who);
@@ -372,7 +420,9 @@ begin
       'tag', a->'tag', 'cloned', a->'cloned', 'mom_loc', a->'mom_loc', 'mom_tag', a->'mom_tag', 'called', a->'called'));
   else
     return public.cult_pheno_run_save(jsonb_build_object('id', e.row_id, 'run', a->'run', 'room', a->'room', 'plants', a->'plants', 'flowered', a->'flowered',
-      'harvested', a->'harvested', 'dry_g', a->'dry_g', 'thc', a->'thc', 'terps', a->'terps', 'test', a->'test'));
+      'harvested', a->'harvested', 'dry_g', a->'dry_g', 'thc', a->'thc', 'terps', a->'terps', 'test', a->'test')
+      || jsonb_build_object('nose', a->'nose', 'grind', a->'grind', 'taste', a->'taste', 'smooth', a->'smooth', 'uniq', a->'uniq', 'look', a->'look',
+        'terp_notes', a->'terp_notes', 'traits', a->'traits', 'starred', coalesce(a->'starred', 'false'::jsonb)));
   end if;
 end $$;
 revoke all on function public.cult_hunt_restore(bigint) from public, anon;

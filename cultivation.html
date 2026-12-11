@@ -1047,6 +1047,16 @@
   .gn-mn{font-size:13px;color:var(--muted);margin:0 0 8px}
   .gn-notes{white-space:pre-wrap;font-size:13px}
   .gn-acts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+  .gn-sc{display:block;background:none;border:0;padding:0;margin:0 0 3px;font:inherit;font-weight:700;font-size:13.5px;color:var(--text);cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap}
+  span.gn-sc{cursor:default} .gn-sc small,.gn-pt td .gn-sc small{display:inline;font-size:11.5px;font-weight:500;color:var(--muted);margin-left:1px} .gn-star{font-style:normal;color:var(--amber);margin-left:5px}
+  .gn-scr{display:grid;gap:6px;margin:4px 0 12px} .gn-srow{display:flex;align-items:center;gap:10px;justify-content:space-between}
+  .gn-srow>span:first-child{font-size:12.5px;color:var(--muted);min-width:84px} .gn-ss button{padding:4px 0;min-width:30px;font-size:12.5px;font-variant-numeric:tabular-nums}
+  .gn-stot{border-top:1px solid var(--line);padding-top:7px} .gn-stot b{font-size:18px;font-variant-numeric:tabular-nums} .gn-stot b small{font-size:12px;font-weight:500;color:var(--muted);margin-left:2px}
+  .gn-form label.gn-chk{flex-direction:row;align-items:center;gap:7px;align-self:end;padding-bottom:6px;color:var(--text);font-size:13px;cursor:pointer}
+  .gn-form label.gn-chk input{width:auto;flex:none;margin:0} .gn-form label.gn-chk span{white-space:nowrap}
+  .gn-sfc{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 0} .gn-sfc>span:first-child{font-size:12.5px;color:var(--muted)}
+  .gn-sfby{font-size:12px;color:var(--muted);margin-top:8px} .gn-sfr{margin:0 0 10px}
+  @media (max-width:520px){ .gn-srow{flex-direction:column;align-items:stretch;gap:3px} .gn-ss{display:flex} .gn-ss button{flex:1;min-width:0} }
   .gn-form{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
   .gn-form label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}
   .gn-form label.w{grid-column:1/-1}
@@ -3202,6 +3212,10 @@ const CM = (() => {
   // cross popped from seed, its seedlings numbered phenos (cult_phenos), each growing, rerun, fast track, keeper or kill.
   const GEN_STATUS = [['heavy', 'Heavy rotation'], ['light', 'Light rotation'], ['seasonal', 'Seasonal'], ['breeding', 'Breeding'], ['testing', 'Testing'], ['kill', 'Kill']];
   const GEN_STAGE = [['growing', 'Growing'], ['rerun', 'Rerun'], ['fast', 'Fast track'], ['keeper', 'Keeper'], ['kill', 'Kill']];
+  // the smoke test's five scores, each 1 to 5 in half points, out of 25 (Carlos's pheno log); a total only when all five are in
+  const SCORE_CATS = [['nose', 'Nose'], ['grind', 'Grind'], ['taste', 'Taste'], ['smooth', 'Smoothness'], ['uniq', 'Uniqueness']];
+  const scoreTotal = r => (r && SCORE_CATS.every(([k]) => r[k] != null && r[k] !== '' && Number.isFinite(+r[k])) ? SCORE_CATS.reduce((a, [k]) => a + +r[k], 0) : null);
+  const scoreNum = t => (t == null ? '' : String(Math.round(t * 2) / 2));
   const MOMS = /\bmoms?\b|mother/i;   // a Metrc location for mothers (the veg pages' rule)
   const KORD = { flower: 0, veg: 1, moms: 2 };
   // a Metrc strain named for a cross ("Riptide X TB", "Wizzy x Zoap"): a hunt's plants
@@ -3424,8 +3438,11 @@ const CM = (() => {
     const flowered = runs.length > 0 || R.some(r => r.flowered || r.room) || mtR.length > 0;
     const hvRun = runs.find(r => r.harvested), hvTyped = R.filter(r => isDay(r.harvested)).sort((a, b) => (a.harvested < b.harvested ? -1 : 1))[0];
     const hvMt = mtR.filter(r => r.harvested).sort((a, b) => (a.harvested < b.harvested ? -1 : 1))[0];
-    const harvested = !!hvRun || !!hvTyped || !!hvMt;
-    const weighed = R.filter(r => r.dry_g != null), tested = R.filter(r => r.thc != null || r.terps != null || (r.test && String(r.test).trim()));
+    const smokedR = R.filter(r => scoreTotal(r) != null), smokedN = new Set(smokedR.map(r => r.pheno_id)).size;
+    const harvested = !!hvRun || !!hvTyped || !!hvMt || smokedR.length > 0;
+    const weighed = R.filter(r => r.dry_g != null), labT = R.filter(r => r.thc != null || r.terps != null || (r.test && String(r.test).trim()));
+    const tested = R.filter(r => labT.includes(r) || scoreTotal(r) != null);
+    const bestR = smokedR.map(r => ({ t: scoreTotal(r), p: P.find(y => y.id === r.pheno_id) })).filter(b => b.p).sort((a, b) => b.t - a.t || a.p.num - b.p.num)[0] || null;
     const lateNow = runs.filter(r => r.n >= 2 && r.now > 0), typedNow = R.filter(r => r.run >= 2 && isDay(r.flowered) && r.flowered <= today && !r.harvested);
     const mtNow = mtR.filter(r => r.run >= 2 && r.now > 0);
     const seedNow = (seed && seed.now > 0) || R.some(r => r.run === 1 && isDay(r.flowered) && r.flowered <= today && !r.harvested) || mtR.some(r => r.run === 1 && r.now > 0);
@@ -3441,7 +3458,7 @@ const CM = (() => {
     else group = 'pop';
     const lastRun = Math.max(1, ...runs.map(r => r.n), ...R.map(r => r.run), ...mtR.map(r => r.run));
     const run = group === 'rerun' ? Math.max(...lateNow.map(r => r.n), ...typedNow.map(r => r.run), ...mtNow.map(r => r.run)) : group === 'wait' ? lastRun + 1 : 1;
-    const nowStep = { pop: 3, seedlings: P.length ? (cloned ? 6 : 5) : 4, flower1: 6, wait: 6, rerun: 6, call: !weighed.length ? 8 : !tested.length ? 9 : 10, killed: 0, name: 11, named: 0 }[group];
+    const nowStep = { pop: 3, seedlings: P.length ? (cloned ? 6 : 5) : 4, flower1: 6, wait: 6, rerun: 6, call: smokedR.length ? 10 : !weighed.length ? 8 : !tested.length ? 9 : 10, killed: 0, name: 11, named: 0 }[group];
     // the 11 steps: [done, the words, the line under them]
     const D = d => (isDay(d) ? short(d) : '');
     const momWhere = moms.where.length ? moms.where : [...new Set([...P.map(p => p.mom_loc), ...P.flatMap(p => (PM[p.id] ? PM[p.id].moms.filter(m => m.phase !== 'destroyed').map(m => m.where) : []))].filter(Boolean))];
@@ -3464,7 +3481,8 @@ const CM = (() => {
       [flowered, flowered ? 'Flowered' : 'Not in flower', flowerW],
       [harvested, harvested ? 'Harvested' : 'Not harvested', hvCard],
       [weighed.length > 0, weighed.length ? 'Trimmed' : 'Not weighed', weighed.length ? `${plural(weighed.length, 'run')} weighed` : harvested ? 'no weights written down' : ''],
-      [tested.length > 0, tested.length ? 'Tested' : 'Not tested', tested.length ? `${plural(tested.length, 'run')} tested` : harvested ? 'no results written down' : ''],
+      [tested.length > 0, labT.length ? 'Tested' : smokedR.length ? 'Smoked' : 'Not tested', tested.length ? [smokedN ? `${smokedN}${P.length > smokedN ? ` of ${P.length}` : ''} scored` : '',
+        bestR ? `best #${bestR.p.num} ${scoreNum(bestR.t)}` : '', labT.length ? `${plural(labT.length, 'run')} tested` : ''].filter(Boolean).join(' · ') : harvested ? 'no results written down' : ''],
       [!!callW, callW ? 'Calls made' : 'No calls', callW],
       [named.length > 0, named.length ? `#${named[0].num} is ${nm(named[0])}` : keepers.length ? `#${keepers[0].num} keeper` : 'No keeper',
         named.length > 1 ? `and ${named.slice(1).map(p => `#${p.num} ${nm(p)}`).join(', ')}` : keepers.length > named.length ? 'not named yet' : ''],
@@ -3480,7 +3498,7 @@ const CM = (() => {
       flower1: ['In flower', seed ? seed.where : ''],
       wait: [`Run ${run} waiting`, [moms.now ? `${plural(moms.now, 'mom')} in ${moms.whereNow.join(', ')}` : '', veg.n ? `${veg.n} in veg` : ''].filter(Boolean).join(' · ') || 'for a room'],
       rerun: [`Run ${run} in flower`, lateNow[0] ? lateNow[0].where : typedNow[0] ? typedNow[0].room || '' : mtNow[0] ? mtNow[0].where : ''],
-      call: [!weighed.length ? 'Not weighed' : !tested.length ? 'Not tested' : 'No calls', hvW ? `harvested ${hvW}` : 'harvested'],
+      call: [smokedR.length ? 'No calls' : !weighed.length ? 'Not weighed' : !tested.length ? 'Not tested' : 'No calls', smokedR.length ? `${smokedN} smoked` : hvW ? `harvested ${hvW}` : 'harvested'],
       name: [`${pnums(unnamed)} keeper`, 'not named yet'],
     };
     const reach = Math.max(nowStep, ...steps.map((s, i) => (s[0] ? i + 1 : 0)));
@@ -3501,7 +3519,7 @@ const CM = (() => {
       const r = lateNow[0], t = typedNow[0], m = mtNow[0];
       say = [r ? `${r.now} in ${r.where} since ${D(r.day)}` : t ? `run ${t.run} in ${t.room || 'flower'} since ${D(t.flowered)}` : `${m.now} in ${m.where} since ${D(m.day)}`, stg].filter(Boolean).join(' · ');
     } else if (group === 'wait') say = [stg, moms.now ? `${plural(moms.now, 'mom')} in ${moms.whereNow.join(', ')}` : '', veg.n ? `${veg.n} in veg` : ''].filter(Boolean).join(' · ');
-    else if (group === 'call') say = [`Harvested${hvW ? ' ' + hvW : ''}`, 'no calls yet'].join(' · ');
+    else if (group === 'call') say = [`Harvested${hvW ? ' ' + hvW : ''}`, smokedN ? `${smokedN} smoked` : '', 'no calls yet'].filter(Boolean).join(' · ');
     else if (group === 'killed') say = [`All ${P.length} killed`, moms.destroyed.n ? `moms destroyed ${D(moms.destroyed.last)}` : ''].filter(Boolean).join(' · ');
     else if (group === 'name') { const L = keepers.filter(p => p.strain_id == null); say = `${pnums(L)} keeper${L.length === 1 ? '' : 's'}, not named yet`; }
     else say = named.map(p => { const s = cat.get(p.strain_id); return `#${p.num} is ${s ? s.name : 'a strain'}${s && s.code ? ` (${s.code})` : ''}`; }).join(' · ');
@@ -3514,7 +3532,9 @@ const CM = (() => {
   const HUNT_FIELDS = {
     hunt: [['name', 'Cross'], ['site', 'Facility'], ['seeds', 'Seeds popped'], ['sprouted', 'Sprouted'], ['popped', 'Popped'], ['status', 'Status'], ['metrc', 'Metrc names'], ['notes', 'Notes']],
     pheno: [['num', 'Number'], ['stage', 'Call'], ['called', 'Called on'], ['tag', 'Tag'], ['cloned', 'Clones cut'], ['mom_loc', 'Mom kept in'], ['mom_tag', "Mom's tag"], ['strain_id', 'Became'], ['notes', 'Notes']],
-    run: [['run', 'Run'], ['room', 'Where'], ['plants', 'Plants'], ['flowered', 'Into flower'], ['harvested', 'Harvested'], ['dry_g', 'Dry flower'], ['thc', 'THC'], ['terps', 'Terpenes'], ['test', 'Test']],
+    run: [['run', 'Run'], ['room', 'Where'], ['plants', 'Plants'], ['flowered', 'Into flower'], ['harvested', 'Harvested'], ['dry_g', 'Dry flower'], ['thc', 'THC'], ['terps', 'Terpenes'], ['test', 'Test'],
+      ['nose', 'Nose'], ['grind', 'Grind'], ['taste', 'Taste'], ['smooth', 'Smoothness'], ['uniq', 'Uniqueness'], ['look', 'Look'], ['terp_notes', 'Terpene notes'],
+      ['traits', 'Traits'], ['starred', 'Star']],
   };
   function huntEditSay(e, o) {
     const a = (e && e.after) || {}, b = e && e.before, x = { ...b, ...a };
@@ -3529,6 +3549,7 @@ const CM = (() => {
       if (k === 'tag' || k === 'mom_tag') return '…' + String(v).slice(-6);
       if (k === 'dry_g') return `${+v} g`;
       if (k === 'thc' || k === 'terps') return `${+v}%`;
+      if (k === 'starred') return v ? 'on' : 'off';
       if (isDay(v)) return short(v);
       return Array.isArray(v) ? v.join(', ') : String(v);
     };
@@ -3536,7 +3557,7 @@ const CM = (() => {
     if (!b.deleted_at && a.deleted_at) return { who, what: 'removed', changes: [] };
     if (b.deleted_at && !a.deleted_at) return { who, what: 'put back', changes: [] };
     const same = (p, q) => JSON.stringify(p == null || p === '' ? null : p) === JSON.stringify(q == null || q === '' ? null : q);
-    const changes = (HUNT_FIELDS[e.kind] || []).filter(([k]) => !same(b[k], a[k])).map(([k, w]) => (k === 'notes' || k === 'test' ? `${w} changed` : `${w} ${val(k, b[k])} → ${val(k, a[k])}`));
+    const changes = (HUNT_FIELDS[e.kind] || []).filter(([k]) => !same(b[k], a[k])).map(([k, w]) => (['notes', 'test', 'look', 'terp_notes', 'traits'].includes(k) ? `${w} changed` : `${w} ${val(k, b[k])} → ${val(k, a[k])}`));
     return { who, what: changes.length ? 'changed' : 'saved', changes };
   }
 
@@ -3828,7 +3849,7 @@ const CM = (() => {
         if (t && (t.kind === 'own' || t.kind === 'share')) break;
       }
       w.labs = o.labs && isDay(w.harvested) ? runLabs(o.labs, { site: w.site, roomKeys: w.rooms.map(id => String(id).slice(1).toUpperCase()), harvested: w.harvested, next }, nm) : null;
-      const dry = w.typed.filter(r => r.dry_g != null), typedT = w.typed.filter(r => r.thc != null || r.terps != null || (r.test && String(r.test).trim()));
+      const dry = w.typed.filter(r => r.dry_g != null), typedT = w.typed.filter(r => r.thc != null || r.terps != null || (r.test && String(r.test).trim())), smoked = w.typed.filter(r => scoreTotal(r) != null);
       const s = [];
       // 6 flower
       const fd = !!(w.day || w.plants || w.where);
@@ -3858,8 +3879,16 @@ const CM = (() => {
         eSay = v.length ? `THC ${a === b ? pct(a) : `${pct(a)} to ${pct(b)}`}` : 'Tested';
         eSub = [`lab ${D(fl.map(y => y.completed).filter(isDay).sort().pop())}`, fl.some(y => /fail/i.test(y.result || '')) ? 'failed' : fl.every(y => /pass/i.test(y.result || '')) ? 'passed' : ''].filter(Boolean).join(' · ');
       } else if (ot.length) { eSay = 'No flower test'; eSub = ot.map(y => `${labType(y.type)} ${pct(y.thc)} THC ${D(y.completed)}`).join(' · '); }
-      const eCard = !typedT.length && fl.length ? ['lab result', fl.some(y => /fail/i.test(y.result || '')) ? 'failed' : fl.every(y => /pass/i.test(y.result || '')) ? 'passed' : ''].filter(Boolean).join(' · ') : eSub;
-      s.push([ed, eSay, eCard, ot.length ? eSub : 'no lab result or written down', false, !typedT.length && fl.length ? D(fl.map(y => y.completed).filter(isDay).sort().pop()) : '']);
+      // its smoke test (Victoria, 2026-12-11: "Testing=smoking all of them. Different from lab testing"): how many were scored, the best
+      const ofN = w.n === 1 ? P.length : w.phenos.length;
+      const best = smoked.map(r => ({ t: scoreTotal(r), p: P.find(y => y.id === r.pheno_id) })).filter(b => b.p).sort((a, b) => b.t - a.t || a.p.num - b.p.num)[0] || null;
+      const bestW = best ? `best #${best.p.num} ${scoreNum(best.t)}` : '';
+      const smW = smoked.length ? [`${smoked.length}${ofN > smoked.length ? ` of ${ofN}` : ''} scored`, bestW].filter(Boolean).join(' · ') : '';
+      if (!ed && smoked.length) { ed = true; eSay = 'Smoked'; eSub = smW; }
+      const eLab = !typedT.length && fl.length ? ['lab result', fl.some(y => /fail/i.test(y.result || '')) ? 'failed' : fl.every(y => /pass/i.test(y.result || '')) ? 'passed' : ''].filter(Boolean).join(' · ') : eSub;
+      const eCard = (typedT.length || fl.length) && smoked.length ? [eLab, `${smoked.length} smoked`].filter(Boolean).join(' · ') : eLab;
+      const eDay = typedT.length ? '' : fl.length ? D(fl.map(y => y.completed).filter(isDay).sort().pop()) : span(smoked.map(r => (r.scored_at ? todayLA(new Date(r.scored_at)) : null)));
+      s.push([ed, eSay, eCard, ot.length ? eSub : 'no lab result or written down', false, eDay]);
       // 10 the calls made on it
       const cc = { keeper: 0, rerun: 0, fast: 0, kill: 0 };
       for (const p of w.calls) cc[p.stage]++;
@@ -3867,7 +3896,7 @@ const CM = (() => {
       s.push([!!cw, cw ? 'Calls made' : 'No calls', cw, 'none written down', false, span(w.calls.map(p => p.called))]);
       // where it is: the run the hunt is on (its now step), the runs before it gone past
       const DIDR = ['Flowered', 'Harvested', 'Trimmed', 'Tested', 'Calls made'];
-      const nowI = i !== ci ? 0 : group === 'call' ? (!s[2][0] ? 8 : !s[3][0] ? 9 : 10) : 6;
+      const nowI = i !== ci ? 0 : group === 'call' ? (smoked.length ? 10 : !s[2][0] ? 8 : !s[3][0] ? 9 : 10) : 6;
       const reach = i < ci ? 10 : Math.max(nowI, ...s.map((y, j) => (y[0] ? 6 + j : 0)));
       w.steps = s.map(([done, say, sub, miss, wait, when], j) => {
         const st = 6 + j, status = st === nowI ? 'now' : done ? 'done' : wait ? 'todo' : st < reach ? 'miss' : 'todo';
@@ -3905,7 +3934,7 @@ const CM = (() => {
         thc: typedT.length ? { v: typedT.length === 1 && typedT[0].thc != null ? pct(typedT[0].thc) : 'Tested', n: typedT.length === 1 ? String(typedT[0].test || '').trim() : `${plural(typedT.length, 'pheno')} tested` }
           : fl.length ? { v: eSay.replace(/^THC /, ''), n: eSub }
           : ot.length ? { v: '', n: `${ot.map(y => `${labType(y.type)} ${pct(y.thc)}`).join(' · ')}, not flower` } : { v: '', h: hd ? 'No lab result or written down' : '' },
-        calls: { v: calls },
+        calls: { v: calls || (smoked.length ? `${smoked.length} smoked` : ''), n: smoked.length ? [calls ? `${smoked.length} smoked` : '', bestW].filter(Boolean).join(' · ') : '', now: w.steps[4].status === 'now' },
       };
       if (w.n > 1) {
         const ph = w.phenos.length ? w.phenos : P.filter(p => p.stage === 'rerun' || p.stage === 'fast');
@@ -3916,7 +3945,7 @@ const CM = (() => {
     return L;
   }
 
-  return { isDay, addDays, diff, todayLA, short, span, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
@@ -11648,7 +11677,7 @@ async function genLoad(force) {
       genAll(() => sb.from('cult_strains').select('id,name,code,cross_of,finish_weeks,status,aliases,notes,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
       genAll(() => sb.from('cult_hunts').select('id,site,name,seeds,sprouted,popped,metrc,status,notes,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
       genAll(() => sb.from('cult_phenos').select('id,hunt_id,site,num,stage,notes,strain_id,tag,cloned,mom_loc,mom_tag,called,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
-      genAll(() => sb.from('cult_pheno_runs').select('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
+      genAll(() => sb.from('cult_pheno_runs').select('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,nose,grind,taste,smooth,uniq,look,terp_notes,traits,starred,scored_by,scored_at,created_by,created_at,updated_by,updated_at,deleted_by,deleted_at').order('id')),
       genAll(() => sb.from('cult_metrc_batches').select('license,location,batch,strain,planted').order('batch').order('location'))]);
   } catch (e) { res = [{ error: { message: String(e && e.message || e) } }]; }
   G.busy = false; G.at = Date.now();
@@ -12092,6 +12121,13 @@ function genPhenoTable(h, T, w, today, PM) {
     const a = [r.thc != null ? `THC ${+r.thc}%` : '', r.terps != null ? `terps ${+r.terps}%` : ''].filter(Boolean).join(' · ');
     return a || r.test ? `${esc(a)}${r.test ? `<small>${esc(r.test)}</small>` : ''}` : '';
   };
+  // a run's smoke test total out of 25 (and its star), opening its smoke test for those who record hunts
+  const scoreC = (p, r) => {
+    const t = r ? CM.scoreTotal(r) : null;
+    if (t == null) return '';
+    const in_ = `${CM.scoreNum(t)}<small>/25</small>${r.starred ? '<i class="gn-star" aria-label="starred">★</i>' : ''}`;
+    return w ? `<button type="button" class="gn-sc" data-gact="pscore" data-id="${p.id}" data-run="${r.run}" aria-label="${esc(`#${p.num} run ${r.run}: smoke test ${CM.scoreNum(t)} of 25`)}">${in_}</button>` : `<span class="gn-sc">${in_}</span>`;
+  };
   // a run's trim or test: written down, or (for those who record hunts) a way to write it down
   const runBtn = (p, r, run, html) => (!w ? html : r ? `<button type="button" class="gn-rb" data-gact="rform" data-id="${r.id}">${html || 'Add'}</button>` : `<button type="button" class="gn-rb add" data-gact="rform" data-p="${p.id}" data-run="${run}">Add</button>`);
   const seedF = sd ? `<span class="gn-mt" title="The cross's seedling run, in Metrc">${esc(genPlace({ site: sd.site, room: null, where: sd.where }, true))}<small>${esc(genDay(sd.day))} · seedling run</small></span>` : '';
@@ -12121,7 +12157,7 @@ function genPhenoTable(h, T, w, today, PM) {
       + `<td data-h="Flower">${flowerC(r1) || genMtFlower(m1) || seedF}</td><td data-h="Harvest">${harvestC(r1) || genMtHarvest(m1) || seedH}</td>`
       + `<td data-h="Trim">${trim1}</td>`
       + `<td data-h="Test">${r1 && testC(r1) ? runBtn(p, r1, 1, testC(r1)) : hv1 ? `${genLabHTML(F1.test)}${runBtn(p, r1, 1, '')}` : ''}</td>`
-      + `<td data-h="Call">${w ? `<button type="button" class="gn-st ${p.stage}" data-gact="pcall" data-id="${p.id}">${esc(lab)}</button>` : `<span class="gn-st ${p.stage}">${esc(lab)}</span>`}${p.called ? `<small>${esc(genDay(p.called))}</small>` : ''}</td>`
+      + `<td data-h="Call">${scoreC(p, r1)}${w ? `<button type="button" class="gn-st ${p.stage}" data-gact="pcall" data-id="${p.id}">${esc(lab)}</button>` : `<span class="gn-st ${p.stage}">${esc(lab)}</span>`}${p.called ? `<small>${esc(genDay(p.called))}</small>` : ''}</td>`
       + `<td data-h="Now" class="gn-pnow">${genPhenoNow(p, T, rs, w, today, pm)}</td></tr>`;
     // its later runs: written down, else Metrc's (up to 6 of them)
     const typedN = new Set(rs.map(r => r.run)), later = [...rs.filter(y => y.run >= 2).map(r => ({ r })), ...mts.filter(m => m.run >= 2 && !typedN.has(m.run)).slice(0, 6).map(m => ({ m }))]
@@ -12131,7 +12167,7 @@ function genPhenoTable(h, T, w, today, PM) {
       const Fx = genRunFacts(T, r ? r.run : m.run, p);
       if (r) {
         x += `<tr class="gn-rr"><td class="gn-pn">run ${r.run}<small>${rr}</small></td><td></td><td></td><td data-h="Flower">${flowerC(r)}</td><td data-h="Harvest">${harvestC(r)}</td>`
-          + `<td data-h="Trim">${trimC(r) || genSheetTrimHTML(Fx.trim, Fx.w)}</td><td data-h="Test">${testC(r) || genLabHTML(Fx.test)}</td><td colspan="2">${w ? `<button type="button" class="lnk2" style="margin:0" data-gact="rform" data-id="${r.id}">Edit run ${r.run}</button>` : ''}</td></tr>`;
+          + `<td data-h="Trim">${trimC(r) || genSheetTrimHTML(Fx.trim, Fx.w)}</td><td data-h="Test">${testC(r) || genLabHTML(Fx.test)}</td><td colspan="2">${scoreC(p, r)}${w ? `<button type="button" class="lnk2" style="margin:0" data-gact="rform" data-id="${r.id}">Edit run ${r.run}</button>` : ''}</td></tr>`;
       } else {
         x += `<tr class="gn-rr"><td class="gn-pn">run ${m.run}<small>${rr}</small></td><td></td><td></td><td data-h="Flower">${genMtFlower(m)}</td><td data-h="Harvest">${genMtHarvest(m)}</td>`
           + `<td data-h="Trim">${genSheetTrimHTML(Fx.trim, Fx.w) || genMtEst(m)}</td><td data-h="Test">${genLabHTML(Fx.test)}</td><td colspan="2">${w ? `<button type="button" class="lnk2" style="margin:0" data-gact="rform" data-p="${p.id}" data-run="${m.run}">Write down run ${m.run}</button>` : ''}</td></tr>`;
@@ -12454,11 +12490,89 @@ function genTagIn(inp, list, msg, what) {
   msg.textContent = m.length > 1 ? `${m.length} ${what} tags on the list end in ${t}. Type more of it.` : `No ${what} tag on the list ends in ${t}, and it isn't a whole Metrc tag. Kept ${was ? '…' + was.slice(-6) : 'none'}.`;
   inp.value = was; return null;
 }
-// a pheno's call, at once
-function genCallPop(p, anchor) {
-  genShow(`<h4><span>${esc(`#${p.num}'s call`)}</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
-    <span class="seg gn-sg" role="group" aria-label="${esc(`Call on #${p.num}`)}">${CM.GEN_STAGE.map(([v, l]) => `<button type="button" class="${v}" data-gstage="${v}" data-id="${p.id}" aria-pressed="${p.stage === v}">${esc(l)}</button>`).join('')}</span>
-    <div class="pickmsg" id="gc-msg"></div>`, anchor);
+// a pheno's smoke test and its call, the way Carlos keeps his pheno log (Gianni, 2026-12-11: "carlos sent me this, we should save
+// the data, this is what the call section will look like"): its weight, five scores 1 to 5 in half points (out of 25), notes on
+// its look, terpenes and traits, a star, and the call it led to. One run at a time, the last one harvested first; Save and score
+// the next number goes on down the hunt.
+function genScoreForm(p, anchor, want) {
+  const G = S.gen, h = (G.hunts || []).find(x => x.id === p.hunt_id);
+  if (!h) return;
+  const PM = genPM(h), T = genTrace(h, PM, true), mine = (G.runs || []).filter(x => x.pheno_id === p.id && !x.deleted_at);
+  const pm = PM[p.id] ? PM[p.id].runs.filter(m => !m.after) : [];
+  const nums = [...new Set([1, ...mine.map(r => r.run), ...pm.map(m => m.run)])].sort((a, b) => a - b);
+  const hvd = n => mine.some(r => r.run === n && r.harvested) || pm.some(m => m.run === n && m.harvested) || (T.rows || []).some(w => w.n === n && CM.isDay(w.harvested));
+  const run = want && nums.includes(want) ? want : [...nums].reverse().find(hvd) || nums[nums.length - 1];
+  const r = mine.find(x => x.run === run) || null;
+  const st = { stage: p.stage };
+  for (const [k] of CM.SCORE_CATS) st[k] = r && r[k] != null ? +r[k] : null;
+  const P = (G.phenos || []).filter(x => x.hunt_id === h.id && !x.deleted_at).sort((a, b) => a.num - b.num), next = P.find(x => x.num > p.num) || null;
+  const HALF = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+  const by = r && r.scored_by && r.scored_at ? `Scored by ${whoName(r.scored_by)} · ${CM.short(CM.todayLA(new Date(r.scored_at)))}` : '';
+  genShow(`<h4><span>${esc(`#${p.num}: smoke test and call`)}</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
+    ${nums.length > 1 ? `<div class="gn-sfr"><span class="seg" role="group" aria-label="Run">${nums.map(n => `<button type="button" data-sfrun="${n}" aria-pressed="${n === run}">Run ${n}</button>`).join('')}</span></div>` : ''}
+    <div class="gn-scr">${CM.SCORE_CATS.map(([k, l]) => `<div class="gn-srow"><span>${l}</span><span class="seg gn-ss" role="group" aria-label="${l}">${HALF.map(v => `<button type="button" data-sfk="${k}" data-sfv="${v}" aria-pressed="${st[k] === v}" aria-label="${l} ${v}">${v % 1 ? `${Math.floor(v)}½` : v}</button>`).join('')}</span></div>`).join('')}
+      <div class="gn-srow gn-stot"><span>Total</span><b id="sf-total"></b></div></div>
+    <div class="gn-form">
+      <label>Weight (g)<input type="number" id="sf-g" min="0" step="0.1" value="${r && r.dry_g != null ? esc(+r.dry_g) : ''}"></label>
+      <label class="gn-chk"><input type="checkbox" id="sf-star"${r && r.starred ? ' checked' : ''}><span>★ Star</span></label>
+      <label class="w">Look<textarea id="sf-look" class="ta" rows="2" maxlength="500" placeholder="Bag appeal, frost, color, nug structure">${esc((r && r.look) || '')}</textarea></label>
+      <label class="w">Terpene notes<input type="text" id="sf-tn" maxlength="500" placeholder="Gas, sour candy, pine" value="${esc((r && r.terp_notes) || '')}" autocomplete="off"></label>
+      <label class="w">Notable traits<textarea id="sf-tr" class="ta" rows="2" maxlength="500" placeholder="Structure, resin, vigor, stretch, resistance">${esc((r && r.traits) || '')}</textarea></label>
+    </div>
+    <div class="gn-sfc"><span>Call</span><span class="seg gn-sg" role="group" aria-label="${esc(`Call on #${p.num}`)}">${CM.GEN_STAGE.map(([v, l]) => `<button type="button" class="${v}" data-sfstage="${v}" aria-pressed="${p.stage === v}">${esc(l)}</button>`).join('')}</span></div>
+    ${by ? `<div class="gn-sfby">${esc(by)}</div>` : ''}
+    <div class="gn-acts"><button class="btn primary" type="button" id="sf-save">Save</button>${next ? `<button class="btn" type="button" id="sf-next">Save and score #${next.num}</button>` : ''}<button class="btn ghost" type="button" data-close>Cancel</button></div>
+    <div class="pickmsg" id="sf-msg"></div>`, anchor, { wide: true });
+  const pop = $('pop'), msg = $('sf-msg'), totEl = $('sf-total');
+  const showTot = () => {
+    const t = CM.scoreTotal(st), n = CM.SCORE_CATS.filter(([k]) => st[k] != null).length;
+    totEl.innerHTML = t != null ? `${CM.scoreNum(t)}<small>/25</small>` : `<small>${n} of 5 scored</small>`;
+  };
+  showTot();
+  for (const b of pop.querySelectorAll('[data-sfk]')) b.addEventListener('click', e => {
+    e.stopPropagation();
+    const k = b.dataset.sfk, v = +b.dataset.sfv;
+    st[k] = st[k] === v ? null : v;   // the same one again takes it off
+    for (const y of pop.querySelectorAll(`[data-sfk="${k}"]`)) y.setAttribute('aria-pressed', String(+y.dataset.sfv === st[k]));
+    msg.textContent = ''; showTot();
+  });
+  for (const b of pop.querySelectorAll('[data-sfstage]')) b.addEventListener('click', e => {
+    e.stopPropagation(); st.stage = b.dataset.sfstage;
+    for (const y of pop.querySelectorAll('[data-sfstage]')) y.setAttribute('aria-pressed', String(y.dataset.sfstage === st.stage));
+  });
+  for (const b of pop.querySelectorAll('[data-sfrun]')) b.addEventListener('click', e => { e.stopPropagation(); genScoreForm(p, anchor, +b.dataset.sfrun); });
+  const save = async (b, then) => {
+    const n = CM.SCORE_CATS.filter(([k]) => st[k] != null).length;
+    if (n && n < 5) { msg.textContent = `Still to score: ${CM.SCORE_CATS.filter(([k]) => st[k] == null).map(([, l]) => l).join(', ')}.`; return; }
+    const gt = $('sf-g').value.trim(), g = gt === '' ? null : +gt;
+    if (g != null && !(g >= 0 && g <= 1e6)) { msg.textContent = 'Weight is 0 to 1,000,000 grams.'; return; }
+    const q = { pheno_id: p.id, run, dry_g: g, look: $('sf-look').value, terp_notes: $('sf-tn').value, traits: $('sf-tr').value, starred: $('sf-star').checked };
+    for (const [k] of CM.SCORE_CATS) q[k] = st[k];
+    const any = n > 0 || g != null || q.look.trim() || q.terp_notes.trim() || q.traits.trim() || q.starred;
+    b.disabled = true;
+    if (r || any) {
+      if (r) q.id = r.id;
+      const x = await genRpc('cult_pheno_run_save', { p: q }, msg);
+      if (!x.ok) { b.disabled = false; return; }
+      genPut('runs', x.data);
+    }
+    if (st.stage !== p.stage) {
+      const y = await genRpc('cult_pheno_save', { p: { id: p.id, stage: st.stage } }, msg);
+      if (!y.ok) { b.disabled = false; return; }
+      genPut('phenos', y.data);
+    }
+    closePop(); renderStrains(); genLoad(true);
+    if (then) then();
+  };
+  $('sf-save').addEventListener('click', e => { e.stopPropagation(); save(e.currentTarget); });
+  const nx = $('sf-next');
+  if (nx) nx.addEventListener('click', e => {
+    e.stopPropagation();
+    save(e.currentTarget, () => {
+      const q = (S.gen.phenos || []).find(x => x.id === next.id), a = document.querySelector(`[data-gact="pcall"][data-id="${next.id}"]`);
+      if (q) genScoreForm(q, a || anchor, run);
+    });
+  });
 }
 // a pheno: its call and the day of it, its seedling's Metrc tag, the day its clones were cut and where its mom lives, its notes,
 // the strain it became and its runs
@@ -12609,7 +12723,7 @@ async function genBack(kind, id, msg) {
 }
 document.addEventListener('click', async e => {
   if (!S.strainsPg || S.room) return;
-  const t = e.target.closest && e.target.closest('[data-gpg],[data-gs],[data-gh],[data-gop],[data-gsort],[data-gfold],[data-gstage],[data-gact]');
+  const t = e.target.closest && e.target.closest('[data-gpg],[data-gs],[data-gh],[data-gop],[data-gsort],[data-gfold],[data-gact]');
   if (!t || !($('view-room').contains(t) || $('pop').contains(t))) return;
   const G = S.gen, msg = $('gn-msg') || $('gp-msg');
   if (t.dataset.gpg) { const want = t.dataset.gpg === 'hunts' ? 'strains&hunts' : 'strains'; if (location.hash.slice(1) !== want) location.hash = want; return; }
@@ -12628,15 +12742,6 @@ document.addEventListener('click', async e => {
     if (k === 'hist' && G.show.hist && genPg().hunt) genHistLoad(genPg().hunt);
     return;
   }
-  if (t.dataset.gstage) {
-    const p = (G.phenos || []).find(x => x.id === +t.dataset.id);
-    if (!p || p.stage === t.dataset.gstage || t.disabled) return;
-    t.disabled = true;
-    const r = await genRpc('cult_pheno_save', { p: { id: p.id, stage: t.dataset.gstage } }, $('gc-msg') || $('gp-msg'));
-    t.disabled = false;
-    if (r.ok) { genPut('phenos', r.data); closePop(); renderStrains(); genLoad(true); }
-    return;
-  }
   const a = t.dataset.gact, id = +t.dataset.id || null;
   if (a === 'addstrain') { e.stopPropagation(); genStrainForm(null, null, t); }
   else if (a === 'newhunt') { e.stopPropagation(); genHuntForm(null, { site: G.site }, t); }
@@ -12644,7 +12749,7 @@ document.addEventListener('click', async e => {
   else if (a === 'hedit') { e.stopPropagation(); const h = (G.hunts || []).find(x => x.id === id); if (h) genHuntForm(h, null, t); }
   else if (a === 'plink') { e.stopPropagation(); const p = (G.phenos || []).find(x => x.id === id); if (p) genLinkPop(p, t); }
   else if (a === 'pform') { e.stopPropagation(); const p = (G.phenos || []).find(x => x.id === id); if (p) genPhenoForm(p, t, t.dataset.focus); }
-  else if (a === 'pcall') { e.stopPropagation(); const p = (G.phenos || []).find(x => x.id === id); if (p) genCallPop(p, t); }
+  else if (a === 'pcall' || a === 'pscore') { e.stopPropagation(); const p = (G.phenos || []).find(x => x.id === id); if (p) genScoreForm(p, t, +t.dataset.run || null); }
   else if (a === 'rform') {
     e.stopPropagation();
     const r = id ? (G.runs || []).find(x => x.id === id) : null, p = (G.phenos || []).find(x => x.id === (r ? r.pheno_id : +t.dataset.p));
@@ -13159,6 +13264,15 @@ function demoClient(D) {
       const nn = k => (v[k] == null || v[k] === '' ? null : +v[k]);
       Object.assign(x, { run, room: String(v.room || '').trim() || null, plants: nn('plants'), flowered: v.flowered || null, harvested: v.harvested || null,
         dry_g: nn('dry_g') == null ? null : Math.round(nn('dry_g') * 10) / 10, thc: nn('thc'), terps: nn('terps'), test: String(v.test || '').trim() || null });
+      // the smoke test, as the database checks it
+      const sc = CM.SCORE_CATS.map(([k]) => nn(k));
+      if (sc.some(y => y != null && (y < 1 || y > 5 || y * 2 !== Math.trunc(y * 2)))) throw new Error('A score is 1 to 5, in half points');
+      if (![0, 5].includes(sc.filter(y => y != null).length)) throw new Error('Score all five (nose, grind, taste, smoothness, uniqueness), or none');
+      const was5 = was ? CM.SCORE_CATS.map(([k]) => (was[k] == null ? null : +was[k])) : [null, null, null, null, null];
+      if (sc.some((y, i) => y !== was5[i])) Object.assign(x, sc[0] == null ? { scored_by: null, scored_at: null } : { scored_by: PV, scored_at: now });
+      CM.SCORE_CATS.forEach(([k], i) => { x[k] = sc[i]; });
+      for (const k of ['look', 'terp_notes', 'traits']) x[k] = String(v[k] || '').trim() || null;
+      x.starred = !!v.starred;
       hLog('run', was, x); return { ...x }; },
     cult_pheno_run_delete: a => { const x = T.cult_pheno_runs.find(y => y.id === a.p_id), was = x && { ...x };
       if (x && a.p_restore && T.cult_pheno_runs.some(y => y !== x && y.pheno_id === x.pheno_id && y.run === x.run && !y.deleted_at)) throw new Error(`Can't put it back: the pheno has a run ${x.run} again`);

@@ -2509,6 +2509,50 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     ok(B1.rows[1].steps.every(s => !s.when) && !B1.rows[1].keeper.when, 'a run waiting for a room has none');
     ok(/<span class="dt">\$\{esc\(s\.when\)\}<\/span>/.test(html), 'each card shows its date top right');
   }
+  { // the smoke test (Gianni, 2026-12-11, of Carlos's pheno log: "carlos sent me this, we should save the data, this is what the call
+    // section will look like"; Victoria: "Testing=smoking all of them. Different from lab testing")
+    assert.deepEqual([CM.SCORE_CATS.map(c => c[0]).join(' '), CM.scoreTotal({ nose: 4.5, grind: 4, taste: 5, smooth: 3.5, uniq: 4 }), CM.scoreTotal({ nose: 4.5, grind: 4, taste: 5, smooth: 3.5 }),
+      CM.scoreTotal({ nose: '4.5', grind: '4.0', taste: '5.0', smooth: '3.5', uniq: '4.0' }), CM.scoreTotal(null), CM.scoreNum(21), CM.scoreNum(21.5), CM.scoreNum(null)],
+      ['nose grind taste smooth uniq', 21, null, 21, null, '21', '21.5', ''], 'a smoke test: five scores out of 25, a total only when all five are in'); n++;
+    const sc = (id, pheno_id, x, at, more) => ({ id, pheno_id, hunt_id: 1, run: 1, nose: x[0], grind: x[1], taste: x[2], smooth: x[3], uniq: x[4], scored_at: at, ...more });
+    // two of the three numbered phenos smoked, one at 6 PM in LA (the next day in UTC); a third pheno scored only in part counts for nothing
+    const smR = [sc(80, 5, [4, 4, 4.5, 4, 5], '2026-11-08T19:00:00Z'), sc(81, 6, [3, 3, 3, 3, 3.5], '2026-11-09T02:00:00Z'), sc(82, 9, [5, 5, null, null, null], '2026-11-09T02:00:00Z')];
+    const smP = [...grow, ph(9, 1, 9, 'growing')], Sm = T(dm, smP, smR);
+    assert.deepEqual([Sm.group, Sm.now, Sm.say, `${Sm.steps[8].status} ${Sm.steps[8].say} | ${Sm.steps[8].sub}`, `${Sm.steps[9].status} ${Sm.steps[9].say} | ${Sm.steps[9].sub}`],
+      ['call', 10, 'Harvested 8/24 · 12 plants · 2 smoked · no calls yet', 'done Smoked | 2 of 3 scored · best #5 21.5', 'now No calls | 2 smoked'],
+      'smoked: the test is done and the calls are next, with how many were smoked and the best'); n++;
+    const SmR = CM.huntTrace(dm, { plants, veg, rooms, strains, phenos: smP, runs: smR, today: '2026-12-10', rows: true }), r9 = SmR.rows[0].steps[3];
+    assert.deepEqual([r9.status, r9.say, r9.sub, r9.when, SmR.rows[0].steps[4].status, SmR.rows[0].fact.calls],
+      ['done', 'Smoked', '2 of 3 scored · best #5 21.5', '11/8', 'now', { v: '2 smoked', n: 'best #5 21.5', now: true }],
+      "a run's test is its smoke test: its day is the day it was scored in LA; the hunts list shows it under Calls"); n++;
+    const SmC = CM.huntTrace(dm, { plants, veg, rooms, strains, phenos: [ph(5, 1, 5, 'keeper', { called: '2026-11-09' }), ph(6, 1, 6, 'kill', { called: '2026-11-09' })], runs: smR, today: '2026-12-10', rows: true });
+    assert.deepEqual([SmC.rows[0].steps[3].sub, SmC.rows[0].steps[4].say, SmC.rows[0].fact.calls.v, SmC.rows[0].fact.calls.n], ['2 scored · best #5 21.5', 'Calls made', '#5 keeper · #6 kill', '2 smoked · best #5 21.5'],
+      'once the calls are made they lead, the smoke test under them'); n++;
+    const Lab = T(dm, grow, [{ ...smR[0], thc: 27.5 }]);
+    ok(Lab.steps[8].say === 'Tested' && Lab.steps[8].sub === '1 of 2 scored · best #5 21.5 · 1 run tested', 'a THC written down still reads Tested, the smoke test beside it');
+    ok(A.steps[8].sub === '1 run tested' && T(dm, grow).steps[8].say === 'Not tested', 'no smoke test: as before');
+    // the database: each score 1 to 5 in half points, all five or none, notes up to 500, who scored it kept until a score changes
+    const htS = readFileSync(new URL('../supabase/cult-hunt-trace.sql', import.meta.url), 'utf8');
+    ok(['nose', 'grind', 'taste', 'smooth', 'uniq'].every(k => new RegExp(`add column if not exists ${k} numeric\\(2,1\\);`).test(htS) && new RegExp(`\\(${k} is null or \\(${k} between 1 and 5 and ${k} \\* 2 = trunc\\(${k} \\* 2\\)\\)\\)`).test(htS))
+      && /add column if not exists starred boolean not null default false;/.test(htS) && /add column if not exists scored_by text;/.test(htS) && /add column if not exists scored_at timestamptz;/.test(htS)
+      && /check \(length\(look\) <= 500 and length\(terp_notes\) <= 500 and length\(traits\) <= 500\)/.test(htS),
+      'cult_pheno_runs: five scores, 1 to 5 in half points; three notes; a star; who scored it and when');
+    const saveS = (htS.match(/create or replace function public\.cult_pheno_run_save\([\s\S]*?end \$\$;/) || [''])[0], restS = (htS.match(/create or replace function public\.cult_hunt_restore\([\s\S]*?end \$\$;/) || [''])[0];
+    ok(/raise exception 'A score is 1 to 5, in half points'/.test(saveS) && /not in \(0, 5\) then\s+raise exception 'Score all five/.test(saveS) && /raise exception 'The star is on or off'/.test(saveS)
+      && /if sc is distinct from array\[x\.nose, x\.grind, x\.taste, x\.smooth, x\.uniq\] then\s+if sc\[1\] is null then sby := null; sat := null; else sby := who; sat := now\(\); end if;/.test(saveS)
+      && /nose = sc\[1\], grind = sc\[2\], taste = sc\[3\], smooth = sc\[4\], uniq = sc\[5\],\s+look = lk, terp_notes = tn, traits = tr, starred = st, scored_by = sby, scored_at = sat/.test(saveS)
+      && /'nose', a->'nose', 'grind', a->'grind', 'taste', a->'taste', 'smooth', a->'smooth', 'uniq', a->'uniq', 'look', a->'look',\s+'terp_notes', a->'terp_notes', 'traits', a->'traits', 'starred', coalesce\(a->'starred', 'false'::jsonb\)/.test(restS),
+      'the save refuses a quarter point, four of five and a star that is not on or off, stamps who scored it when a score changes; a put back version brings its smoke test back');
+    // the page: the run reads them, the Call cell shows the total and opens the smoke test, one run at a time, history in words
+    ok(/'cult_pheno_runs'\)\.select\('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,nose,grind,taste,smooth,uniq,look,terp_notes,traits,starred,scored_by,scored_at,/.test(html)
+      && /<td data-h="Call">\$\{scoreC\(p, r1\)\}/.test(html) && /data-gact="pscore"/.test(html) && /else if \(a === 'pcall' \|\| a === 'pscore'\) \{[^\n]*genScoreForm\(p, t, \+t\.dataset\.run \|\| null\)/.test(html)
+      && /function genScoreForm\(p, anchor, want\)/.test(html) && /const HALF = \[1, 1\.5, 2, 2\.5, 3, 3\.5, 4, 4\.5, 5\];/.test(html) && /Still to score: \$\{/.test(html)
+      && /genRpc\('cult_pheno_run_save', \{ p: q \}, msg\)/.test(html) && /genRpc\('cult_pheno_save', \{ p: \{ id: p\.id, stage: st\.stage \} \}, msg\)/.test(html)
+      && /Save and score #\$\{next\.num\}/.test(html) && !/genCallPop|data-gstage/.test(html),
+      "the Call cell: the total out of 25 and the call, opening the smoke test (scores, weight, notes, star, call); Save and score the next one");
+    ok(/\['nose', 'Nose'\], \['grind', 'Grind'\], \['taste', 'Taste'\], \['smooth', 'Smoothness'\], \['uniq', 'Uniqueness'\], \['look', 'Look'\], \['terp_notes', 'Terpene notes'\],\s+\['traits', 'Traits'\], \['starred', 'Star'\]\]/.test(html)
+      && /\['notes', 'test', 'look', 'terp_notes', 'traits'\]\.includes\(k\) \? `\$\{w\} changed`/.test(html), "a run's history names each score, note and the star");
+  }
   const m8r = CM.huntTrace(hunt(3, 'M8 x Bluebanger', ['M8 X BB']), { plants, veg, rooms, strains, phenos: [ph(33, 3, 3, 'rerun')], runs: [], today: '2026-12-10', rows: true });
   assert.deepEqual([m8r.rows.map(w => `${w.n} ${w.label}`), m8r.rows[1].steps[0], m8r.rows[0].steps.map(s => s.status).join(' ')],
     [['1 seedling run', '2 #3 rerun'], { k: 'flower', step: 6, title: 'Flower', status: 'now', say: 'Run 2 in flower', sub: '25th Room 1', when: '11/20' }, 'done done miss miss done'],

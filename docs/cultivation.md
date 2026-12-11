@@ -1318,7 +1318,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   them fills Add phenos from #1 to the seedling run's count), In Metrc (now, its runs, moms, harvested and destroyed) and
   History (every change to the hunt, its phenos and their runs; Restore on any older version, asking first; a removal
   comes back with Put back). A pheno's card: its call (a new call is dated today unless a day is typed; back to Growing
-  clears it; the Call pill changes it at once), its tag, clones cut on, mom kept in (typable: the facility's Metrc
+  clears it; the Call pill opens the smoke test, below), its tag, clones cut on, mom kept in (typable: the facility's Metrc
   locations, moms first), notes, the strain it became and its runs. A run's card: run, where (typable: the facility's
   rooms and Metrc flower locations), plants, into flower, harvested, dry flower in grams, THC %, terpenes %, the test in
   words; a new run starts from the cross's run of that number in Metrc (one plant for the seedling run). The app's copy of
@@ -1375,6 +1375,18 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Clone the clones-cut days written down, else its first clone batch in veg or its first mom in Metrc; Flower and Harvest
   the run's days; Trim the trim sheet tab's days (11/6-7); Test the lab result's day; Call the days the calls were made;
   Keeper its call's day. A step with nothing to show has no day. On a narrow screen the day drops under the step's name.
+- **The smoke test is the call** (Gianni, 2026-12-11, of Carlos's pheno log: "carlos sent me this, we should save the
+  data, this is what the call section will look like"; Victoria: "Testing=smoking all of them. Different from lab
+  testing"): the Call pill (or the score beside it) opens a pheno's smoke test for one run, the last one harvested first:
+  its weight (the run's dry flower), nose, grind, taste, smoothness and uniqueness each 1 to 5 in half points, the total
+  out of 25, notes on its look, its terpenes and its traits, a star, and the call. All five scores or none (the database
+  refuses four of five and a quarter point); "Save and score #N" goes on to the next number. The scores live on the run
+  (`cult_pheno_runs`: nose, grind, taste, smooth, uniq, look, terp_notes, traits, starred, scored_by, scored_at; who
+  scored it and when are set by the save when a score changes and kept otherwise), so History shows each change and puts
+  it back. The Call column shows each run's total and star; a run's Test step reads Smoked, "2 of 3 scored · best #1
+  21.5", dated the LA day it was scored (a THC written down or a lab result still leads, the smoke test beside it); the
+  hunts list's Calls column shows how many were smoked and the best. Carlos's own page (a claude.ai artifact) keeps its
+  own copy: nothing comes over from it.
 - **Germination, and which runs are reruns** (Nick and Liz, 2026-12-10, in a chat Gianni sent: "if we pop 30 seeds and only
   20 pop it could be useful for germination which 66% would be good to maybe note that data each time" and "It would be
   nice to see when it's first run from seed and if it's being rerun"): a hunt's Edit takes Seeds popped and Sprouted, both
