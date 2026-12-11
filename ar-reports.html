@@ -568,6 +568,16 @@
   .all-chart .tip .r b{min-width:76px;text-align:right;font-variant-numeric:tabular-nums}
   .all-chart .tip .r i{width:9px;height:9px;border-radius:2px;display:inline-block}
   .all-chart .tip .r.tot{border-top:1px solid var(--line);margin-top:3px;padding-top:3px}
+  .all-chart .tip .r.sub{color:var(--muted);line-height:1.5}
+  .all-chart .tip .r.sub i{visibility:hidden}
+  #view-all .all-facet{margin-top:14px}
+  #view-all .all-facet-h{font-size:12px;color:var(--muted);margin:0 2px 6px}
+  #view-all .all-facet-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+  #view-all .all-facet-p{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 6px 2px;min-width:0}
+  #view-all .all-facet-t{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px;margin:0 6px 2px}
+  #view-all .all-facet-t b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #view-all .all-facet-t b span{font-weight:400;color:var(--muted)}
+  #view-all .all-facet-t .num{font-variant-numeric:tabular-nums;color:var(--text)}
   .all-warn{font-size:12.5px;color:#ffce6b;margin:4px 0 8px}
   .hidden{display:none!important}
   a.link{color:var(--accent2);text-decoration:none}
@@ -10288,7 +10298,8 @@ function miShareStatus(){
      direct); licensees = the royalty board's receipts (buildRoy).
    Rates, partner names and statuses come in the payload, never from this public file. Screen-only gating, as with
    Michigan: the 'fl' and 'roy' payload keys are readable by anyone holding the backend link.
-   Colors: two charts of three series each, validated with the dataviz palette script on --panel (#171a21), all pairs. */
+   Colors: two charts of three series each, validated with the dataviz palette script on --panel (#171a21), all pairs;
+   the licensee panels under Money in reuse the licensee color, one state each, named in the panel title. */
 const ALL_COLOR={CA:'#338ced', MI:'#e76624', NY:'#00a888', ROY:'#d28e05'};
 const ALL_STATE_NAME={CA:'California', NY:'New York', MI:'Michigan', FL:'Florida', AZ:'Arizona', PA:'Pennsylvania'};
 const allStName=s=>ALL_STATE_NAME[s]||s;
@@ -10543,12 +10554,13 @@ const allPartnerName=(D,st)=>{ const ps=(D.roy.partners||[]).filter(x=>x.st===st
 
 // ── stacked monthly columns (one axis; fixed hue per series; ≤24px bars, 4px rounded top, square base, 2px gaps;
 // hairline grid; legend; a tooltip per column on hover and keyboard focus; the table under it is the table view) ──
-function allChart(host, D, series){
+function allChart(host, D, series, opt){
+  opt=opt||{};
   if(!host) return;
   const S=series.filter(s=>s&&s.vals&&s.vals.some(v=>v>0.5));
   if(!S.length){ host.innerHTML='<div class="empty" style="padding:18px">Nothing in this period.</div>'; return; }
-  const n=D.n, W=Math.max(360, Math.round(host.clientWidth||960)), H=236, L=60, R=10, T=20, B=30, pw=W-L-R, ph=H-T-B;
-  const tot=D.months.map((_,i)=>S.reduce((a,s)=>a+Math.max(0,s.vals[i]||0),0)), mx=Math.max(1,...tot);
+  const n=D.n, W=Math.max(opt.minW||360, Math.round(host.clientWidth||960)), H=opt.h||236, L=60, R=10, T=20, B=30, pw=W-L-R, ph=H-T-B;
+  const tot=D.months.map((_,i)=>S.reduce((a,s)=>a+Math.max(0,s.vals[i]||0),0)), mx=Math.max(1,opt.max||0,...tot);
   const raw=mx/4, mag=Math.pow(10,Math.floor(Math.log10(raw))), st=[1,2,2.5,5,10].map(x=>x*mag).find(x=>x>=raw)||10*mag, top=Math.ceil(mx/st)*st;
   const y=v=>T+ph-(v/top)*ph, band=pw/n, bw=Math.max(3,Math.min(24,band*0.6));
   let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(S.map(s=>s.label).join(', '))} by month">`;
@@ -10563,7 +10575,7 @@ function allChart(host, D, series){
         svg+=`<path d="M${x.toFixed(1)},${yb.toFixed(1)} V${(ytop+r).toFixed(1)} Q${x.toFixed(1)},${ytop.toFixed(1)} ${(x+r).toFixed(1)},${ytop.toFixed(1)} H${(x+bw-r).toFixed(1)} Q${(x+bw).toFixed(1)},${ytop.toFixed(1)} ${(x+bw).toFixed(1)},${(ytop+r).toFixed(1)} V${yb.toFixed(1)} Z" fill="${z.s.color}"/>`; }
       else svg+=`<rect x="${x.toFixed(1)}" y="${ytop.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${z.s.color}"/>`; });
     if(labelAt.has(i)&&tot[i]>0.5&&band>=34) svg+=`<text x="${cx.toFixed(1)}" y="${(y(tot[i])-6).toFixed(1)}" text-anchor="middle" font-size="11" fill="var(--text)">$${esc(shortNum(tot[i]))}</text>`;
-    if(i%every===0||i===n-1) svg+=`<text x="${cx.toFixed(1)}" y="${H-10}" text-anchor="middle" font-size="11" fill="var(--muted)">${esc(m.label)}</text>`;
+    if((i%every===0&&n-1-i>=every)||i===n-1) svg+=`<text x="${cx.toFixed(1)}" y="${H-10}" text-anchor="middle" font-size="11" fill="var(--muted)">${esc(m.label)}</text>`;
     svg+=`<g class="col" tabindex="0" data-i="${i}" aria-label="${esc(allMoD(m,i))}: ${esc(S.map(s=>s.label+' '+allM(s.vals[i]||0)).join(', '))}"><rect class="hit" x="${(L+band*i).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${ph}" fill="transparent"/></g>`; });
   svg+='</svg>';
   host.innerHTML=svg+(S.length>1?`<div class="chart-legend">${S.map(s=>`<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div>`:'');
@@ -10572,7 +10584,9 @@ function allChart(host, D, series){
     const t=document.createElement('div'); t.className='t'; t.textContent=allMoD(D.months[i],i); tip.appendChild(t);
     S.map(s=>({s, v:s.vals[i]||0})).sort((a,b)=>b.v-a.v).forEach(({s,v})=>{ const r=document.createElement('div'); r.className='r';
       const b=document.createElement('b'); b.textContent=allM(v); const sw=document.createElement('i'); sw.style.background=s.color; const l=document.createElement('span'); l.textContent=s.label;
-      r.append(b, sw, l); tip.appendChild(r); });
+      r.append(b, sw, l); tip.appendChild(r);
+      (s.parts||[]).map(p=>({p, v:p.vals[i]||0})).filter(z=>Math.abs(z.v)>0.5).sort((a,b)=>b.v-a.v).forEach(({p,v})=>{ const q=document.createElement('div'); q.className='r sub';
+        const qb=document.createElement('b'); qb.textContent=allM(v); const qi=document.createElement('i'); const ql=document.createElement('span'); ql.textContent=p.label; q.append(qb, qi, ql); tip.appendChild(q); }); });
     if(S.length>1){ const r=document.createElement('div'); r.className='r tot'; const b=document.createElement('b'); b.textContent=allM(tot[i]); const l=document.createElement('span'); l.textContent='Total'; r.append(b,l); tip.appendChild(r); }
     tip.style.display='block';
     const sv=host.querySelector('svg'), sw=(sv&&sv.clientWidth)||W, off=(sv&&sv.offsetLeft)||0, hw=host.clientWidth||sw;
@@ -10631,7 +10645,25 @@ function allMoneyHtml(D){
     if(x.oth.some(v=>Math.abs(v)>0.005)){ rows.push({l:'Royalties', vals:x.rec, cls:'sub'}); rows.push({l:'Other payments', vals:x.oth, cls:'sub', title:'Packaging and other invoices, or money left on account'}); } });
   rows.push({l:'Total money in', vals:M.total, cls:'tot'});
   const sub=D.roy.has&&D.roy.asOf?`licensee receipts as of ${allDay(D.roy.asOf)}`:'';
-  return allSec('all-money','Money in',sub,`<div class="chart-card all-chart" id="all-ch-money"></div>`+allMonthTable(D,'Money in',rows));
+  return allSec('all-money','Money in',sub,`<div class="chart-card all-chart" id="all-ch-money"></div>`+(D.roy.has?'<div class="all-facet" id="all-ch-roy"></div>':'')+allMonthTable(D,'Money in',rows));
+}
+// each licensee state's receipts (royalties and other payments) in the period, states with any: [{st, x, v}]
+function allRoyStates(D){
+  return (D.roy.states||[]).map(st=>{ const x=(D.roy.st||{})[st]; if(!x) return null; const v=D.months.map((_,i)=>x.rec[i]+x.oth[i]);
+    return v.some(a=>a>0.5)?{st, x, v}:null; }).filter(Boolean);
+}
+// licensee royalties by state (Gianni, 2026-12-11: "Can we split up the licensing royalties by state"): a panel per state on
+// one shared scale, in the licensee color, the state named in its title. Six series stacked in one chart cannot keep their
+// state colors apart for color-blind readers (aqua and magenta, blue and violet collapse when a state skips a month), so
+// the stack keeps one licensee series and lists the states in its tooltip.
+function allRoyFacet(host, D, RS){
+  if(!host) return; if(!RS.length){ host.innerHTML=''; return; }
+  const mx=Math.max(1,...RS.flatMap(r=>r.v));
+  host.innerHTML=`<div class="all-facet-h">Licensee royalties by state</div><div class="all-facet-grid">${RS.map(r=>{ const pn=allPartnerName(D,r.st);
+    return `<div class="all-facet-p"><div class="all-facet-t"><b>${esc(allStName(r.st))}${pn?`<span>, ${esc(pn)}</span>`:''}</b><span class="num">${allM(allSum(r.v))}</span></div><div class="all-chart all-facet-c"></div></div>`; }).join('')}</div>`;
+  const hosts=host.querySelectorAll('.all-facet-c');
+  RS.forEach((r,k)=>{ const oth=r.x.oth.some(v=>Math.abs(v)>0.5);
+    allChart(hosts[k], D, [{label:allStName(r.st), color:ALL_COLOR.ROY, vals:r.v, parts:oth?[{label:'Royalties', vals:r.x.rec},{label:'Other payments', vals:r.x.oth}]:null}], {h:150, max:mx, minW:240}); });
 }
 function allDiscHtml(D){
   const ca=D.ca, mi=D.mi, ny=D.ny, fl=D.fl, rows=[];
@@ -10747,7 +10779,10 @@ function renderAll(){
     if(D.mi.has) sr.push({label:'Michigan', color:ALL_COLOR.MI, vals:D.mi.net});
     if(D.ny.has) sr.push({label:'New York (gross)', color:ALL_COLOR.NY, vals:D.ny.gross});
     allChart($('#all-ch-sales'), D, sr);
-    const M=allMoneyIn(D); allChart($('#all-ch-money'), D, [{label:'California', color:ALL_COLOR.CA, vals:M.caIn}, {label:'New York', color:ALL_COLOR.NY, vals:D.ny.collected}, {label:'Licensee royalties', color:ALL_COLOR.ROY, vals:M.roy}]);
+    const M=allMoneyIn(D), RS=allRoyStates(D);
+    allChart($('#all-ch-money'), D, [{label:'California', color:ALL_COLOR.CA, vals:M.caIn}, {label:'New York', color:ALL_COLOR.NY, vals:D.ny.collected},
+      {label:'Licensee royalties', color:ALL_COLOR.ROY, vals:M.roy, parts:RS.map(r=>({label:allStName(r.st), vals:r.v}))}]);
+    allRoyFacet($('#all-ch-roy'), D, RS);
   }catch(e){ console.warn('All page charts:', e); }
   allWireSection();
 }
