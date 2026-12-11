@@ -2403,6 +2403,22 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     "the lab's flower result of the run's room and harvest day is its test (another room's is not); one the lab named by number is that pheno's"); n++;
   const B3 = BF(bfLabs, [ph(2, 28, 2, 'rerun', { called: '2026-11-20' }), ph(9, 28, 9, 'kill', { called: '2026-11-20' }), ph(16, 28, 16, 'keeper', { strain_id: 9 })]);
   ok(st(B3.rows[0])[4] === '10 done Calls made | 1 keeper · 1 rerun · 1 kill', "a call's day puts it on the run harvested last before it");
+  // each run's keeper beside it, and each run in plain words for the hunts list (Gianni, 2026-12-11: "not sure brainfreeze should
+  // extend vertically like this"; "the drop down isn't very intuitively readable")
+  const fx = w => { const F = w.fact; return F.wait ? `wait ${F.wait}` : ['where', 'flowered', 'harvested', 'flower', 'thc', 'calls'].map(k => `${F[k].v}${F[k].n ? ` (${F[k].n})` : ''}${F[k].now ? ' now' : ''}`).join(' | '); };
+  const kc = w => `${w.keeper.step} ${w.keeper.status} ${w.keeper.say}${w.keeper.sub ? ` | ${w.keeper.sub}` : ''}`;
+  assert.deepEqual([fx(B1.rows[0]), fx(B1.rows[1]), kc(B1.rows[0]), kc(B1.rows[1]), B1.rows[0].fact.flower.h, B1.rows[0].fact.thc.h],
+    ['25th Room 1 | 9/1 (11 plants) | 10/29 | 1,347 g (Brain Freeze line) |  (Vape 77.1%, not flower) | #16 keeper (Brain Freeze) · #2, #9 rerun',
+      'wait Waiting for a room · 3 moms in VEG MOM', '11 done #16 is Brain Freeze', '11 todo No keeper yet', 'Nov 6-7 · Brain Freeze line · 590 g trim', undefined],
+    "a run in plain words: its room, into flower, harvest, trimmed flower (the trim sheet's line in its note), a product's THC only as a note, the calls by number with the keeper's name; a run waiting for a room on one line; each run's keeper beside it"); n++;
+  assert.deepEqual([fx(B2.rows[0]).split(' | ')[4], fx(B3.rows[0]).split(' | ')[5]], ['27.2% to 29.1% (lab 11/20 · passed)', '#16 keeper (Brain Freeze) · #2 rerun · #9 kill'],
+    "the lab's flower result is the run's THC; kills and reruns by number"); n++;
+  const B4 = BF(bfLabs, [ph(2, 28, 2, 'kill', { called: '2026-11-20' }), ph(9, 28, 9, 'kill', { called: '2026-11-20' }), ph(16, 28, 16, 'keeper')]);
+  assert.deepEqual([B4.group, kc(B4.rows[0]), fx(B4.rows[0]).split(' | ')[5]], ['name', '11 now #16 keeper | not named yet', '#16 keeper · #2, #9 kill'],
+    "a keeper not named yet is where the hunt is, on the run it came from"); n++;
+  const nf = CM.huntTrace(bf, { plants: bfPl.slice(0, 1).map(r => ({ ...r, state: 'flowering', day: '2026-11-20' })), veg: [], rooms, strains: bfS, phenos: [], runs: [], today: '2026-12-10', rows: true, crops: {}, labs: [], hunts: [bf] });
+  ok(/^25th Room 1 \| 11\/20 \(11 plants\) \| In flower \(20 days\) now \| /.test(fx(nf.rows[0])) && nf.rows[0].fact.flower.h === '' && nf.rows[0].fact.thc.h === '',
+    'a run in flower says so, with its days, and nothing is missing yet');
   // 15th Room B: six crosses' seedlings harvested 11/17 and trimmed as one Phenos line: a cross's share by its wet weight in Metrc
   const ibR = [{ id: 'IB', site: 'I', name: '15th Room B', license: 'L2', metrc_location: 'B' }];
   const ibH = { harvests: [{ name: 'FB-2556-11172026', day: '2026-11-17', code: '2556', strain: 'Riptide', plants: 30, wet_g: 24427, packaged_g: 2343, finished: '2026-12-02' },
@@ -2452,15 +2468,17 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(/data-gop="\$\{h\.id\}" aria-expanded="\$\{op\}"/.test(html) && /\(op \? `<tr class="gn-rw"><td colspan="\$\{one \? 5 : 6\}">\$\{genRunLines\(h\)\}<\/td><\/tr>` : ''\)/.test(html)
     && /localStorage\.getItem\('cult\.huntRuns'\)/.test(html) && /localStorage\.setItem\('cult\.huntRuns', JSON\.stringify\(\[\.\.\.S\.gen\.open\]\)\)/.test(html)
     && /data-gop="all" data-ids="\$\{act\.map\(h => h\.id\)\.join\(','\)\}"/.test(html) && /\[data-gh\],\[data-gop\]/.test(html) && /genOpenSave\(\); genPatch\(\); return;/.test(html)
-    && /T = genTrace\(h, PM, true\), R = T\.rows \|\| \[\]/.test(grl) && /genFactsLoad\(T\); if \(tagged\) genMetrcLoad\(h\.id\);/.test(grl) && /CM\.HUNT_STEPS\.slice\(5, 10\)/.test(grl)
-    && /\? 'Reading…' : s\.say/.test(grl) && /w\.n > 1 \? `↺ Run \$\{w\.n\}` : 'Run 1'/.test(grl),
-    "each cross on the hunts list opens to a line per run (its page's rows, steps 6 to 10), remembered in this browser, all at once from the header; opening one reads its trim sheets, the lab's results and its tagged phenos' Metrc");
+    && /T = genTrace\(h, PM, true\), R = T\.rows \|\| \[\]/.test(grl) && /genFactsLoad\(T\); if \(tagged\) genMetrcLoad\(h\.id\);/.test(grl)
+    && /const GEN_RT = \['Room', 'Into flower', 'Harvested', 'Trimmed flower', 'THC', 'Calls'\];/.test(html) && /if \(F\.wait\) x \+= `<div class="gn-rgw now">\$\{esc\(F\.wait\)\}<\/div>`;/.test(grl)
+    && /td\('Trimmed flower', tW \? READ : F\.flower\) \+ td\('THC', eW \? READ : F\.thc\)/.test(grl) && /'<span class="gn-rgx">–<\/span>'/.test(grl) && /\$\{f\.h \? ` title="\$\{esc\(f\.h\)\}"` : ''\}/.test(grl)
+    && /\.gn-rgr>div\[data-h\]::before\{content:attr\(data-h\)/.test(html),
+    "each cross on the hunts list opens to a table of its runs in plain words (a dash where nothing is found, its hover says why; labels on a phone), remembered in this browser, all at once from the header; opening one reads its trim sheets, the lab's results and its tagged phenos' Metrc");
   ok(!/G\.mt\b/.test(html) && /const Y = G\.mts\[id\] = \{/.test(html) && /if \(G\.mts\[id\] !== Y\) return;/.test(html) && (html.match(/G\.mts\[h\.id\] \? G\.mts\[h\.id\]\.data : null/g) || []).length === 2
     && /else if \(pg\.hunts\) for \(const h of genOpenHunts\(\)\) if \(genTagged\(h\.id\)\) genMetrcLoad\(h\.id, true\);/.test(html) && /else if \(pg\.hunts\) for \(const x of genOpenHunts\(\)\) genFactsLoad\(genTrace\(x, genPM\(x\), true\), true\);/.test(html),
     "Metrc's tags are kept by hunt, so a hunt's page and the crosses open on the list each keep theirs; Refresh reads the open crosses again");
-  ok(/grid-row:1 \/ span \$\{R \? R\.length : 1\}/.test(html) && /<b>↺ Run \$\{w\.n\}<\/b>/.test(html) && /\.gn-steps > \*\{grid-column:auto !important;grid-row:auto !important\}/.test(html)
+  ok(/cell\(R \? R\[0\]\.keeper : T\.steps\[10\], 'grid-column:11;grid-row:1'\)/.test(html) && /cell\(w\.keeper, `grid-column:11;grid-row:\$\{j \+ 2\}`\)/.test(html) && !/grid-row:1 \/ span \$\{/.test(html) && /<b>↺ Run \$\{w\.n\}<\/b>/.test(html) && /\.gn-steps > \*\{grid-column:auto !important;grid-row:auto !important\}/.test(html)
     && /genSheetTrimHTML\(F1\.trim, F1\.w\) \|\| genMtEst\(m1\)/.test(html) && /genLabHTML\(F1\.test\)/.test(html) && /const F0 = genRunFacts\(T, 1, null\);/.test(html),
-    "Order of operations shows a row per run with the keeper beside them all (stacked on a phone); each pheno's Trim and Test fill in from the trim sheets and the lab, in grey, until written down");
+    "Order of operations shows a row per run, each ending in the keepers called on it (stacked on a phone); each pheno's Trim and Test fill in from the trim sheets and the lab, in grey, until written down");
   // a change in words, for the History
   const hc = { phenos: [{ id: 7, num: 7 }], strains, site: s => (s === 'F' ? '25th St' : s) };
   assert.deepEqual(CM.huntEditSay({ kind: 'pheno', before: { num: 7, stage: 'growing', called: null, tag: null, strain_id: null }, after: { num: 7, stage: 'keeper', called: '2026-12-10', tag: '1A4060200056609000017499', strain_id: 3 } }, hc),

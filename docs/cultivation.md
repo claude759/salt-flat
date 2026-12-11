@@ -1268,11 +1268,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   (from Metrc or what was written down), now (where the hunt is), missed (gone past with nothing to show) or to do. The
   **list** groups the active hunts by the step they are on (Pop; Number and clone; Flower: the seedling run, a rerun or
   fast track waiting for a room, or one in flower; Trim, test and call; all killed; a keeper not named; named), each with
-  11 dots, the run it is on and a Now line of facts. Each cross opens (its arrow) to a line per run, the seedling run then each
-  rerun or fast track, with its steps 6 to 10 as its page works them out (where it flowered, the harvest, the trim from the
-  trim sheets, the test from the lab, the calls made on it); Open every run opens them all. Gianni, 2026-12-11: "we should
-  probably have separate lines or dropdowns per cross, so we can better track each run". Which crosses are open is kept in
-  that browser. Opening one reads what its page reads: the trim sheets of its runs' rooms, the lab's results and, only when a
+  11 dots, the run it is on and a Now line of facts. Each cross opens (its arrow) to a table of its runs, the seedling run
+  then each rerun or fast track, worked out as its page does (`CM.huntRows`, each run's `fact`), in plain words: Room, Into
+  flower (day and plants), Harvested (or In flower and its days), Trimmed flower (the trim sheet's grams, its line in the
+  note), THC (the lab's flower result; a vape or pre-roll made under its name only as a note) and Calls (by number, a
+  keeper with its name). Nothing found is a dash whose hover says why; a run waiting for a room is one line ("Waiting for
+  a room · 3 moms in Veg Mom"); what the hunt waits on is amber. Open every run opens them all. Gianni, 2026-12-11: "we
+  should probably have separate lines or dropdowns per cross, so we can better track each run", then of the first version
+  (steps 6 to 10 with dots): "the drop down isn't very intuitively readable". Which crosses are open is kept in that browser. Opening one reads what its page reads: the trim sheets of its runs' rooms, the lab's results and, only when a
   pheno has a tag typed, that hunt's Metrc trace (up to 600 plants, so never for every cross at once). **A hunt's page**: Family tree (Mom and Dad (pollen) from the catalog,
   Seeds crossed here, each numbered pheno as a chip by its call, the seedlings with no number, the strain each keeper
   became), Order of operations (the 11 steps), Each pheno, start to finish (its seedling's tag, the day its clones were cut
@@ -1309,7 +1312,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   "why is trim and test blank, isn't this the brainfreeze trim? Can you not see the test results in my emails?", then
   "Yes, build 1-3"): Order of operations keeps steps 1 to 5 once, then a row per run from Flower to Call (`CM.huntRows`):
   run 1 the seedling run, then each rerun or fast track ("↺ Run 2 #2, #9 rerun"), the run waiting for a room starting at
-  Flower; the Keeper is the hunt's, beside every row (on a phone the rows stack). A call goes to the run harvested last
+  Flower; each row ends in the keepers called on that run, so a keeper sits on the run it came from and a rerun still
+  waiting says "No keeper yet" (Gianni, 2026-12-11, of one Keeper card drawn down beside every row: "not sure brainfreeze
+  should extend vertically like this"; on a phone the rows stack). A call goes to the run harvested last
   before its day; an undated call (from the sheet) to the first. A run gone past with nothing recorded says Flowered,
   Harvested, Trimmed or Tested with what is missing. **Trim** (`CM.runTrim`) comes from the trim sheets of the room and
   harvest day the run was harvested in (read as the room pages read them): lines that name the cross, a pheno ("#9") or the
