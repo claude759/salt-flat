@@ -3462,7 +3462,10 @@ function bulkFromWire(w){ if(!w||w.v!==1||!Array.isArray(w.rows)) return null;
    own detail), store, product, payment (what the statements show paid). Its 'type' rows are not read: the page sorts
    products by NAME (the April 2026 statements scrambled their category column).
    royalty-months.csv (Royalty Month …): money in and billed by month, state and licensee from the royalty board, plus a
-   'partner' row per licensee (standing, next payment expected, rate), lib/licensing-export.mjs. Both are optional in
+   'partner' row per licensee (standing, next payment expected, rate), lib/licensing-export.mjs, and what a licensee reports
+   of its own sales outside a royalty statement (Gianni, 2026-12-11: "I forgot to include Pennsylvania"): a 'sales' row
+   per month and a 'review' row per review it sent (period, sales, units, doors, royalty, the day it came, its months),
+   from the Licensee columns. Both are optional in
    the hourly publish: a missing or bad file leaves the published copy ('fl' / 'roy' payload keys) as it was. */
 const licR2=x=>Math.round((+x||0)*100)/100;
 function buildFl(){ const f=FILES.fl_royalty; if(!f) return;
@@ -3497,25 +3500,40 @@ function flFromWire(w){ if(!w||w.v!==1||!Array.isArray(w.months)) return null;
 function buildRoy(){ const f=FILES.royalty_months; if(!f) return;
   try{
     const n=v=>{ const x=parseFloat(String(v==null?'':v).replace(/[$,]/g,'')); return Number.isFinite(x)?x:0; }, s=v=>String(v==null?'':v).trim();
-    const o={v:1, asOf:'', rows:[], partners:[]};
+    const o={v:1, asOf:'', rows:[], partners:[], sales:[], reviews:[]};
+    const nul=v=>{ const t=s(v); return t===''?null:n(t); };
     f.data.forEach(r=>{ const m=s(r['Royalty Month']), st=s(r['Royalty State']).toUpperCase().slice(0,4), p=s(r['Royalty Partner']).slice(0,80); if(!st||!p) return;
       const a=s(r['Royalty As Of']).slice(0,40); if(a&&a>o.asOf) o.asOf=a;
       if(/^\d{4}-\d\d$/.test(m)) o.rows.push([m, st, p, n(r['Royalty Received']), n(r['Other Received']), n(r['Royalty Billed']), n(r['Other Billed'])]);
       else if(m==='partner'){ const rate=n(r['Royalty Rate']), nd=s(r['Royalty Next Date']);
         o.partners.push([st, p, s(r['Royalty Status']).slice(0,30), /^\d{4}-\d\d-\d\d$/.test(nd)?nd:'', s(r['Royalty Next Period']).slice(0,20), s(r['Royalty Next Late'])==='1'?1:0,
-          s(r['Royalty Next Note']).slice(0,200), rate>0&&rate<1?rate:null, s(r['Royalty Basis']).slice(0,40)]); } });
-    o.rows.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+          s(r['Royalty Next Note']).slice(0,200), rate>0&&rate<1?rate:null, s(r['Royalty Basis']).slice(0,40)]); }
+      else if(m==='sales'){ const per=s(r['Licensee Period']), v=s(r['Licensee Sales']);
+        if(/^\d{4}-\d\d$/.test(per)&&v!=='') o.sales.push([per, st, p, n(v), nul(r['Licensee Units']), nul(r['Licensee Doors'])]); }
+      else if(m==='review'){ const per=s(r['Licensee Period']), v=s(r['Licensee Sales']), rc=s(r['Licensee Received']);
+        if(/^\d{4}-(\d\d|Q[1-4])$/.test(per)&&v!=='') o.reviews.push([per, st, p, s(r['Licensee Label']).slice(0,40)||per, n(v), nul(r['Licensee Units']), nul(r['Licensee Doors']),
+          nul(r['Licensee Royalty']), /^\d{4}-\d\d-\d\d$/.test(rc)?rc:'', s(r['Licensee Months']).split(/\s+/).filter(x=>/^\d{4}-\d\d$/.test(x)).slice(0,12)]); } });
+    o.rows.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0); o.sales.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0); o.reviews.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
     if(o.rows.length||o.partners.length){ ROY=o; FRESH.add('roy'); }
   }catch(e){ console.warn('Royalty months file not read:', e); }
 }
-const royToWire=x=>({v:1, asOf:x.asOf, rows:x.rows.map(a=>[a[0],a[1],a[2],licR2(a[3]),licR2(a[4]),licR2(a[5]),licR2(a[6])]), partners:x.partners.map(a=>a.slice())});
+const licR2n=v=>v==null?null:licR2(v);
+const royToWire=x=>({v:1, asOf:x.asOf, rows:x.rows.map(a=>[a[0],a[1],a[2],licR2(a[3]),licR2(a[4]),licR2(a[5]),licR2(a[6])]), partners:x.partners.map(a=>a.slice()),
+  sales:(x.sales||[]).map(a=>[a[0],a[1],a[2],licR2(a[3]),licR2n(a[4]),licR2n(a[5])]),
+  reviews:(x.reviews||[]).map(a=>[a[0],a[1],a[2],a[3],licR2(a[4]),licR2n(a[5]),licR2n(a[6]),licR2n(a[7]),a[8],a[9].slice()])});
 function royFromWire(w){ if(!w||w.v!==1||!Array.isArray(w.rows)) return null;
   const fin=x=>x!==null&&x!==''&&Number.isFinite(+x), N=x=>fin(x)?+x:0, S=(x,l)=>String(x==null?'':x).slice(0,l);
   const rows=w.rows.filter(a=>Array.isArray(a)&&/^\d{4}-\d\d$/.test(String(a[0]||''))&&a[1]&&a[2]).map(a=>[String(a[0]),S(a[1],4).toUpperCase(),S(a[2],80),N(a[3]),N(a[4]),N(a[5]),N(a[6])]);
   const partners=(Array.isArray(w.partners)?w.partners:[]).filter(a=>Array.isArray(a)&&a[0]&&a[1]).map(a=>[S(a[0],4).toUpperCase(),S(a[1],80),S(a[2],30),
     /^\d{4}-\d\d-\d\d$/.test(String(a[3]||''))?String(a[3]):'',S(a[4],20),+a[5]===1?1:0,S(a[6],200),(fin(a[7])&&+a[7]>0&&+a[7]<1)?+a[7]:null,S(a[8],40)]);
   if(!rows.length&&!partners.length) return null;
-  return {v:1, asOf:S(w.asOf,40), rows, partners}; }
+  const nul=x=>fin(x)?+x:null, arr=x=>Array.isArray(x)?x:[];
+  const sales=arr(w.sales).filter(a=>Array.isArray(a)&&/^\d{4}-\d\d$/.test(String(a[0]||''))&&a[1]&&a[2]&&fin(a[3]))
+    .map(a=>[String(a[0]),S(a[1],4).toUpperCase(),S(a[2],80),+a[3],nul(a[4]),nul(a[5])]);
+  const reviews=arr(w.reviews).filter(a=>Array.isArray(a)&&/^\d{4}-(\d\d|Q[1-4])$/.test(String(a[0]||''))&&a[1]&&a[2]&&fin(a[4]))
+    .map(a=>[String(a[0]),S(a[1],4).toUpperCase(),S(a[2],80),S(a[3],40)||String(a[0]),+a[4],nul(a[5]),nul(a[6]),nul(a[7]),
+      /^\d{4}-\d\d-\d\d$/.test(String(a[8]||''))?String(a[8]):'',arr(a[9]).filter(x=>/^\d{4}-\d\d$/.test(String(x))).map(String).slice(0,12)]);
+  return {v:1, asOf:S(w.asOf,40), rows, partners, sales, reviews}; }
 function licFilesLoaded(){ return LIC_SLOTS.some(s=>FILES[s]); }
 function buildLic(){ buildFl(); buildRoy(); if(ALL_ON){ try{ renderAll(); }catch(e){ console.warn('All page:', e); } } }
 
@@ -10478,7 +10496,7 @@ function allFl(W){
 }
 // licensees: the royalty board's money in and billed, by state and partner
 function allRoy(W){
-  const n=W.n, R={has:false, st:{}, partners:[], asOf:''};
+  const n=W.n, R={has:false, st:{}, partners:[], sales:[], asOf:''};
   if(!ROY) return R;
   R.has=true; R.asOf=ROY.asOf;
   const P={}; const pk=(st,p)=>P[st+'|'+p]||(P[st+'|'+p]={st, partner:p, rec:0, oth:0, bill:0, othBill:0, lastYm:null, info:null});
@@ -10487,9 +10505,18 @@ function allRoy(W){
     const S=R.st[st]||(R.st[st]={rec:allZ(n), oth:allZ(n), bill:allZ(n), othBill:allZ(n)}); S.rec[i]+=rr; S.oth[i]+=or; S.bill[i]+=rb; S.othBill[i]+=ob;
     x.rec+=rr; x.oth+=or; x.bill+=rb; x.othBill+=ob; });
   (ROY.partners||[]).forEach(a=>{ pk(a[0],a[1]).info={status:a[2], nextDate:a[3], nextPeriod:a[4], late:!!a[5], note:a[6], rate:a[7], basis:a[8]}; });
+  // what a licensee reports of its own sales (its reviews), by month; the royalty earned is its rate on them
+  const SL={};
+  (ROY.sales||[]).forEach(([ym,st,p,v])=>{ const x=pk(st,p), S=SL[st+'|'+p]||(SL[st+'|'+p]={st, partner:p, v:new Array(n).fill(null), last:null, reviews:[], x});
+    if(!S.last||ym>S.last) S.last=ym; const i=W.ymIdx.get(ym); if(i!=null) S.v[i]=(S.v[i]||0)+v; });
+  (ROY.reviews||[]).forEach(a=>{ const S=SL[a[1]+'|'+a[2]]; if(!S) return;
+    S.reviews.push({period:a[0], label:a[3], v:a[4], u:a[5], d:a[6], roy:a[7], at:a[8], months:a[9], inPeriod:a[9].some(m=>W.ymIdx.has(m))}); });
+  R.sales=Object.values(SL).map(S=>{ const i=S.x.info||{}; delete S.x; S.rate=i.rate||null; S.basis=i.basis||'';
+    S.earned=S.rate?S.v.map(v=>v==null?null:v*S.rate):null; S.reviews.sort((a,b)=>a.period<b.period?1:a.period>b.period?-1:0); return S; });
   const ORDER=['FL','MI','AZ','PA'];
   R.partners=Object.values(P).sort((a,b)=>{ const x=ORDER.indexOf(a.st), y=ORDER.indexOf(b.st); return ((x<0?99:x)-(y<0?99:y))||(a.st<b.st?-1:a.st>b.st?1:0)||(a.partner<b.partner?-1:1); });
   R.states=[...new Set(R.partners.map(p=>p.st))];
+  R.sales.sort((a,b)=>{ const x=ORDER.indexOf(a.st), y=ORDER.indexOf(b.st); return ((x<0?99:x)-(y<0?99:y))||(a.partner<b.partner?-1:1); });
   return R;
 }
 function allData(){
@@ -10608,6 +10635,9 @@ function allTilesHtml(D){
     'The licensee\'s own Distru sales of Wizard Trees product, net of order discounts and credit memos'));
   if(fl.has) t.push(allTile('Florida store sales', allM(allSum(fl.sales)), [`${allM(allSum(fl.royalty))} royalty`, `${allM(fl.dueNow)} due as of ${allDay(fl.asOf)}`],
     'Retail sales at the licensee\'s stores and the royalty on them, per their monthly statements'));
+  (D.roy.sales||[]).forEach(S=>{ const v=allSum(S.v.map(x=>x||0)); if(v<0.5) return;
+    t.push(allTile(`${allStName(S.st)} licensee sales`, allM(v), [S.earned?`${allM(allSum(S.earned.map(x=>x||0)))} royalty`:'', `through ${allYmLabel(S.last)}`].filter(Boolean),
+      `The licensee's ${S.basis||'sales'} of our brand, per its reviews${S.rate?', and the royalty on them':''}`)); });
   t.push(allTile('Money in', allM(caIn+nyIn+royIn), [`CA ${allM(caIn)}`, `NY ${allM(nyIn)}`, `licensees ${allM(royIn)}`],
     'California: Distru and Nabis payments by payment date, Nabis after its fees. New York: WTNY QuickBooks payments. Licensees: royalty board receipts'));
   const dc=allSum(ca.disc)+allSum(ca.cm)+(mi.has?allSum(mi.disc)+allSum(mi.cm):0)+allSum(ny.disc), gr=allSum(ca.gross)+(mi.has?allSum(mi.gross):0)+allSum(ny.gross);
@@ -10625,6 +10655,9 @@ function allSalesHtml(D){
   if(fl.has){ rows.push({grp:`Florida stores${allPartnerName(D,'FL')?`, ${allPartnerName(D,'FL')}`:''} (retail)`});
     rows.push({l:'Store sales', vals:fl.sales, title:'Per the newest monthly statement'});
     rows.push({l:`Royalty earned${fl.fee?` (${(fl.fee*100).toFixed(1).replace(/\.0$/,'')}%)`:''}`, vals:fl.royalty, cls:'sub'}); }
+  (D.roy.sales||[]).forEach(S=>{ rows.push({grp:`${allStName(S.st)}, ${S.partner}${S.basis?` (${S.basis})`:''}`});
+    rows.push({l:'Sales reported', vals:S.v, title:`Per their reviews; the latest covers ${allYmLabel(S.last)}`});
+    if(S.earned) rows.push({l:`Royalty earned (${allRatePct(S.rate)})`, vals:S.earned, cls:'sub'}); });
   return allSec('all-sales','Sales by state','',`<div class="chart-card all-chart" id="all-ch-sales"></div>`+allMonthTable(D,'Sales by state',rows));
 }
 function allMoneyIn(D){
@@ -10748,16 +10781,32 @@ function allFlHtml(D){
     +`<div class="two">${allPlainTable('Florida stores',['Store','Units','Sales','Share','Avg price'],['t','n','m','p','u'],stores,{scroll:true})}`
     +`${allPlainTable('Florida products',['Product','Unit type','Units','Sales','Share','Avg price'],['t','t','n','m','p','u'],prods,{scroll:true})}</div>`);
 }
+const allRatePct=r=>`${(r*100).toFixed(1).replace(/\.0$/,'')}%`;
+// a licensee that reports its sales in reviews (not monthly statements): its sales and royalty by month against what
+// QuickBooks shows received, and each review it sent with its units and doors
+function allLicSalesHtml(D){
+  return (D.roy.sales||[]).map(S=>{
+    const qb=D.roy.st&&D.roy.st[S.st], rows=[{l:'Sales reported', vals:S.v, cls:'st', title:`The licensee's ${S.basis||'sales'} of our brand, per its reviews`}];
+    if(S.earned) rows.push({l:`Royalty earned (${allRatePct(S.rate)})`, vals:S.earned, cls:'sub'});
+    if(qb) rows.push({l:'Received, per QuickBooks', vals:D.months.map((_,i)=>qb.rec[i]+qb.oth[i]), cls:'sub', title:'By the day it came in, which is weeks or months after the sales'});
+    const rv=S.reviews.filter(r=>r.inPeriod).map(r=>[r.label, r.v, r.u, r.d, r.u?r.v/r.u:null, r.roy, r.at?allDay(r.at):'']);
+    const last=S.reviews[0], name=allStName(S.st);
+    const sub=last?`latest review ${last.label}${last.at?`, received ${allDay(last.at)}`:''}`:'';
+    return allSec(`all-lic-${S.st.toLowerCase()}`, `${name}, ${S.partner}`, sub, allMonthTable(D, name, rows)
+      +(rv.length?allPlainTable(`${name} reviews`, ['Review','Sales','Units','Doors','Avg price','Royalty','Received'], ['t','m','n','n','u','m','t'], rv):''));
+  }).join('');
+}
 function allLicHtml(D){
   const R=D.roy; if(!R.has||!R.partners.length) return '';
   const S=a=>allSum(a||[]);
   const rows=R.partners.map(p=>{ const i=p.info||{};
     // what their own sales earned us: Florida's statements; Michigan at its rate on the licensee's billed sales, once its deal is active
-    let earned=null; if(p.st==='FL'&&D.fl.has) earned=S(D.fl.royalty); else if(p.st==='MI'&&D.mi.has&&i.rate&&i.status==='active') earned=S(D.mi.gross)*i.rate;
+    const rs=(R.sales||[]).find(x=>x.st===p.st&&x.partner===p.partner);
+    let earned=null; if(p.st==='FL'&&D.fl.has) earned=S(D.fl.royalty); else if(rs&&rs.earned) earned=S(rs.earned.map(x=>x||0)); else if(p.st==='MI'&&D.mi.has&&i.rate&&i.status==='active') earned=S(D.mi.gross)*i.rate;
     const next=i.nextDate?`${allDay(i.nextDate)}${i.nextPeriod?` (${i.nextPeriod})`:''}${i.late?', late':''}`:(i.note||'');
     return [allStName(p.st), p.partner, i.status||'', i.rate?`${(i.rate*100).toFixed(1).replace(/\.0$/,'')}% of ${i.basis||'sales'}`:'', p.rec, p.oth, p.bill, earned, p.lastYm?allYmLabel(p.lastYm):'', next]; });
   const html=allPlainTable('Licensees',['State','Licensee','Status','Royalty','Royalties received','Other received','Billed','Earned on their sales','Last paid','Next expected'],
-    ['t','t','t','t','m','m','m','m','t','t'], rows, {title:'Earned on their sales: Florida from their statements; Michigan at its rate on the licensee\'s billed sales in this app, once its deal is active'});
+    ['t','t','t','t','m','m','m','m','t','t'], rows, {title:'Earned on their sales: Florida from their statements; a licensee that sends reviews at its rate on the sales in them; Michigan at its rate on the licensee\'s billed sales in this app, once its deal is active'});
   return allSec('all-lic','Licensees',R.asOf?`as of ${allDay(R.asOf)}`:'',html);
 }
 function allWireSection(){
@@ -10773,7 +10822,7 @@ function renderAll(){
   let D; try{ D=allData(); }catch(e){ console.warn('All page:', e); body.innerHTML=`<div class="empty">This page could not be built (${esc(e&&e.message||e)}).</div>`; return; }
   ALL_D=D; ALL_CSV=[]; allSyncHash();
   if(D.err){ body.innerHTML=`<div class="empty">${esc(D.err)}</div>`; return; }
-  const parts=[allTilesHtml, allSalesHtml, allMoneyHtml, allDiscHtml, allTypesHtml, allOrdersHtml, allFlHtml, allLicHtml].map(f=>{ try{ return f(D); }catch(e){ console.warn('All page section:', e); return ''; } });
+  const parts=[allTilesHtml, allSalesHtml, allMoneyHtml, allDiscHtml, allTypesHtml, allOrdersHtml, allFlHtml, allLicSalesHtml, allLicHtml].map(f=>{ try{ return f(D); }catch(e){ console.warn('All page section:', e); return ''; } });
   body.innerHTML=parts.join('');
   try{ const sr=[{label:'California', color:ALL_COLOR.CA, vals:D.ca.net}];
     if(D.mi.has) sr.push({label:'Michigan', color:ALL_COLOR.MI, vals:D.mi.net});
