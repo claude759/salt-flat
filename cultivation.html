@@ -1810,8 +1810,9 @@ const CM = (() => {
     // Olympic Room 3's zone 4 read 0.6-0.8% all day with EC 0): never a reading. An AROYA or Grodan zone under it has all
     // its readings left out (VWC, EC, temperature); Growlink's probes aren't grouped by probe, so there only the VWC one.
     VWC_MIN: 2,
-    // the climate kinds a room's own system may give where Growlink has none (AROYA's in Olympic Rooms 1-2, 2026-12-04)
-    CLIMATE: ['temp', 'hum', 'vpd', 'co2'],
+    // the climate kinds a room's own system may give where Growlink has none (AROYA's in Olympic Rooms 1-2, 2026-12-04;
+    // GroSens IQ's light sensor at 15th St, as lux, Gianni 2026-12-11: "Yes, add it")
+    CLIMATE: ['temp', 'hum', 'vpd', 'co2', 'light'],
     // who read a reading: Growlink, or the room's own root-zone system (cult_substrate_now, Gianni 2026-12-03: AROYA at 25th
     // St and Olympic, Grodan GroSens at 15th St), whose probes stand in for Growlink's substrate sensors
     SRC: { growlink: 'Growlink', aroya: 'AROYA', grodan: 'Grodan' },
@@ -1902,7 +1903,7 @@ const CM = (() => {
     const per = raw.some(s => s && GL.DEAD0.includes(s.m) && s.per === 'zone') ? 'zone' : 'probe';
     // the lights: Growlink's schedule, else the system's (GroSens IQ's for 15th St; Gianni, 2026-12-11: "grodan shows if
     // lights are on/off right? Can we include that?")
-    const lights = base.lights || (U.lights && typeof U.lights === 'object' ? U.lights : null);
+    const lights = base.lights || (U.lights && typeof U.lights === 'object' ? { ...U.lights, src: U.source } : null);
     return { ...base, lights, sensors: own.concat(probes), sub: { source: U.source, at: U.reading_at || null, note: U.note || null, per } };
   }
   // the two logs as one (sorted by time): Growlink's rows without their substrate numbers once the room's own system reads
@@ -1945,7 +1946,9 @@ const CM = (() => {
       const reading = sensors.filter(x => x.v != null && x.at != null && vat != null && vat - x.at <= GL.STALE * 6e4).length;
       const j = stale || !flower ? null : glJudge(m, v, plan, li ? li.on : null);
       const sp = li && G.setpoints && G.setpoints[m] && typeof G.setpoints[m] === 'object' ? G.setpoints[m][li.on ? 'day' : 'night'] : null;
-      const odd = m === 'light' && !stale && flower ? glLightOdd(v, unit, li) : null;
+      // the light level against the schedule: in flower, and in veg (Gianni, 2026-12-11: "Yes, add it", to flagging lights
+      // stuck on; Veg at 15th St read lit through its lights-off hours from 12/8), since it needs no plan
+      const odd = m === 'light' && !stale && (flower || state === 'veg') ? glLightOdd(v, unit, li) : null;
       // the run, over the rows that have this reading (a row without it is a gap, not a return to the plan)
       const rm = rows.filter(r => r[m] != null && isFinite(+r[m]));
       let run = null;
@@ -2004,7 +2007,7 @@ const CM = (() => {
       if (t.state === 'high' || t.state === 'low')
         out.push({ k: 'gloff', rk: `gl:${t.m}:${t.state}:${day(t.since)}`, since: t.since, text: `${t.label} ${glVal(t.m, t.v, t.unit)} is ${t.state === 'high' ? 'above' : 'below'} this week's ${t.when} plan of ${glVal(t.m, t.plan, t.unit)} ${from}` });
       else if (t.odd)
-        out.push({ k: 'gloff', rk: `gl:light:${t.odd}:${day(t.since)}`, since: t.since, text: `Light reads ${glVal(t.m, t.v, t.unit)} but ${V.schedule && V.schedule.typed ? "the room's light hours have" : "Growlink's schedule has"} the lights ${t.odd === 'dark' ? 'on' : 'off'} ${from}` });
+        out.push({ k: 'gloff', rk: `gl:light:${t.odd}:${day(t.since)}`, since: t.since, text: `Light reads ${glVal(t.m, t.v, t.unit)} but ${V.schedule && V.schedule.typed ? "the room's light hours have" : V.schedule && GL.SRC[V.schedule.src] ? `${GL.SRC[V.schedule.src]}'s schedule has` : "Growlink's schedule has"} the lights ${t.odd === 'dark' ? 'on' : 'off'} ${from}` });
     }
     return s.keyed ? out : out.map(x => x.text);
   }
@@ -4014,7 +4017,7 @@ async function loadGrowlink(roomId, full) {
     // the room's AROYA or Grodan probes (cult_substrate_*), read beside Growlink's: a failure here never hides Growlink's
     Promise.all([
       sb.from('cult_substrate_now').select('room_id,source,ext_room,read_at,reading_at,sensors,note,lights').eq('room_id', roomId),
-      sb.from('cult_substrate_log').select('at,vwc,ec,sub_temp,temp,hum,vpd,co2').eq('room_id', roomId)
+      sb.from('cult_substrate_log').select('at,vwc,ec,sub_temp,temp,hum,vpd,co2,light').eq('room_id', roomId)
         .gt('at', slast && Date.parse(slast) > Date.parse(from) ? slast : from).order('at').limit(1000),
       sb.from('cult_substrate_meta').select('source,synced_at,changed_at,rooms,unmatched,note'),
     ]).catch(fail),
@@ -7965,7 +7968,7 @@ S.glSpanDays = 3; S.glSpan = {}; S.subSpan = {};
 const glSpanWord = d => (d === 1 ? '24 hours' : `${d} days`);
 function glSpanLoad(roomId, days) { return spanLoad(S.glSpan, 'cult_growlink_log', 'at,temp,hum,vpd,co2,light,vwc,ec,sub_temp', roomId, days); }
 // the room's AROYA or Grodan probes' log (cult_substrate_log), kept apart (S.subSpan), since its rows come at their own times
-function subSpanLoad(roomId, days) { return spanLoad(S.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp,temp,hum,vpd,co2', roomId, days); }
+function subSpanLoad(roomId, days) { return spanLoad(S.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp,temp,hum,vpd,co2,light', roomId, days); }
 async function spanLoad(store, table, cols, roomId, days) {
   if (!sb || !roomId) return false;
   const L = store[roomId], now = Date.now();
@@ -8805,8 +8808,9 @@ function ovxCells(id, name, gv, air, root, now) {
       return `<td class="${cls} dash ovc${open ? ' on' : ''}" data-ovr="${esc(id)}" data-ovm="${m}" role="button" tabindex="0" aria-expanded="${open}" aria-label="${esc(`${name} ${CM.GL.LABEL[m]}: no reading now, its history`)}" title="No reading now">–</td>`;
     }
     const off = !t.stale && (t.state === 'high' || t.state === 'low' || !!t.odd);
-    // CO2 is held to the plan only with the lights on
-    const sub = t.plan != null ? `plan ${CM.glVal(m, t.plan, t.unit)}` : m === 'co2' && gv.lights && !gv.lights.on ? 'lights off' : t.set != null ? `set ${CM.glVal(m, t.set, t.unit)}` : '';
+    // CO2 is held to the plan only with the lights on; a light level at odds with the schedule says what it should be
+    const sub = t.plan != null ? `plan ${CM.glVal(m, t.plan, t.unit)}` : m === 'co2' && gv.lights && !gv.lights.on ? 'lights off'
+      : off && t.odd ? (t.odd === 'lit' ? 'should be off' : 'should be on') : t.set != null ? `set ${CM.glVal(m, t.set, t.unit)}` : '';
     return `<td class="${cls} ovc${off ? ' off' : ''}${t.stale ? ' old' : ''}${open ? ' on' : ''}" data-ovr="${esc(id)}" data-ovm="${m}" role="button" tabindex="0" aria-expanded="${open}" aria-label="${esc(`${name} ${CM.GL.LABEL[m]}: the last 24 hours`)}"><b>${esc(CM.glVal(m, t.v, t.unit))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</td>`;
   };
   let h = air.map((m, i) => one(m, 'gx2', !i)).join('') + root.map((m, i) => one(m, 'gx3', !i)).join('');

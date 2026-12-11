@@ -1186,8 +1186,18 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
       const B = CM.glView(CM.subMerge(G, { ...U, lights: { on: '06:00', off: '18:00', tz: 'America/Los_Angeles' } }), [], E, NOW, 'flower');
       assert.ok(G.lights && CM.glLights(L, NOW), 'the test rows have schedules');
       assert.deepEqual([Q.schedule, Q.lights, Q.tiles.find(t => t.m === 'temp').when, B.schedule, CM.subMerge(null, { ...U, lights: 'x' }).lights],
-        [L, CM.glLights(L, NOW), CM.glLights(L, NOW).on ? 'day' : 'night', G.lights, null],
+        [{ ...L, src: 'grodan' }, CM.glLights(L, NOW), CM.glLights(L, NOW).on ? 'day' : 'night', G.lights, null],
         "a room only GroSens reads takes its schedule (lights on or off, day or night plan); Growlink's wins; an odd one is none"); n++; }
+    // GroSens IQ's light sensor (Gianni, 2026-12-11: "Yes, add it", so lights stuck on get flagged): a Light tile in lux, held
+    // to Grodan's schedule in flower and in veg (a veg room needs no plan for it), never in a dry room; Growlink's light wins
+    { const UL = { room_id: 'I-veg', source: 'grodan', reading_at: r1, note: null, lights: L, sensors: [
+        { m: 'temp', name: 'GroSens IQ', zone: null, v: 81.9, unit: '°F', at: r1, per: 'room' }, { m: 'light', name: 'GroSens IQ', zone: null, v: 52000, unit: 'lux', at: r1, per: 'room' }] };
+      const lg = CM.subLog([], log.map(r => ({ at: r.at, temp: r.temp, light: r.light })), true, []);
+      const VV = CM.glView(CM.subMerge(null, UL), lg, [], NOW, 'veg'), li = VV.tiles.find(t => t.m === 'light');
+      assert.deepEqual([li.src, li.v, li.unit, li.odd, li.since, CM.glView(CM.subMerge(null, UL), lg, [], NOW, 'dry').tiles.find(t => t.m === 'light').odd],
+        ['grodan', 52000, 'lux', 'lit', at('2026-11-24T19:50:00Z'), null], "Grodan's light, lit in the dark period in veg since 11:50 AM; a dry room isn't held to it"); n++;
+      assert.deepEqual(CM.glAttention(VV, NOW).filter(x => /^Light/.test(x)), ["Light reads 52,000 lux but Grodan's schedule has the lights off since 11:50 AM"], "the alert names Grodan's schedule"); n++;
+      assert.deepEqual(CM.glView(CM.subMerge(G, UL), [], E, NOW, 'flower').tiles.filter(t => t.m === 'light').map(t => t.src), ['growlink'], "Growlink's light wins where it reads one"); n++; }
     // (Gianni, 2026-12-04: "yes") AROYA's climate in Olympic Rooms 1-2, where Growlink reads none: only a kind Growlink doesn't read
     { const C = CM.subMerge(G, { source: 'aroya', reading_at: r1, sensors: [{ m: 'temp', name: 'AROYA climate', v: 71, unit: '°F', at: r1, per: 'room' }, { m: 'vpd', name: 'AROYA climate', v: 1.1, unit: 'kPa', at: r1, per: 'room' }] });
       const T = CM.glView(C, [], E, NOW, 'flower').tiles;
@@ -1831,7 +1841,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // 7 days read in pages past the server's 1,000 rows
   ok(/const GL_SPANS = \[\[1, '24 h'\], \[3, '3 days'\], \[7, '7 days'\]\];/.test(html) && /S\.glSpanDays = 3;/.test(html), 'the graph offers 24 h, 3 days (the default) and 7 days');
   ok(/async function spanLoad\(store, table, cols, roomId, days\)[\s\S]{0,1600}if \(rows\.length < 1000\) break;/.test(html)
-    && /function glSpanLoad\(roomId, days\) \{ return spanLoad\(S\.glSpan, 'cult_growlink_log'/.test(html) && /function subSpanLoad\(roomId, days\) \{ return spanLoad\(S\.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp,temp,hum,vpd,co2'/.test(html),
+    && /function glSpanLoad\(roomId, days\) \{ return spanLoad\(S\.glSpan, 'cult_growlink_log'/.test(html) && /function subSpanLoad\(roomId, days\) \{ return spanLoad\(S\.subSpan, 'cult_substrate_log', 'at,vwc,ec,sub_temp,temp,hum,vpd,co2,light'/.test(html)
+    && /from\('cult_substrate_log'\)\.select\('at,vwc,ec,sub_temp,temp,hum,vpd,co2,light'\)\.eq\('room_id', roomId\)/.test(html),
     "a range's log is read in pages of 1,000 rows, Growlink's and the AROYA or Grodan probes' each apart");
   ok((html.match(/\$\{glSpanSel\(\)\}/g) || []).length === 2, 'both graphs carry the range buttons');
   ok(/!H\.errAt && !\(W && Object\.values\(W\)\.some\(w => w && w\.hours\)\)\) h \+= '<p class="note">Growlink has no history for this crop yet\.<\/p>'/.test(html), '"no history yet" only when no week has any');

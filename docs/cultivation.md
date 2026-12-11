@@ -1066,7 +1066,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   stopped after that. Every reading goes to `cult_substrate_log` (source grodan, half a second after GroSens IQ's own
   time, so it never lands on a probe row or overwrites one); the newest of each kind goes to `data/cult/grosens-iq-air.json`,
   which the Grodan job puts on the room's live row (`mergeAir`, per room as AROYA's climate), so one job writes a room's
-  live row. °C to °F, Pa to kPa; light intensity is left out (its unit is unclear). Dry Room imperial is 15th St's dry room
+  live row. °C to °F, Pa to kPa, and the light sensor as lux (below). Dry Room imperial is 15th St's dry room
   place `I-dry1` ('Dry room' in `cult_places`), listed on the Overview under 15th St like Olympic's dry rooms. Live since
   2026-12-11 7:40 AM.
   **15th St's lights, from GroSens IQ's schedules** (Gianni, same day: "grodan shows if lights are on/off right? Can we
@@ -1078,6 +1078,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   switch, and the room's readings are held to the plan's day or night numbers as everywhere else. Dry rooms get none
   (GroSens IQ's stage DRY: kept dark; the 12 hours it lists for 15th St's is its default), as Olympic's Growlink dry rooms.
   On 2026-12-11: Room A on 1 AM to 1 PM; Room B and the 6 Lighter on 1 PM to 1 AM; Veg on 2 PM to 8 AM.
+  **15th St's light sensor, from GroSens IQ** (Gianni, same day: "Yes, add it", to adding it to the Light column so lights
+  stuck on get flagged). Veg, the 6 Lighter and the dry room have one (Rooms A and B have none). GroSens IQ labels it W/m²,
+  but its numbers are on the lux scale of Growlink's light sensors (about 17,000-26,000 with the lights on, under 10 off),
+  so the scraper keeps it as `light` in lux (`AIR`, `toUnit`), on the live row and in `cult_substrate_log.light` (stored by
+  `cult_substrate_log_save`; the first run after the change refilled the 34 days). `GL.CLIMATE` lists `light`, so
+  `subMerge` takes it where Growlink reads no light. The light level is held to the schedule (`glLightOdd`: under 1,000 lux
+  with the lights on, over 500 off, 30 minutes after a switch) in flower and now in veg too, which needs no plan; dry rooms
+  aren't held to it. An Overview cell at odds says "should be off" or "should be on", and a flower room's alert names
+  Grodan's schedule. Veg places aren't in Needs attention (no place is). Veg read lit around the clock from 12/8, through
+  its 8 AM to 2 PM dark period.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and

@@ -48,6 +48,7 @@ alter table public.cult_substrate_log add column if not exists temp numeric;   -
 alter table public.cult_substrate_log add column if not exists hum numeric;    -- %
 alter table public.cult_substrate_log add column if not exists vpd numeric;    -- kPa
 alter table public.cult_substrate_log add column if not exists co2 numeric;    -- ppm
+alter table public.cult_substrate_log add column if not exists light numeric;  -- lux: GroSens IQ's light sensor at 15th St (Gianni, 2026-12-11: "Yes, add it")
 create index if not exists cult_substrate_log_at on public.cult_substrate_log (at);   -- the 35-day prune
 alter table public.cult_substrate_log enable row level security;
 drop policy if exists cult_substrate_log_select on public.cult_substrate_log;
@@ -156,7 +157,7 @@ revoke all on function public.cult_substrate_save(text, text, jsonb, text) from 
 grant execute on function public.cult_substrate_save(text, text, jsonb, text) to anon, authenticated;
 
 -- the past, so the graphs have days to show from the first run: p_rows [{room_id, at, vwc, ec, sub_temp, temp, hum, vpd,
--- co2}] (at most 5000), each a room's average over a few minutes of the system's history (dead probes and zones out of the
+-- co2, light}] (at most 5000), each a room's average over a few minutes of the system's history (dead probes and zones out of the
 -- media left out). Only rooms this system's live save files (cult_substrate_now.source = p_source); the others are counted
 -- as skipped. A row already there at that time takes the history's numbers (both come from the same system; the history
 -- is worked out by the newest rule).
@@ -180,11 +181,11 @@ begin
     if t < now() - interval '35 days' or not exists (select 1 from public.cult_substrate_now s where s.room_id = x->>'room_id' and s.source = p_source) then
       skipped := skipped + 1; continue;
     end if;
-    insert into public.cult_substrate_log as l (room_id, at, vwc, ec, sub_temp, temp, hum, vpd, co2)
+    insert into public.cult_substrate_log as l (room_id, at, vwc, ec, sub_temp, temp, hum, vpd, co2, light)
     values (x->>'room_id', t, cult_gl_num(x->>'vwc'), cult_gl_num(x->>'ec'), cult_gl_num(x->>'sub_temp'),
-            cult_gl_num(x->>'temp'), cult_gl_num(x->>'hum'), cult_gl_num(x->>'vpd'), cult_gl_num(x->>'co2'))
+            cult_gl_num(x->>'temp'), cult_gl_num(x->>'hum'), cult_gl_num(x->>'vpd'), cult_gl_num(x->>'co2'), cult_gl_num(x->>'light'))
     on conflict (room_id, at) do update set vwc = excluded.vwc, ec = excluded.ec, sub_temp = excluded.sub_temp,
-      temp = excluded.temp, hum = excluded.hum, vpd = excluded.vpd, co2 = excluded.co2;
+      temp = excluded.temp, hum = excluded.hum, vpd = excluded.vpd, co2 = excluded.co2, light = excluded.light;
     n := n + 1;
   end loop;
   return jsonb_build_object('ok', true, 'v', 1, 'rows', n, 'skipped', skipped);
