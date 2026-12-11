@@ -20,6 +20,10 @@ create table if not exists public.cult_substrate_now (
   sensors     jsonb not null default '[]',       -- [{"m":"vwc"|"ec"|"sub_temp"|"temp"|"hum"|"vpd"|"co2","name","zone","v","unit","at","per","out"}]
   note        text                               -- what the job couldn't read or use for this room on its last run
 );
+-- the room's light schedule in that system, as Growlink's cult_growlink_now.lights: {"on":"13:00","off":"01:00","tz":
+-- "America/Los_Angeles"}; GroSens IQ's photoperiods, read by the scraper (Gianni, 2026-12-11: "grodan shows if lights are
+-- on/off right? Can we include that?"). The page shows on or off from it for a room Growlink has no schedule for.
+alter table public.cult_substrate_now add column if not exists lights jsonb;
 alter table public.cult_substrate_now enable row level security;
 drop policy if exists cult_substrate_now_select on public.cult_substrate_now;
 create policy cult_substrate_now_select on public.cult_substrate_now for select to authenticated using (public.cult_can_view() and (room_id = any((select public.cult_my_rooms())::text[]) or room_id = any((select public.cult_my_places())::text[])));
@@ -80,7 +84,7 @@ drop policy if exists cult_substrate_meta_select on public.cult_substrate_meta;
 create policy cult_substrate_meta_select on public.cult_substrate_meta for select to authenticated using (public.cult_can_view());
 revoke insert, update, delete on table public.cult_substrate_meta from anon, authenticated;
 
--- p_source: 'aroya' or 'grodan'. p_rooms: [{room_id (a cult_rooms or cult_places id), ext_room, reading_at, sensors, log:{vwc, ec, sub_temp}, note}], one
+-- p_source: 'aroya' or 'grodan'. p_rooms: [{room_id (a cult_rooms or cult_places id), ext_room, reading_at, sensors, log:{vwc, ec, sub_temp}, note, lights}], one
 -- per room of that system read this run; room_id is the app room the job's map files it under (null, or a room the app
 -- doesn't have: listed in the meta's unmatched). p_note: what went wrong this run. A run that could not read the system
 -- sends no rooms and a note, so each room keeps its last reading (the page says how old it is). A room sent with no
@@ -88,7 +92,7 @@ revoke insert, update, delete on table public.cult_substrate_meta from anon, aut
 -- its row (the job no longer files anything there).
 create or replace function public.cult_substrate_save(p_token text, p_source text, p_rooms jsonb, p_note text)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare r jsonb; lg jsonb; rid text; at_ timestamptz; n int := 0; um text[] := '{}'; seen text[] := '{}'; ext text;
+declare r jsonb; lg jsonb; rid text; at_ timestamptz; n int := 0; um text[] := '{}'; seen text[] := '{}'; ext text; lt jsonb;
 begin
   if not exists (select 1 from public.cult_job_secret
                  where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'utf8')), 'hex')) then
@@ -115,13 +119,20 @@ begin
     if rid is null then um := um || coalesce(ext, '(no name)'); continue; end if;
     if rid = any(seen) then um := um || (coalesce(ext, '(no name)') || ' (a second room filed under ' || rid || ')'); continue; end if;
     seen := seen || rid;
-    insert into public.cult_substrate_now as s (room_id, source, ext_room, read_at, reading_at, sensors, note)
+    -- the light schedule: on and off as HH:MM and a time zone; anything else is left out (the readings still save)
+    lt := case when jsonb_typeof(r->'lights') = 'object'
+                and coalesce(r->'lights'->>'on', '') ~ '^([01]\d|2[0-3]):[0-5]\d$' and coalesce(r->'lights'->>'off', '') ~ '^([01]\d|2[0-3]):[0-5]\d$'
+                and r->'lights'->>'on' <> r->'lights'->>'off'
+               then jsonb_build_object('on', r->'lights'->>'on', 'off', r->'lights'->>'off',
+                      'tz', case when coalesce(r->'lights'->>'tz', '') ~ '^[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2}$' and length(r->'lights'->>'tz') <= 60
+                                 then r->'lights'->>'tz' else 'America/Los_Angeles' end) end;
+    insert into public.cult_substrate_now as s (room_id, source, ext_room, read_at, reading_at, sensors, note, lights)
     values (rid, p_source, ext, now(), at_, coalesce(r->'sensors', '[]'::jsonb),
-            nullif(left(btrim(coalesce(case when jsonb_typeof(r->'note') = 'string' then r->>'note' end, '')), 300), ''))
+            nullif(left(btrim(coalesce(case when jsonb_typeof(r->'note') = 'string' then r->>'note' end, '')), 300), ''), lt)
     on conflict (room_id) do update set source = excluded.source, ext_room = excluded.ext_room, read_at = excluded.read_at,
       reading_at = case when s.source = excluded.source then coalesce(excluded.reading_at, s.reading_at) else excluded.reading_at end,
       sensors = case when excluded.reading_at is null and s.reading_at is not null and s.source = excluded.source then s.sensors else excluded.sensors end,
-      note = excluded.note;
+      note = excluded.note, lights = excluded.lights;
     lg := r->'log';
     if at_ is not null and jsonb_typeof(lg) = 'object' then
       insert into public.cult_substrate_log (room_id, at, vwc, ec, sub_temp, temp, hum, vpd, co2)

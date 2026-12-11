@@ -1179,6 +1179,15 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
     assert.deepEqual([O.gl, O.tiles.map(t => [t.m, t.src]), O.sub.label, O.readAt, O.lights, O.alerts.length],
       [false, [['temp', 'grodan'], ['vwc', 'grodan'], ['ec', 'grodan'], ['sub_temp', 'grodan']], 'Grodan', at(r1), null, 0],
       "a room Growlink does not read: its own system's readings alone, climate included (2026-12-04)"); n++;
+    // the system's light schedule where Growlink has none (GroSens IQ's for 15th St; Gianni, 2026-12-11: "grodan shows if
+    // lights are on/off right? Can we include that?"); Growlink's stays where it has one
+    { const L = { on: '13:00', off: '01:00', tz: 'America/Los_Angeles' };
+      const Q = CM.glView(CM.subMerge(null, { ...U, source: 'grodan', lights: L }), [], E, NOW, 'flower');
+      const B = CM.glView(CM.subMerge(G, { ...U, lights: { on: '06:00', off: '18:00', tz: 'America/Los_Angeles' } }), [], E, NOW, 'flower');
+      assert.ok(G.lights && CM.glLights(L, NOW), 'the test rows have schedules');
+      assert.deepEqual([Q.schedule, Q.lights, Q.tiles.find(t => t.m === 'temp').when, B.schedule, CM.subMerge(null, { ...U, lights: 'x' }).lights],
+        [L, CM.glLights(L, NOW), CM.glLights(L, NOW).on ? 'day' : 'night', G.lights, null],
+        "a room only GroSens reads takes its schedule (lights on or off, day or night plan); Growlink's wins; an odd one is none"); n++; }
     // (Gianni, 2026-12-04: "yes") AROYA's climate in Olympic Rooms 1-2, where Growlink reads none: only a kind Growlink doesn't read
     { const C = CM.subMerge(G, { source: 'aroya', reading_at: r1, sensors: [{ m: 'temp', name: 'AROYA climate', v: 71, unit: '°F', at: r1, per: 'room' }, { m: 'vpd', name: 'AROYA climate', v: 1.1, unit: 'kPa', at: r1, per: 'room' }] });
       const T = CM.glView(C, [], E, NOW, 'flower').tiles;
@@ -1218,7 +1227,8 @@ ok(/timeZone: 'America\/Los_Angeles', weekday: 'short', month: 'numeric'/.test(h
       && /cult_substrate_now_select on public\.cult_substrate_now for select to authenticated using \(public\.cult_can_view\(\) and \(room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\) or room_id = any\(\(select public\.cult_my_places\(\)\)::text\[\]\)\)\)/.test(sql)
       && /cult_substrate_log_select on public\.cult_substrate_log for select to authenticated using \(public\.cult_can_view\(\) and \(room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\) or room_id = any\(\(select public\.cult_my_places\(\)\)::text\[\]\)\)\)/.test(sql)
       && /delete from public\.cult_substrate_now s where s\.source = p_source and not \(s\.room_id = any\(seen\)\);/.test(sql)
-      && /from\('cult_substrate_now'\)\.select\('room_id,source,ext_room,read_at,reading_at,sensors,note'\)\.eq\('room_id', roomId\)/.test(html),
+      && /from\('cult_substrate_now'\)\.select\('room_id,source,ext_room,read_at,reading_at,sensors,note,lights'\)\.eq\('room_id', roomId\)/.test(html)
+      && /add column if not exists lights jsonb;/.test(sql) && /note = excluded\.note, lights = excluded\.lights;/.test(sql),
       "AROYA's and Grodan's probes: written only through the token-gated save, read only by people whose facility it is; a run never clears another system's rooms");
     // 25th St's veg room (2026-12-09): a place with AROYA's probes alone, filed by the save and checked by the rooms-or-places trigger
     const gsql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');
@@ -1660,7 +1670,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /\[\['once', 'Once'\], \['every', 'Every cycle'\]\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
   ok(/<div id="ov-gl" class="ovx-all">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /<i class="dot"><\/i>Air<\/th>/.test(html) && /<i class="dot"><\/i>Root zone<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
-    && /from\('cult_substrate_now'\)\.select\('room_id,source,reading_at,sensors,note'\)\.in\('room_id', ids\)/.test(html) && /function ovGlMerge\(\)/.test(html)
+    && /from\('cult_substrate_now'\)\.select\('room_id,source,reading_at,sensors,note,lights'\)\.in\('room_id', ids\)/.test(html) && /function ovGlMerge\(\)/.test(html)
     && /CM\.glView\(row, \[\], CM\.envRows\(x\.room, x\.V\.C\), now, x\.V\.C\.state\)/.test(html) && /if \(!S\.room\) \{ ovGlLoad\(true\); return; \}/.test(html), "the Overview: Air and Root zone, Growlink's live readings and each room's AROYA or Grodan probes for every room switched on, judged like the room page, read every 5 minutes");
   ok(/rowspan="\$\{g\.rooms\.length\}"/.test(html) && !/--ov-/.test(html) && !/#view-rooms \./.test(html) && /\.ovk td\.ov-k\.act\{color:var\(--gx-neg-t\)\}/.test(html)
     && /table\.t thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html) && /\.vgt tr\.vg-h th\{background:color-mix\(in srgb,var\(--text\) 5%,var\(--panel\)\)/.test(html),

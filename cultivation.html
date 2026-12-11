@@ -1900,7 +1900,10 @@ const CM = (() => {
       ...(s.out === true || (GL.DEAD0.includes(s.m) && s.zone && outZ.has(String(s.zone))) ? { out: true } : {}) }));
     // per: what each substrate row is, a zone's reading (AROYA sends a zone's) or a probe's
     const per = raw.some(s => s && GL.DEAD0.includes(s.m) && s.per === 'zone') ? 'zone' : 'probe';
-    return { ...base, sensors: own.concat(probes), sub: { source: U.source, at: U.reading_at || null, note: U.note || null, per } };
+    // the lights: Growlink's schedule, else the system's (GroSens IQ's for 15th St; Gianni, 2026-12-11: "grodan shows if
+    // lights are on/off right? Can we include that?")
+    const lights = base.lights || (U.lights && typeof U.lights === 'object' ? U.lights : null);
+    return { ...base, lights, sensors: own.concat(probes), sub: { source: U.source, at: U.reading_at || null, note: U.note || null, per } };
   }
   // the two logs as one (sorted by time): Growlink's rows without their substrate numbers once the room's own system reads
   // them, and that system's rows (cult_substrate_log: at, vwc, ec, sub_temp)
@@ -4010,7 +4013,7 @@ async function loadGrowlink(roomId, full) {
     ]).catch(fail),
     // the room's AROYA or Grodan probes (cult_substrate_*), read beside Growlink's: a failure here never hides Growlink's
     Promise.all([
-      sb.from('cult_substrate_now').select('room_id,source,ext_room,read_at,reading_at,sensors,note').eq('room_id', roomId),
+      sb.from('cult_substrate_now').select('room_id,source,ext_room,read_at,reading_at,sensors,note,lights').eq('room_id', roomId),
       sb.from('cult_substrate_log').select('at,vwc,ec,sub_temp,temp,hum,vpd,co2').eq('room_id', roomId)
         .gt('at', slast && Date.parse(slast) > Date.parse(from) ? slast : from).order('at').limit(1000),
       sb.from('cult_substrate_meta').select('source,synced_at,changed_at,rooms,unmatched,note'),
@@ -8728,7 +8731,7 @@ async function ovGlLoad(force) {
     ]).catch(fail),
     // the rooms' AROYA or Grodan probes, read beside Growlink's (a failure here keeps the last copy and hides nothing)
     Promise.all([
-      sb.from('cult_substrate_now').select('room_id,source,reading_at,sensors,note').in('room_id', ids),
+      sb.from('cult_substrate_now').select('room_id,source,reading_at,sensors,note,lights').in('room_id', ids),
       sb.from('cult_substrate_meta').select('source,synced_at,note'),
     ]).catch(fail),
   ]);

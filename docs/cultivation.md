@@ -1069,6 +1069,15 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   live row. °C to °F, Pa to kPa; light intensity is left out (its unit is unclear). Dry Room imperial is 15th St's dry room
   place `I-dry1` ('Dry room' in `cult_places`), listed on the Overview under 15th St like Olympic's dry rooms. Live since
   2026-12-11 7:40 AM.
+  **15th St's lights, from GroSens IQ's schedules** (Gianni, same day: "grodan shows if lights are on/off right? Can we
+  include that?"). GroSens IQ judges day and night by each room's light schedule (its photoperiods), as Growlink's
+  `lights` does elsewhere, so the scraper keeps the schedule in force on the grows' day for each app room (`lightsOf`: on
+  and off as HH:MM, the operation's time zone) in the same file (`lights`, with when it was read). The Grodan job puts it
+  on the room's row while read within a day (`cult_substrate_now.lights`, stored by `cult_substrate_save` only as
+  `{on, off, tz}`), and `subMerge` takes it where Growlink has no schedule: the Lights column says on or off with the next
+  switch, and the room's readings are held to the plan's day or night numbers as everywhere else. Dry rooms get none
+  (GroSens IQ's stage DRY: kept dark; the 12 hours it lists for 15th St's is its default), as Olympic's Growlink dry rooms.
+  On 2026-12-11: Room A on 1 AM to 1 PM; Room B and the 6 Lighter on 1 PM to 1 AM; Veg on 2 PM to 8 AM.
 - **Equipment runtime and this crop's history** (Gianni, 2026-11-24: "Build both", after mockups of each). Equipment:
   under the tiles, folded to one line by default (remembered on the device, `cult.glEq`), from Growlink's device log as
   the job reads it (`cult_growlink_now.equipment`): a row per kind of device and identical behaviour (an AC's cooling and
