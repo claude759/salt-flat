@@ -2287,8 +2287,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     'the status, facility and strain picks are typable and save only a value on the list');
   ok(/const genCat = \(\) => !!\(S\.me && S\.me\.edit && !S\.me\.preview\);/.test(html) && /const genWork = \(\) => !!\(S\.me && S\.me\.work && !S\.me\.preview\);/.test(html),
     'those who set up rooms change the catalog; those who check off tasks record hunts; Grower view only looks');
-  ok(/\|\| \(S\.strainsPg && !S\.room && document\.activeElement/.test(html) && /else if \(S\.strainsPg && !S\.room\) genSoon\(\);/.test(html) && /if \(S\.strainsPg\) \{ genLoad\(true\); genMtSoon\(\); \}/.test(html),
-    "a read landing never redraws the page under a box being typed in; Refresh reads the list and the open hunt's Metrc again");
+  ok(/\|\| \(S\.strainsPg && !S\.room && document\.activeElement/.test(html) && /else if \(S\.strainsPg && !S\.room\) genSoon\(\);/.test(html) && /if \(S\.strainsPg\) \{ genLoad\(true\); genMtSoon\(\); genFactsSoon\(\); \}/.test(html),
+    "a read landing never redraws the page under a box being typed in; Refresh reads the list, the open hunt's Metrc, its runs' trim sheets and the lab's results again");
   ok(html.indexOf("document.addEventListener('click', e => { const p = $('pop'); if (!p.hidden && !p.contains(e.target)) closePop(); });") < html.indexOf('function genStrainPop('),
     "the page's clicks are heard after the cards' outside-click closer, so a press that opens a card isn't closed by it");
 }
@@ -2329,7 +2329,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   assert.deepEqual([A.group, A.now, A.say, A.momCat.id, A.dadCat.id, A.phenos.map(p => p.num), A.typed.length],
     ['named', 0, '#7 is Gravitide (2560)', 1, 2, [5, 6, 7], 1], "a hunt whose keeper has a name is done; the cross's mom and dad come from the catalog; removed phenos and runs are left out"); n++;
   assert.deepEqual(A.steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`), [
-    '1 done Dark Matter × Zangbanger | made here', '2 miss Collected | count not written down', '3 done Popped | in Metrc by 5/20 · 12 seedlings flowered',
+    '1 done Dark Matter × Zangbanger | made here', '2 done Collected | ', '3 done Popped | in Metrc by 5/20 · 12 seedlings flowered',
     '4 done 3 of 12 numbered | #5 to #7', '5 done Clones cut | 1 mom in VEG MOM · 2 destroyed 11/3', '6 done Flowered | 25th Room 1 · 6/27',
     '7 done Harvested | 8/24 · 12 plants', '8 done Trimmed | 1 run weighed', '9 done Tested | 1 run tested', '10 done Calls made | 1 keeper · 2 kills', '11 done #7 is Gravitide | '],
     'the 11 steps: done from Metrc or what was written down; a step gone past with nothing to show says what is missing'); n++;
@@ -2358,6 +2358,91 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const fl1 = CM.huntTrace(dm, { plants: [{ license: 'L1', location: 'FLOWER 1', strain: 'DM X ZB', state: 'flowering', day: '2026-11-20', plants: 12 }], veg: [], rooms, strains, phenos: [], runs: [], today: '2026-12-10' });
   assert.deepEqual([fl1.group, fl1.run, fl1.say], ['flower1', 1, '12 in 25th Room 1 since 11/20 (20 days)'], 'the seedling run in flower'); n++;
   ok(CM.HUNT_STEPS.length === 11 && CM.HUNT_GROUPS.map(g => g[0]).join() === 'pop,seedlings,flower1,wait,rerun,call,killed,name,named', 'the list groups the hunts in the order of operations');
+  // a row per run (Gianni, 2026-12-10: "in the case of a rerun, shouldn't there be like a second row starting at 6 flower since it
+  // will come from a diff harvest and diff trim ect?", then "Yes, build 1-3"), each run's trim from the trim sheets and its test
+  // from the lab's results; the seed count never asked for ("if they don't pop/flower they aren't going anywhere")
+  const nc = T(hunt(4, 'Larry OG x Sour Dub', []), []);
+  ok(nc.steps[1].status === 'done' && nc.steps[1].sub === '' && nc.say === 'Not popped yet' && nc.steps[2].sub === '', 'the seed count is never asked for');
+  assert.deepEqual([CM.labBatch('F1-102926-TB-F', '2026-11-16'), CM.labBatch('FB-MM-111726-I', '2026-11-30'), CM.labBatch('FA-Z-10226-I', '2026-10-16'),
+    CM.labBatch('TB-91526-F-5PK', '2026-10-21'), CM.labBatch('BF11526-AIO', '2026-11-09'), CM.labBatch('N-92826-1', '2026-11-23'), CM.labBatch('', null)],
+  [{ kind: 'flower', room: '1', code: 'TB', day: '2026-10-29', site: 'F' }, { kind: 'flower', room: 'B', code: 'MM', day: '2026-11-17', site: 'I' },
+    { kind: 'flower', room: 'A', code: 'Z', day: '2026-10-02', site: 'I' }, { kind: 'product', room: null, code: 'TB', day: '2026-09-15', site: 'F' },
+    { kind: 'product', room: null, code: 'BF', day: '2026-11-05', site: null }, { kind: 'product', room: null, code: 'N', day: '2026-09-28', site: null }, null],
+  "a lab's batch number: flower's room, harvest day and facility (either way round); a product's strain, day and facility when it has one; an unpadded day is the latest real one on or before the sample"); n++;
+  ok(CM.labDay('10226', '2026-01-05') === '2026-01-02' && CM.labDay('13126', null) === '2026-01-31' && CM.labDay('2302', '2026-12-10') === null && CM.labType('Preroll') === 'Pre-roll' && CM.labType('Vape') === 'Vape',
+    "the same digits are January when the sample came before October; no real day, none; the lab's types in words");
+  // Smoothie x Zangbanger: 11 seedlings in 25th Room 1, harvested 10/29, trimmed on Nov 6-7 under the keeper's name, Brain Freeze;
+  // its only lab result is a vape made under that name; #2 and #9 wait for run 2
+  const bfS = [...strains, { id: 9, name: 'Brain Freeze', code: '3000', aliases: [] }];
+  const bfH = { harvests: [{ name: 'F1-2504-10292026', day: '2026-10-29', code: '2504', strain: 'Zangbanger', plants: 54, wet_g: 47699, packaged_g: 7862, finished: '2026-11-18' },
+    { name: 'F1-Smoothie X ZB-10292026', day: '2026-10-29', code: 'Smoothie X ZB', strain: 'Cream', plants: 11, wet_g: 8738, packaged_g: 77, finished: '2026-11-18' }],
+  trims: [{ file: 'f', tab: 'Nov 6-7', block: 1, line: 1, room: '1', start: '2026-11-06', end: '2026-11-07', lights: 4, strain: 'Zangbanger', code: '2504', bigs_g: 6000, littles_g: 900, trim_g: 2000 },
+    { file: 'f', tab: 'Nov 6-7', block: 1, line: 2, room: '1', start: '2026-11-06', end: '2026-11-07', lights: 4, strain: 'Brain Freeze', code: '3000', bigs_g: 1190, littles_g: 157, trim_g: 590 }],
+  trims_from: '2026-01-01', site_harvests: [] };
+  const bfC = CM.history(bfH, { license: 'L1', codes: {}, today: '2026-12-10', room: '1', site: 'F' }).crops;
+  const bfLabs = [{ id: '2611EXL9561.37775', strain: 'Brain Freeze', type: 'Vape', batch: 'BF11526-AIO', collected: '2026-11-09', completed: '2026-11-13', result: 'Pass', thc: 77.086 },
+    { id: '2611EXL9740.38868', strain: 'TIDEBANGER', type: 'Bulk Flower', batch: 'F1-102926-TB-F', collected: '2026-11-16', completed: '2026-11-19', result: 'Pass', thc: 27.248 }];
+  const bf = hunt(28, 'Smoothie x Zangbanger', ['Smoothie X ZB']), bfP = [ph(2, 28, 2, 'rerun'), ph(9, 28, 9, 'rerun'), ph(16, 28, 16, 'keeper', { strain_id: 9 })];
+  const bfPl = [{ license: 'L1', location: 'FLOWER 1', strain: 'Smoothie X ZB', state: 'left', day: '2026-09-01', plants: 11 },
+    { license: 'L1', location: 'FLOWER 1', strain: 'Smoothie X ZB', state: 'harvested', day: '2026-10-29', plants: 11 },
+    { license: 'L1', location: 'VEG MOM', strain: 'Smoothie X ZB', state: 'flowering', day: '2026-08-20', plants: 3 }];
+  const BF = (labs, P = bfP) => CM.huntTrace(bf, { plants: bfPl, veg: [], rooms, strains: bfS, phenos: P, runs: [], today: '2026-12-10', rows: true, crops: { F1: bfC }, labs, hunts: [bf] });
+  const B1 = BF(bfLabs), st = w => w.steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`);
+  assert.deepEqual([B1.group, B1.rows.map(w => `${w.n} ${w.label}`), st(B1.rows[0]), st(B1.rows[1])],
+    ['wait', ['1 seedling run', '2 #2, #9 rerun'],
+      ['6 done 25th Room 1 | 9/1 · seedling run · 11 plants', '7 done Harvested | 10/29 · 11 plants', '8 done 1,347 g flower | Nov 6-7 · Brain Freeze line · 590 g trim',
+        '9 miss No flower test | Vape 77.1% THC 11/13', '10 done Calls made | 1 keeper · 2 reruns'],
+      ['6 now Run 2 waiting | 3 moms in VEG MOM', '7 todo Not harvested | ', '8 todo Not weighed | ', '9 todo Not tested | ', '10 todo No calls | ']],
+    "a row per run: the seedling run's own harvest, trim (a keeper's name on the trim sheet, the whole run) and calls; a vape made under the keeper's name is shown, never as the flower's test; the rerun waits at Flower"); n++;
+  ok(B1.rows[0].trim.whole && !Object.keys(B1.rows[0].trim.by).length && B1.rows[0].labs.other[0].p.num === 16 && !B1.rows[0].labs.flower.length && B1.steps[1].status === 'done',
+    "one line under a keeper's name is the whole run's; the vape is the keeper's");
+  const B2 = BF([...bfLabs, { id: 'x1', strain: 'SMOOTHIE X ZB', type: 'Bulk Flower', batch: 'F1-SZ-102926-F', collected: '2026-11-16', completed: '2026-11-19', result: 'Pass', thc: 27.2 },
+    { id: 'x2', strain: 'SMOOTHIE X ZB', type: 'Bulk Flower', batch: 'F2-SZ-102926-F', collected: '2026-11-16', completed: '2026-11-19', result: 'Pass', thc: 30 },
+    { id: 'x3', strain: 'SMOOTHIE X ZB #9', type: 'Bulk Flower', batch: 'F1-102926-SZ9-F', collected: '2026-11-16', completed: '2026-11-20', result: 'Pass', thc: 29.1 }]);
+  assert.deepEqual([st(B2.rows[0])[3], B2.rows[0].labs.flower.map(L => `${L.id} ${L.own ? '#' + L.p.num : 'run'}`)], ['9 done THC 27.2% to 29.1% | lab 11/20 · passed', ['x3 #9', 'x1 run']],
+    "the lab's flower result of the run's room and harvest day is its test (another room's is not); one the lab named by number is that pheno's"); n++;
+  const B3 = BF(bfLabs, [ph(2, 28, 2, 'rerun', { called: '2026-11-20' }), ph(9, 28, 9, 'kill', { called: '2026-11-20' }), ph(16, 28, 16, 'keeper', { strain_id: 9 })]);
+  ok(st(B3.rows[0])[4] === '10 done Calls made | 1 keeper · 1 rerun · 1 kill', "a call's day puts it on the run harvested last before it");
+  // 15th Room B: six crosses' seedlings harvested 11/17 and trimmed as one Phenos line: a cross's share by its wet weight in Metrc
+  const ibR = [{ id: 'IB', site: 'I', name: '15th Room B', license: 'L2', metrc_location: 'B' }];
+  const ibH = { harvests: [{ name: 'FB-2556-11172026', day: '2026-11-17', code: '2556', strain: 'Riptide', plants: 30, wet_g: 24427, packaged_g: 2343, finished: '2026-12-02' },
+    { name: 'FB-Blue Magic X Zoap-11172026', day: '2026-11-17', code: 'Blue Magic X Zoap', strain: 'Cream', plants: 6, wet_g: 5131, packaged_g: 499, finished: '2026-12-02' },
+    { name: 'FB-LL X Zoap-11172026', day: '2026-11-17', code: 'LL X Zoap', strain: 'Cream', plants: 6, wet_g: 4843, packaged_g: 499, finished: '2026-12-02' }],
+  trims: [{ file: 'f', tab: 'Nov 27-28', block: 1, line: 1, room: 'B', start: '2026-11-27', end: '2026-11-28', lights: 4, strain: 'Riptide', code: '2556', bigs_g: 2000, littles_g: 300, trim_g: 900 },
+    { file: 'f', tab: 'Nov 27-28', block: 1, line: 2, room: 'B', start: '2026-11-27', end: '2026-11-28', lights: 4, strain: 'Phenos', code: '', bigs_g: 3032, littles_g: 0, trim_g: 1238 }],
+  trims_from: '2026-01-01', site_harvests: [] };
+  const ibC = CM.history(ibH, { license: 'L2', codes: {}, today: '2026-12-10', room: 'B', site: 'I' }).crops;
+  const bmz = { id: 10, site: 'I', name: 'Blue Magic x Zoap', metrc: ['Blue Magic X Zoap'], status: 'active' }, llz = { id: 5, site: 'I', name: 'Limelight x Zoap', metrc: ['LL X Zoap'], status: 'active' };
+  const sh = CM.runTrim(ibC[0], CM.huntNames(bmz, [], strains, [bmz, llz]));
+  assert.deepEqual([sh.kind, sh.est, sh.flower, sh.trim, sh.crosses, sh.line, sh.tabs], ['share', true, 1560, 637, 2, { flower: 3032, trim: 1238 }, ['Nov 27-28']],
+    "a room's Phenos line is shared by the crosses harvested with it that no line names, by their wet weight in Metrc"); n++;
+  const solo = CM.runTrim(CM.history({ ...ibH, harvests: ibH.harvests.slice(0, 2) }, { license: 'L2', codes: {}, today: '2026-12-10', room: 'B', site: 'I' }).crops[0], CM.huntNames(bmz, [], strains, [bmz]));
+  ok(solo.kind === 'share' && !solo.est && solo.flower === 3032 && solo.trim === 1238, 'a cross harvested alone with the Phenos line has all of it');
+  const cream = CM.runTrim(CM.history({ ...ibH, harvests: [...ibH.harvests.slice(0, 2), { name: 'FB-Cream-11172026', day: '2026-11-17', code: 'Cream', strain: 'Cream', plants: 6, wet_g: 5131, packaged_g: 400, finished: '2026-12-02' }] },
+    { license: 'L2', codes: {}, today: '2026-12-10', room: 'B', site: 'I' }).crops[0], CM.huntNames(bmz, [], strains, [bmz]));
+  ok(cream.kind === 'share' && cream.est && cream.flower === 1516 && cream.crosses === 2, "plants under Metrc's pheno placeholder (Cream) harvested with it share the Phenos line too");
+  const drying = CM.runTrim(CM.history({ ...ibH, trims: [] }, { license: 'L2', codes: {}, today: '2026-11-20', room: 'B', site: 'I' }).crops[0], CM.huntNames(bmz, [], strains, [bmz]));
+  ok(drying.kind === 'drying' && drying.dryDay === 4, 'a run harvested days ago and not on the trim sheets yet is drying');
+  const split = CM.runTrim(bfC[0], CM.huntNames(bf, bfP, bfS, [bf]));
+  ok(split.kind === 'own' && split.flower === 1347 && split.trim === 590 && split.names.join() === 'Brain Freeze', "a line under the strain a keeper became, or its number, is the hunt's");
+  const byNum = CM.runTrim(CM.history({ ...bfH, trims: [...bfH.trims, { ...bfH.trims[1], line: 3, strain: 'Smoothie x ZB #2', code: '', bigs_g: 400, littles_g: 50, trim_g: 100 }] },
+    { license: 'L1', codes: {}, today: '2026-12-10', room: '1', site: 'F' }).crops[0], CM.huntNames(bf, bfP, bfS, [bf]));
+  ok(!byNum.whole && byNum.by[2].flower === 450 && byNum.by[16].flower === 1347 && byNum.flower === 1797, 'lines split by pheno are each its own');
+  const m8r = CM.huntTrace(hunt(3, 'M8 x Bluebanger', ['M8 X BB']), { plants, veg, rooms, strains, phenos: [ph(33, 3, 3, 'rerun')], runs: [], today: '2026-12-10', rows: true });
+  assert.deepEqual([m8r.rows.map(w => `${w.n} ${w.label}`), m8r.rows[1].steps[0], m8r.rows[0].steps.map(s => s.status).join(' ')],
+    [['1 seedling run', '2 #3 rerun'], { k: 'flower', step: 6, title: 'Flower', status: 'now', say: 'Run 2 in flower', sub: '25th Room 1 · 11/20' }, 'done done miss miss done'],
+    "a rerun in flower is its own row at Flower; the run before it gone past, a step with nothing to show says what is missing"); n++;
+  const nr = CM.huntTrace(hunt(40, 'Frog x Sour Dub', ['FROG X SD']), { plants, veg, rooms, strains, phenos: [ph(60, 40, 1, 'keeper')], runs: [], today: '2026-12-10', rows: true });
+  assert.deepEqual(nr.rows[0].steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`),
+    ['6 miss Flowered | not in Metrc or written down', '7 miss Harvested | not in Metrc or written down', '8 miss Trimmed | no weights written down',
+      '9 miss Tested | no lab result or written down', '10 done Calls made | 1 keeper'],
+    'a run with calls made but nothing recorded: it was flowered, harvested, trimmed and tested, nothing says when or how much'); n++;
+  ok(T(dm, named).rows === null && /const genTrace = \(h, pm, rows\) => CM\.huntTrace/.test(html) && /T = genTrace\(h, PM, true\)/.test(html) && /setTimeout\(\(\) => genFactsLoad\(T\), 0\);/.test(html)
+    && /if \(S\.strainsPg && !S\.room && genPg\(\)\.hunt\) genSoon\(\);/.test(html) && /sb\.rpc\('cult_lab_results'\)/.test(html),
+    "only a hunt's page works out its runs, reading the trim sheets of the rooms they were harvested in and the lab's results, and draws again with each answer");
+  ok(/grid-row:1 \/ span \$\{R \? R\.length : 1\}/.test(html) && /<b>↺ Run \$\{w\.n\}<\/b>/.test(html) && /\.gn-steps > \*\{grid-column:auto !important;grid-row:auto !important\}/.test(html)
+    && /genSheetTrimHTML\(F1\.trim, F1\.w\) \|\| genMtEst\(m1\)/.test(html) && /genLabHTML\(F1\.test\)/.test(html) && /const F0 = genRunFacts\(T, 1, null\);/.test(html),
+    "Order of operations shows a row per run with the keeper beside them all (stacked on a phone); each pheno's Trim and Test fill in from the trim sheets and the lab, in grey, until written down");
   // a change in words, for the History
   const hc = { phenos: [{ id: 7, num: 7 }], strains, site: s => (s === 'F' ? '25th St' : s) };
   assert.deepEqual(CM.huntEditSay({ kind: 'pheno', before: { num: 7, stage: 'growing', called: null, tag: null, strain_id: null }, after: { num: 7, stage: 'keeper', called: '2026-12-10', tag: '1A4060200056609000017499', strain_id: 3 } }, hc),

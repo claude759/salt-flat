@@ -104,6 +104,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     one back through those saves. The room runs keep `cult_run_save(p_room, p_run)` and `cult_run_delete(p_room, p_key)`:
     the file's first version named the pheno run functions `cult_run_save(jsonb)` and `cult_run_delete(bigint, boolean)`,
     and drops those two.
+  - `cult_lab_results()` (`supabase/cult-hunt-labs.sql`, applied from Gianni's Mac 2026-12-10): the lab's results for a
+    hunt's Test step, read-only, signed in (`cult_can_view`). It hands over the Excelbis COAs the Production Pipeline's
+    hourly job (`~/ar-automation/pipeline-labs-sync.mjs`) already reads from the e-mails into `pipeline_batch_labs`
+    (sample id, strain, type, batch, collected, completed, result, THC, total cannabinoids), only the facilities the reader
+    sees: a flower sample's batch number ends in its facility's letter (`F1-102926-TB-F`: 25th Room 1, harvested 10/29/26,
+    Tidebanger; `FB-MM-111726-I`, the strain and day either way round), a pre-roll's carries it after its day
+    (`TB-91526-F-5PK`), and one with none (a vape, `BF11526-AIO`) shows to everyone the app lets in. No job of its own.
   - `cult_veg_maps` and `cult_veg_map_edits` (`supabase/cult-veg-maps.sql`, applied from Gianni's Mac 2026-12-10): a veg
     room's map, one row per room (`<site>-<name>`: 23rd's veg and moms room and its clone room, the veg rooms of 15th, 25th
     and Olympic), with the Metrc locations it holds, its layout in feet (outline, doors, tables, and the floor its clones
@@ -1275,6 +1282,31 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   a batch that doesn't fit counts; the others show as "+n batches of other strains". A keeper's runs after its call are
   production and stay off its rows. The hunt's Order of operations counts these too (clones cut, flowered, harvested, a
   rerun in flower). When the trace job last read Metrc over 7 hours ago (it runs every 3), the hunt page says when.
+- **A row per run, its trim from the trim sheets, its test from the lab** (Gianni, 2026-12-10: "in the case of a rerun,
+  shouldn't there be like a second row starting at 6 flower since it will come from a diff harvest and diff trim ect?" and
+  "why is trim and test blank, isn't this the brainfreeze trim? Can you not see the test results in my emails?", then
+  "Yes, build 1-3"): Order of operations keeps steps 1 to 5 once, then a row per run from Flower to Call (`CM.huntRows`):
+  run 1 the seedling run, then each rerun or fast track ("↺ Run 2 #2, #9 rerun"), the run waiting for a room starting at
+  Flower; the Keeper is the hunt's, beside every row (on a phone the rows stack). A call goes to the run harvested last
+  before its day; an undated call (from the sheet) to the first. A run gone past with nothing recorded says Flowered,
+  Harvested, Trimmed or Tested with what is missing. **Trim** (`CM.runTrim`) comes from the trim sheets of the room and
+  harvest day the run was harvested in (read as the room pages read them): lines that name the cross, a pheno ("#9") or the
+  strain a keeper became are the run's; one line alone is the whole run under one name (Brain Freeze, Nov 6-7: the 11
+  seedlings of Smoothie x ZB, 1,347 g; on 25th's September 3-5 tab RIPTIDE, GRAVITIDE, KINGTIDE and POOL PARTY are each
+  one cross's whole seedling run, about 14 to 17% of its wet weight like Brain Freeze); lines by number are each that
+  pheno's. With none, the room's Phenos line: the run's share by its harvest's wet weight in Metrc among the crosses no
+  line names and the plants under Metrc's pheno placeholder strain, Cream ("≈ 514 g, the run's share, est.": Blue Magic x
+  Zoap's of 15th Room B's 3,032 g on Nov 27-28, six crosses of 6 plants each), all of it when it was the only one. A run
+  still drying or waiting for its trim says so and is not missed. **Test** (`CM.runLabs`): a flower COA whose batch is the
+  run's facility, room and harvest day (2 days either way) and whose strain is one of those names; one the lab named by
+  number is that pheno's. A product made under one of those names (a vape, pre-rolls) within 60 days after the harvest,
+  before the next run's harvest and never after a keeper's dated call (that is production) is shown with its type first
+  ("Vape · THC 77.1%"), never as the flower's test: Brain Freeze's only result is its vape, so its Test step reads "No
+  flower test". In Each pheno, start to finish, Trim and Test fill in from these in Metrc's grey (its source in the hover)
+  until one is written down: a pheno's own line or result, else the whole run's labelled "whole run"; a product only on the
+  keeper whose name it carries. **The seed count is never asked for** (Gianni, 2026-12-10: "not sure the count for #2
+  really matters since if they don't pop/flower they aren't going anywhere ... what we're really tracing back to is the
+  clone cuts right?"): Seeds is done once the hunt is written down; the trace runs mom, clone cuts, runs.
 - **Veg room maps** (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can
   see the shape of the room and what strains are in there (are there zones in veg? metrc)", then "Yes, build it" to the
   mockups): Metrc has no zones in veg, only rooms (23rd: Clone Room, Veg, Mom; 15th: Veg, Clone Rack, Veg Mom; 25th: Veg,
