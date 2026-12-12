@@ -1501,8 +1501,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     The bounded search can return a partial improvement. Show any remaining conflicts, including fixed dates
     with conflicting movable work. Suggestions, manual changes, undo and reset affect this tab only.
     No schedule writes or messages. Refreshing changed room dates or crew tasks invalidates old suggestions.
-  - On Schedule (2026-12-12) the harvest takes its own day, with the date under the scissors. A red dot below
-    the date selects only that day's crew and dry room conflicts. Highlight the booked tasks and their rooms in red,
+  - On Schedule (2026-12-12) the harvest takes its own day, with the date under a basket. Use scissors on
+    the purple trim block and a leaf on each green pull with the flower day below it. Use the same icons in
+    the legend. Omit clone cuts from Schedule and its cards. Leave them in the room records and Overview.
+    A red dot below the date selects only that day's crew and dry room conflicts.
+    Highlight the booked tasks and their rooms in red,
     including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.
     Press the dot again or the date in the corner to clear. The day number still opens all of that day's events.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

@@ -1499,6 +1499,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const cut = CM.crewRoom({ room, V: { C: { state: 'harvested' }, T: [] }, RN: { ...R, runs: [split], cur: split, next: [] } }, '2026-11-25');
     assert.deepEqual(cut.jobs.filter(j => j.k === 'Cleaning').map(j => [j.d, j.move]), [['2026-11-25',false]], 'one fixed cleaning after the last day of a recorded harvest'); n++;
     const lane = CM.ovLane({ ...later.RN, C, trim: later.trim, today, W0: today, W1: '2027-04-01', schedule: true });
+    const fromCut = CM.ovLane({ ...later.RN, C, trim: later.trim, today, W0: q.cut.d, W1: '2027-04-01', schedule: true });
+    assert.deepEqual(fromCut.marks.map(m => m.k), ['trim', 'trim'], 'Schedule keeps both trims while omitting the in-range clone cut'); n++;
     assert.deepEqual(lane.bars.map(b => b.harvest), ['2026-12-30', '2027-03-07'], 'the two separate harvest cells follow the current and delayed flower spans'); n++;
     assert.deepEqual(later.jobs.filter(j => j.move && j.d === '2027-03-18').map(j => [j.k, j.start]), [['Trim','2027-03-17']], 'a second trim day highlights the trim that began the day before'); n++;
     assert.deepEqual(later.jobs.filter(j => j.d === '2026-12-04').map(j => [j.k, j.start]), [['Leaf pull','2026-12-03']], 'a moved two-day leaf pull retains its first day for conflict selection'); n++;
@@ -1840,8 +1842,14 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // the expandableness more obvious")
   ok(/--gx-hv:#db2777;--gx-hv-t:#9d174d\}/.test(html) && /--gx-hv:#f472b6;--gx-hv-t:#f472b6\}/.test(html)
     && /\.ot-harvest\{[^}]*background:var\(--gx-hv\)/.test(html) && /\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html)
-    && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-m\.cut\{[^}]*background:var\(--gx-cyc\)\}/.test(html),
-    "the timeline's stages each in a colour: flower cyan, the harvest pink, the dry line amber, the trim purple, the clone cut green");
+    && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-leaf\{[^}]*background:var\(--leaf\)/.test(html),
+    'the timeline uses pink harvests, amber drying, purple trim and green leaf pulls');
+  const scheduleUI = html.slice(html.indexOf('const OT_DW ='), html.indexOf('function roomCard(V, today)'));
+  ok(!/clone cut|clones cut|ot-m cut/i.test(scheduleUI) && ['leaf','harvest','clean','trim'].every(k =>
+    scheduleUI.split('${OT_ICON.' + k + '}').length === 3), 'the timeline and legend share task symbols and leave clone cuts off Schedule');
+  ok(/trim: '<svg[^\n]+<circle[^\n]+<circle/.test(scheduleUI) && /class="ot-leaf[^\n]+OT_ICON\.leaf/.test(scheduleUI)
+    && /class="ot-harvest[^\n]+OT_ICON\.harvest/.test(scheduleUI) && /class="ot-m trim[^\n]+OT_ICON\.trim/.test(scheduleUI),
+    'scissors identify trim, with separate leaf and harvest icons on the corresponding tasks');
   ok(!/data-ovtl|cult\.ovTlOpen|ot-hc/.test(html) && /data-otk="h\$\{i\}"/.test(html) && /\.ovtl \.ot-band span\{position:static\}/.test(html)
     && /class="ot-guide" hidden/.test(html) && /class="ot-leaf/.test(html) && /grid\.onpointermove/.test(html),
     'Schedule has fixed date labels, one harvest per run, a daily guide and leaf pulls');
@@ -1862,9 +1870,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // (2026-12-10, Gianni: "I want the on click trim popup to look more like these. Trim, drying, clone cuts need to stand out
   // more", "there should be more historical data as well")
   ok(/\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html) && /\.ot-m\{position:absolute;top:31px;height:18px;[^}]*background:var\(--gx-lit\)/.test(html)
-    && /\.ot-m\.cut\{top:34px;width:12px;height:12px;/.test(html) && /\.ot-ml\{[^}]*border-radius:9px;color:var\(--gx-lit-t\);background:color-mix\(in srgb,var\(--gx-lit\) 16%,var\(--bg\)\)/.test(html)
-    && /grid-auto-rows:54px/.test(html) && /h \+= m\.k === 'trim' \? `<div class="ot-m trim\$\{k\}" style="left:\$\{m\.s\[0\]\}px;width:\$\{m\.s\[1\] - m\.s\[0\]\}px"/.test(html),
-    "the drying, trims and clone cuts in a track of their own under the flower: an amber bar with its days, a purple block over the trim's days, a green diamond, each one's words in a pill");
+    && /\.ot-ml\{[^}]*border-radius:9px;color:var\(--gx-lit-t\);background:color-mix\(in srgb,var\(--gx-lit\) 16%,var\(--bg\)\)/.test(html)
+    && /grid-auto-rows:54px/.test(html) && /<div class="ot-m trim\$\{k\}" style="left:\$\{m\.s\[0\]\}px;width:\$\{m\.s\[1\] - m\.s\[0\]\}px"/.test(html),
+    'drying and trim keep their full spans below flower and trim captions stay beside the bar');
   ok(/function otCard\(o\)/.test(html) && /<button class="nm" type="button" data-otgo="\$\{esc\(o\.room\.id\)\}"/.test(html) && /showPop\(h, t, \{ card: true \}\);/.test(html)
     && /p\.classList\.toggle\('otp', !!\(o && o\.card\)\);/.test(html) && /const tr = ovTrim\(V, RN\), rows = ovNowRows\(V\);/.test(html)
     && /const otNow = \(V, sw\) => ovNowRows\(V\)\.map\(z => \(\{ name: z\.name, sw: sw\(z\.name\), right: ovPlantsWords\(z\) \}\)\);/.test(html)
