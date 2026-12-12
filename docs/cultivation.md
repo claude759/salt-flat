@@ -1488,6 +1488,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     trimming at multiple facilities. Show fixed, cleared and new overlaps. Suggest delays searches joint moves up
     to 3, 7 or 14 days and penalizes crowded days. No new overlap days excludes dates that were previously clear.
     Drag, arrow keys, date inputs, suggestions, undo and reset affect this tab only. No schedule writes or messages.
+  - No new overlap days starts checked. Try rooms with fewer possible starts first. Show how many fixed conflict
+    dates also carry movable work. Auto → Find clear starts keeps movable runs off all cross-site conflicts,
+    including those fixed dates. Try the smallest maximum delay first, up to 42 days. Within that limit prefer
+    separate harvest dates, then fewer total days of delay. Work at one site can coincide. Manual previews also
+    stop at 42 days. If the search stops before finding a clear plan, keep the existing preview. Refreshing the
+    room dates or crew tasks invalidates old suggestions.
   - On Schedule (2026-12-12) the harvest takes its own day, with the date under the scissors. A red dot below
     the date selects only that day's cross-site conflicts. Highlight the booked tasks and their rooms in red,
     including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.

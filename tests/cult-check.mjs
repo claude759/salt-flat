@@ -1518,6 +1518,21 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.equal(CM.crewSuggest(fixed, options, true)[0].delay, 1, 'joint shifts can still clear a conflict without using new days'); n++;
     const other = { ...original, id: 'B', movable: false, jobs: [job('F', original.RN.next[0].trim.z)] };
     assert.deepEqual(CM.crewDelays([original,other], 3), { [room.id]: 2 }, 'the last trim day still matters beyond the visible dates, and the shortest clear shift wins'); n++;
+    assert.deepEqual(CM.crewClear([original,other]).delays, { [room.id]: 2 }, 'Auto covers the entire trim even when its last day is off screen'); n++;
+    const future = (id, site, d, k = 'Harvest') => ({ id, delay: 0, movable: true, jobs: [{ site, d, k, move: true }] });
+    const day = n => CM.addDays('2027-01-01', n);
+    const block = { jobs: [job('A',day(0)), job('B',day(0)), job('C',day(1))] };
+    const preview = [block, future('x','A',day(0)), future('y','B',day(2))];
+    assert.deepEqual(CM.crewClear(preview, 2), { delays: { x: 2, y: 1 }, limit: 2, complete: true },
+      'Auto keeps future work off already conflicting dates and moves a second room to get the smallest maximum delay'); n++;
+    assert.deepEqual(CM.crewClear(preview, 1), { delays: null, complete: true }, 'a short limit cannot falsely report a clear plan'); n++;
+    assert.deepEqual(CM.crewClear([block, future('x','C',day(1))]).delays, {}, 'same-site work can coincide and fixed clashes alone do not cause shifts'); n++;
+    const busy = { jobs: Array.from({ length: 17 }, (_, i) => job('A',day(i))) };
+    assert.deepEqual(CM.crewClear([busy, future('x','B',day(0)), future('y','B',day(1))]).delays, { x: 17, y: 17 },
+      'Auto can go beyond two weeks and prefers separate harvests within the shortest feasible limit'); n++;
+    const long = CM.crewRoom(input, today, CM.CREW_LIMIT + 1);
+    assert.deepEqual([long.delay, long.RN.next[0].trim.z, long.RN.next[0].cut.d, JSON.stringify(input)],
+      [42, CM.addDays(original.RN.next[0].trim.z, 42), nx.cut.d, saved], 'long previews stay within six weeks and move through trim without changing prep or source data'); n++;
   }
   // Room lanes retain the original run, history and stage semantics.
   {
