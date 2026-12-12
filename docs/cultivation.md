@@ -1481,21 +1481,28 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - On Schedule, a preview moves an automatic future start from the first day of flower through the end of trim.
     Keep occupied rooms, saved dates, clone cuts and transplants fixed. Reserve the day after harvest for cleaning.
     Use each current calendar including moves. Project leaf pulls on days 18, 32 and 45 for the next run, two days
-    at 23rd and Olympic and one elsewhere. Trim starts ten days after harvest unless recorded or moved. Estimate
-    its length from the median of up to five recent completed full, unambiguous trims in that room, at least two
-    calendar days. Dated sheets take precedence. The estimate is local to Schedule.
-  - Compare the same full set of dated runs through their last trim day. Count dates with leaf pulls, harvests or
-    trimming at multiple facilities. Show fixed, cleared and new overlaps. Suggest delays searches joint moves up
-    to 3, 7 or 14 days and penalizes crowded days. No new overlap days excludes dates that were previously clear.
-    Drag, arrow keys, date inputs, suggestions, undo and reset affect this tab only. No schedule writes or messages.
-  - No new overlap days starts checked. Try rooms with fewer possible starts first. Show how many fixed conflict
-    dates also carry movable work. Auto → Find clear starts keeps movable runs off all cross-site conflicts,
-    including those fixed dates. Try the smallest maximum delay first, up to 42 days. Within that limit prefer
-    separate harvest dates, then fewer total days of delay. Work at one site can coincide. Manual previews also
-    stop at 42 days. If the search stops before finding a clear plan, keep the existing preview. Refreshing the
-    room dates or crew tasks invalidates old suggestions.
+    at 23rd and Olympic and one elsewhere. Trim starts ten days after harvest unless recorded or moved.
+    Schedule reserves three calendar days per projected trim. Dated sheets keep their recorded dates.
+    The last five completed, unambiguous full trims are available for context in the preview table.
+  - Room cleaning is one projected day after the final harvest day. Show the cyan cleaning button above the
+    drying bar. Cleaning moves with the run and has its own hover guides, day entry, card and preview date.
+    Past cleaning dates are projections, with no completion assumed.
+  - Compare the same full set of dated runs through their last trim day. One harvest crew handles harvests,
+    cleaning and leaf pulls. Trimming has its own crew. Each crew can take one job per day across all rooms,
+    including rooms on the same site. The two crews can work at once in different rooms. Count each conflict
+    date once and highlight only the jobs involved. Show fixed, cleared and new overlaps.
+  - Each site has one drying room, occupied from harvest until the first day of trim. A new harvest at
+    that site can use it on the first trim day. Highlight overlapping drying bars separately from crew work.
+  - Suggest delays tries automatic starts zero to three days later. Use the same three-day ceiling for dragging,
+    arrow keys and date edits. A zero-day suggestion keeps starts fixed. Allow conflicting leaf pulls to move
+    up to two days either way relative to the run, or choose one day or Fixed. Keep both days together.
+    Leave saved, skipped, completed, already moved and in-progress tasks alone. Try nearby pulls together.
+  - No new overlap days starts checked. Favor clearing dry room conflicts and penalize crowded dates.
+    The bounded search can return a partial improvement. Show any remaining conflicts, including fixed dates
+    with conflicting movable work. Suggestions, manual changes, undo and reset affect this tab only.
+    No schedule writes or messages. Refreshing changed room dates or crew tasks invalidates old suggestions.
   - On Schedule (2026-12-12) the harvest takes its own day, with the date under the scissors. A red dot below
-    the date selects only that day's cross-site conflicts. Highlight the booked tasks and their rooms in red,
+    the date selects only that day's crew and dry room conflicts. Highlight the booked tasks and their rooms in red,
     including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.
     Press the dot again or the date in the corner to clear. The day number still opens all of that day's events.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

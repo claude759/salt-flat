@@ -1468,12 +1468,19 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const saved = JSON.stringify(input), original = CM.crewRoom(input, today), later = CM.crewRoom(input, today, 3);
     const q = later.RN.next[0];
     assert.deepEqual([original.base, later.movable, later.delay, q.flip.d, q.harvest.d, q.trim.a, q.trim.z],
-      ['2027-01-01', true, 3, '2027-01-04', '2027-03-07', '2027-03-17', '2027-03-18'], 'the whole next run moves through its last trim day'); n++;
+      ['2027-01-01', true, 3, '2027-01-04', '2027-03-07', '2027-03-17', '2027-03-19'], 'the whole next run moves through its last trim day'); n++;
     assert.deepEqual([q.cut.d, q.tr.d, later.RN.cur.flip.d, JSON.stringify(input)], [nx.cut.d, nx.tr.d, cur.flip.d, saved], 'preview leaves room records and prep dates intact'); n++;
     assert.deepEqual(later.leaves.map(l => [l.day, l.d, l.z]), [[30,'2026-12-03','2026-12-04'], [18,'2027-01-21','2027-01-22'], [32,'2027-02-04','2027-02-05'], [45,'2027-02-17','2027-02-18']],
       'current calendar moves and skips are respected, projected pulls are one-based and cover both crew days'); n++;
     const jobs = (x, k) => x.jobs.filter(j => j.move && j.k === k).map(j => j.d);
-    assert.deepEqual([jobs(later,'Harvest'), jobs(later,'Trim')], [['2027-03-07'], ['2027-03-17','2027-03-18']], 'one harvest day and both trim days, no duplicate marker jobs'); n++;
+    assert.deepEqual([jobs(later,'Harvest'), jobs(later,'Trim')], [['2027-03-07'], ['2027-03-17','2027-03-18','2027-03-19']], 'one harvest day and three trim days, no duplicate marker jobs'); n++;
+    assert.deepEqual(jobs(later,'Dry room'), Array.from({ length: 10 }, (_, i) => CM.addDays(q.harvest.d,i)), 'drying capacity is occupied from harvest until the morning trim starts'); n++;
+    const key = later.jobs.find(j => j.move && j.pull).pull.key;
+    const shifted = CM.crewRoom(input, today, 3, { [key]: 10 });
+    assert.deepEqual(jobs(shifted,'Leaf pull').slice(0,2), ['2027-01-23','2027-01-24'], 'a pull can move at most two days relative to its delayed run'); n++;
+    ok(later.jobs.every(j => j.move || !j.pull), 'previously rescheduled leaf pulls stay fixed');
+    assert.deepEqual([later.RN.cur.cleaning, q.cleaning, jobs(later, 'Cleaning')], ['2026-12-31','2027-03-08',['2027-03-08']],
+      'cleaning takes one day after each harvest and moves only with its own run'); n++;
     for (const site of ['S','O','I','F']) assert.equal(jobs(CM.crewRoom({ ...input, room: { ...room, site } }, today), 'Leaf pull').length, 'SO'.includes(site) ? 6 : 3);
     n++;
     for (const RN of [R5, R7, run({ plans: [P('f20270101')] })]) {
@@ -1486,18 +1493,23 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       { src: 'cal', date: '2027-01-02', text: 'Harvest', moved: true },
       { src: 'cal', date: '2027-01-14', text: 'Trim', moved: true }
     ] } }, today);
-    assert.deepEqual([manual.base, manual.trim.d, manual.trim.z, manual.V.C.harvestDate], ['2027-01-04','2027-01-14','2027-01-15','2027-01-02'], 'rescheduled current work stays fixed and constrains the next start'); n++;
+    assert.deepEqual([manual.base, manual.trim.d, manual.trim.z, manual.V.C.harvestDate], ['2027-01-04','2027-01-14','2027-01-16','2027-01-02'], 'rescheduled current work stays fixed and constrains the next start'); n++;
+    assert.deepEqual(manual.jobs.filter(j => !j.move && j.k === 'Cleaning').map(j => j.d), ['2027-01-03'], 'cleaning follows a moved harvest'); n++;
+    const split = { ...R.cur, state: 'drying', harvest: { d: '2026-11-21', last: '2026-11-24' } };
+    const cut = CM.crewRoom({ room, V: { C: { state: 'harvested' }, T: [] }, RN: { ...R, runs: [split], cur: split, next: [] } }, '2026-11-25');
+    assert.deepEqual(cut.jobs.filter(j => j.k === 'Cleaning').map(j => [j.d, j.move]), [['2026-11-25',false]], 'one fixed cleaning after the last day of a recorded harvest'); n++;
     const lane = CM.ovLane({ ...later.RN, C, trim: later.trim, today, W0: today, W1: '2027-04-01', schedule: true });
     assert.deepEqual(lane.bars.map(b => b.harvest), ['2026-12-30', '2027-03-07'], 'the two separate harvest cells follow the current and delayed flower spans'); n++;
     assert.deepEqual(later.jobs.filter(j => j.move && j.d === '2027-03-18').map(j => [j.k, j.start]), [['Trim','2027-03-17']], 'a second trim day highlights the trim that began the day before'); n++;
     assert.deepEqual(later.jobs.filter(j => j.d === '2026-12-04').map(j => [j.k, j.start]), [['Leaf pull','2026-12-03']], 'a moved two-day leaf pull retains its first day for conflict selection'); n++;
-    assert.deepEqual(lane.marks.filter(m => m.k === 'trim').map(m => m.z), ['2027-01-10','2027-03-18'], 'trim blocks cover every booked day on both runs'); n++;
+    assert.deepEqual(lane.marks.filter(m => m.k === 'trim').map(m => m.z), ['2027-01-11','2027-03-19'], 'trim blocks cover every booked day on both runs'); n++;
     const guides = key => CM.ovTaskSpan({ ...lane, leaves: later.leaves }, key);
     assert.equal(guides('b0'), null, 'flower keeps the single-day pointer guide'); n++;
     assert.deepEqual(guides('h1'), { start: '2027-03-07', end: '2027-03-07', until: '2027-03-08' }, 'harvest guides bracket a single date after a preview delay'); n++;
+    assert.deepEqual(guides('c1'), { start: '2027-03-08', end: '2027-03-08', until: '2027-03-09' }, 'cleaning guides bracket the next calendar day above drying'); n++;
     assert.deepEqual(guides('l0'), { start: '2026-12-03', end: '2026-12-04', until: '2026-12-05' }, 'leaf pull guides include its second day'); n++;
     assert.deepEqual(guides('d0'), { start: '2026-12-31', end: '2027-01-09', until: '2027-01-09' }, 'a drying bar ends where trim begins'); n++;
-    assert.deepEqual(guides('m' + lane.marks.findIndex(m => m.k === 'trim')), { start: '2027-01-09', end: '2027-01-10', until: '2027-01-11' }, 'a trim marker and its caption use the same complete range'); n++;
+    assert.deepEqual(guides('m' + lane.marks.findIndex(m => m.k === 'trim')), { start: '2027-01-09', end: '2027-01-11', until: '2027-01-12' }, 'a trim marker and its caption use the same complete range'); n++;
     const dated = (days, extra) => ({ ...r1, crop: { state: 'trimmed', mainTab: { full: true, end: '2026-10-03' }, ...extra },
       trim: { a: '2026-10-01', z: CM.addDays('2026-10-01', days - 1), src: 'sheet' } });
     const rec = [dated(3), dated(3), dated(2), dated(1, { double: true }), dated(1, { mainTab: { full: false } })];
@@ -1505,34 +1517,56 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const measured = CM.crewRoom({ ...input, RN: { ...R, runs: [...rec, ongoing, cur, nx] } }, today);
     assert.deepEqual([measured.recent, measured.RN.usual.trimDays, jobs(measured,'Trim').length], [[3,3,2],3,3], 'partial, double and ongoing trims do not bias room durations'); n++;
     ok(measured.jobs.filter(j => !j.move && j.k === 'Trim' && j.d < cur.harvest.d).length === 4, 'a recorded trim still in progress overrides its estimated duration');
-    const job = (site, d) => ({ site, d });
-    const opts = (site, d) => [0, 1].map(delay => ({ delay, jobs: [job(site, d + delay)] }));
+    const job = (id, d, k = 'Harvest') => ({ id, site: id[0], d, k });
+    const opts = (id, d) => [0, 1].map(delay => ({ delay, jobs: [job(id, d + delay)] }));
     const fixed = [job('A', 0)], options = [opts('B', 0), opts('A', 1)];
     assert.deepEqual(CM.crewSuggest(fixed, options).map(t => t.delay), [1,1], 'two linked delays can clear a day even when neither alone can'); n++;
     assert.deepEqual(CM.crewSuggest([...fixed, job('A', 1)], [options[0]]).map(t => t.delay), [0], 'moving a clash one day later is no improvement'); n++;
-    assert.equal(CM.crewConflicts([job('A','2027-01-01'),job('A','2027-01-01')]).size, 0, 'work at a single facility stays out of the cross-site count'); n++;
+    const harvest = job('A1', 0), clean = job('A2', 0, 'Cleaning'), trim = job('B1', 0, 'Trim');
+    assert.equal(CM.crewConflicts([harvest,trim]).size, 0, 'different rooms can harvest and trim at the same time'); n++;
+    assert.equal(CM.crewConflicts([harvest,job('A1',0,'Trim')]).size, 1, 'the same room cannot host both crews'); n++;
+    assert.deepEqual(CM.crewConflicts([harvest,trim,clean]).get(0), [harvest,clean], 'only the two conflicting harvest crew tasks turn red'); n++;
+    assert.deepEqual(CM.crewConflicts([harvest,trim,job('B2',0,'Trim')]).get(0).map(j => j.id), ['B1','B2'], 'two trims conflict even at the same site and leave the harvest free'); n++;
+    for (const k of ['Harvest','Cleaning','Leaf pull'])
+      assert.equal(CM.crewConflicts([harvest,job('A2',0,k)]).size, 1, k + ' shares the harvest crew across rooms');
+    n++;
     const keepFree = [job('A', 1), job('A', 2), job('A', 4)];
     const moves = [[{ delay: 0, jobs: [job('B', 1), job('B', 2)] }, { delay: 2, jobs: [job('B', 3), job('B', 4)] }]];
     assert.deepEqual([CM.crewSuggest(keepFree, moves)[0].delay, CM.crewSuggest(keepFree, moves, true)[0].delay], [2, 0],
       'No new overlap days rejects a net improvement if another date would become a conflict'); n++;
     assert.equal(CM.crewSuggest(fixed, options, true)[0].delay, 1, 'joint shifts can still clear a conflict without using new days'); n++;
-    const other = { ...original, id: 'B', movable: false, jobs: [job('F', original.RN.next[0].trim.z)] };
-    assert.deepEqual(CM.crewDelays([original,other], 3), { [room.id]: 2 }, 'the last trim day still matters beyond the visible dates, and the shortest clear shift wins'); n++;
-    assert.deepEqual(CM.crewClear([original,other]).delays, { [room.id]: 2 }, 'Auto covers the entire trim even when its last day is off screen'); n++;
-    const future = (id, site, d, k = 'Harvest') => ({ id, delay: 0, movable: true, jobs: [{ site, d, k, move: true }] });
+    const other = { ...original, id: 'B', movable: false, jobs: [job('B', original.RN.next[0].trim.z, 'Trim')] };
+    assert.deepEqual(CM.crewDelays([original,other], 3), { [room.id]: 3 }, 'the last trim day still matters beyond the visible dates, and the shortest clear shift wins'); n++;
+    assert.deepEqual(CM.crewClear([original,other]).delays, { [room.id]: 3 }, 'the search covers the entire trim even when its last day is off screen'); n++;
+    const future = (id, site, d, k = 'Harvest') => ({ id, delay: 0, movable: true, jobs: [{ id, site, d, k, move: true }] });
     const day = n => CM.addDays('2027-01-01', n);
     const block = { jobs: [job('A',day(0)), job('B',day(0)), job('C',day(1))] };
     const preview = [block, future('x','A',day(0)), future('y','B',day(2))];
     assert.deepEqual(CM.crewClear(preview, 2), { delays: { x: 2, y: 1 }, limit: 2, complete: true },
       'Auto keeps future work off already conflicting dates and moves a second room to get the smallest maximum delay'); n++;
     assert.deepEqual(CM.crewClear(preview, 1), { delays: null, complete: true }, 'a short limit cannot falsely report a clear plan'); n++;
-    assert.deepEqual(CM.crewClear([block, future('x','C',day(1))]).delays, {}, 'same-site work can coincide and fixed clashes alone do not cause shifts'); n++;
-    const busy = { jobs: Array.from({ length: 17 }, (_, i) => job('A',day(i))) };
-    assert.deepEqual(CM.crewClear([busy, future('x','B',day(0)), future('y','B',day(1))]).delays, { x: 17, y: 17 },
-      'Auto can go beyond two weeks and prefers separate harvests within the shortest feasible limit'); n++;
+    assert.deepEqual(CM.crewClear([block, future('x','C',day(0),'Trim')]).delays, {}, 'a trim can use a different room on a day with a fixed harvest crew conflict'); n++;
+    const sameSite = [{ jobs: [job('A1',day(0),'Leaf pull'), job('B1',day(1),'Trim')] },future('A2','A',day(0),'Cleaning')];
+    assert.deepEqual([CM.crewDelays(sameSite, 3, true), CM.crewClear(sameSite).delays], [{ A2: 1 },{ A2: 1 }],
+      'both planners move cleaning away from a same-site leaf pull and allow it alongside another room’s trim'); n++;
+    const drying = { jobs: [job('A1',day(0),'Dry room'),job('A1',day(1),'Trim')] };
+    const dryRun = id => future(id,id[0],day(0),'Dry room');
+    assert.deepEqual(CM.crewPreview([drying,dryRun('A2')],3,true,2).delays, { A2: 1 }, 'one drying room per site is available again on trim day one'); n++;
+    assert.deepEqual(CM.crewPreview([drying,dryRun('B2')],3,true,2).delays, {}, 'other sites have their own drying rooms'); n++;
+    const pull = { key: 'p', min: -2, max: 2 };
+    const pair = [4,5].map(i => ({ ...job('S1',day(i),'Leaf pull'), pull }));
+    const collision = [{ jobs: [...pair,job('A1',day(4),'Cleaning'),job('B1',day(5))] }];
+    assert.deepEqual(CM.crewPreview(collision,0,true,2), { delays: {}, pulls: { p: -2 } }, 'a conflicting two-day leaf pull moves as one block without delaying starts'); n++;
+    const single = { ...job('F1',day(4),'Leaf pull'), pull: { ...pull, key: 'single' } };
+    const linked = [{ jobs: [single,...collision[0].jobs,job('B2',day(7))] }];
+    assert.deepEqual(CM.crewPreview(linked,0,true,2).pulls, { p: -2, single: 2 }, 'a one-day pull leaves the only two-day opening for the other room'); n++;
+    assert.deepEqual(CM.crewPreview(collision,3,true,0).pulls, {}, 'fixed pulls stay locked'); n++;
+    assert.deepEqual(CM.crewPreview([{ jobs: pair }],3,true,2).pulls, {}, 'a pull without a conflict stays in place'); n++;
+    const busy = { jobs: Array.from({ length: 4 }, (_, i) => job('A',day(i))) };
+    assert.equal(CM.crewClear([busy, future('x','B',day(0))],42).delays, null, 'a clear start beyond three days is never suggested'); n++;
     const long = CM.crewRoom(input, today, CM.CREW_LIMIT + 1);
     assert.deepEqual([long.delay, long.RN.next[0].trim.z, long.RN.next[0].cut.d, JSON.stringify(input)],
-      [42, CM.addDays(original.RN.next[0].trim.z, 42), nx.cut.d, saved], 'long previews stay within six weeks and move through trim without changing prep or source data'); n++;
+      [3, CM.addDays(original.RN.next[0].trim.z, 3), nx.cut.d, saved], 'manual previews stay within three days and move through trim without changing prep or source data'); n++;
   }
   // Room lanes retain the original run, history and stage semantics.
   {
