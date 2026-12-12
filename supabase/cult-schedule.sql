@@ -1,0 +1,154 @@
+-- Cultivation Schedule approvals. Run after cultivation.sql. Installing this file changes no room dates.
+begin;
+create table if not exists public.cult_schedule_changes (
+  id bigint generated always as identity primary key,
+  rooms text[] not null,
+  changes jsonb not null,
+  applied_at timestamptz not null default now(),
+  applied_by text not null,
+  restored_at timestamptz,
+  restored_by text
+);
+alter table public.cult_schedule_changes enable row level security;
+revoke all on public.cult_schedule_changes from public, anon, authenticated;
+grant select on public.cult_schedule_changes to authenticated;
+drop policy if exists cult_schedule_read on public.cult_schedule_changes;
+create policy cult_schedule_read on public.cult_schedule_changes for select to authenticated
+  using ((select public.cult_can_edit()) and rooms <@ (select public.cult_my_rooms())::text[]);
+
+-- Read before refreshing the review. Include the whole visible crew calendar so a change in
+-- a different room also invalidates the proposal. Return only a comparison token.
+create or replace function public.cult_schedule_revision() returns text
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  ids text[] := public.cult_my_rooms();
+  today date := (now() at time zone 'America/Los_Angeles')::date;
+begin
+  if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
+  return md5(jsonb_build_array(today,
+    (select jsonb_agg(jsonb_build_array(id, active, site, harvest_day, turnover_days, flip_date, tasks) order by id)
+       from public.cult_rooms where id = any(ids)),
+    (select jsonb_agg(jsonb_build_array(room_id, run_key, updated_at, flip_on) order by room_id, run_key)
+       from public.cult_runs where room_id = any(ids) and deleted_at is null),
+    (select jsonb_agg(jsonb_build_array(room_id, cycle, task_key, status, moved_to, done_at) order by room_id, cycle, task_key)
+       from public.cult_task_done where room_id = any(ids) and cycle >= today - 200
+         and task_key !~ '^(RUNOFF|VEG)\|'),
+    (select jsonb_agg(jsonb_build_array(license, changed_at) order by license)
+       from public.cult_metrc_meta where license in (select license from public.cult_rooms where id = any(ids)))
+  )::text);
+end $$;
+
+-- One transaction. Use the normal run and task writers so their access checks, note handling,
+-- triggers and author attribution stay in effect. Never modify the recurring task template.
+create or replace function public.cult_schedule_apply(p_revision text, p_changes jsonb) returns bigint
+language plpgsql security definer set search_path = '' set lock_timeout = '4s' as $$
+declare
+  ids text[] := public.cult_my_rooms();
+  today date := (now() at time zone 'America/Los_Angeles')::date;
+  item jsonb; rid text; k text; a date; b date; flip date; calendar_day int; matches int;
+  rm public.cult_rooms; prior public.cult_task_done;
+  saved jsonb := '[]'; changed text[] := '{}'; starts text[] := '{}'; batch bigint;
+begin
+  if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
+  if jsonb_typeof(p_changes) is distinct from 'array' or jsonb_array_length(p_changes) not between 1 and 250 then
+    raise exception 'Expected a list of schedule changes';
+  end if;
+  -- Serialize with ordinary edits, including inserts where no row exists yet.
+  lock table public.cult_rooms in share mode;
+  lock table public.cult_runs, public.cult_task_done in share row exclusive mode;
+  if p_revision is distinct from public.cult_schedule_revision() then
+    raise exception 'Schedule changed. Refresh and review again.';
+  end if;
+  for item in select value from jsonb_array_elements(p_changes) loop
+    rid := item->>'room'; k := item->>'key'; a := (item->>'from')::date; b := (item->>'to')::date;
+    select * into rm from public.cult_rooms where id = rid and id = any(ids) and active;
+    if not found then raise exception 'Room unavailable or outside your facilities'; end if;
+    if a is null or b is null or k is null or a <= today or b < today or b > today + 400 or a = b then
+      raise exception 'Invalid or expired schedule dates';
+    end if;
+    if item->>'kind' = 'start' then
+      if b - a not between 1 and 3 or rid = any(starts) or k !~ '^f[0-9]{8}$'
+        or abs(to_date(substr(k,2),'YYYYMMDD') - a) > 21 then
+        raise exception 'Use one automatic start per room, delayed by one to three days';
+      end if;
+      if exists (select from public.cult_runs r where r.room_id = rid and r.deleted_at is null
+        and (r.run_key = k or r.flip_on >= a - 21 or r.run_key ~ '^f[0-9]{8}$' and r.run_key >= 'f' || to_char(a-21,'YYYYMMDD'))) then
+        raise exception 'This room already has a plan. Refresh and review again.';
+      end if;
+      perform public.cult_run_save(rid, jsonb_build_object('run_key',k,'flip_on',b));
+      starts := array_append(starts, rid);
+      saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind','start','key',k,'from',a,'to',b));
+    elsif item->>'kind' = 'pull' then
+      flip := (item->>'cycle')::date;
+      -- Match the stable calendar key, including one retained after a template edit.
+      select count(*), min((t->>'day')::int) into matches, calendar_day
+        from jsonb_array_elements(rm.tasks) t
+        where t->>'text' ~* 'deleaf|leaf pull|defoliat'
+          and left(coalesce(nullif(t->>'key',''),(t->>'day') || '|' ||
+            upper(btrim(regexp_replace(t->>'text','\s+',' ','g')))),200) = k;
+      if matches <> 1 or calendar_day is null or flip is null or a <> flip + (calendar_day-1)
+        or abs(b-a) > 2 or b < flip or b + (case when rm.site in ('S','O') then 1 else 0 end) >= flip + (rm.harvest_day-1) then
+        raise exception 'Check the leaf pull task and its two-day limit';
+      end if;
+      -- A corrected flip may still have an open note under its previous cycle date.
+      select * into prior from public.cult_task_done where room_id = rid and task_key = k and abs(cycle-flip) <= 21
+        order by abs(cycle-flip), cycle limit 1;
+      if found and (prior.status <> 'open' or prior.moved_to is not null or exists (
+        select from public.cult_task_done where room_id = rid and task_key = k and abs(cycle-flip) <= 21 and cycle <> prior.cycle
+      )) then raise exception 'Leaf pull already changed. Refresh and review again.'; end if;
+      perform public.cult_task_set(rid, coalesce(prior.cycle,flip), k, jsonb_build_object('moved_to',b));
+      saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind','pull','key',k,
+        'cycle',flip,'anchor',coalesce(prior.cycle,flip),'from',a,'to',b));
+    else raise exception 'Unknown schedule change';
+    end if;
+    if not rid = any(changed) then changed := array_append(changed,rid); end if;
+  end loop;
+  insert into public.cult_schedule_changes(rooms, changes, applied_by)
+    values(changed, saved, public.cult_jwt_email()) returning id into batch;
+  return batch;
+end $$;
+
+-- Undo only an untouched approval, including any new start plans it created.
+create or replace function public.cult_schedule_restore(p_id bigint) returns bigint
+language plpgsql security definer set search_path = '' set lock_timeout = '4s' as $$
+declare
+  batch public.cult_schedule_changes; item jsonb; rid text; k text; b date;
+  today date := (now() at time zone 'America/Los_Angeles')::date;
+begin
+  if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
+  lock table public.cult_rooms in share mode;
+  lock table public.cult_runs, public.cult_task_done in share row exclusive mode;
+  select * into batch from public.cult_schedule_changes where id = p_id and restored_at is null
+    and rooms <@ public.cult_my_rooms() for update;
+  if not found then raise exception 'Approval unavailable or already restored'; end if;
+  for item in select value from jsonb_array_elements(batch.changes) loop
+    rid := item->>'room'; k := item->>'key'; b := (item->>'to')::date;
+    if least(b,(item->>'from')::date) < today or not exists(select from public.cult_rooms where id=rid and active) then
+      raise exception 'This schedule has already started or a room is inactive';
+    end if;
+    if item->>'kind' = 'start' then
+      if b <= today or not exists(select from public.cult_runs where room_id=rid and run_key=k and flip_on=b
+        and updated_at=batch.applied_at and deleted_at is null) then
+        raise exception 'A run has changed since approval. No dates restored.';
+      end if;
+      perform public.cult_run_delete(rid,k);
+    else
+      if not exists(select from public.cult_task_done where room_id=rid and task_key=k and cycle=(item->>'anchor')::date
+        and moved_to=b and status='open' and done_at=batch.applied_at) then
+        raise exception 'A task has changed since approval. No dates restored.';
+      end if;
+      perform public.cult_task_set(rid,(item->>'anchor')::date,k,jsonb_build_object('moved_to',null));
+    end if;
+  end loop;
+  update public.cult_schedule_changes set restored_at=now(), restored_by=public.cult_jwt_email() where id=p_id;
+  return p_id;
+end $$;
+
+revoke all on function public.cult_schedule_revision() from public, anon;
+revoke all on function public.cult_schedule_apply(text,jsonb) from public, anon;
+revoke all on function public.cult_schedule_restore(bigint) from public, anon;
+grant execute on function public.cult_schedule_revision() to authenticated;
+grant execute on function public.cult_schedule_apply(text,jsonb) to authenticated;
+grant execute on function public.cult_schedule_restore(bigint) to authenticated;
+notify pgrst, 'reload schema';
+commit;

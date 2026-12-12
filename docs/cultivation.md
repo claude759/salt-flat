@@ -39,6 +39,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     comes from these.
   - `cult_runs` (runs planned on the page, written only through `cult_run_save()` / `cult_run_delete()`, deleted rows
     kept) and `cult_rooms.turnover_days` (1 to 3, set through `cult_room_set()`).
+  - `supabase/cult-schedule.sql` follows `cultivation.sql`. Schedule approvals use `cult_schedule_revision()`,
+    `cult_schedule_apply()` and `cult_schedule_restore()`. Only people with room setup access to every room
+    in an approval can read its `cult_schedule_changes` row or restore it.
   - `cult_metrc_veg` and `cult_metrc_veg_meta` (`supabase/cult-veg.sql`, applied from Gianni's Mac): what each license has
     in veg now, by Metrc location, kind ('clones': active plant batches, counted untagged; 'plants': tagged plants still in
     veg), strain and planted day. Written every 3 hours by `~/ar-automation/cult-veg-sync.mjs` (run by cult-metrc-sync.sh
@@ -1480,8 +1483,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Keep the calendar header teal, completed runs gray and selected conflicts red.
   - On Schedule, a preview moves an automatic future start from the first day of flower through the end of trim.
     Keep occupied rooms, saved dates, clone cuts and transplants fixed. Reserve the day after harvest for cleaning.
-    Use each current calendar including moves. Project leaf pulls on days 18, 32 and 45 for the next run, two days
-    at 23rd and Olympic and one elsewhere. Trim starts ten days after harvest unless recorded or moved.
+    Use each room's actual calendar and cycle moves for both current and future leaf pulls, two days at 23rd
+    and Olympic and one elsewhere. Without matching calendar tasks show days 18, 32 and 45 as estimates
+    only. Trim starts ten days after harvest unless recorded or moved.
     Schedule reserves three calendar days per projected trim. Dated sheets keep their recorded dates.
     The last five completed, unambiguous full trims are available for context in the preview table.
   - Room cleaning is one projected day after the final harvest day. Show the cyan cleaning button above the
@@ -1500,7 +1504,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - No new overlap days starts checked. Favor clearing dry room conflicts and penalize crowded dates.
     The bounded search can return a partial improvement. Show any remaining conflicts, including fixed dates
     with conflicting movable work. Suggestions, manual changes, undo and reset affect this tab only.
-    No schedule writes or messages. Refreshing changed room dates or crew tasks invalidates old suggestions.
+    Refreshing changed room dates or crew tasks invalidates old suggestions.
+  - Apply suggested schedule (2026-12-12) opens a review for room setup editors. Refresh the inputs and show
+    each start, its downstream dates, leaf pull changes and remaining conflicts. Only Confirm and save writes.
+    Save the original run key with the new flower date and each adjusted pull's calendar key with the approved
+    cycle date. Leave recurring templates, prep tasks and existing plans alone. Reuse the regular room and task
+    writers in one transaction. Reject stale reviews, unauthorized rooms and changes to protected work.
+    Schedule history shows the latest 25 approvals, who saved them, the dates and any restore. Restore the
+    whole batch only if the affected records are unchanged and still eligible. No messages are sent.
   - On Schedule (2026-12-12) the harvest takes its own day, with the date under a basket. Use scissors on
     the purple trim block and a leaf on each green pull with the flower day below it. Use the same icons in
     the legend. Omit clone cuts from Schedule and its cards. Leave them in the room records and Overview.

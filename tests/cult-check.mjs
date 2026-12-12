@@ -1461,7 +1461,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   assert.ok(sc[0].est && sc[1].est && !sc[2].est, 'the transplant day is worked out (Metrc has none), the flip is not'); n++;
   // Schedule uses the room calendar for fixed work and a full projected cycle for every later start.
   {
-    const input = { room: { ...room, site: 'S' }, V: { C, T: [
+    const calendar = [18,32,45].map(day => ({ day, kind: 'ACTION', text: 'Leaf pull', key: 'pull' + day }));
+    const input = { room: { ...room, site: 'S', tasks: [...room.tasks, ...calendar] }, V: { C, T: [
       { src: 'cal', day: 30, date: '2026-12-03', text: 'Light leaf pull', moved: true },
       { src: 'cal', day: 42, date: '2026-12-09', text: 'Final leaf pull', status: 'skipped' }
     ] }, RN: R };
@@ -1470,13 +1471,33 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual([original.base, later.movable, later.delay, q.flip.d, q.harvest.d, q.trim.a, q.trim.z],
       ['2027-01-01', true, 3, '2027-01-04', '2027-03-07', '2027-03-17', '2027-03-19'], 'the whole next run moves through its last trim day'); n++;
     assert.deepEqual([q.cut.d, q.tr.d, later.RN.cur.flip.d, JSON.stringify(input)], [nx.cut.d, nx.tr.d, cur.flip.d, saved], 'preview leaves room records and prep dates intact'); n++;
-    assert.deepEqual(later.leaves.map(l => [l.day, l.d, l.z]), [[30,'2026-12-03','2026-12-04'], [18,'2027-01-21','2027-01-22'], [32,'2027-02-04','2027-02-05'], [45,'2027-02-17','2027-02-18']],
+    assert.deepEqual(later.leaves.map(l => [l.day, l.d, l.z]), [[36,'2026-12-03','2026-12-04'], [18,'2027-01-21','2027-01-22'], [32,'2027-02-04','2027-02-05'], [45,'2027-02-17','2027-02-18']],
       'current calendar moves and skips are respected, projected pulls are one-based and cover both crew days'); n++;
     const jobs = (x, k) => x.jobs.filter(j => j.move && j.k === k).map(j => j.d);
     assert.deepEqual([jobs(later,'Harvest'), jobs(later,'Trim')], [['2027-03-07'], ['2027-03-17','2027-03-18','2027-03-19']], 'one harvest day and three trim days, no duplicate marker jobs'); n++;
     assert.deepEqual(jobs(later,'Dry room'), Array.from({ length: 10 }, (_, i) => CM.addDays(q.harvest.d,i)), 'drying capacity is occupied from harvest until the morning trim starts'); n++;
     const key = later.jobs.find(j => j.move && j.pull).pull.key;
     const shifted = CM.crewRoom(input, today, 3, { [key]: 10 });
+    const edits = CM.crewChanges([shifted]);
+    assert.deepEqual(CM.crewChanges([original]), [], 'no implicit approvals for calculated dates'); n++;
+    assert.deepEqual(edits.map(e => [e.kind,e.room,e.key,e.from,e.to,e.cycle]), [
+      ['start',room.id,nx.key,'2027-01-01','2027-01-04',undefined],
+      ['pull',room.id,'pull18','2027-01-21','2027-01-23','2027-01-04']
+    ], 'a delayed start keeps its plan key and leaf moves use the approved cycle'); n++;
+    const recorded = [{ room_id: room.id, task_key: edits[1].key, cycle: edits[1].cycle, moved_to: edits[1].to, status: 'open' }];
+    const applied = CM.crewRoom({ ...input, done: recorded, RN: run({ plans: [{ run_key: nx.key, flip_on: edits[0].to }] }) }, today);
+    assert.deepEqual(applied.jobs.map(j => [j.k,j.d]), shifted.jobs.map(j => [j.k,j.d]), 'reloading a saved run and pull preserves every crew and drying date'); n++;
+    ok(!applied.movable && !applied.jobs.some(j => j.pull?.key === key), 'approved dates cannot be delayed again');
+    const actual = CM.tasks(input.room, { flip: q.flip.d, H: 63 }, recorded, today).find(t => t.key === 'pull18');
+    assert.deepEqual([actual.date,actual.moved,actual.status], ['2027-01-23',true,'next'], 'as the run becomes current its real task keeps the approved date'); n++;
+    const local = { ...input, room: { ...input.room, tasks: [{ day: 30, text: 'Light leaf pull' },{ day: 42, text: 'Final leaf pull' }] } };
+    assert.deepEqual(CM.crewRoom(local,today).leaves.filter(l => l.ri === R.runs.indexOf(nx)).map(l => l.day),[30,42], 'the next cycle uses the actual recurring room calendar'); n++;
+    const now = { ...local, V: { C, T: CM.tasks(local.room,C,[],today) } };
+    const currentKey = CM.crewRoom(now,today).jobs.find(j => !j.move && j.pull).pull.key;
+    assert.deepEqual(CM.crewChanges([CM.crewRoom(now,today,0,{ [currentKey]: -1 })]), [
+      { kind:'pull', room:room.id, key:'30|LIGHT LEAF PULL', cycle:C.flip, from:'2026-11-27', to:'2026-11-26' }
+    ], 'a current-cycle leaf move can be approved without creating a future plan'); n++;
+    ok(!CM.crewRoom({ ...input, room },today).jobs.some(j => j.pull), 'unmapped estimates never generate task writes');
     assert.deepEqual(jobs(shifted,'Leaf pull').slice(0,2), ['2027-01-23','2027-01-24'], 'a pull can move at most two days relative to its delayed run'); n++;
     ok(later.jobs.every(j => j.move || !j.pull), 'previously rescheduled leaf pulls stay fixed');
     assert.deepEqual([later.RN.cur.cleaning, q.cleaning, jobs(later, 'Cleaning')], ['2026-12-31','2027-03-08',['2027-03-08']],
@@ -1845,6 +1866,17 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-leaf\{[^}]*background:var\(--leaf\)/.test(html),
     'the timeline uses pink harvests, amber drying, purple trim and green leaf pulls');
   const scheduleUI = html.slice(html.indexOf('const OT_DW ='), html.indexOf('function roomCard(V, today)'));
+  const approval = readFileSync(new URL('../supabase/cult-schedule.sql', import.meta.url), 'utf8');
+  ok(scheduleUI.includes('Apply suggested schedule') && scheduleUI.includes("scheduleConfirm(view, 'Confirm and save', 'cult_schedule_apply'")
+    && scheduleUI.includes("scheduleConfirm(view, 'Confirm restore', 'cult_schedule_restore'") && scheduleUI.includes('!S.me.preview'),
+    'only the review confirmation writes schedule dates and history includes a separate restore confirmation');
+  ok(approval.includes('p_revision is distinct from public.cult_schedule_revision()') && approval.includes('public.cult_can_edit() is not true')
+    && approval.includes('id = any(ids) and active') && approval.includes('enable row level security') && approval.includes('rooms <@ public.cult_my_rooms()')
+    && approval.includes('revoke all on function public.cult_schedule_apply(text,jsonb) from public, anon'),
+    'schedule approvals require a fresh revision, room setup rights and access to the affected rooms');
+  ok(approval.includes('b - a not between 1 and 3') && approval.includes('abs(b-a) > 2') && approval.includes('perform public.cult_run_save')
+    && approval.includes('perform public.cult_task_set') && approval.includes('updated_at=batch.applied_at') && approval.includes('done_at=batch.applied_at'),
+    'the server enforces both limits, uses the regular writers and protects later edits on restore');
   ok(!/clone cut|clones cut|ot-m cut/i.test(scheduleUI) && ['leaf','harvest','clean','trim'].every(k =>
     scheduleUI.split('${OT_ICON.' + k + '}').length === 3), 'the timeline and legend share task symbols and leave clone cuts off Schedule');
   ok(/trim: '<svg[^\n]+<circle[^\n]+<circle/.test(scheduleUI) && /class="ot-leaf[^\n]+OT_ICON\.leaf/.test(scheduleUI)

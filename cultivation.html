@@ -954,6 +954,26 @@
   .task-key .ot-icon.leaf{color:#1a3005}
   .sc-changes{gap:5px 18px;padding:8px 10px;background:color-mix(in srgb,var(--gx-tl) 7%,var(--bg));border-left:3px solid var(--gx-tl)}
   .sc-changes b,.sc-list .shifted,.sc-list .cleared{color:var(--gx-cyc-t)}
+  .sc-review{width:min(620px,95vw);max-height:90dvh;box-sizing:border-box;padding:0;border:1px solid var(--line2);border-radius:14px;background:var(--bg);color:var(--text);font-size:13px;box-shadow:0 18px 64px #0004}
+  .sc-review[open]{display:flex;flex-direction:column}
+  .sc-review::backdrop{background:#05100dcc}
+  .sc-review header,.sc-review footer,.sc-review section{padding:14px 18px}
+  .sc-review header{border-bottom:1px solid var(--line)}
+  .sc-review h2{font-size:18px;margin:0 0 5px}
+  .sc-review section{overflow:auto;overscroll-behavior:contain;line-height:1.5}
+  .sc-review footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid var(--line)}
+  .sc-review [role=status]{flex:1 0 100%;color:var(--gx-neg-t)}
+  .sc-review [role=status]:empty{display:none}
+  .sc-review small,.sc-review p{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+  .sc-review p{margin:4px 0 8px}
+  .sc-review h3{font-size:14px;margin:12px 0 3px}
+  .sc-review [aria-controls]{background:none;font:inherit;font-weight:650;cursor:pointer;padding:6px 0;border:none;text-align:left}
+  .sc-review [aria-controls]:before{content:"▸";margin-right:7px}
+  .sc-review [aria-expanded=true]:before{content:"▾"}
+  .sc-review .sc-diff{display:grid;grid-template-columns:1fr auto;gap:1px 10px;border-top:1px solid var(--line);padding:7px 0;align-items:center;font-variant-numeric:tabular-nums}
+  .sc-review .sc-diff strong{color:var(--gx-cyc-t)}
+  .sc-review .sc-diff small{grid-column:1/-1}
+  .sc-review .sc-warn{color:var(--gx-neg-t)}
   .sc-list{border-top:1px solid var(--line);font-size:13px}
   .sc-list [aria-expanded]{background:none;border:none;cursor:pointer;font:inherit;font-weight:700;padding:12px 0}
   .sc-list [aria-expanded]:before{content:"▸";margin-right:7px}
@@ -1461,6 +1481,7 @@
   <section id="view-room" hidden></section>
 </main>
 <div id="pop" hidden role="dialog" aria-label="Details"></div>
+<dialog id="sc-review" class="sc-review" aria-labelledby="sc-review-title"></dialog>
 <div id="print" aria-hidden="true"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js" integrity="sha384-BWcjm9OdFth9TbhCxZPdm+gAOUMAzQy9nmTs12ioXdCcbVnJaPMn+fMUoQCLt60R" crossorigin="anonymous"></script>
@@ -3235,7 +3256,10 @@ const CM = (() => {
     const earliest = last && addDays(last, Math.max(2, RN.usual.turn));
     const auto = nx?.flip?.src === 'lined' && !nx.plan && RN.next.length === 1;
     const base = auto && earliest && earliest > nx.flip.d ? earliest : nx?.flip?.d;
-    const movable = !!(auto && base > today);
+    const isPull = t => /deleaf|leaf pull|defoliat/i.test(t.text);
+    const futurePulls = flip => tasks(room, { flip, H: RN.usual.H }, x.done, today).filter(isPull);
+    // A future cycle with work already recorded is no longer an automatic start.
+    const movable = !!(auto && base > today && !futurePulls(base).some(t => t.cycles.length));
     const delay = movable ? Math.max(0, Math.min(CREW_LIMIT, Math.round(days) || 0)) : 0;
     const jobs = [], leaves = [];
     const book = (k, d, z, move, status, pull) => {
@@ -3261,17 +3285,19 @@ const CM = (() => {
       r.cleaning = current && live && harvest?.status === 'skipped' ? null : addDays(hv, 1);
       if (r.cleaning) book('Cleaning', r.cleaning, r.cleaning, move);
       if (r.kind === 'next' || (current && live)) {
-        const tasks = current ? cal.filter(t => /deleaf|leaf pull|defoliat/i.test(t.text)) : [];
-        const pulls = tasks.length ? tasks : [18, 32, 45].map(day => ({ day, date: addDays(r.flip.d, day - 1) }));
+        const scheduled = current ? cal.filter(isPull) : futurePulls(r.flip.d);
+        // Rooms have different calendars. A fallback marker has no real task to reschedule.
+        const pulls = scheduled.length ? scheduled : [18, 32, 45].map(day => ({ day, date: addDays(r.flip.d, day - 1) }));
         for (const t of pulls) {
           if (t.status === 'skipped' || t.date >= hv || t.date < r.flip.d) continue;
           const end = (site === 'S' || site === 'O') && addDays(t.date, 1) < hv ? addDays(t.date, 1) : t.date;
-          const flexible = (move || current) && !t.moved && t.date > today && !['progress','done'].includes(t.status);
+          const flexible = t.key && (move || current) && !t.moved && t.date > today && !['progress','done'].includes(t.status);
           const pull = flexible ? { key: id + ':' + ri + ':' + leaves.length,
             min: Math.max(-PULL_LIMIT, diff(t.date, today), diff(t.date, r.flip.d)), max: Math.min(PULL_LIMIT, diff(end, hv) - 1) } : null;
           const offset = pull ? Math.max(pull.min, Math.min(pull.max, pullsByKey[pull.key] || 0)) : 0;
           const d = addDays(t.date, offset), z = addDays(end, offset);
-          leaves.push({ ri, d, z, day: +t.day + offset, done: t.status === 'done', moved: t.moved, offset, target: t.date });
+          leaves.push({ ri, d, z, day: diff(r.flip.d, d) + 1, done: t.status === 'done', moved: t.moved,
+            offset, target: t.date, task: t.key, cycle: r.flip.d });
           book('Leaf pull', d, z, move, t.status, pull);
         }
         book('Harvest', hv, hv, move, current && harvest?.status);
@@ -3293,6 +3319,18 @@ const CM = (() => {
     return { ...x, id, base, delay, movable, recent, leaves, jobs, trim, V: { ...V, C },
       RN: { ...RN, runs, cur, past: runs.filter(r => r.kind === 'past'), next: runs.filter(r => r.kind === 'next'),
         usual: { ...RN.usual, trimDays, dry: 10 } } };
+  }
+  // Only explicit changes go to the server. A delayed run keeps its original plan key.
+  // The cycle for a future leaf pull is the approved flip, not the old plan key.
+  function crewChanges(rows) {
+    const out = [];
+    for (const x of rows) {
+      const r = x.RN.next[0];
+      if (x.delay) out.push({ kind: 'start', room: x.id, key: r.key, from: x.base, to: r.flip.d });
+      for (const l of x.leaves) if (l.offset) out.push({ kind: 'pull', room: x.id, key: l.task,
+        cycle: l.cycle, from: l.target, to: l.d });
+    }
+    return out.sort((a,b) => cmpDay(a.to,b.to) || a.room.localeCompare(b.room));
   }
   // One harvest crew covers harvests, leaf pulls and room cleaning at all sites.
   // The trim crew can work alongside them in a different room.
@@ -4983,7 +5021,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    runs, runStages, ovLane, ovTaskSpan, crewRoom, crewConflicts, crewDelays, crewSuggest, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    runs, runStages, ovLane, ovTaskSpan, crewRoom, crewChanges, crewConflicts, crewDelays, crewSuggest, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
 })();
@@ -5039,7 +5077,17 @@ const READS = {
   zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updated_at,updated_by'),
   codes: () => sb.from('cult_strain_codes').select('license,code,name,source'),
   meta: () => sb.from('cult_metrc_meta').select('license,synced_at,changed_at,note'),
-  done: () => sb.from('cult_task_done').select('room_id,cycle,task_key,status,note,moved_to,done_at,done_by').gte('cycle', CM.addDays(CM.todayLA(), -200)),
+  done: async () => {
+    // A future-cycle move must not disappear behind the API's row limit.
+    const data = [], from = CM.addDays(CM.todayLA(), -200);
+    for (;;) {
+      const r = await sb.from('cult_task_done').select('room_id,cycle,task_key,status,note,moved_to,done_at,done_by')
+        .gte('cycle', from).order('cycle').order('room_id').order('task_key').range(data.length, data.length + 999);
+      if (r.error) return r;
+      data.push(...r.data);
+      if (r.data.length < 1000) return { data, error: null };
+    }
+  },
   oneoffs: () => sb.from('cult_room_tasks').select('id,room_id,due,kind,text,status,note,created_by,done_at,done_by').gte('due', CM.addDays(CM.todayLA(), -200)),
   runoff: () => sb.from('cult_runoff').select('id,room_id,day,zone,cup_ml,feed_ph,feed_ec,tray_ml,runoff_ph,runoff_ec,runoff_ec_over,runoff_pct,note,created_by,created_at,edited_by,edited_at').gte('day', CM.addDays(CM.todayLA(), -40)).order('day', { ascending: false }).order('created_at', { ascending: false }).limit(1000),
   // every row, a page at a time (the server hands at most 1,000 a request; a short page is the last)
@@ -5441,7 +5489,7 @@ function roomView(room, today) {
 const HIST_TTL = 60 * 60e3;
 // a form or card is open: a redraw would lose what is typed in it (the poll, a resize and a late answer wait)
 const formOpen = () => !!(S.editZones || S.arrange || roTyped() || S.editNotes || S.planEdit || S.editEnv || S.editCal || S.vegEdit || S.vmEdit || !$('pop').hidden
-  || (S.schedule && (sched.drag || document.activeElement?.matches('[data-start]')))
+  || (S.schedule && (sched.drag || $('sc-review').open || document.activeElement?.matches('[data-start]')))
   || (S.alerts && document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-q]'))
   || (S.check && (S.ck.edit || (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !!document.activeElement.closest('#view-room'))))
   || (S.strainsPg && !S.room && document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !!document.activeElement.closest('#view-room')));
@@ -10051,7 +10099,7 @@ let scheduleTimer;
 function scheduleSoon() {
   clearTimeout(scheduleTimer);
   scheduleTimer = setTimeout(() => {
-    if (!S.schedule) return;
+    if (!S.schedule || $('sc-review').open) return;
     if (sched.drag || document.activeElement?.matches('[data-start]') || !$('pop').hidden) return scheduleSoon();
     renderSchedule();
   }, 160);
@@ -10062,16 +10110,22 @@ function scheduleLoad(force) {
     if (force || !S.runsBy[room.id]?.busy) loadRuns(room, force).then(ok => { if (ok && S.schedule) scheduleSoon(); });
   }
 }
-function renderSchedule() {
-  const today = CM.todayLA(), el = $('view-rooms');
-  if (!S.rooms.length) { el.innerHTML = '<div class="empty">No rooms are switched on yet.</div>'; return; }
-  scheduleLoad(false);
-  const inputs = ovRooms(today).map(g => ({ site: g.site, rooms: g.rooms.filter(x => x.room.active !== false) })).filter(g => g.rooms.length);
+function scheduleData(today) {
+  const inputs = ovRooms(today).map(g => ({ site: g.site, rooms: g.rooms.filter(x => x.room.active !== false)
+    .map(x => ({ ...x, done: S.done })) })).filter(g => g.rooms.length);
   const baseline = inputs.flatMap(g => g.rooms.map(x => CM.crewRoom(x, today)));
   const pending = baseline.some(x => [S.hist[x.id], S.runsBy[x.id]].some(e => !e || e.busy || !e.at));
   const failed = baseline.filter(x => S.hist[x.id]?.err || S.runsBy[x.id]?.err);
   const ready = !pending && !failed.length;
-  const signature = JSON.stringify([today, baseline.map(x => [x.id, x.base, x.movable, x.jobs])]);
+  const signature = JSON.stringify([today, baseline.map(x => [x.id, x.base, x.movable, x.jobs, x.leaves, x.RN.next[0]?.key])]);
+  return { inputs, baseline, pending, failed, ready, signature };
+}
+const scheduleEditor = () => !!(S.me?.edit && !S.me.preview);
+function renderSchedule() {
+  const today = CM.todayLA(), el = $('view-rooms');
+  if (!S.rooms.length) { el.innerHTML = '<div class="empty">No rooms are switched on yet.</div>'; return; }
+  scheduleLoad(false);
+  const { inputs, baseline, pending, failed, ready, signature } = scheduleData(today);
   if (ready && sched.signature !== signature) {
     sched.message = sched.signature && (Object.keys(sched.delays).length || Object.keys(sched.pulls).length) ? 'Room dates changed. Preview reset.' : '';
     sched.signature = signature;
@@ -10121,7 +10175,7 @@ function renderSchedule() {
     <span style="--sw:var(--gx-root)">Drying</span><span class="task-key" style="--sw:var(--gx-lit)">${OT_ICON.trim}Trim</span>
     <div class="sc-hits" aria-live="polite" hidden></div></div>
     ${sched.message ? `<div role="status" class="sc-msg">${esc(sched.message)}</div>` : ''}
-    ${preview ? `<div class="sc-changes"><b>Preview only</b><strong>Longest delay ${maxDelay}d</strong>
+    ${preview ? `<div class="sc-changes"><b>Preview only</b>${scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>Apply suggested schedule</button>` : ''}<strong>Longest delay ${maxDelay}d</strong>
       ${ready ? `<span>${cleared} cleared · ${added} new</span>${shared.length ? jump(shared[0], `Future work on ${shared.length} fixed conflict ${shared.length === 1 ? 'day' : 'days'}`) : after.size === fixed.size ? '<b>No conflicts for movable work</b>' : ''}` : ''}
       ${shiftsList.length ? `<button type="button" class="lnk" id="sc-see-pulls">${shiftsList.length} leaf pull changes ↓</button>` : ''}
       ${changed.map(x => jump(x.RN.next[0].flip.d, `${x.room.name} · ${CM.short(x.base)} → ${CM.short(x.RN.next[0].flip.d)}`)).join('')}</div>` : ''}
@@ -10129,7 +10183,8 @@ function renderSchedule() {
     ${shiftsList.length ? `${panel('sc-pulls', `Leaf pull changes · ${shiftsList.length}`)}<ul>${shiftsList.map(l => `<li>${jump(l.d, CM.wday(l.d))}<b>${l.offset > 0 ? '+' : ''}${l.offset}d</b><span>${esc(l.room.name)} · ${CM.short(l.target)} → ${CM.short(l.d)}${l.z !== l.d ? ' to ' + CM.short(l.z) : ''}</span></li>`).join('')}</ul></div></div>` : ''}
     ${panel('sc-starts', `Preview start dates · ${rows.filter(x => x.movable).length} movable runs`)}
     <div class="ovx-w"><table><thead><tr><th>Room</th><th>Original</th><th>Flower start</th><th>Delay</th><th>Harvest</th><th>Cleaning</th><th>Trim</th></tr></thead><tbody>${shifts}</tbody></table></div></div></div>
-    ${ready ? `${panel('sc-clashes', `Crew and dry room conflicts · ${after.size} days${preview ? ' · ' + cleared + ' cleared · ' + added + ' new' : ''}`)}<ul>${clashes || '<li>No conflicts in these runs</li>'}</ul></div></div>` : ''}`;
+    ${ready ? `${panel('sc-clashes', `Crew and dry room conflicts · ${after.size} days${preview ? ' · ' + cleared + ' cleared · ' + added + ' new' : ''}`)}<ul>${clashes || '<li>No conflicts in these runs</li>'}</ul></div></div>` : ''}
+    ${scheduleEditor() ? '<button class="btn ghost" id="sc-history" type="button">Schedule history</button>' : ''}`;
   otKeep();
   el.innerHTML = h;
   otPlace();
@@ -10150,6 +10205,8 @@ function renderSchedule() {
   }
   $('sc-undo').onclick = () => { Object.assign(sched, sched.undo.pop()); sched.message = ''; renderSchedule(); };
   $('sc-reset').onclick = () => change({});
+  if ($('sc-apply')) $('sc-apply').onclick = () => scheduleReview(rows, signature, before.size, after, added);
+  if ($('sc-history')) $('sc-history').onclick = scheduleHistory;
   $('sc-protect').onchange = e => { sched.protect = e.target.checked; };
   if ($('sc-see-pulls')) $('sc-see-pulls').onclick = () => {
     if ($('sc-pulls').hidden) el.querySelector('[aria-controls="sc-pulls"]').click();
@@ -10180,6 +10237,115 @@ function renderSchedule() {
     else input.value = x.RN.next[0].flip.d;
   };
   scheduleWire(el.querySelector('.ot-g'), shift, ready ? after : new Map());
+}
+// Review is separate from the editable preview. Closing the dialog never writes a date.
+function scheduleDialog(title, summary, body) {
+  const dialog = $('sc-review');
+  dialog.innerHTML = `<header><h2 id="sc-review-title">${esc(title)}</h2>${esc(summary)}</header>
+    <section>${body}</section><footer><div role="status"></div><button class="btn" type="button" data-cancel>Close</button></footer>`;
+  const cancel = dialog.querySelector('[data-cancel]');
+  cancel.onclick = () => dialog.close();
+  dialog.onclick = e => {
+    const btn = e.target.closest('[aria-controls]');
+    if (!btn) return;
+    const panel = $(btn.getAttribute('aria-controls'));
+    panel.hidden = !panel.hidden;
+    btn.setAttribute('aria-expanded', String(!panel.hidden));
+  };
+  dialog.oncancel = e => { if (cancel.disabled) e.preventDefault(); };
+  dialog.onclose = () => { dialog.innerHTML = ''; if (S.schedule && !S.room) renderSchedule(); };
+  if (!dialog.open) dialog.showModal();
+  return { dialog, cancel, section: dialog.querySelector('section'), status: dialog.querySelector('[role=status]') };
+}
+function scheduleDiff(changes, rows = []) {
+  const starts = changes.filter(c => c.kind === 'start'), pulls = changes.filter(c => c.kind === 'pull');
+  const label = c => esc((S.allRooms || S.rooms).find(r => r.id === c.room)?.name || c.room);
+  const when = d => CM.short(d) + '/' + d.slice(2,4);
+  const line = (c, note, prior = c.from) => `<div class="sc-diff"><b>${label(c)}</b><span>${when(prior)} → <strong>${when(c.to)}</strong></span>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+  return (starts.length ? `<h3>Flower starts · ${starts.length}</h3>` + starts.map(c => {
+    const r = rows.find(x => x.id === c.room)?.RN.next[0];
+    return line(c, r ? `Harvest ${CM.short(r.harvest.d)} · Clean ${CM.short(r.cleaning)} · Trim ${CM.short(r.trim.a)} to ${CM.short(r.trim.z)}` : '');
+  }).join('') : '') + (pulls.length ? `<h3>Leaf pull adjustments · ${pulls.length}</h3><p>Dates include any run delay. The two-day limit applies to the flower day. Two-day pulls move together.</p>` +
+    pulls.map(c => {
+      const run = starts.find(r => r.room === c.room && r.to === c.cycle);
+      const delay = run ? CM.diff(run.from, run.to) : 0;
+      return line(c, `Flower day ${CM.diff(c.cycle,c.from) + 1} → ${CM.diff(c.cycle,c.to) + 1}${delay ? ' · Run delayed ' + ovxDays(delay) : ''}`, CM.addDays(c.from, -delay));
+    }).join('') : '');
+}
+async function scheduleRefresh(history) {
+  if (history) await loadAll(false);
+  else await loadAll(false, ['done']);
+  await Promise.all(S.rooms.flatMap(room => history ? [loadHistory(room.id, true), loadRuns(room, true)] : [loadRuns(room, true)]));
+  const data = scheduleData(CM.todayLA());
+  if (!data.ready) throw Error('Room data is incomplete. Refresh before continuing.');
+  return data;
+}
+function scheduleConfirm(view, label, rpc, args) {
+  const { cancel, status, dialog } = view;
+  const save = document.createElement('button');
+  save.className = 'btn primary'; save.type = 'button'; save.id = 'sc-confirm'; save.textContent = label;
+  cancel.textContent = 'Cancel';
+  cancel.after(save);
+  save.onclick = async () => {
+    if (save.disabled || !S.schedule || !scheduleEditor()) return;
+    save.disabled = cancel.disabled = true;
+    save.textContent = 'Saving…';
+    let result;
+    try { result = await sb.rpc(rpc, args); } catch { /* The connection may have dropped after a commit. */ }
+    if (!result?.data || result.error) {
+      status.textContent = result?.error?.message || 'Could not verify the save. Refresh and check Schedule history before trying again.';
+      save.remove(); cancel.disabled = false; cancel.textContent = 'Close';
+      return;
+    }
+    sched.delays = {}; sched.pulls = {}; sched.undo = []; sched.overlap = null;
+    sched.message = rpc === 'cult_schedule_apply' ? 'Schedule saved. Review or restore it in Schedule history.' : 'Previous dates restored.';
+    S.alertK = null;
+    try { sched.signature = (await scheduleRefresh(false)).signature; }
+    catch { sched.message += ' Could not reload all dates. Refresh to see the saved schedule.'; }
+    dialog.close();
+  };
+}
+async function scheduleReview(rows, signature, before, after, added) {
+  if (!scheduleEditor() || $('sc-review').open) return;
+  const changes = CM.crewChanges(rows);
+  const view = scheduleDialog('Review suggested schedule', `${before} → ${after.size} conflict days · ${added} new`, '<p>Checking room dates…</p>');
+  const { section, status } = view;
+  try {
+    const { data: revision, error } = await sb.rpc('cult_schedule_revision');
+    if (!section.isConnected) return;
+    if (error || !revision) throw Error(error?.message || 'Could not check the schedule.');
+    const data = await scheduleRefresh(true);
+    if (!section.isConnected) return;
+    const now = data.inputs.flatMap(g => g.rooms.map(x => CM.crewRoom(x, CM.todayLA(), sched.delays[x.room.id], sched.pulls)));
+    if (data.signature !== signature || JSON.stringify(CM.crewChanges(now)) !== JSON.stringify(changes)) {
+      throw Error('Room dates changed. Close and run Suggest delays again.');
+    }
+    const overlap = [...after].map(([d,jobs]) => `<p><b>${CM.wday(d)}</b> · ${jobs.map(j => esc(rows.find(x => x.id === j.id).room.name + ' ' + j.k)).join(' / ')}</p>`).join('');
+    section.innerHTML = `<p>${S.demo ? 'Local demo only.' : 'Confirming updates the shared run plans and room calendars.'} Recurring templates stay the same.</p>
+      ${after.size ? `<button type="button" class="sc-warn" aria-expanded="false" aria-controls="sc-remaining">${after.size} conflict days remain${added ? ' including ' + added + ' new' : ''}</button><div id="sc-remaining" hidden>${overlap}</div>` : ''}
+      ${scheduleDiff(changes, rows)}`;
+    scheduleConfirm(view, 'Confirm and save', 'cult_schedule_apply', { p_revision: revision, p_changes: changes });
+  } catch (e) { section.textContent = ''; status.textContent = e.message; }
+}
+async function scheduleHistory() {
+  if (!scheduleEditor() || $('sc-review').open) return;
+  const { section, status } = scheduleDialog('Schedule history', 'Recent approvals for your rooms', '<p>Reading history…</p>');
+  const stamp = d => new Date(d).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' });
+  try {
+    const { data, error } = await sb.from('cult_schedule_changes').select('id,changes,applied_at,applied_by,restored_at,restored_by').order('id', { ascending: false }).limit(25);
+    if (!section.isConnected) return;
+    if (error) throw Error(error.message);
+    section.innerHTML = data.map((b,i) => `<button type="button" aria-expanded="${!i}" aria-controls="sc-batch-${i}">${stamp(b.applied_at)} · ${b.changes.length} changes${b.restored_at ? ' · Restored' : ''}</button><div id="sc-batch-${i}"${i ? ' hidden' : ''}>
+      <small>Saved by ${esc(b.applied_by)}</small>${scheduleDiff(b.changes)}
+      ${b.restored_at ? `<small>Restored by ${esc(b.restored_by)} · ${stamp(b.restored_at)}</small>` :
+      `<button class="btn" type="button" data-restore-schedule="${i}">Restore previous dates</button>`}</div>`).join('') || 'No schedule approvals yet.';
+    for (const btn of section.querySelectorAll('[data-restore-schedule]')) btn.onclick = () => {
+      const b = data[+btn.dataset.restoreSchedule];
+      const view = scheduleDialog('Restore previous dates?', stamp(b.applied_at),
+        '<p>Undo this approval and clear any open preview. Runs return to automatic starts and pulls to their calendar dates. If a task or plan has since changed, nothing will be restored.</p>' + scheduleDiff(b.changes));
+      scheduleConfirm(view, 'Confirm restore', 'cult_schedule_restore', { p_id: b.id });
+    };
+  } catch (e) { section.textContent = ''; status.textContent = e.message; }
 }
 function scheduleWire(grid, shift, conflicts) {
   const w = grid.parentElement, band = grid.querySelector('.ot-days'), guide = grid.querySelector('.ot-guide');
@@ -15280,7 +15446,29 @@ function demoClient(D) {
   // a hunt's changes in the preview, as cult_strain_edits keeps them (supabase/cult-hunt-trace.sql)
   const hEd = [], hSnap = x => { const y = { ...x }; for (const k of ['created_by', 'created_at', 'updated_by', 'updated_at', 'deleted_by']) delete y[k]; return y; };
   const hLog = (kind, was, x) => { if (!was || JSON.stringify(hSnap(was)) !== JSON.stringify(hSnap(x))) hEd.push({ id: ++seq, kind, row_id: x.id, before: was ? hSnap(was) : null, after: hSnap(x), edited_by: PV, edited_at: new Date().toISOString() }); };
+  T.cult_schedule_changes = [];
   const RPC = {
+    cult_schedule_revision: () => JSON.stringify([T.cult_rooms, T.cult_task_done, T.cult_runs]),
+    cult_schedule_apply: a => {
+      if (a.p_revision !== RPC.cult_schedule_revision()) throw Error('Schedule changed. Refresh and review again.');
+      const b = { id: ++seq, applied_at: new Date().toISOString(), applied_by: PV, changes: a.p_changes };
+      for (const c of b.changes) {
+        if (c.kind === 'start') RPC.cult_run_save({ p_room: c.room, p_run: { run_key: c.key, flip_on: c.to } });
+        else RPC.cult_task_set({ p_room: c.room, p_cycle: c.cycle, p_task: c.key, p_set: { moved_to: c.to } });
+      }
+      b.revision = RPC.cult_schedule_revision();
+      T.cult_schedule_changes.unshift(b);
+      return b.id;
+    },
+    cult_schedule_restore: a => {
+      const b = T.cult_schedule_changes.find(x => x.id === a.p_id);
+      if (!b || b.restored_at || b.revision !== RPC.cult_schedule_revision()) throw Error('Schedule changed.');
+      for (const c of b.changes) {
+        if (c.kind === 'start') RPC.cult_run_delete({ p_room: c.room, p_key: c.key });
+        else RPC.cult_task_set({ p_room: c.room, p_cycle: c.cycle, p_task: c.key, p_set: { moved_to: null } });
+      }
+      b.restored_at = new Date().toISOString(); b.restored_by = PV; return b.id;
+    },
     // a veg room's tables and the strains on them (supabase/cult-veg-maps.sql), in memory
     cult_veg_map_set: a => {
       const M = T.cult_veg_maps.find(m => m.id === a.p_id);
