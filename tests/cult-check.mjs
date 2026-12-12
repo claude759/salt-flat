@@ -1866,6 +1866,34 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-leaf\{[^}]*background:var\(--leaf\)/.test(html),
     'the timeline uses pink harvests, amber drying, purple trim and green leaf pulls');
   const scheduleUI = html.slice(html.indexOf('const OT_DW ='), html.indexOf('function roomCard(V, today)'));
+  {
+    const filters = new Function(scheduleUI.slice(scheduleUI.indexOf('function scheduleFilters('),
+      scheduleUI.indexOf('function scheduleWire(')) + 'return scheduleFilters;')();
+    const keys = [...scheduleUI.matchAll(/<button type="button" data-stage="(\w+)"/g)].map(m => m[1]);
+    ok(keys.join() === 'all,flower,future,leaf,harvest,clean,dry,trim', 'Schedule has a button for each stage and All');
+    const buttons = keys.map(stage => ({ dataset: { stage }, setAttribute(k, v) { this[k] = v; } }));
+    const stages = [], hidden = {};
+    const redraw = () => filters({ classList: { toggle(k, v) { hidden[k] = v; } } }, buttons, stages);
+    const click = key => buttons[keys.indexOf(key)].onclick();
+    const shows = (...selected) => keys.every((k, i) => {
+      const on = k === 'all' ? !selected.length : selected.includes(k);
+      return buttons[i]['aria-pressed'] === String(on) && (k === 'all' || hidden['hide-' + k] === (!!selected.length && !on));
+    });
+    redraw();
+    ok(shows(), 'Schedule opens with all stages visible');
+    click('trim');
+    ok(shows('trim'), 'one click isolates trim');
+    click('harvest'); redraw();
+    ok(shows('trim', 'harvest'), 'combined filters survive a preview redraw');
+    click('trim'); click('harvest');
+    ok(shows(), 'removing the last filter restores All');
+    click('leaf'); click('all');
+    ok(shows(), 'All clears the selection in one click');
+    keys.slice(1).forEach(click);
+    ok(shows(), 'choosing every task returns to All');
+    ok(['leaf','harvest','clean','dry'].every(k => html.includes(`.hide-${k} .ot-${k}:not(.ot-hit)`))
+      && html.includes('.hide-trim :is(.ot-m,.ot-ml).trim:not(.ot-hit)'), 'selected conflicts reveal hidden jobs and trim captions');
+  }
   const approval = readFileSync(new URL('../supabase/cult-schedule.sql', import.meta.url), 'utf8');
   ok(scheduleUI.includes('Apply suggested schedule') && scheduleUI.includes("scheduleConfirm(view, 'Confirm and save', 'cult_schedule_apply'")
     && scheduleUI.includes("scheduleConfirm(view, 'Confirm restore', 'cult_schedule_restore'") && scheduleUI.includes('!S.me.preview'),

@@ -946,10 +946,16 @@
   .pg-schedule [data-jump],#sc-see-pulls{background:none;border:none;padding:0;color:var(--gx-tl-t);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
   .sc-key{gap:6px 14px}.sc-key strong{font-size:13px;color:var(--text)}
   .sc-key strong:before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:2px;border-radius:50%;background:var(--conflict)}
-  .sc-key span:not(.grow){display:inline-flex;gap:5px;align-items:center}
-  .sc-key span:not(.grow):before{content:"";width:10px;height:10px;border-radius:3px;background:var(--sw,transparent)}
-  .sc-key span.planned:before{background:var(--flower-plan);border:1px dashed var(--flower-edge)}
-  .sc-key span.task-key:before{content:none}
+  .sc-filters{display:flex;flex-wrap:wrap;gap:4px}
+  .sc-filters button{display:inline-flex;gap:5px;align-items:center;justify-content:center;min-height:30px;padding:4px 7px;
+    font:inherit;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:7px;cursor:pointer}
+  .sc-filters button:hover{color:var(--text);border-color:var(--muted)}
+  .sc-filters button[aria-pressed="true"]{background:var(--accent-soft);color:var(--text);border-color:var(--gx-tl-t)}
+  .sc-filters button:focus-visible{outline:2px solid var(--gx-tl-t);outline-offset:1px}
+  .sc-filters .swatch:before{content:"";width:10px;height:10px;border-radius:3px;background:var(--sw)}
+  .sc-filters .planned:before{background:var(--flower-plan);border:1px dashed var(--flower-edge)}
+  @media(pointer:coarse){.sc-filters button{min-width:36px;min-height:36px}}
+  @media(max-width:380px){.sc-filters button{padding-inline:4px}}
   .task-key .ot-icon{box-sizing:border-box;width:17px;height:17px;padding:2px;border-radius:5px;background:var(--sw);color:var(--bg)}
   .task-key .ot-icon.leaf{color:#1a3005}
   .sc-changes{gap:5px 18px;padding:8px 10px;background:color-mix(in srgb,var(--gx-tl) 7%,var(--bg));border-left:3px solid var(--gx-tl)}
@@ -1009,6 +1015,11 @@
   .ot-stripe{background:color-mix(in srgb,var(--conflict) 15%,transparent);box-shadow:inset 1px 0 var(--conflict),inset -1px 0 var(--conflict)}
   .ovtl .ot-ln .ot-hit{background:#bb142d;color:white;box-shadow:0 0 0 2px var(--conflict);z-index:3}
   .ovtl .ot-ln .ot-hit span{color:var(--conflict)}
+  /* Filtering only changes visibility. A selected conflict always reveals its booked work. */
+  .ot-g.hide-flower .ot-b:not(.pl),.ot-g.hide-future .ot-b.pl,
+  .ot-g.hide-leaf .ot-leaf:not(.ot-hit),.ot-g.hide-harvest .ot-harvest:not(.ot-hit),
+  .ot-g.hide-clean .ot-clean:not(.ot-hit),.ot-g.hide-dry .ot-dry:not(.ot-hit),
+  .ot-g.hide-trim :is(.ot-m,.ot-ml).trim:not(.ot-hit){display:none}
   .ot-guide:not(.task-span):after{content:"";position:absolute;left:calc(50% - 1px);top:0;bottom:0;width:1px;background:var(--sc);opacity:.88}
   .ot-guide.task-span{background:color-mix(in srgb,var(--sc) 5%,transparent);box-shadow:inset 2px 0 var(--sc),inset -2px 0 var(--sc)}
   .ot-leaf{position:absolute;top:7px;height:20px;background:var(--leaf);border-radius:5px;color:#1a3005;display:grid;place-items:center;z-index:2;cursor:pointer}
@@ -10094,7 +10105,7 @@ const OT_ICON = {
   trim: '<svg class="ot-icon trim" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3.5"/><circle cx="6" cy="18" r="3.5"/><path d="M9 8.5 21 21M9 15.5 21 3"/></svg>'
 };
 // Session-only previews. Recalculate from source runs, including fixed work from earlier harvests.
-const sched = { cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, protect: true, overlap: null, delays: {}, pulls: {}, undo: [], signature: '', message: '', drag: null, panels: new Set() };
+const sched = { cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, protect: true, overlap: null, delays: {}, pulls: {}, undo: [], signature: '', message: '', drag: null, panels: new Set(), stages: [] };
 let scheduleTimer;
 function scheduleSoon() {
   clearTimeout(scheduleTimer);
@@ -10166,13 +10177,18 @@ function renderSchedule() {
     <label class="sc-cap"><input type="checkbox" id="sc-protect"${sched.protect ? ' checked' : ''}>No new overlap days</label>
     <button class="btn primary" type="button" id="sc-suggest" title="Preview from original start dates"${ready && any ? '' : ' disabled'}>Suggest delays</button>
     <button class="btn" type="button" id="sc-undo"${sched.undo.length ? '' : ' disabled'}>Undo</button><button class="btn" type="button" id="sc-reset"${preview ? '' : ' disabled'}>Reset</button></div>
-    <div class="sc-key"><strong aria-live="polite">${esc(info)}</strong>
+    <div class="sc-key"><strong aria-live="polite" title="Conflicts include all tasks. Select a red dot to see the work involved.">${esc(info)}</strong>
     ${ready && after.size ? jump([...after.keys()][0], 'First overlap') : ''}${ready && drying.length ? jump(drying[0][0], `Dry room · ${ovxDays(drying.length)}`) : ''}<span class="grow"></span>
-    <span style="--sw:var(--flower)">Flower</span><span class="planned">Future run</span>
-    <span class="task-key" style="--sw:var(--leaf)">${OT_ICON.leaf}Leaf pull</span>
-    <span class="task-key" style="--sw:var(--gx-hv)">${OT_ICON.harvest}Harvest</span>
-    <span class="task-key" style="--sw:var(--clean)">${OT_ICON.clean}Room cleaning</span>
-    <span style="--sw:var(--gx-root)">Drying</span><span class="task-key" style="--sw:var(--gx-lit)">${OT_ICON.trim}Trim</span>
+    <div class="sc-filters" role="group" aria-label="Show task types on the timeline">
+      <button type="button" data-stage="all">All</button>
+      <button type="button" data-stage="flower" class="swatch" style="--sw:var(--flower)">Flower</button>
+      <button type="button" data-stage="future" class="swatch planned">Future run</button>
+      <button type="button" data-stage="leaf" class="task-key" style="--sw:var(--leaf)">${OT_ICON.leaf}Leaf pull</button>
+      <button type="button" data-stage="harvest" class="task-key" style="--sw:var(--gx-hv)">${OT_ICON.harvest}Harvest</button>
+      <button type="button" data-stage="clean" class="task-key" style="--sw:var(--clean)">${OT_ICON.clean}Room cleaning</button>
+      <button type="button" data-stage="dry" class="swatch" style="--sw:var(--gx-root)">Drying</button>
+      <button type="button" data-stage="trim" class="task-key" style="--sw:var(--gx-lit)">${OT_ICON.trim}Trim</button>
+    </div>
     <div class="sc-hits" aria-live="polite" hidden></div></div>
     ${sched.message ? `<div role="status" class="sc-msg">${esc(sched.message)}</div>` : ''}
     ${preview ? `<div class="sc-changes"><b>Preview only</b>${scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>Apply suggested schedule</button>` : ''}<strong>Longest delay ${maxDelay}d</strong>
@@ -10347,7 +10363,31 @@ async function scheduleHistory() {
     };
   } catch (e) { section.textContent = ''; status.textContent = e.message; }
 }
+// An empty selection means All. Keep the existing grid, scroll position and task indexes intact.
+function scheduleFilters(grid, buttons, stages) {
+  function sync() {
+    const filtered = stages.length > 0;
+    for (const button of buttons) {
+      const key = button.dataset.stage, all = key === 'all';
+      const on = all ? !filtered : stages.includes(key);
+      button.setAttribute('aria-pressed', String(on));
+      const action = !filtered ? 'Show only' : on ? 'Hide' : 'Show';
+      button.title = all || (on && stages.length === 1) ? 'Show all task types' : action + ' ' + button.textContent;
+      if (!all) grid.classList.toggle('hide-' + key, filtered && !on);
+    }
+  }
+  for (const button of buttons) button.onclick = () => {
+    const key = button.dataset.stage, index = stages.indexOf(key);
+    if (key === 'all') stages.length = 0;
+    else if (index >= 0) stages.splice(index, 1);
+    else stages.push(key);
+    if (stages.length === buttons.length - 1) stages.length = 0;
+    sync();
+  };
+  sync();
+}
 function scheduleWire(grid, shift, conflicts) {
+  scheduleFilters(grid, $('view-rooms').querySelectorAll('.sc-filters [data-stage]'), sched.stages);
   const w = grid.parentElement, band = grid.querySelector('.ot-days'), guide = grid.querySelector('.ot-guide');
   // Use the planner's booked jobs. A second day points back to the same leaf or trim block.
   const stripe = grid.querySelector('.ot-stripe'), clear = grid.querySelector('.ot-clear');

@@ -1519,4 +1519,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Highlight the booked tasks and their rooms in red,
     including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.
     Press the dot again or the date in the corner to clear. The day number still opens all of that day's events.
+  - The Schedule legend filters the timeline in this tab. Select a type to see it alone, select more to combine
+    them, and choose All or remove the last selection to restore the full timeline. Keep the selection through
+    preview changes. A red dot temporarily reveals all affected work, including hidden types. Day details,
+    conflict counts, delay suggestions and approval reviews always use the full schedule.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
