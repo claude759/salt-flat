@@ -2331,6 +2331,92 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(html.indexOf("document.addEventListener('click', e => { const p = $('pop'); if (!p.hidden && !p.contains(e.target)) closePop(); });") < html.indexOf('function genStrainPop('),
     "the page's clicks are heard after the cards' outside-click closer, so a press that opens a card isn't closed by it");
 }
+// Read-only source lookup, permission boundaries and copy-only actions in the handoff card.
+{
+  const refs = html.slice(html.indexOf('function genSourceRooms('), html.indexOf('function genHandoffSources('));
+  const { rooms, records } = new Function('CM', refs + ';return {rooms:genSourceRooms,records:genTrimReferences};')(CM);
+  const h = { site: 'F', notes: 'Room A. Rerun all.' }, f = { id: 'F1', site: 'F', name: 'First' }, a = { id: 'IA', site: 'I', name: 'Other' };
+  const all = [f, a, { id: 'IB', site: 'I' }, { id: 'S1', site: 'S' }];
+  ok(rooms(h, [f]).length === 1 && rooms(h, all).map(r => r.id).join() === 'F1,IA' &&
+    rooms({ ...h, notes: 'Room 1' }, all).length === 1, 'source checks cannot read beyond the supplied rooms or expand across ambiguous room numbers');
+  const crop = { last: '2026-11-02', harvests: [{ keys: ['CREAM'], plants: 5 }],
+    tabs: [{ tab: 'Nov 10', lines: [{ counted: true, sk: 'PHENOS', bigs: 132, littles: 11, trim: 21 },
+      { counted: false, sk: 'PHENOS', bigs: 10, littles: 4 }, { counted: true, sk: 'OTHER', bigs: 15, littles: 4 }] }] };
+  const found = records(h, f, [crop, { ...crop, double: true }, { ...crop, last: '2026-02-24' },
+    { ...crop, harvests: [{ keys: ['CREAM'], vkey: 'OTHER' }] }], '2026-12-11');
+  ok(found.length === 1 && found[0].flower === 143 && found[0].plants === 5 && !records({ ...h, popped: '2026-11-08' }, f, [crop], '2026-12-11').length,
+    'reference totals use recent counted Phenos lines with placeholder harvests, excluding other lines, byproducts and pre-start harvests');
+  const pop = html.slice(html.indexOf('function genHandoffPop('), html.indexOf('function huntPageHTML('));
+  ok(pop.includes('copyOut(area.value.trim())') && pop.includes('check.message !== next.message') && pop.includes('check.key !== next.key') &&
+    pop.includes('S.me.email !== account') && pop.includes('!genWork()') && !/\.rpc\(|fetch\(|localStorage|sessionStorage|mailto:|sms:/i.test(pop),
+    'editable drafts are temporary, recheck the viewer and current request before copy, and have no submit or delivery path');
+  ok(html.includes('data-gact="drafts"') && html.includes('class="gn-prompt"') && html.includes('genHandoffSources(h, T, next)') &&
+    html.includes('data-gn-sources') && !pop.includes('data-candidate'), 'a next step appears on the list and hunt, with review-only sources');
+}
+// One unsent request, scoped to the facility, hunt and relevant run. Use invented records throughout.
+{
+  const h = { id: 71, name: 'A x B', site: 'F', status: 'active' };
+  const p = { id: 17, num: 4, stage: 'growing' }, q = { id: 18, num: 8, stage: 'growing' };
+  const k = { ...q, stage: 'keeper', strain_id: 52 }, r = { ...p, stage: 'fast' };
+  const first = { n: 1, calls: [], phenos: [], typed: [], rooms: [] }, second = { ...first, n: 2 };
+  const base = { run: 1, group: 'pop', phenos: [], rows: [first] };
+  const next = (t, opts, hunt = h) => CM.huntHandoff(hunt, { ...base, ...t }, opts);
+  const pop = next();
+  ok(pop.kind === 'draft' && pop.code === 'start' && pop.message.includes('A x B') && !/count|how many/i.test(pop.message),
+    'the proposed start asks about run type without requiring seed counts');
+  ok(CM.huntHandoff(h, null).kind === 'hold' && CM.huntHandoff({ ...h, status: 'done' }, null).kind === 'done' &&
+    next({ group: 'named' }).kind === 'hold' && next({ rows: null }).kind === 'hold', 'incomplete traces cannot silently close an active hunt');
+  ok(next({}, { blocked: 'Read failed' }).kind === 'hold' && !next({}, { blocked: 'Read failed' }).message &&
+    !next({}, { canDraft: false }).message && !next({}, {}, { ...h, deleted_at: 'x' }).message, 'no draft for stale, read-only or deleted records');
+  ok(pop.key === next().key && pop.key !== next({}, {}, { ...h, site: 'I' }).key && pop.key !== next({}, {}, { ...h, id: 72 }).key &&
+    !pop.key.includes(h.name), 'stable task identity excludes cross names and distinguishes facilities and hunts');
+  const veg = { group: 'seedlings', veg: { n: 37 } }, numbered = { ...veg, phenos: [{ ...p, tag: 'present' }, { ...q, tag: 'present', mom_tag: 'present' }] };
+  ok(next(veg).action === 'Confirm numbers' && next(veg, {}, { ...h, notes: 'Rerun' }).action === 'Check run type' &&
+    !next(veg).message.includes('37'), 'veg counts never establish numbers or rerun identities');
+  ok(next(numbered).message.includes('#4') && !/#8|seedling|present/.test(next(numbered).message) &&
+    next({ ...veg, phenos: [numbered.phenos[1]] }).kind === 'auto', 'only outstanding tags for the relevant numbers appear');
+  const flower = { ...first, where: '25th Room 1', rooms: ['F1'], site: 'F', day: '2026-06-12', now: 6 };
+  ok(next({ group: 'flower1', rows: [flower] }).kind === 'auto' && next({ group: 'flower1', rows: [{ ...flower, rooms: ['F1', 'F2'] }] }).code === 'room',
+    'flower monitors Metrc and routes conflicting rooms to growers');
+  const wait = { group: 'wait', run: 2, phenos: [k, r], rows: [{ ...first, calls: [k, r] }, second] };
+  const live = { ...wait, moms: { now: 1 } }, note = { ...h, notes: 'Room B. Rerun all.' };
+  const src = next(live, {}, note);
+  ok(src.code === 'source' && src.owner === 'Trim team' && src.run === 1 && /photo/.test(src.message) &&
+    !/Room B|tasting|#8/.test(src.message) && next(live, {}, { ...h, notes: 'Room B' }).code !== 'source',
+    'an unresolved broad rerun checks original labels without inferring a prior room or tasting');
+  ok(next(wait, {}, note).kind === 'auto' && !next(wait).message && next(live).code === 'mothers' &&
+    /proposed run 2/.test(next(live).message) && !next(live).message.includes('#8'), 'historic calls are quiet and proposed runs exclude keeper numbers');
+  ok(next({ ...live, phenos: [k, { ...r, mom_tag: 'present' }] }).code === 'plan' &&
+    next({ ...live, group: 'rerun', rows: [wait.rows[0], { ...flower, n: 2 }] }).kind === 'auto', 'room planning stops once a rerun enters flower');
+  const crop = { ...flower, now: 0, harvested: '2026-08-18' };
+  const call = (w, P = [p, q]) => next({ group: 'call', phenos: P, rows: [{ ...crop, ...w }] });
+  ok(call({ trim: { kind: 'drying' } }).kind === 'auto' && call({ trim: { kind: 'waiting' } }).kind === 'auto' &&
+    call({ trimIssue: 'No matching trim line' }).code === 'roster', 'drying and missing rosters do not prompt a tasting');
+  ok(call({ trimIssue: 'Room history unavailable' }).kind === 'hold' && call({ trimIssue: 'Reading trim sheets…' }).kind === 'hold' &&
+    call({ trimWarning: 'Old read' }).kind === 'hold' && call({ trimIssue: 'Check harvest rooms' }).code === 'harvest',
+    'missing and stale reads suppress drafts, while true room conflicts go to growers');
+  const share = { kind: 'share', flower: 73, est: true }, weights = call({ phenos: [p], trim: share });
+  ok(weights.code === 'weights' && weights.message.includes('#4') && !/#8|73/.test(weights.message) &&
+    weights.message.match(/25th/g).length === 1, 'a shared estimate and other numbers are not individual dry weights and the room label stays clean');
+  const direct = { kind: 'own', by: { 17: { numbered: true, flower: 21 }, 18: { numbered: false, flower: 52 } } };
+  const tasting = call({ trim: direct, labs: { flower: [{ thc: 18 }] } });
+  ok(tasting.code === 'tasting' && tasting.owner === 'Carlos' && tasting.message.includes('#4') && !tasting.message.includes('#8') &&
+    /existing log/.test(tasting.message), 'only an exact numbered weight prompts a log check, and a COA does not complete it');
+  const score = { pheno_id: p.id, nose: 2, grind: 4, taste: 5, smooth: 4, uniq: 3 };
+  ok(call({ typed: [score], trim: share }).code === 'decision' &&
+    call({ typed: [{ ...score, uniq: null, dry_g: 10 }] }).code === 'tasting', 'an actual full score triggers decision review without requesting retroactive weights');
+  const mix = next({ group: 'named', phenos: [p, k], rows: [{ ...crop, typed: [score], calls: [k] }] });
+  ok(mix.code === 'decision' && !mix.message.includes('#8') && next({ ...live, phenos: [p, { ...q, stage: 'rerun' }],
+    rows: [{ ...crop, typed: [score], calls: [{ ...q, stage: 'rerun' }] }, second] }).run === 1,
+    'a keeper or a rerun choice cannot hide an outstanding decision on this harvest');
+  const again = next({ run: 2, group: 'call', phenos: [r, q], rows: [{ ...crop, calls: [r], phenos: [q] },
+    { ...crop, n: 2, phenos: [r], typed: [{ pheno_id: r.id, dry_g: 70 }] }] });
+  ok(again.code === 'tasting' && again.run === 2 && again.message.includes('#4') && !again.message.includes('#8'),
+    'an old call stays on run one and old unlinked cuts cannot leak into a later harvest');
+  ok(next({ group: 'name', phenos: [{ ...k, strain_id: null }] }).code === 'catalog' &&
+    next({ group: 'named', phenos: [k] }).kind === 'done' && next({ group: 'killed', phenos: [{ ...q, stage: 'kill' }] }).kind === 'done',
+    'unnamed keepers get a catalog step and linked or killed numbers stay quiet');
+}
 // a pheno hunt traced (Gianni, 2026-12-10: "link every seed to mother, every clone to a seed ... Can we make the current pheno
 // hunt page more clear about the order of operation and tracing keeper, reruns, and kills back to the mother plant and clone cut",
 // then "Yes, build it"): the cross's mom and dad, the 11 steps, the list's groups, each pheno's tag, clone cut, runs and call
@@ -2490,6 +2576,71 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const byNum2 = CM.runTrim(CM.history({ ...bfH, trims: [bfH.trims[0], { ...bfH.trims[1], line: 2, strain: 'Smoothie X ZB 9', code: '', bigs_g: 300, littles_g: 20, trim_g: 80 },
     { ...bfH.trims[1], line: 3, strain: 'SMOOTHIE x ZB #2', code: '', bigs_g: 400, littles_g: 50, trim_g: 100 }] }, { license: 'L1', codes: {}, today: '2026-12-10', room: '1', site: 'F' }).crops[0], CM.huntNames(bf, bfP, bfS, [bf]));
   ok(byNum2.kind === 'own' && !byNum2.whole && byNum2.by[9].flower === 320 && byNum2.by[2].flower === 450 && byNum2.flower === 770, "a seedling run weighed pheno by pheno gives each pheno its own trim");
+  { // The collapsed list, each run and the score card use the same read-only sheet evidence.
+    const P = [ph(2, 28, 2, 'growing')];
+    const crop = CM.history({ ...bfH, trims: [bfH.trims[0], { ...bfH.trims[1], strain: 'Smoothie X ZB #2', code: '', bigs_g: 300.5, littles_g: 20 }] },
+      { license: 'L1', codes: {}, today: '2026-12-10', room: '1', site: 'F' }).crops[0];
+    const ctx = { plants: bfPl, rooms, strains: bfS, phenos: P, runs: [], today: '2026-12-10', rows: true, crops: { F1: [crop] }, hunts: [bf] };
+    const trace = extra => CM.huntTrace(bf, { ...ctx, ...extra }), measured = trace(), first = measured.rows[0];
+    ok(measured.now === 9 && measured.say.includes('Test next') && measured.steps[7].status === 'done' &&
+      measured.steps[7].say === first.steps[2].say && /Run 1 · 321 g · Trim sheet · Nov 6-7/.test(first.trimNote),
+      'the list follows its harvested run to Test when a numbered trim arrives, and exposes the sheet tab');
+    ok(trace({ labs: [B2.rows[0].labs.flower[0]] }).now === 10 && !measured.typed.length && !P[0].dry_g,
+      'a matching flower result advances the same run to Call without recording a score or a weight');
+    ok(B1.now === 6 && B1.run === 2 && B1.steps[7].status === 'todo' && B1.rows[0].trimNote.includes('1,347 g') && !B1.rows[1].trimNote,
+      'a waiting rerun never inherits the prior trim');
+    const rr = { hunt_id: 28, run: 2, pheno_id: 2, room: '25th Room 2', flowered: '2026-11-04', harvested: '2026-12-08' };
+    const reran = trace({ phenos: [{ ...P[0], stage: 'rerun', called: '2026-11-02' }], runs: [rr], crops: { F1: [crop], F2: [] } });
+    ok(reran.group === 'call' && reran.run === 2 && reran.now === 8 && reran.rows[1].trimIssue === 'No matching harvest' &&
+      reran.steps[7].status === 'now' && !reran.rows[1].trim, 'an earlier rerun call does not put a harvested rerun into a fictional third run');
+    const prior = trace({ plants: [], phenos: [{ ...P[0], stage: 'fast' }] });
+    ok(prior.rows[0].trimNote === 'Run 1 · No linked harvest' && !prior.rows[0].trim && prior.run === 2,
+      'an unlinked prior run gets no trim from a similarly sized harvest');
+    const mixed = trace({ runs: [{ ...rr, run: 1, harvested: '2026-10-29' }] });
+    const conflict = trace({ runs: [{ ...rr, room: '25th Room 1', harvested: '2026-10-29' }] });
+    ok(mixed.now === 8 && mixed.rows[0].trimIssue === 'Check harvest rooms' && conflict.rows.every(w => !w.trim && w.trimIssue === 'Check run dates')
+      && trace({ crops: { F1: [{ ...crop, double: ['a', 'b'] }] } }).now === 8, 'conflicting rooms, reused crops and double tabs all require review');
+    const cream = { ...ibC[0], harvests: [{ label: 'Cream', keys: ['CREAM'], wet: 1000 }] };
+    const pooled = CM.runTrim(cream, CM.huntNames(bmz, [], strains, [bmz]));
+    ok(pooled.kind === 'none' && !pooled.flower, 'a generic Phenos line needs evidence for this specific cross');
+    const slice = (a, b) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a)));
+    const hint = new Function('esc', slice('function genRunFacts(', '// a trim from the trim sheet,') + '; return genWeightHint;')(String);
+    ok(/Nov 6-7 · #2 · 320.5 g/.test(hint(measured, 1, P[0])) && !hint(B1, 1, bfP[2]) && !hint(measured, 1, bfP[1])
+      && !hint({ rows: [{ n: 1, trim: sh }] }, 1, P[0]) && html.includes('genWeightHint(T, run, p)}</label>'),
+      'scoring offers only the numbered cut’s own sheet weight as a hint, never a group estimate or another cut');
+    const manual = trace({ runs: [{ ...rr, room: '25th Room 1', run: 1, harvested: '2026-10-29', dry_g: 85 }] }).rows[0];
+    ok(manual.steps[2].say === '85 g dry' && manual.trimNote.includes('85 g dry recorded · 321 g · Trim sheet'),
+      'manual overrides keep their own value while the separate source remains visible');
+    const calls = [], S = { rooms, hist: {}, gen: { site: 'F', q: '', phenos: P, strains: bfS, mts: {}, open: new Set(),
+      hunts: [bf, { ...bf, id: 29 }, { ...bf, id: 30, status: 'done' }, { ...bf, id: 31, deleted_at: 'x' }, { ...bf, id: 32, site: 'I' }] } };
+    const ui = new Function('CM', 'S', 'calls', 'plants', `
+      const genCtx = () => ({ plants, rooms: S.rooms }), genPM = () => ({}), genRows = () => [], genSites = () => [],
+        genPg = () => ({hunts:true}), genTagged = () => true, genMetrcLoad = id => calls.push('tag '+id),
+        genLabsLoad = force => calls.push('labs '+!!force), loadHistory = (id, force) => calls.push(id+' '+!!force),
+        histOf = r => ({e:S.hist[r.id],R:S.hist[r.id]?.R}), genWork = () => false, genFold = () => '', genUndoHTML = () => '',
+        genCounts = () => '', esc = String, num = String, setTimeout = f => f();
+      ${slice('function genVisibleHunts(', 'async function genLabsLoad(')}
+      ${slice('function genCrops(', '// each tagged pheno of a hunt')}
+      ${slice('const genNeedsRuns =', '// one hunt: where it came from')}
+      return { draw: () => huntsParts().list, refresh: genFactsSoon, load: genFactsLoad };
+    `)(CM, S, calls, bfPl);
+    ok(ui.draw().includes('Reading trim sheets…') && calls.join() === 'F1 false,labs false',
+      'the collapsed list requests one permitted harvest room for two hunts and never loads plant tags');
+    calls.length = 0; ui.refresh();
+    ok(calls.join() === 'F1 true,labs true', 'Refresh includes collapsed active hunts once per room');
+    calls.length = 0; ui.load([{ rows: [{ rooms: ['other'], harvested: '2026-10-01' }, { rooms: ['F2'] }] }]);
+    ok(!calls.some(x => /other|F2/.test(x)), 'the list skips inaccessible rooms and unharvested runs');
+    S.hist.F1 = { err: 'read' };
+    ok(ui.draw().includes('Trim read failed'), 'failed reads are distinct from missing trim lines');
+    S.hist.F1.R = { crops: [crop] };
+    ok(ui.draw().includes('refresh failed'), 'a stale cached value is labeled after a failed refresh');
+    S.hist.F1.err = null; S.gen.open.add(28); calls.length = 0;
+    const drawn = ui.draw();
+    ok(drawn.includes('Test next') && drawn.includes('Trim sheet · Nov 6-7') && drawn.includes('321 g') &&
+      calls.filter(x => x.startsWith('tag ')).join() === 'tag 28', 'opening one run keeps the same result and only fetches its own tags');
+    S.gen.q = 'unmatched'; calls.length = 0; ui.draw(); ui.refresh();
+    ok(!calls.length, 'search filters constrain automatic reads and Refresh');
+  }
   { // a date on each step card (Gianni, 2026-12-11: "dates on these would be real nice")
     assert.deepEqual([CM.span(['2026-11-30', '2026-12-02', '2026-11-30']), CM.span(['2026-11-27', '2026-11-28']), CM.span(['2026-11-27', null]), CM.span([])],
       ['11/30-12/2', '11/27-28', '11/27', ''], 'the days a step took, short'); n++;
@@ -2563,21 +2714,21 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     ['6 miss Flowered | not in Metrc or written down', '7 miss Harvested | not in Metrc or written down', '8 miss Trimmed | no weights written down',
       '9 miss Tested | no lab result or written down', '10 done Calls made | 1 keeper'],
     'a run with calls made but nothing recorded: it was flowered, harvested, trimmed and tested, nothing says when or how much'); n++;
-  ok(T(dm, named).rows === null && /const genTrace = \(h, pm, rows\) => CM\.huntTrace/.test(html) && /T = genTrace\(h, PM, true\)/.test(html) && /setTimeout\(\(\) => genFactsLoad\(T\), 0\);/.test(html)
-    && /if \(S\.strainsPg && !S\.room && \(genPg\(\)\.hunt \|\| \(genPg\(\)\.hunts && S\.gen\.open\.size\)\)\) genSoon\(\);/.test(html) && /sb\.rpc\('cult_lab_results'\)/.test(html),
-    "a hunt's page (or a cross opened on the list) works out its runs, reading the trim sheets of the rooms they were harvested in and the lab's results, and draws again with each answer");
+  ok(T(dm, named).rows === null && /const genTrace = \(h, pm, rows, sheets\) => CM\.huntTrace/.test(html) && /T = genTrace\(h, PM, true\)/.test(html) && /setTimeout\(\(\) => genFactsLoad\(T\), 0\);/.test(html)
+    && /if \(S\.strainsPg && !S\.room && genPg\(\)\.hunts\) genSoon\(\);/.test(html) && /sb\.rpc\('cult_lab_results'\)/.test(html),
+    "a hunt's page and the collapsed list works out its runs, reading the trim sheets of the rooms they were harvested in and the lab's results, and draws again with each answer");
   // the hunts list: a dropdown per cross with a line per run (Gianni, 2026-12-11: "separate lines or dropdowns per cross, so we can better track each run")
-  const grl = (html.match(/function genRunLines\(h\) \{[\s\S]*?\n\}/) || [''])[0];
-  ok(/data-gop="\$\{h\.id\}" aria-expanded="\$\{op\}"/.test(html) && /\(op \? `<tr class="gn-rw"><td colspan="\$\{one \? 5 : 6\}">\$\{genRunLines\(h\)\}<\/td><\/tr>` : ''\)/.test(html)
+  const grl = (html.match(/function genRunLines\(h, T\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/data-gop="\$\{h\.id\}" aria-expanded="\$\{op\}"/.test(html) && /\(op \? `<tr class="gn-rw"><td colspan="\$\{one \? 5 : 6\}">\$\{genRunLines\(h, T\)\}<\/td><\/tr>` : ''\)/.test(html)
     && /localStorage\.getItem\('cult\.huntRuns'\)/.test(html) && /localStorage\.setItem\('cult\.huntRuns', JSON\.stringify\(\[\.\.\.S\.gen\.open\]\)\)/.test(html)
     && /data-gop="all" data-ids="\$\{act\.map\(h => h\.id\)\.join\(','\)\}"/.test(html) && /\[data-gh\],\[data-gop\]/.test(html) && /genOpenSave\(\); genPatch\(\); return;/.test(html)
-    && /T = genTrace\(h, PM, true\), R = T\.rows \|\| \[\]/.test(grl) && /genFactsLoad\(T\); if \(tagged\) genMetrcLoad\(h\.id\);/.test(grl)
+    && /const R = T\.rows \|\| \[\]/.test(grl) && /if \(tagged\) setTimeout\(\(\) => genMetrcLoad\(h\.id\), 0\);/.test(grl)
     && /const GEN_RT = \['Room', 'Into flower', 'Harvested', 'Trimmed flower', 'THC', 'Calls'\];/.test(html) && /if \(F\.wait\) x \+= `<div class="gn-rgw now">\$\{esc\(F\.wait\)\}<\/div>`;/.test(grl)
     && /td\('Trimmed flower', tW \? READ : F\.flower\) \+ td\('THC', eW \? READ : F\.thc\)/.test(grl) && /'<span class="gn-rgx">–<\/span>'/.test(grl) && /\$\{f\.h \? ` title="\$\{esc\(f\.h\)\}"` : ''\}/.test(grl)
     && /\.gn-rgr>div\[data-h\]::before\{content:attr\(data-h\)/.test(html),
-    "each cross on the hunts list opens to a table of its runs in plain words (a dash where nothing is found, its hover says why; labels on a phone), remembered in this browser, all at once from the header; opening one reads its trim sheets, the lab's results and its tagged phenos' Metrc");
+    "each cross on the hunts list opens to a table of its runs in plain words (a dash where nothing is found, its hover says why; labels on a phone), remembered in this browser, all at once from the header; opening one uses the same trace and adds only that hunt's tagged plants");
   ok(!/G\.mt\b/.test(html) && /const Y = G\.mts\[id\] = \{/.test(html) && /if \(G\.mts\[id\] !== Y\) return;/.test(html) && (html.match(/G\.mts\[h\.id\] \? G\.mts\[h\.id\]\.data : null/g) || []).length === 2
-    && /else if \(pg\.hunts\) for \(const h of genOpenHunts\(\)\) if \(genTagged\(h\.id\)\) genMetrcLoad\(h\.id, true\);/.test(html) && /else if \(pg\.hunts\) for \(const x of genOpenHunts\(\)\) genFactsLoad\(genTrace\(x, genPM\(x\), true\), true\);/.test(html),
+    && /else if \(pg\.hunts\) for \(const h of genOpenHunts\(\)\) if \(genTagged\(h\.id\)\) genMetrcLoad\(h\.id, true\);/.test(html) && /else if \(pg\.hunts\) genFactsLoad\(genVisibleHunts\(\)\.filter\(genNeedsRuns\)\.map\(x => genTrace\(x, null, true\)\), true\);/.test(html),
     "Metrc's tags are kept by hunt, so a hunt's page and the crosses open on the list each keep theirs; Refresh reads the open crosses again");
   ok(/cell\(R \? R\[0\]\.keeper : T\.steps\[10\], 'grid-column:11;grid-row:1'\)/.test(html) && /cell\(w\.keeper, `grid-column:11;grid-row:\$\{j \+ 2\}`\)/.test(html) && !/grid-row:1 \/ span \$\{/.test(html) && /<b>↺ Run \$\{w\.n\}<\/b>/.test(html) && /\.gn-steps > \*\{grid-column:auto !important;grid-row:auto !important\}/.test(html)
     && /genSheetTrimHTML\(F1\.trim, F1\.w\) \|\| genMtEst\(m1\)/.test(html) && /genLabHTML\(F1\.test\)/.test(html) && /const F0 = genRunFacts\(T, 1, null\);/.test(html),

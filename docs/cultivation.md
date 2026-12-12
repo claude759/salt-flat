@@ -1416,4 +1416,28 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   table (the room's most common size, the way most of its tables run, at the first free spot). It opens on what the map
   shows. Save keeps every change; History says each in words (tables added, removed, moved, turned or resized, the strains
   on tables changed) with Restore on each, and the map as first traced, asking first.
+- **Pheno Hunts follow-ups and draft messages** (2026-12-11). Gianni approved publishing after review and testing.
+  Strains → Pheno hunts shows the current stage and update, who is next, and an action on each row. A hunt page
+  offers the same next step. All hunts keeps the stage groups and calls out work on an earlier run. Drafts filters
+  to unsent requests and groups them by suggested recipient. `CM.huntHandoff` chooses one next action per hunt
+  from the same run rows used in the list and detail. A later read can change or retire the draft.
+  - Nick and Liz check the start, original numbers, seedling tags and mother tags. Skip seed counts. Leave
+    routine flower, harvest and drying to the imports. Ask growers about room and harvest conflicts. Ask the
+    trim team for missing individual weights and the source of unidentified samples. A broad rerun note with
+    current activity and no earlier harvest can prompt a label check, never an assignment. View recent trim records
+    shows up to 90 days of generic Phenos lines with placeholder harvests for reference, only in permitted rooms
+    at the hunt facility or a room the notes identify uniquely. No weight is assigned from those hints.
+  - Carlos checks outstanding numbered samples against existing tasting records. A lab result is separate.
+    Scored numbers without decisions go to the decision lead. Keepers without links need the catalog editor.
+    Reruns and fast tracks keep their original numbers. Completed work, unavailable data and automatic steps
+    have no outgoing text. Unknown trim owners, scoring access and final authority still need verification.
+  - Check-off users can review, edit, reset and copy the suggested text. No external draft, send, new task,
+    score or decision is created. Edits are in memory for the tab, scoped by viewer, facility, hunt, run, task
+    and outstanding numbers. A changed request invalidates old text. Copy checks the current records and access.
+    Grower view and read-only users cannot prepare or copy drafts.
+  - Visible active hunts read each permitted harvested room through `cult_room_history` even when collapsed,
+    sharing the cache and lab feed. Refresh covers the list. Only opening a tagged hunt, its runs or its action
+    requests its plant trace. Trim grams and the sheet tab stay with the harvested run. Shared estimates stay
+    separate from individual weights. Scoring shows an explicitly numbered line as a read-only hint. Preserve
+    manual entries and display conflicts or failed reads. A prior run's trim and decisions never fill a later run.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
