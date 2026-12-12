@@ -2331,10 +2331,12 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(html.indexOf("document.addEventListener('click', e => { const p = $('pop'); if (!p.hidden && !p.contains(e.target)) closePop(); });") < html.indexOf('function genStrainPop('),
     "the page's clicks are heard after the cards' outside-click closer, so a press that opens a card isn't closed by it");
 }
-// Read-only source lookup, permission boundaries and copy-only actions in the handoff card.
+// Read-only sheet lookup, explicit source confirmation and separate draft permissions.
 {
   const refs = html.slice(html.indexOf('function genSourceRooms('), html.indexOf('function genHandoffSources('));
-  const { rooms, records } = new Function('CM', refs + ';return {rooms:genSourceRooms,records:genTrimReferences};')(CM);
+  const { rooms, records, entry, order } = new Function('CM', 'genTrimTiming', refs +
+    ';return {rooms:genSourceRooms,records:genTrimReferences,entry:genTrimEntry,order:genTrimOrder};')(CM,
+    (_, crop, crops, today) => CM.huntTrimTiming({ crop, crops, today }));
   const h = { site: 'F', notes: 'Room A. Rerun all.' }, f = { id: 'F1', site: 'F', name: 'First' }, a = { id: 'IA', site: 'I', name: 'Other' };
   const all = [f, a, { id: 'IB', site: 'I' }, { id: 'S1', site: 'S' }];
   ok(rooms(h, [f]).length === 1 && rooms(h, all).map(r => r.id).join() === 'F1,IA' &&
@@ -2346,12 +2348,41 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     { ...crop, harvests: [{ keys: ['CREAM'], vkey: 'OTHER' }] }], '2026-12-11');
   ok(found.length === 1 && found[0].flower === 143 && found[0].plants === 5 && !records({ ...h, popped: '2026-11-08' }, f, [crop], '2026-12-11').length,
     'reference totals use recent counted Phenos lines with placeholder harvests, excluding other lines, byproducts and pre-start harvests');
+  const tab = { ...crop.tabs[0], id: 'test', start: '2026-11-10', end: '2026-11-11', harvestDay: crop.last };
+  tab.lines = tab.lines.map((x, line) => ({ ...x, strain: x.sk === 'PHENOS' ? 'Phenos' : 'Other', line }));
+  const hunt = { ...h, name: 'A x B', metrc: ['ALPHA x BETA'] }, posted = { ...crop, tabs: [tab] };
+  const today = '2026-12-11', pick = records(hunt, f, [posted], today)[0], best = records(hunt, a, [posted], today, true)[0];
+  ok([pick, best].sort(order)[0] === best && pick.lines.length === 2 && pick.lines[0].eligible && !pick.lines[1].eligible &&
+    !records(hunt, f, [{ ...posted, harvests: [{ ...crop.harvests[0], day: '2026-11-01' }] }], today).length,
+    'the room in the notes sorts first. Only counted rows appear and a different harvest day cannot supply the placeholder');
+  const named = strain => ({ ...posted, tabs: [{ ...tab, lines: [{ ...tab.lines[0], strain, sk: CM.skey(strain) }] }] });
+  ok(!records(hunt, a, [named('B x A'), named('A'), named('B')], today).length &&
+    records(hunt, a, [named('ALPHA x BETA #1')], today)[0].own, 'the reversed cross and two parents stay separate from the named cross or its alias');
+  const unposted = { ...crop, last: '2026-12-01', state: 'drying', tabs: [], harvests: [{ keys: ['OTHER'] }] };
+  const wait = records(hunt, a, [unposted], today, true)[0];
+  ok(wait.pending && !wait.possible && !wait.lines && !wait.elapsed && !records(hunt, a, [unposted], today).length,
+    'a different crop in a noted room shows its own timing without a selectable sheet');
+  const line = entry(1, best, best.lines[0]), linked = { ...hunt, notes: hunt.notes + '\n' + line };
+  ok(!entry(1, best, best.lines[1]) && !entry(1, wait, {}) && !/143|132|21 g/.test(line) &&
+    CM.huntTrimSource(linked, 1, today)?.room === 'Other' && !CM.huntTrimSource(linked, 2, today) &&
+    !CM.huntTrimSource({ notes: line + '\n' + line }, 1, today) && !CM.huntTrimSource(linked, 1, '2026-11-01') &&
+    !CM.huntTrimSource({ notes: line.replace('11-02', '02-31') }, 1, today),
+    'confirmed source is specific to the run and carries no grams. Reject duplicates, impossible dates and future records');
+  const w = CM.huntRows({ h: linked, P: [], R: [], PM: {}, runs: [], group: 'wait', run: 2, today }, { rooms: all });
+  ok(w[0].steps[2].say === 'Phenos' && w[0].fact.harvested.v === '11/2' && w[0].fact.where.v === 'Other' &&
+    w.every(x => !x.trim && !x.harvested && !x.phenos.length) && !w[1].source,
+    'a source appears on only the confirmed run and leaves all imported dates, numbered records and weight calculations alone');
+  const save = html.slice(html.indexOf('async function genSaveTrim('), html.indexOf('async function genOpenTrims('));
+  ok(save.includes("genRpc('cult_hunt_save', { p: { id: h.id, notes } }") && save.includes('now.updated_at !== h.updated_at') &&
+    save.includes('!genWork()') && save.includes('!genTrimStillThere(') && save.includes('loadHistory(source.rid, true)') &&
+    !/cult_pheno|dry_g|mailto:|sms:|fetch\(/.test(save), 'explicit save rechecks the hunt and sheet and only changes audited hunt notes');
   const pop = html.slice(html.indexOf('function genHandoffPop('), html.indexOf('function huntPageHTML('));
   ok(pop.includes('copyOut(area.value.trim())') && pop.includes('check.message !== next.message') && pop.includes('check.key !== next.key') &&
     pop.includes('S.me.email !== account') && pop.includes('!genWork()') && !/\.rpc\(|fetch\(|localStorage|sessionStorage|mailto:|sms:/i.test(pop),
     'editable drafts are temporary, recheck the viewer and current request before copy, and have no submit or delivery path');
   ok(html.includes('data-gact="drafts"') && html.includes('class="gn-prompt"') && html.includes('genHandoffSources(h, T, next)') &&
-    html.includes('data-gn-sources') && !pop.includes('data-candidate'), 'a next step appears on the list and hunt, with review-only sources');
+    html.includes('data-open-trim') && html.includes('data-trim-line') && html.includes('data-link-trim') &&
+    html.includes('const edit = draft && !partial') && !pop.includes('genRpc'), 'opening a sheet, selecting a row, saving the link and copying a draft are distinct actions');
 }
 // One unsent request, scoped to the facility, hunt and relevant run. Use invented records throughout.
 {
@@ -2381,15 +2412,60 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const wait = { group: 'wait', run: 2, phenos: [k, r], rows: [{ ...first, calls: [k, r] }, second] };
   const live = { ...wait, moms: { now: 1 } }, note = { ...h, notes: 'Room B. Rerun all.' };
   const src = next(live, {}, note);
-  ok(src.code === 'source' && src.owner === 'Trim team' && src.run === 1 && /photo/.test(src.message) &&
-    !/Room B|tasting|#8/.test(src.message) && next(live, {}, { ...h, notes: 'Room B' }).code !== 'source',
+  ok(src.code === 'source' && src.owner === 'Nouri' && src.role === 'Trim manager' && src.stage === 'Find trim' && src.action === 'Compare trims' &&
+    src.task === 'Which trim was this?' && src.run === 1 && /original facility.*room.*dates.*sample numbers/.test(src.message) &&
+    !/25th|Room B|tasting|#8/.test(src.message) && next(live, {}, { ...h, notes: 'Room B' }).code !== 'source',
     'an unresolved broad rerun checks original labels without inferring a prior room or tasting');
+  ok(next({ ...live, rows: [{ ...live.rows[0], source: { line: 'Phenos' } }, second] }, {}, note).code === 'mothers',
+    'after a staff-confirmed original sheet, the rerun moves on to the next missing evidence');
   ok(next(wait, {}, note).kind === 'auto' && !next(wait).message && next(live).code === 'mothers' &&
     /proposed run 2/.test(next(live).message) && !next(live).message.includes('#8'), 'historic calls are quiet and proposed runs exclude keeper numbers');
   ok(next({ ...live, phenos: [k, { ...r, mom_tag: 'present' }] }).code === 'plan' &&
     next({ ...live, group: 'rerun', rows: [wait.rows[0], { ...flower, n: 2 }] }).kind === 'auto', 'room planning stops once a rerun enters flower');
   const crop = { ...flower, now: 0, harvested: '2026-08-18' };
   const call = (w, P = [p, q]) => next({ group: 'call', phenos: P, rows: [{ ...crop, ...w }] });
+  const cut = { first: '2026-08-17', last: crop.harvested, days: ['2026-08-17', crop.harvested], state: 'drying' };
+  const date = (today, opts) => CM.huntTrimTiming({ crop: cut, today, ...opts });
+  const before = date('2026-08-31'), due = date('2026-09-01');
+  ok(before.a === '2026-08-28' && before.z === '2026-08-29' && before.src === 'est' && !before.due &&
+    due.checkOn === '2026-09-01' && due.due, 'two complete calendar days after the estimated end, using the last harvest day, also across months');
+  const prior = { first: '2026-06-01', last: '2026-06-01', state: 'trimmed', mainTab: { start: '2026-06-09', end: '2026-06-11' } };
+  const later = { first: '2026-10-01', last: '2026-10-01', state: 'trimmed', mainTab: { start: '2026-10-02', end: '2026-10-02' } };
+  const typical = date('2026-11-01', { crops: [prior, cut, later] });
+  ok(typical.a === '2026-08-26' && typical.z === '2026-08-28' && typical.checkOn === '2026-08-31',
+    'an old trim uses prior room durations and cannot learn its dates from a subsequent cycle');
+  const calendar = { date: '2026-09-02', moved: true };
+  const posted = date('2026-09-10', { calendar, crop: { ...cut, state: 'trimmed', mainTab: { start: '2026-08-26', end: '2026-08-27' } } });
+  ok(posted.src === 'sheet' && posted.elapsed && !posted.due && posted.z === '2026-08-27' &&
+    date('2026-09-01', { calendar }).checkOn === '2026-09-05' && !date('2026-09-01', { calendar }).due &&
+    date('2026-09-01', { calendar: { ...calendar, status: 'skipped' } }).src === 'est' &&
+    !date('2026-08-15') && !date('2026-09-01', { crop: { ...cut, double: true } }),
+    'a posted trim wins over a moved calendar date, and a future or conflicting harvest never yields a due date');
+  const split = date('2026-08-31', { crop: { ...cut, state: 'trimmed', mainTab: { start: '2026-08-26', end: '2026-08-27' }, trimEnd: '2026-08-30' } });
+  ok(!split.elapsed && split.checkOn === '2026-09-02', 'split sheets get two full days after their last posted day');
+  const dry = { ...crop, trim: { kind: 'drying' }, phenos: [p] };
+  const timed = (timing, row = dry, opts) => next({ group: 'call', phenos: [p, q], rows: [row] }, { timings: { 1: timing }, ...opts });
+  ok(timed(before).kind === 'auto' && !timed(before).message && /8\/28-29.*9\/1/.test(timed(before).why) &&
+    timed(due).owner === 'Nouri' && timed(due).code === 'trimDue' && timed(due).message.includes('#4') && !timed(due).message.includes('#8'),
+    'the due date can arrive while the generic room status is still drying and only the linked number goes in the draft');
+  ok(timed(due, { ...dry, trim: { kind: 'waiting' }, phenos: [] }).code === 'trimDue' &&
+    timed(posted, { ...crop, trimIssue: 'No matching trim line' }).owner === 'Nouri' &&
+    timed(posted, { ...dry, trim: { kind: 'share' } }).owner === 'Nouri' &&
+    timed(before, { ...dry, typed: [{ pheno_id: p.id, dry_g: 10 }] }).code === 'tasting' &&
+    !timed(due, dry, { blocked: 'Stale records' }).message && !timed(due, { ...dry, trimWarning: 'Refresh failed' }).message &&
+    !timed(due, dry, { canDraft: false }).message, 'Nouri handles missing sheets, labels and weights, while manual results, restricted access and stale reads suppress the trim request');
+  {
+    const room = { id: 'F1', site: 'F', license: 'L', metrc_location: 'Room 1', flip_date: '2026-06-17', harvest_day: 63, tasks: [{ day: 73, text: 'TRIM' }] };
+    const plant = { license: 'L', location: 'Room 1', strain: 'A x B', plants: 4 };
+    const S = { plants: [{ ...plant, state: 'harvested', day: crop.harvested }], done: [{ room_id: room.id, cycle: room.flip_date, task_key: '73|TRIM', moved_to: '2026-09-02', status: 'open' }] };
+    const timing = new Function('CM', 'S', html.slice(html.indexOf('function genTrimTiming('), html.indexOf('function genHandoff(h, T)')) + ';return genTrimTiming;')(CM, S);
+    const actual = () => timing(room, cut, [cut], '2026-09-01');
+    ok(actual().src === 'cal' && actual().a === '2026-09-02', 'the matching calendar TRIM follows a manually moved day');
+    S.plants.push({ ...plant, state: 'flowering', day: '2026-08-21' });
+    ok(actual().a === '2026-09-02', 'an unambiguous saved move stays with the previous cycle after replanting');
+    S.done = [];
+    ok(actual().src === 'est' && actual().a === '2026-08-28', 'a replanted room cannot give the previous harvest its new calendar date');
+  }
   ok(call({ trim: { kind: 'drying' } }).kind === 'auto' && call({ trim: { kind: 'waiting' } }).kind === 'auto' &&
     call({ trimIssue: 'No matching trim line' }).code === 'roster', 'drying and missing rosters do not prompt a tasting');
   ok(call({ trimIssue: 'Room history unavailable' }).kind === 'hold' && call({ trimIssue: 'Reading trim sheets…' }).kind === 'hold' &&

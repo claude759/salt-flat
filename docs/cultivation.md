@@ -1440,4 +1440,21 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     requests its plant trace. Trim grams and the sheet tab stay with the harvested run. Shared estimates stay
     separate from individual weights. Scoring shows an explicitly numbered line as a read-only hint. Preserve
     manual entries and display conflicts or failed reads. A prior run's trim and decisions never fill a later run.
+- **Trim follow-ups and sheet selection** (2026-12-11). Nouri manages trim. Route missing sheets, sample
+  lists, weights and uncertain trim sources to Nouri. Keep the editable draft behind Ask Nouri. No automatic
+  delivery or change to login permissions. This supersedes the earlier trim contact and reference-only view.
+  - Compare trims opens the permitted rooms’ last 90 days of room history. Show the harvest and trim dates
+    together. Rank named matches and the unique room mentioned in the notes ahead of a facility alone.
+    Keep reversed crosses separate. A newer crop can be awaiting its own sheet without identifying the hunt.
+  - Opening a trim shows its counted rows. Staff can choose the cross, a numbered line or a pooled Phenos
+    line with a matching or unresolved placeholder harvest. Other strains stay visible for context. Choosing
+    a row can narrow the draft. Only Confirm link saves. Recheck access, the current hunt and the exact sheet
+    first. A changed or ambiguous row blocks confirmation. Use the existing audited hunt notes for the run,
+    room, harvest day, sheet dates and row label. Reopen the linked row from the list or hunt. History can
+    restore prior notes. This reference never supplies sample numbers, grams, plant tags, lab links or aliases.
+    Preserve the original facility, grower records and any later direct evidence.
+  - For linked harvests use the posted sheet first, then the matching cycle’s calendar including manual moves,
+    then the room’s prior drying and trim durations. Wait two full Los Angeles days after the final expected
+    day before suggesting a missing-sheet draft. Recheck on the next data refresh. Exact results can advance
+    immediately. The room’s general alert schedule is unchanged.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
