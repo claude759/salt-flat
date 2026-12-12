@@ -1497,6 +1497,39 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(CM.crewChanges([CM.crewRoom(now,today,0,{ [currentKey]: -1 })]), [
       { kind:'pull', room:room.id, key:'30|LIGHT LEAF PULL', cycle:C.flip, from:'2026-11-27', to:'2026-11-26' }
     ], 'a current-cycle leaf move can be approved without creating a future plan'); n++;
+    {
+      const ri = R.runs.indexOf(cur), cycle = C.flip;
+      const edit = (kind,key,to) => ({ room:room.id,ri,kind,cycle,key,to });
+      const project = edits => {
+        const d = CM.crewDraft(input.room, [], [], edits), T = CM.tasks(d.room,C,d.done,today);
+        return CM.crewRoom({ ...d,V:{ C,T }, RN:run({ room:d.room, T, plans:d.plans }) },today);
+      };
+      const initial = project([]), hv = edit('harvest','63|HARVEST','2027-01-01'), linked = project([hv]);
+      assert.deepEqual([linked.RN.cur.harvest.d,linked.RN.cur.cleaning,linked.RN.cur.dryStart,linked.RN.cur.trim.a],
+        ['2027-01-01','2027-01-02','2027-01-02','2027-01-11'], 'harvest moves all three unpinned dates'); n++;
+      assert.equal(linked.V.T.find(t => t.text === 'TRIM').date,'2027-01-11','the room calendar follows the moved harvest'); n++;
+      const pins = [edit('clean','SCHEDULE|CLEAN','2027-01-04'), edit('dry','SCHEDULE|DRY','2027-01-03'),
+        edit('trim','73|TRIM','2027-01-16'), edit('leaf','pull32','2026-12-06')];
+      const moved = project([...pins,hv]), runNow = moved.RN.cur;
+      assert.deepEqual([runNow.cleaning,runNow.dryStart,runNow.trim.a,runNow.trim.z,moved.base],
+        ['2027-01-04','2027-01-03','2027-01-16','2027-01-18','2027-01-05'], 'pinned stages stay fixed, cleaning precedes reload and trim stays three days'); n++;
+      assert.deepEqual(moved.leaves.filter(l => l.task === 'pull32' && l.ri === ri).map(l => [l.d,l.z]),
+        [['2026-12-06','2026-12-07']], 'manual pull dates can exceed two days and preserve duration'); n++;
+      ok(moved.jobs.some(j => j.k === 'Dry room' && j.d === '2027-01-01') &&
+        !moved.jobs.some(j => j.k === 'Dry room' && j.d === '2027-01-16'), 'dry room reserved from harvest to the new trim even when the display start moved');
+      const diff = CM.crewDiff([initial],[linked],[hv]);
+      ok(diff.some(d => d.kind === 'harvest' && d.source === 'Manual') &&
+        ['clean','dry','trim','plan'].every(k => diff.some(d => d.kind === k && d.source === 'Linked')), 'what changed includes linked movements');
+      const plan = { ...edit('plan',nx.key,'2027-01-12'), ri:R.runs.indexOf(nx) }, delayed = project([plan]);
+      ok(delayed.RN.next[0].flip.d === plan.to && !CM.crewCheck(initial,delayed,[plan],today), 'a room editor can exceed the automatic delay cap');
+      for (const d of [today,CM.addDays(today,-1)]) {
+        const invalid = structuredClone(delayed);
+        invalid.RN.runs[plan.ri].flip.d = d;
+        ok(CM.crewCheck(initial,invalid,[],today).includes('tomorrow'), 'future runs cannot be moved to today or earlier');
+      }
+      ok(!!CM.crewCheck(initial,project([hv,edit('clean','SCHEDULE|CLEAN',hv.to)]),[],today), 'a pinned cleaning cannot precede or coincide with harvest');
+      assert.equal(JSON.stringify(input),saved,'previews do not mutate room dates or task templates'); n++;
+    }
     ok(!CM.crewRoom({ ...input, room },today).jobs.some(j => j.pull), 'unmapped estimates never generate task writes');
     assert.deepEqual(jobs(shifted,'Leaf pull').slice(0,2), ['2027-01-23','2027-01-24'], 'a pull can move at most two days relative to its delayed run'); n++;
     ok(later.jobs.every(j => j.move || !j.pull), 'previously rescheduled leaf pulls stay fixed');
@@ -1898,6 +1931,16 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(scheduleUI.includes('Apply suggested schedule') && scheduleUI.includes("scheduleConfirm(view, 'Confirm and save', 'cult_schedule_apply'")
     && scheduleUI.includes("scheduleConfirm(view, 'Confirm restore', 'cult_schedule_restore'") && scheduleUI.includes('!S.me.preview'),
     'only the review confirmation writes schedule dates and history includes a separate restore confirmation');
+  ok(scheduleUI.includes('function scheduleDateForm(') && scheduleUI.includes('X.moveDate(field,input.value)') &&
+    scheduleUI.includes('CM.crewCheck(x, next') && scheduleUI.includes('scheduleMark(el.querySelector') && scheduleUI.includes('What changed'),
+    'card date changes go through the preview, validation and the change list');
+  ok(scheduleUI.includes('sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual })') &&
+    scheduleUI.includes('Object.assign(sched, sched.undo.pop())') && scheduleUI.includes('Preview cleared. Showing saved dates.') &&
+    scheduleUI.includes('History &amp; restore'), 'undo and reset include manual dates and saved changes have a separate restore');
+  ok(approval.includes("stage in ('start','plan','flip') and least(a,b) <= today") &&
+    approval.includes("item->>'kind' in ('start','plan','flip') and least(b,(item->>'from')::date) <= today") &&
+    approval.includes("'previous',prior.moved_to") && approval.includes("'previous',plan.flip_on") &&
+    approval.includes("jsonb_build_object('moved_to',item->'previous')"), 'saving and restoring protect future starts and preserve previous overrides');
   ok(approval.includes('p_revision is distinct from public.cult_schedule_revision()') && approval.includes('public.cult_can_edit() is not true')
     && approval.includes('id = any(ids) and active') && approval.includes('enable row level security') && approval.includes('rooms <@ public.cult_my_rooms()')
     && approval.includes('revoke all on function public.cult_schedule_apply(text,jsonb) from public, anon'),

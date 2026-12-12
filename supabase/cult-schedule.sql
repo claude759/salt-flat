@@ -46,7 +46,8 @@ declare
   ids text[] := public.cult_my_rooms();
   today date := (now() at time zone 'America/Los_Angeles')::date;
   item jsonb; rid text; k text; a date; b date; flip date; calendar_day int; matches int;
-  rm public.cult_rooms; prior public.cult_task_done;
+  rm public.cult_rooms; prior public.cult_task_done; plan public.cult_runs;
+  stage text; is_plan boolean;
   saved jsonb := '[]'; changed text[] := '{}'; starts text[] := '{}'; batch bigint;
 begin
   if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
@@ -54,7 +55,7 @@ begin
     raise exception 'Expected a list of schedule changes';
   end if;
   -- Serialize with ordinary edits, including inserts where no row exists yet.
-  lock table public.cult_rooms in share mode;
+  lock table public.cult_rooms in share row exclusive mode;
   lock table public.cult_runs, public.cult_task_done in share row exclusive mode;
   if p_revision is distinct from public.cult_schedule_revision() then
     raise exception 'Schedule changed. Refresh and review again.';
@@ -63,10 +64,56 @@ begin
     rid := item->>'room'; k := item->>'key'; a := (item->>'from')::date; b := (item->>'to')::date;
     select * into rm from public.cult_rooms where id = rid and id = any(ids) and active;
     if not found then raise exception 'Room unavailable or outside your facilities'; end if;
-    if a is null or b is null or k is null or a <= today or b < today or b > today + 400 or a = b then
+    stage := item->>'kind';
+    if a is null or b is null or k is null or a = b or b > today + 400 or a < today or b < today
+       or (stage in ('start','plan','flip') and least(a,b) <= today) or (stage = 'pull' and a <= today) then
       raise exception 'Invalid or expired schedule dates';
     end if;
-    if item->>'kind' = 'start' then
+    -- Card edits are explicit room-editor decisions. The automatic proposal limits below
+    -- still apply to start/pull. Keep previous overrides so a restore never erases an older plan.
+    if stage = 'flip' then
+      if k <> 'flip_date' or rm.flip_date is distinct from a then
+        raise exception 'Check the flower start date';
+      end if;
+      perform public.cult_room_set(rid,jsonb_build_object('flip_date',b));
+      saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind',stage,'key',k,'from',a,'to',b,'previous',rm.flip_date));
+    elsif stage = 'plan' then
+      select * into plan from public.cult_runs where room_id=rid and run_key=k and deleted_at is null;
+      is_plan := found;
+      if (not is_plan and k !~ '^f[0-9]{8}$') or (is_plan and plan.flip_on is not null and plan.flip_on <> a) then
+        raise exception 'Plan changed. Refresh and review again.';
+      end if;
+      perform public.cult_run_save(rid,jsonb_build_object('run_key',k,'flip_on',b));
+      saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind',stage,'key',k,
+        'from',a,'to',b,'existing',is_plan,'previous',plan.flip_on));
+    elsif stage in ('leaf','clean','dry','harvest','trim') then
+      flip := (item->>'cycle')::date;
+      if flip is null or flip < today - 200 or flip > today + 400 or b < flip or b > flip + 200 then
+        raise exception 'Choose a date in this cycle';
+      end if;
+      if stage in ('clean','dry') then
+        if k <> 'SCHEDULE|' || upper(stage) then raise exception 'Invalid stage'; end if;
+      else
+        select count(*) into matches from jsonb_array_elements(rm.tasks) t
+          where t->>'text' ~* (case stage when 'leaf' then 'deleaf|leaf pull|defoliat'
+            when 'harvest' then '^\s*harvest\M' else '^\s*trim\M' end)
+          and left(coalesce(nullif(t->>'key',''),(t->>'day') || '|' ||
+            upper(btrim(regexp_replace(t->>'text','\s+',' ','g')))),200) = k;
+        if matches <> 1 and not (matches = 0 and
+            ((stage = 'leaf' and k ~ '^SCHEDULE\|LEAF\|(18|32|45)$') or
+             (stage in ('harvest','trim') and k = 'SCHEDULE|' || upper(stage)))) then
+          raise exception 'Calendar task changed. Refresh and review again.';
+        end if;
+      end if;
+      select * into prior from public.cult_task_done where room_id=rid and task_key=k and abs(cycle-flip)<=21
+        order by abs(cycle-flip),cycle limit 1;
+      if found and (prior.status <> 'open' or prior.moved_to < today or exists (
+        select from public.cult_task_done where room_id=rid and task_key=k and abs(cycle-flip)<=21 and cycle<>prior.cycle
+      )) then raise exception 'This task has started, closed or has multiple records.'; end if;
+      perform public.cult_task_set(rid,coalesce(prior.cycle,flip),k,jsonb_build_object('moved_to',b));
+      saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind',stage,'key',k,'cycle',flip,
+        'anchor',coalesce(prior.cycle,flip),'from',a,'to',b,'previous',prior.moved_to));
+    elsif item->>'kind' = 'start' then
       if b - a not between 1 and 3 or rid = any(starts) or k !~ '^f[0-9]{8}$'
         or abs(to_date(substr(k,2),'YYYYMMDD') - a) > 21 then
         raise exception 'Use one automatic start per room, delayed by one to three days';
@@ -116,28 +163,39 @@ declare
   today date := (now() at time zone 'America/Los_Angeles')::date;
 begin
   if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
-  lock table public.cult_rooms in share mode;
+  lock table public.cult_rooms in share row exclusive mode;
   lock table public.cult_runs, public.cult_task_done in share row exclusive mode;
   select * into batch from public.cult_schedule_changes where id = p_id and restored_at is null
     and rooms <@ public.cult_my_rooms() for update;
   if not found then raise exception 'Approval unavailable or already restored'; end if;
   for item in select value from jsonb_array_elements(batch.changes) loop
     rid := item->>'room'; k := item->>'key'; b := (item->>'to')::date;
-    if least(b,(item->>'from')::date) < today or not exists(select from public.cult_rooms where id=rid and active) then
+    if least(b,(item->>'from')::date) < today
+       or (item->>'kind' in ('start','plan','flip') and least(b,(item->>'from')::date) <= today)
+       or not exists(select from public.cult_rooms where id=rid and active) then
       raise exception 'This schedule has already started or a room is inactive';
     end if;
-    if item->>'kind' = 'start' then
-      if b <= today or not exists(select from public.cult_runs where room_id=rid and run_key=k and flip_on=b
+    if item->>'kind' = 'flip' then
+      if not exists(select from public.cult_rooms where id=rid and flip_date=b and updated_at=batch.applied_at) then
+        raise exception 'The room has changed since approval. No dates restored.';
+      end if;
+      perform public.cult_room_set(rid,jsonb_build_object('flip_date',item->'previous'));
+    elsif item->>'kind' in ('start','plan') then
+      if not exists(select from public.cult_runs where room_id=rid and run_key=k and flip_on=b
         and updated_at=batch.applied_at and deleted_at is null) then
         raise exception 'A run has changed since approval. No dates restored.';
       end if;
-      perform public.cult_run_delete(rid,k);
+      if item->>'existing' = 'true' then
+        perform public.cult_run_save(rid,jsonb_build_object('run_key',k,'flip_on',item->'previous'));
+      else
+        perform public.cult_run_delete(rid,k);
+      end if;
     else
       if not exists(select from public.cult_task_done where room_id=rid and task_key=k and cycle=(item->>'anchor')::date
         and moved_to=b and status='open' and done_at=batch.applied_at) then
         raise exception 'A task has changed since approval. No dates restored.';
       end if;
-      perform public.cult_task_set(rid,(item->>'anchor')::date,k,jsonb_build_object('moved_to',null));
+      perform public.cult_task_set(rid,(item->>'anchor')::date,k,jsonb_build_object('moved_to',item->'previous'));
     end if;
   end loop;
   update public.cult_schedule_changes set restored_at=now(), restored_by=public.cult_jwt_email() where id=p_id;

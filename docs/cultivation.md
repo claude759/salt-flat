@@ -1497,8 +1497,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     date once and highlight only the jobs involved. Show fixed, cleared and new overlaps.
   - Each site has one drying room, occupied from harvest until the first day of trim. A new harvest at
     that site can use it on the first trim day. Highlight overlapping drying bars separately from crew work.
-  - Suggest delays tries automatic starts zero to three days later. Use the same three-day ceiling for dragging,
-    arrow keys and date edits. A zero-day suggestion keeps starts fixed. Allow conflicting leaf pulls to move
+  - Suggest delays tries automatic starts zero to three days later. Use the same three-day ceiling for dragging
+    and arrow keys. A zero-day suggestion keeps starts fixed. Allow conflicting leaf pulls to move
     up to two days either way relative to the run, or choose one day or Fixed. Keep both days together.
     Leave saved, skipped, completed, already moved and in-progress tasks alone. Try nearby pulls together.
   - No new overlap days starts checked. Favor clearing dry room conflicts and penalize crowded dates.
@@ -1523,4 +1523,18 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     them, and choose All or remove the last selection to restore the full timeline. Keep the selection through
     preview changes. A red dot temporarily reveals all affected work, including hidden types. Day details,
     conflict counts, delay suggestions and approval reviews always use the full schedule.
+  - **Manual dates** (2026-12-12). Room setup editors can preview a date from each Schedule card, including
+    a previously saved date. An active flower bar edits its end at harvest. Upcoming flower and future run
+    starts must remain after today in Los Angeles, including when restoring. Keep recorded harvests, started
+    work and trim sheets intact. The suggestion limits of three days for starts and two days for pulls do
+    not apply to explicit editor dates. The start table also supports manual edits.
+  - A moved harvest carries projected cleaning, drying and trim. Manually set dates stay fixed. Keep the
+    entire pull before harvest, cleaning before the next run, and trim after drying starts. The drying room
+    is reserved from harvest until trim starts even if drying is displayed later. Once drying has begun,
+    its end is the trim date. Use the cycle's real calendar keys where available and reserved SCHEDULE|
+    keys for dates without recurring tasks. Do not edit the recurring template.
+  - Gold marks show changed dates and rooms. What changed compares the full preview with saved dates,
+    including work that moves with a run. Undo goes back one preview action. Reset preview shows saved
+    dates and can itself be undone. Only the confirmation in the review saves. History & restore handles
+    saved batches, preserving previous manual dates, notes and existing run plans on restore.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
