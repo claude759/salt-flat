@@ -1488,6 +1488,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ] } }, today);
     assert.deepEqual([manual.base, manual.trim.d, manual.trim.z, manual.V.C.harvestDate], ['2027-01-04','2027-01-14','2027-01-15','2027-01-02'], 'rescheduled current work stays fixed and constrains the next start'); n++;
     const lane = CM.ovLane({ ...later.RN, C, trim: later.trim, today, W0: today, W1: '2027-04-01', schedule: true });
+    assert.deepEqual(lane.bars.map(b => b.harvest), ['2026-12-30', '2027-03-07'], 'the two separate harvest cells follow the current and delayed flower spans'); n++;
+    assert.deepEqual(later.jobs.filter(j => j.move && j.d === '2027-03-18').map(j => [j.k, j.start]), [['Trim','2027-03-17']], 'a second trim day highlights the trim that began the day before'); n++;
+    assert.deepEqual(later.jobs.filter(j => j.d === '2026-12-04').map(j => [j.k, j.start]), [['Leaf pull','2026-12-03']], 'a moved two-day leaf pull retains its first day for conflict selection'); n++;
     assert.deepEqual(lane.marks.filter(m => m.k === 'trim').map(m => m.z), ['2027-01-10','2027-03-18'], 'trim blocks cover every booked day on both runs'); n++;
     const dated = (days, extra) => ({ ...r1, crop: { state: 'trimmed', mainTab: { full: true, end: '2026-10-03' }, ...extra },
       trim: { a: '2026-10-01', z: CM.addDays('2026-10-01', days - 1), src: 'sheet' } });
@@ -1521,6 +1524,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(L.marks.map(m => [m.k, m.d, m.st, m.txt[0]]), [['trim', '2027-01-09', '', 'trim Sat 1/9'], ['cut', '2026-11-21', 'late', 'clone cut Sat 11/21 \u00b7 overdue']],
       "the trim, and the next run's clone cut overdue as the Overview had it"); n++;
     const Ll = CM.ovLane({ runs: R.runs, cur: R.cur, C, trim: { d: '2027-01-09', st: '' }, today: '2027-01-01', W0: '2026-12-21', W1: '2027-03-15' });
+    assert.deepEqual(Ll.bars.filter(b => b.ri === 3 && b.harvest).map(b => b.harvest), ['2027-01-01'], 'one overdue harvest bubble on the day booked for the crew'); n++;
     assert.deepEqual([Ll.bars.filter(b => b.k !== 'pl').map(b => [b.k, b.a, b.z]), Ll.bars[0].txt[0][1], Ll.dry, Ll.marks.map(m => m.k)],
       [[['fl', '2026-10-29', '2026-12-31'], ['late', '2026-12-31', '2027-01-02']], 'harvest Wed 12/30 \u00b7 overdue', [{ a: '2027-01-02', z: '2027-01-09', done: false, ri: 3 }], ['trim']],
       'still in flower past its harvest day: a red stretch through today, the harvest overdue, the dry from tomorrow, the cut before the window'); n++;
@@ -1779,12 +1783,19 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // "everything should be clickable to get more info", "let's make collapsed the default for the next dates section but make
   // the expandableness more obvious")
   ok(/--gx-hv:#db2777;--gx-hv-t:#9d174d\}/.test(html) && /--gx-hv:#f472b6;--gx-hv-t:#f472b6\}/.test(html)
-    && /\.ot-b\.fl b,\.ot-b\.pl b\{color:var\(--gx-hv-t\)\}/.test(html) && /\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html)
+    && /\.ot-harvest\{[^}]*background:var\(--gx-hv\)/.test(html) && /\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html)
     && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-m\.cut\{[^}]*background:var\(--gx-cyc\)\}/.test(html),
     "the timeline's stages each in a colour: flower cyan, the harvest pink, the dry line amber, the trim purple, the clone cut green");
   ok(!/data-ovtl|cult\.ovTlOpen|ot-hc/.test(html) && /data-otk="h\$\{i\}"/.test(html) && /\.ovtl \.ot-band span\{position:static\}/.test(html)
     && /class="ot-guide" hidden/.test(html) && /class="ot-leaf/.test(html) && /grid\.onpointermove/.test(html),
-    'Schedule has fixed date labels, one harvest label per bar, a daily guide and leaf pulls');
+    'Schedule has fixed date labels, one harvest per run, a daily guide and leaf pulls');
+  ok(/<button type="button" class="ot-harvest/.test(html) && /w = x\(b\.harvest \|\| b\.z\) - a - 2/.test(html)
+    && /h: x\.L\.bars/.test(html) && !/\.ot-b b\[data-otk\]/.test(html), 'harvest is a separate one-day button and travels with the preview');
+  ok(/<button type="button" data-overlap="\$\{d\}" aria-label=/.test(html) && /width:11px;height:11px;background:var\(--conflict\)/.test(html)
+    && /highlight\(sched\.overlap === dot\.dataset\.overlap \? null : dot\.dataset\.overlap\)/.test(html)
+    && /data-work="Trim /.test(html) && /data-work="Leaf pull /.test(html) && /data-work="Harvest /.test(html)
+    && /node\.dataset\.work === `\$\{j\.k\} \$\{j\.start\}`/.test(html),
+    'conflict dots are buttons distinct from the day, highlighting the specific jobs through the end of each task');
   ok(/const t = e\.target\.closest\('\[data-otk\],\[data-otday\],\[data-otfac\]'\); if \(t && og\.contains\(t\)\) \{ e\.stopPropagation\(\); otOpen\(t\); \}/.test(html)
     && ['otFlowerHTML', 'otHvHTML', 'otDoneHTML', 'otPlanHTML', 'otDryHTML', 'otMarkHTML', 'otDayPop', 'otFacPop'].every(f => html.includes(`function ${f}(`))
     && /data-otday="\$\{d\}"/.test(html) && /data-otfac="\$\{esc\(g\.site\.id\)\}"/.test(html) && /data-otr="\$\{esc\(room\.id\)\}"/.test(html),
@@ -1805,7 +1816,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /loadHistory\(room\.id, force\);/.test(html) && /loadRuns\(room, force\)\.then/.test(html) && /if \(S\.schedule\) scheduleSoon\(\);/.test(html),
     "the timeline reaches back to the rooms' earliest run on record (up to a year), opens on last week, keeps its place by its days, and reads each room's history while open");
   // (2026-12-10, Gianni: "a today button right here to center things")
-  ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span>Room<\/span><\/div>/.test(html)
+  ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span>Room<\/span><button type="button" class="ot-clear"/.test(html)
     && /const view = w\.clientWidth - \(c \? c\.getBoundingClientRect\(\)\.width : 0\), mid = CM\.diff\(g\.dataset\.w0, day\) \* OT_DW \+ OT_DW \/ 2;/.test(html)
     && /w\.scrollTo\(\{ left: Math\.max\(0, Math\.round\(mid - view \/ 2\)\), behavior: calm \? 'auto' : 'smooth' \}\);/.test(html)
     && /if \(e\.target\.closest\('\[data-ottoday\]'\)\) \{ otToday\(\); return; \}/.test(html) && /\.ot-today\{all:unset;cursor:pointer;/.test(html),

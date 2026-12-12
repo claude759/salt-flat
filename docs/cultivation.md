@@ -1470,7 +1470,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Show other projected room cycles as options only. A diamond or Compare rooms previews a cycle in this tab
     until cleared or reloaded. It never books a room, writes a hunt, changes a draft or contacts the team.
 - **Schedule** (2026-12-11). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
-  every day, a vertical guide on hover, one harvest label at the end of each flower bar and leaf pulls on their dates.
+  every day, a vertical guide on hover, a separate harvest bubble after each flower bar and leaf pulls on their dates.
   Room columns stay visible. Stage labels scroll with their dates. Overview keeps its readings, tasks and Next trims.
   - On Schedule, a preview moves an automatic future start from the first day of flower through the end of trim.
     Keep occupied rooms, saved dates, clone cuts and transplants fixed. Reserve the day after harvest for cleaning.
@@ -1482,4 +1482,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     trimming at multiple facilities. Show fixed, cleared and new overlaps. Suggest delays searches joint moves up
     to 3, 7 or 14 days and penalizes crowded days. No new overlap days excludes dates that were previously clear.
     Drag, arrow keys, date inputs, suggestions, undo and reset affect this tab only. No schedule writes or messages.
+  - On Schedule (2026-12-12) the harvest takes its own day, with the date under the scissors. A red dot below
+    the date selects only that day's cross-site conflicts. Highlight the booked tasks and their rooms in red,
+    including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.
+    Press the dot again or the date in the corner to clear. The day number still opens all of that day's events.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
