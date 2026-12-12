@@ -606,7 +606,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /const ok = !r\.error && !!\(r\.data && r\.data\.active\);/.test(html) && /if \(!sb \|\| \(S\.me && S\.me\.preview\)\) return;/.test(html),
     'the Timesheets button shows only when ts_me lets this sign-in in, never in Grower view');
   ok(/const src = S\.demo \? 'timesheets\.html\?demo' : 'timesheets\.html\?app=cult';/.test(html) && /<iframe title="Timesheets" src="\$\{src\}"><\/iframe>/.test(html)
-    && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.photos && !S\.strainsPg && !S\.ts;/.test(html)
+    && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.photos && !S\.strainsPg && !S\.ts && !S\.schedule;/.test(html)
     && /@media \(max-width:640px\)\{ \.seg\.topnav\{max-width:100%;overflow-x:auto;/.test(html) && /S\.ts = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && !S\.photos && !S\.strainsPg && \/\(\?:\^#\|&\)timesheets\\b\/\.test\(location\.hash\) && !!S\.tsOk;/.test(html)
     && /tsShow\(ts\);/.test(html) && /else if \(!ts\) renderRooms\(\);/.test(html),
     'the page is the Timesheet app (?app=cult: this sign-in) in a frame kept for the visit, at #timesheets');
@@ -1459,8 +1459,58 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ['flower', '2026-10-29', '2026-11-24', true], ['flower', '2026-11-24', '2026-12-30', false], ['dry', '2026-12-30', '2027-01-09', false], ['trim', '2027-01-09', '2027-01-11', false]],
     'the current run: clones, veg and flower so far happened; the rest of its flower, its dry and its trim are planned'); n++;
   assert.ok(sc[0].est && sc[1].est && !sc[2].est, 'the transplant day is worked out (Metrc has none), the flip is not'); n++;
-  // (2026-12-09, Gianni: "A's form with cyan color scheme") the Overview's Next dates timeline: a room's lane, by the rules its
-  // date columns had
+  // Schedule uses the room calendar for fixed work and a full projected cycle for every later start.
+  {
+    const input = { room: { ...room, site: 'S' }, V: { C, T: [
+      { src: 'cal', day: 30, date: '2026-12-03', text: 'Light leaf pull', moved: true },
+      { src: 'cal', day: 42, date: '2026-12-09', text: 'Final leaf pull', status: 'skipped' }
+    ] }, RN: R };
+    const saved = JSON.stringify(input), original = CM.crewRoom(input, today), later = CM.crewRoom(input, today, 3);
+    const q = later.RN.next[0];
+    assert.deepEqual([original.base, later.movable, later.delay, q.flip.d, q.harvest.d, q.trim.a, q.trim.z],
+      ['2027-01-01', true, 3, '2027-01-04', '2027-03-07', '2027-03-17', '2027-03-18'], 'the whole next run moves through its last trim day'); n++;
+    assert.deepEqual([q.cut.d, q.tr.d, later.RN.cur.flip.d, JSON.stringify(input)], [nx.cut.d, nx.tr.d, cur.flip.d, saved], 'preview leaves room records and prep dates intact'); n++;
+    assert.deepEqual(later.leaves.map(l => [l.day, l.d, l.z]), [[30,'2026-12-03','2026-12-04'], [18,'2027-01-21','2027-01-22'], [32,'2027-02-04','2027-02-05'], [45,'2027-02-17','2027-02-18']],
+      'current calendar moves and skips are respected, projected pulls are one-based and cover both crew days'); n++;
+    const jobs = (x, k) => x.jobs.filter(j => j.move && j.k === k).map(j => j.d);
+    assert.deepEqual([jobs(later,'Harvest'), jobs(later,'Trim')], [['2027-03-07'], ['2027-03-17','2027-03-18']], 'one harvest day and both trim days, no duplicate marker jobs'); n++;
+    for (const site of ['S','O','I','F']) assert.equal(jobs(CM.crewRoom({ ...input, room: { ...room, site } }, today), 'Leaf pull').length, 'SO'.includes(site) ? 6 : 3);
+    n++;
+    for (const RN of [R5, R7, run({ plans: [P('f20270101')] })]) {
+      const locked = CM.crewRoom({ ...input, RN }, today, 9);
+      ok(!locked.movable && locked.delay === 0 && locked.RN.next[0].flip.d === RN.next[0].flip.d, 'saved and queued plans never slide');
+    }
+    const early = CM.crewRoom({ ...input, RN: run({ room: { ...room, turnover_days: 1 } }) }, today, -4);
+    ok(early.base === '2027-01-01' && !early.delay, 'the day after harvest stays clear for cleaning');
+    const manual = CM.crewRoom({ ...input, V: { C, T: [
+      { src: 'cal', date: '2027-01-02', text: 'Harvest', moved: true },
+      { src: 'cal', date: '2027-01-14', text: 'Trim', moved: true }
+    ] } }, today);
+    assert.deepEqual([manual.base, manual.trim.d, manual.trim.z, manual.V.C.harvestDate], ['2027-01-04','2027-01-14','2027-01-15','2027-01-02'], 'rescheduled current work stays fixed and constrains the next start'); n++;
+    const lane = CM.ovLane({ ...later.RN, C, trim: later.trim, today, W0: today, W1: '2027-04-01', schedule: true });
+    assert.deepEqual(lane.marks.filter(m => m.k === 'trim').map(m => m.z), ['2027-01-10','2027-03-18'], 'trim blocks cover every booked day on both runs'); n++;
+    const dated = (days, extra) => ({ ...r1, crop: { state: 'trimmed', mainTab: { full: true, end: '2026-10-03' }, ...extra },
+      trim: { a: '2026-10-01', z: CM.addDays('2026-10-01', days - 1), src: 'sheet' } });
+    const rec = [dated(3), dated(3), dated(2), dated(1, { double: true }), dated(1, { mainTab: { full: false } })];
+    const ongoing = { ...r3, trim: { a: today, z: CM.addDays(today, 3), src: 'sheet' } };
+    const measured = CM.crewRoom({ ...input, RN: { ...R, runs: [...rec, ongoing, cur, nx] } }, today);
+    assert.deepEqual([measured.recent, measured.RN.usual.trimDays, jobs(measured,'Trim').length], [[3,3,2],3,3], 'partial, double and ongoing trims do not bias room durations'); n++;
+    ok(measured.jobs.filter(j => !j.move && j.k === 'Trim' && j.d < cur.harvest.d).length === 4, 'a recorded trim still in progress overrides its estimated duration');
+    const job = (site, d) => ({ site, d });
+    const opts = (site, d) => [0, 1].map(delay => ({ delay, jobs: [job(site, d + delay)] }));
+    const fixed = [job('A', 0)], options = [opts('B', 0), opts('A', 1)];
+    assert.deepEqual(CM.crewSuggest(fixed, options).map(t => t.delay), [1,1], 'two linked delays can clear a day even when neither alone can'); n++;
+    assert.deepEqual(CM.crewSuggest([...fixed, job('A', 1)], [options[0]]).map(t => t.delay), [0], 'moving a clash one day later is no improvement'); n++;
+    assert.equal(CM.crewConflicts([job('A','2027-01-01'),job('A','2027-01-01')]).size, 0, 'work at a single facility stays out of the cross-site count'); n++;
+    const keepFree = [job('A', 1), job('A', 2), job('A', 4)];
+    const moves = [[{ delay: 0, jobs: [job('B', 1), job('B', 2)] }, { delay: 2, jobs: [job('B', 3), job('B', 4)] }]];
+    assert.deepEqual([CM.crewSuggest(keepFree, moves)[0].delay, CM.crewSuggest(keepFree, moves, true)[0].delay], [2, 0],
+      'No new overlap days rejects a net improvement if another date would become a conflict'); n++;
+    assert.equal(CM.crewSuggest(fixed, options, true)[0].delay, 1, 'joint shifts can still clear a conflict without using new days'); n++;
+    const other = { ...original, id: 'B', movable: false, jobs: [job('F', original.RN.next[0].trim.z)] };
+    assert.deepEqual(CM.crewDelays([original,other], 3), { [room.id]: 2 }, 'the last trim day still matters beyond the visible dates, and the shortest clear shift wins'); n++;
+  }
+  // Room lanes retain the original run, history and stage semantics.
   {
     const L = CM.ovLane({ runs: R.runs, cur: R.cur, C, trim: { d: '2027-01-09', st: '' }, today, W0: '2026-11-16', W1: '2027-02-08' });
     assert.deepEqual(L.bars.map(b => [b.k, b.a, b.z, b.run]), [['fl', '2026-10-29', '2026-12-31', 4], ['pl', '2027-01-01', '2027-03-05', 5]],
@@ -1573,7 +1623,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/data-done="1" \$\{data\}>Mark complete<\/button>/.test(html) && /'Completed' : 'Skipped'\}\$\{t\.doneBy \? ` by \$\{esc\(whoName\(t\.doneBy\)\)\}`/.test(html) && /whenSaid\(t\.doneAt\)/.test(html), 'Mark complete, then who completed it and when');
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
-  ok(/<h1>Overview<\/h1>/.test(html) && /<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today\)\}<\/div>/.test(html) && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview: next dates (its timeline), tasks, next trims');
+  ok(/<h1>Overview<\/h1>/.test(html) && !html.slice(html.indexOf('function renderRooms()'), html.indexOf('const ovSoon =')).includes('id="ov-tl"') && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview retains tasks and next trims without the timeline');
   // between the opening and closing lists, a day's tasks are grouped by facility (2026-12-04), a line where it changes
   ok(/\|\| ntSiteN\(siteOf\(a\)\) - ntSiteN\(siteOf\(b\)\) \|\| \(a\.t\.nt \? 1 : 0\) - \(b\.t\.nt \? 1 : 0\)/.test(html)
     && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid/.test(html),
@@ -1691,9 +1741,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       "task reminders start on the facility's first day of use (never before 12/3): Alerts, Needs attention, Tasks, the Overview and the clone cut");
   }
   ok(/function ovTaskRow\(t, room, canWork, today, band\) \{[\s\S]{0,400}const act = canWork && !t\.old && !t\.replaced \? taskBtns\(t, room\) : '';/.test(html) && /function taskBtns\(t, room\) \{[\s\S]{0,700}>Mark complete<\/button>/.test(html) && /markTask\(roomView\(room, CM\.todayLA\(\)\), cb\)/.test(html), "the Overview's tasks have Mark complete, saved against their own room");
-  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="photos">Photos<\/button><button type="button" data-pg="strains">Strains<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
+  ok(/<span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview<\/button><button type="button" data-pg="schedule">Schedule<\/button><button type="button" data-pg="notes">Notes<\/button><button type="button" data-pg="photos">Photos<\/button><button type="button" data-pg="strains">Strains<\/button><button type="button" data-pg="trims">Trim Yields<\/button><button type="button" data-pg="alerts">/.test(html) && /function topNav\(\)/.test(html) && !/id="pagesel"/.test(html) && !/id="crumb-ov"/.test(html)
     && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
-    'the top bar has buttons for Overview, Notes, Photos, Strains, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
+    'the top bar has buttons for Overview, Schedule, Notes, Photos, Strains, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
   ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /\[\['once', 'Once'\], \['every', 'Every cycle'\]\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
@@ -1717,15 +1767,14 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && !/\.panel\.ov>h3\{background/.test(html) && /\.ovt thead th\{[^}]*border-top:3px solid var\(--gx-cyc\)/.test(html)
     && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid var\(--line2\)\}/.test(html),
     "the Overview in the tracker's look: a block per facility that folds (kept on the device), its column groups in colour, no Facility row (Gianni, 2026-12-09), and its Tasks, Veg Only and Next trims to match");
-  // (2026-12-09, Gianni: "A's form with cyan color scheme", "this is being pushed into a timeline up above the room api monitor
-  // section", "it should be collapsable as well")
-  ok(/h \+= `<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today\)\}<\/div>`;\n  h \+= `<div id="ov-gl" class="ovx-all">/.test(html)
-    && /<div class="ovx-f ovtl gx5\$\{shut \? ' shut' : ''\}"><div class="ovx-h" role="button" tabindex="0" data-ovtl aria-expanded="\$\{!shut\}">/.test(html)
-    && /localStorage\.setItem\('cult\.ovTlOpen', S\.ovTlShut \? '0' : '1'\)/.test(html) && /const OT_DW = 20, OT_DAYS = 84, OT_BACK = 52;/.test(html)
+  // Schedule is its own page, separate from the readings.
+  ok(/S\.schedule = location\.hash === '#schedule';/.test(html) && /if \(S\.schedule\) return renderSchedule\(\);/.test(html)
+    && /<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today, ready \? after : new Map\(\), ready, finish\)\}/.test(html)
+    && /<div id="ov-gl" class="ovx-all">/.test(html) && /const OT_DW = 20, OT_DAYS = 182, OT_BACK = 52;/.test(html)
     && /--gx-tl:#0891b2;--gx-tl-t:#155e75;/.test(html) && /--gx-tl:#22d3ee;--gx-tl-t:#22d3ee;/.test(html)
-    && /CM\.ovLane\(\{ runs: RN\.runs, cur: RN\.cur, C: V\.C, trim: ovTrim\(V, RN\), today, W0, W1 \}\)/.test(html)
+    && /CM\.ovLane\(\{ runs: RN\.runs, cur: RN\.cur, C: V\.C, trim, today, W0, W1, schedule: true \}\)/.test(html)
     && !/ovxDate\(|ovxDay\(|>Day of flower</.test(html),
-    "the Overview's next dates are a cyan timeline above the readings, a lane a room under its facility, that folds shut (kept on the device); the readings' tables lost their date columns");
+    "Schedule owns the cyan timeline, a lane per room under its facility, separate from Overview readings");
   // (2026-12-09, Gianni: "can we try having more colors to distinguish flower, clone cut, harvest, drying, trim, ect",
   // "everything should be clickable to get more info", "let's make collapsed the default for the next dates section but make
   // the expandableness more obvious")
@@ -1733,9 +1782,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /\.ot-b\.fl b,\.ot-b\.pl b\{color:var\(--gx-hv-t\)\}/.test(html) && /\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html)
     && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-m\.cut\{[^}]*background:var\(--gx-cyc\)\}/.test(html),
     "the timeline's stages each in a colour: flower cyan, the harvest pink, the dry line amber, the trim purple, the clone cut green");
-  ok(/S\.ovTlShut = localStorage\.getItem\('cult\.ovTlOpen'\) !== '1';/.test(html) && /<span class="ot-tg"><span>\$\{shut \? 'Show' : 'Hide'\}<\/span>/.test(html)
-    && /w\.textContent = S\.ovTlShut \? 'Show' : 'Hide';/.test(html),
-    'the timeline starts folded (until opened on the device), its line a cyan Show or Hide button');
+  ok(!/data-ovtl|cult\.ovTlOpen|ot-hc/.test(html) && /data-otk="h\$\{i\}"/.test(html) && /\.ovtl \.ot-band span\{position:static\}/.test(html)
+    && /class="ot-guide" hidden/.test(html) && /class="ot-leaf/.test(html) && /grid\.onpointermove/.test(html),
+    'Schedule has fixed date labels, one harvest label per bar, a daily guide and leaf pulls');
   ok(/const t = e\.target\.closest\('\[data-otk\],\[data-otday\],\[data-otfac\]'\); if \(t && og\.contains\(t\)\) \{ e\.stopPropagation\(\); otOpen\(t\); \}/.test(html)
     && ['otFlowerHTML', 'otHvHTML', 'otDoneHTML', 'otPlanHTML', 'otDryHTML', 'otMarkHTML', 'otDayPop', 'otFacPop'].every(f => html.includes(`function ${f}(`))
     && /data-otday="\$\{d\}"/.test(html) && /data-otfac="\$\{esc\(g\.site\.id\)\}"/.test(html) && /data-otr="\$\{esc\(room\.id\)\}"/.test(html),
@@ -1751,13 +1800,13 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /const otNow = \(V, sw\) => ovNowRows\(V\)\.map\(z => \(\{ name: z\.name, sw: sw\(z\.name\), right: ovPlantsWords\(z\) \}\)\);/.test(html)
     && /total: full \? otCropTotal\(c\) : P && P\.total != null \? \['Expected', `\u2248 \$\{lbFmt\(P\.total, 1\)\} lb`\] : null,/.test(html),
     "the timeline's cards in the Next trims cards' look: the room's name (it opens the room), the day in bold, a row a strain with its plants and lights, or its pounds once trimmed; a trim to come, its expected pounds");
-  ok(/const W0 = otFirst\(groups, today\), W1 = CM\.addDays\(otStart\(today\), OT_DAYS\)/.test(html) && /<div class="ot-g" data-w0="\$\{W0\}"/.test(html)
-    && /otKeep\(\);   \/\/ the timeline keeps its place too\n  el\.innerHTML = h;\n  otPlace\(\);/.test(html)
-    && /otHist\(\);   \/\/ and every room's, for the timeline's past, while it is open/.test(html) && /if \(!S\.ovTlShut\) \{ otPlace\(\); otHist\(\); \}/.test(html),
+  ok(/const W0 = otFirst\(groups, today\), W1 = \[CM\.addDays\(otStart\(today\), OT_DAYS\), CM\.addDays\(finish, 14\)/.test(html) && /<div class="ot-g" data-w0="\$\{W0\}"/.test(html)
+    && /otKeep\(\);\n  el\.innerHTML = h;\n  otPlace\(\);/.test(html)
+    && /loadHistory\(room\.id, force\);/.test(html) && /loadRuns\(room, force\)\.then/.test(html) && /if \(S\.schedule\) scheduleSoon\(\);/.test(html),
     "the timeline reaches back to the rooms' earliest run on record (up to a year), opens on last week, keeps its place by its days, and reads each room's history while open");
   // (2026-12-10, Gianni: "a today button right here to center things")
   ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span>Room<\/span><\/div>/.test(html)
-    && /const view = w\.clientWidth - \(c \? c\.getBoundingClientRect\(\)\.width : 0\), mid = CM\.diff\(g\.dataset\.w0, CM\.todayLA\(\)\) \* OT_DW \+ OT_DW \/ 2;/.test(html)
+    && /const view = w\.clientWidth - \(c \? c\.getBoundingClientRect\(\)\.width : 0\), mid = CM\.diff\(g\.dataset\.w0, day\) \* OT_DW \+ OT_DW \/ 2;/.test(html)
     && /w\.scrollTo\(\{ left: Math\.max\(0, Math\.round\(mid - view \/ 2\)\), behavior: calm \? 'auto' : 'smooth' \}\);/.test(html)
     && /if \(e\.target\.closest\('\[data-ottoday\]'\)\) \{ otToday\(\); return; \}/.test(html) && /\.ot-today\{all:unset;cursor:pointer;/.test(html),
     "the timeline's corner has a Today button that scrolls today to the middle of the lanes");
