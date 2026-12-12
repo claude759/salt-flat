@@ -2384,6 +2384,79 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     html.includes('data-open-trim') && html.includes('data-trim-line') && html.includes('data-link-trim') &&
     html.includes('const edit = draft && !partial') && !pop.includes('genRpc'), 'opening a sheet, selecting a row, saving the link and copying a draft are distinct actions');
 }
+// The hunt calendar takes room dates from the same room cycle, plans and tasks as Overview.
+{
+  const room = { id: 'X1', site: 'X', name: 'Example room', harvest_day: 56, turnover_days: 2,
+    tasks: [{ day: 63, text: 'HARVEST' }, { day: 73, text: 'TRIM' }] };
+  const today = '2026-11-10', C = { flip: '2026-10-01', source: 'typed', H: 56, state: 'flower', harvestDate: '2026-11-25' };
+  const crops = [{ first: '2026-09-01', last: '2026-09-01', state: 'trimmed', mainTab: { start: '2026-09-09', end: '2026-09-11' } }];
+  const plans = [{ run_key: 'f20261127', flip_on: '2026-12-02', zones: [{ strain: 'A x B' }, { strain: 'A x B' }, { strain: '' }] }];
+  const RN = CM.runs({ room, C, today, crops, plans });
+  const T = CM.tasks(room, C, [], today);
+  const dates = o => CM.huntRoomDates({ room, C, today, RN, T, ...o });
+  const { current, upcoming } = dates();
+  ok(current.flipSrc === 'typed' && current.harvest === '2026-11-25' && current.harvestSrc === 'plan' && !current.late &&
+    current.trimSrc === 'cal' && current.a === '2026-12-05' && current.z === current.a, 'harvest week shift also moves the current trim');
+  assert.deepEqual(upcoming, [{ room: 'X1', site: 'X', name: 'Example room', flip: '2026-12-02', harvest: '2027-01-26',
+    a: '2027-02-03', z: '2027-02-05', flipSrc: 'plan', harvestSrc: 'plan', trimSrc: 'est', names: ['A x B'], late: false }],
+    'the next flip uses its plan and the room’s prior dry and trim lengths, never this cycle’s calendar'); n++;
+  const moves = T.map((t, i) => ({ room_id: room.id, cycle: C.flip, task_key: t.key, moved_to: i ? '2026-12-16' : '2026-12-02', status: 'open' }));
+  const moved = dates({ T: CM.tasks(room, C, moves, today) });
+  ok(moved.current.harvestSrc === 'cal' && moved.current.harvest === '2026-12-02' && moved.current.a === '2026-12-16' &&
+    !moved.upcoming.length, 'current moves win and an overlapping planned flip is unavailable');
+  const skipped = dates({ T: CM.tasks(room, C, moves.map(x => ({ ...x, status: 'skipped' })), today) }).current;
+  ok(skipped.harvest === C.harvestDate && skipped.trimSrc === 'est' && skipped.a === '2026-12-03', 'skipped tasks do not set the harvest or trim');
+  const late = dates({ today: '2026-12-09' });
+  ok(late.current.late && late.current.harvest === C.harvestDate && late.current.a === '2026-12-17' &&
+    !late.upcoming.length, 'overdue preserves the target without a stale trim or past flip');
+  const future = dates({ today: '2026-09-25', C: { ...C, state: 'upcoming' }, RN: { ...RN, cur: { ...RN.cur, state: 'veg' } } });
+  ok(!future.current && future.upcoming[0].flip === C.flip && future.upcoming[0].trimSrc === 'est', 'a dated upcoming cycle is still a projection');
+  ok(!dates({ C: { ...C, state: 'harvested' } }).current && !dates({ RN: { ...RN, cur: { ...RN.cur, harvest: { src: 'metrc' } } } }).current,
+    'an actual harvest is never projected as in flower');
+}
+// A run needs its own room evidence. Projections never insert assignments into hunt or room records.
+{
+  const h = { id: 71, site: 'X', status: 'active', name: 'A x B', metrc: ['A x B', 'Alpha x B'] };
+  const today = '2026-12-01', veg = { first: '2026-10-20', n: 23 };
+  const w = { n: 2, rooms: [], now: 0, mt: [], pm: [], typed: [] };
+  const p = { num: 7, stage: 'rerun' }, k = { num: 11, stage: 'keeper' };
+  const T = { run: 2, group: 'wait', phenos: [p,k], rows: [{ n: 1, calls: [p,k] }, w] };
+  const slot = { room: 'X1', site: 'X', name: 'Test room', flip: '2027-01-01', flipSrc: 'plan', harvest: '2027-02-25',
+    harvestSrc: 'plan', a: '2027-03-07', z: '2027-03-08', trimSrc: 'est', names: [] };
+  const row = (o, upcoming = [slot]) => CM.huntCalendarRow({ h, T, w, today, hunts:[h], veg, roomDates:{ X1:{ upcoming } }, ...o });
+  const planned = { ...slot, names: ['Alpha × B #7'] };
+  ok(row().stage === 'veg' && !row().flip && row().veg === veg && row({ veg: { n: 0 } }).stage === 'wait', 'a possible room never places a hunt or turns a mother into veg');
+  const preview = row({ target: slot });
+  ok(preview.plan === 'Preview' && preview.flipSrc === 'preview' && preview.z === slot.z && !w.day && !slot.names.length && !row().flip,
+    'a temporary comparison shows the full window and changes no records');
+  ok(row({}, [planned]).plan === 'Room plan' && row({}, [planned]).flip === planned.flip, 'the same-site exact alias with the called number can use a saved move');
+  for (const s of [{ ...planned, site:'Y' }, { ...slot, names:['B x A'] }, { ...slot, names:['A x B#11'] }, { ...slot, names:['A x B #7, #6'] }])
+    ok(!row({}, [s]).flip, 'another facility, reversed parents, a keeper or an unknown pheno cannot plan this rerun');
+  ok(!row({ hunts: [h, { ...h, id: 72 }] }, [planned]).flip && row({}, [planned, { ...planned, room:'X2' }]).issue,
+    'duplicate name claims and conflicting room plans stay unassigned');
+  const future = { ...w, rooms:['X1'], day:slot.flip, typed:[{ flowered:slot.flip }] };
+  const recorded = { ...T, run:3, rows:[future, { n:3 }] };
+  ok(row({ T: recorded, w: future }).plan === 'Hunt plan' && row({ T: recorded, w: future }).harvest === slot.harvest &&
+    row({ T: recorded, w: { ...w, n:3 } }, [planned]).stage === 'skip', 'a recorded future move prevents a spurious additional run');
+  ok(!row({ w: future }, [{ ...slot, flip:'2027-01-03' }]).harvest, 'a different cycle cannot supply the harvest of a typed move');
+  const current = { ...slot, flip:'2026-11-15', harvest:'2027-01-09' }, roomDates = { X1:{ current, upcoming:[] } };
+  const inRoom = { ...w, day:current.flip, rooms:['X1'], mt:[{ now:3 }], pm:[{ now:1 }], now:4 };
+  const flower = row({ w:inRoom,roomDates });
+  ok(flower.count === 3 && flower.stage === 'flower' && flower.harvest === current.harvest && flower.flipSrc === 'metrc',
+    'the actual room provides the harvest and an individual traced tag is not double counted');
+  for (const change of [{ rooms:['X1','X2'] },{ day:'2026-09-01' },{ harvested:'2026-11-23' }])
+    ok(!row({ w:{ ...inRoom, ...change }, roomDates }).harvest, 'split rooms, older cycles and partial harvests need review');
+  const cut = { ...w, n:1, day:'2026-09-09', harvested:'2026-11-03', trim:{days:['2026-11-14','2026-11-15']} };
+  const prior = row({ w:cut });
+  ok(prior.stage === 'past' && prior.trimSrc === 'sheet' && prior.z === '2026-11-15' && !row({ w:{...cut,trimWarning:'stale'} }).a,
+    'the prior run keeps its own verified sheet range while a failed read cannot confirm a trim');
+  const timing = { a:'2026-12-01', z:'2026-12-02', src:'est', checkOn:'2026-12-05', elapsed:false };
+  const drying = row({ w:{ ...cut, n:2, trim:{kind:'waiting'} }, T:{ ...T, group:'call' }, timing });
+  ok(drying.stage === 'dry' && drying.checkOn === timing.checkOn, 'the calendar uses the same sheet-posting grace period as the draft');
+  const linked = row({ w:{...w, n:1, source:{ room:'Earlier room', day:'2026-10-20', a:'2026-11-01', z:'2026-11-02' }} });
+  ok(linked.stage === 'past' && linked.trimSrc === 'linked' && linked.room === 'Earlier room' && !linked.flip,
+    'a staff-linked trim source never creates flower evidence');
+}
 // One unsent request, scoped to the facility, hunt and relevant run. Use invented records throughout.
 {
   const h = { id: 71, name: 'A x B', site: 'F', status: 'active' };

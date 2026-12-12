@@ -1457,4 +1457,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     then the room’s prior drying and trim durations. Wait two full Los Angeles days after the final expected
     day before suggesting a missing-sheet draft. Recheck on the next data refresh. Exact results can advance
     immediately. The room’s general alert schedule is unchanged.
+- **Pheno hunt calendar** (2026-12-11). Strains → Pheno hunts → Calendar (`#strains&hunts&calendar`)
+  follows Overview’s Next dates with one row per hunt run. Facility and search apply to Upcoming, Room dates,
+  No dates and Past runs. A cross opens its hunt, a day or week lists milestones, and a stage opens its dates,
+  sources and current handoff. The chart uses LA dates, with Days and Weeks, a Today marker and pinned labels.
+  - Use the hunt’s own Metrc batches, tag trace and recorded runs. Current flower needs one matching room
+    and cycle for a harvest target. Use Overview’s room schedule, including task moves and the usual drying
+    and trim intervals. Preserve a missed target. A confirmed trim needs the matching run’s sheet or staff
+    link. Keep the existing grace period before requesting a missing sheet. Don’t count a traced plant twice.
+  - A recorded future move or unique same-site room plan naming this cross or an exact Metrc alias can
+    place a planned move. Preserve parent order. A numbered rerun must use the numbers called for that run.
+    Show other projected room cycles as options only. A diamond or Compare rooms previews a cycle in this tab
+    until cleared or reloaded. It never books a room, writes a hunt, changes a draft or contacts the team.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
