@@ -1492,6 +1492,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(later.jobs.filter(j => j.move && j.d === '2027-03-18').map(j => [j.k, j.start]), [['Trim','2027-03-17']], 'a second trim day highlights the trim that began the day before'); n++;
     assert.deepEqual(later.jobs.filter(j => j.d === '2026-12-04').map(j => [j.k, j.start]), [['Leaf pull','2026-12-03']], 'a moved two-day leaf pull retains its first day for conflict selection'); n++;
     assert.deepEqual(lane.marks.filter(m => m.k === 'trim').map(m => m.z), ['2027-01-10','2027-03-18'], 'trim blocks cover every booked day on both runs'); n++;
+    const guides = key => CM.ovTaskSpan({ ...lane, leaves: later.leaves }, key);
+    assert.equal(guides('b0'), null, 'flower keeps the single-day pointer guide'); n++;
+    assert.deepEqual(guides('h1'), { start: '2027-03-07', end: '2027-03-07', until: '2027-03-08' }, 'harvest guides bracket a single date after a preview delay'); n++;
+    assert.deepEqual(guides('l0'), { start: '2026-12-03', end: '2026-12-04', until: '2026-12-05' }, 'leaf pull guides include its second day'); n++;
+    assert.deepEqual(guides('d0'), { start: '2026-12-31', end: '2027-01-09', until: '2027-01-09' }, 'a drying bar ends where trim begins'); n++;
+    assert.deepEqual(guides('m' + lane.marks.findIndex(m => m.k === 'trim')), { start: '2027-01-09', end: '2027-01-10', until: '2027-01-11' }, 'a trim marker and its caption use the same complete range'); n++;
     const dated = (days, extra) => ({ ...r1, crop: { state: 'trimmed', mainTab: { full: true, end: '2026-10-03' }, ...extra },
       trim: { a: '2026-10-01', z: CM.addDays('2026-10-01', days - 1), src: 'sheet' } });
     const rec = [dated(3), dated(3), dated(2), dated(1, { double: true }), dated(1, { mainTab: { full: false } })];
@@ -1523,6 +1529,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual([L.bars.map(b => b.ri), L.marks.map(m => m.ri)], [[3, 4], [3, 4]], "each bar and mark knows its run (for its card)"); n++;
     assert.deepEqual(L.marks.map(m => [m.k, m.d, m.st, m.txt[0]]), [['trim', '2027-01-09', '', 'trim Sat 1/9'], ['cut', '2026-11-21', 'late', 'clone cut Sat 11/21 \u00b7 overdue']],
       "the trim, and the next run's clone cut overdue as the Overview had it"); n++;
+    assert.deepEqual(CM.ovTaskSpan(L, 'm1'), { start: '2026-11-21', end: '2026-11-21', until: '2026-11-22' }, 'clone cut labels point to their one-day marker'); n++;
     const Ll = CM.ovLane({ runs: R.runs, cur: R.cur, C, trim: { d: '2027-01-09', st: '' }, today: '2027-01-01', W0: '2026-12-21', W1: '2027-03-15' });
     assert.deepEqual(Ll.bars.filter(b => b.ri === 3 && b.harvest).map(b => b.harvest), ['2027-01-01'], 'one overdue harvest bubble on the day booked for the crew'); n++;
     assert.deepEqual([Ll.bars.filter(b => b.k !== 'pl').map(b => [b.k, b.a, b.z]), Ll.bars[0].txt[0][1], Ll.dry, Ll.marks.map(m => m.k)],
@@ -1774,7 +1781,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // Schedule is its own page, separate from the readings.
   ok(/S\.schedule = location\.hash === '#schedule';/.test(html) && /if \(S\.schedule\) return renderSchedule\(\);/.test(html)
     && /<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today, ready \? after : new Map\(\), ready, finish\)\}/.test(html)
-    && /<div id="ov-gl" class="ovx-all">/.test(html) && /const OT_DW = 20, OT_DAYS = 182, OT_BACK = 52;/.test(html)
+    && /<div id="ov-gl" class="ovx-all">/.test(html) && /const OT_DW = 24, OT_DAYS = 182, OT_BACK = 52;/.test(html)
     && /--gx-tl:#0891b2;--gx-tl-t:#155e75;/.test(html) && /--gx-tl:#22d3ee;--gx-tl-t:#22d3ee;/.test(html)
     && /CM\.ovLane\(\{ runs: RN\.runs, cur: RN\.cur, C: V\.C, trim, today, W0, W1, schedule: true \}\)/.test(html)
     && !/ovxDate\(|ovxDay\(|>Day of flower</.test(html),
@@ -1789,6 +1796,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(!/data-ovtl|cult\.ovTlOpen|ot-hc/.test(html) && /data-otk="h\$\{i\}"/.test(html) && /\.ovtl \.ot-band span\{position:static\}/.test(html)
     && /class="ot-guide" hidden/.test(html) && /class="ot-leaf/.test(html) && /grid\.onpointermove/.test(html),
     'Schedule has fixed date labels, one harvest per run, a daily guide and leaf pulls');
+  ok(html.includes('--ot-dw:${OT_DW}px') && html.includes('width:calc(var(--ot-dw) - 2px)') && html.includes('width:var(--ot-dw,20px)')
+    && html.includes('CM.ovTaskSpan(S.otCtx.get(line.dataset.otr).L, task.dataset.otk)') && html.includes('.ot-guide.task-span{'),
+    'Schedule draws task guides and all day-based markers at the same zoom');
   ok(/<button type="button" class="ot-harvest/.test(html) && /w = x\(b\.harvest \|\| b\.z\) - a - 2/.test(html)
     && /h: x\.L\.bars/.test(html) && !/\.ot-b b\[data-otk\]/.test(html), 'harvest is a separate one-day button and travels with the preview');
   ok(/<button type="button" data-overlap="\$\{d\}" aria-label=/.test(html) && /width:11px;height:11px;background:var\(--conflict\)/.test(html)

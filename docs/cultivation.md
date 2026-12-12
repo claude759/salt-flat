@@ -1472,6 +1472,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **Schedule** (2026-12-11). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
   every day, a vertical guide on hover, a separate harvest bubble after each flower bar and leaf pulls on their dates.
   Room columns stay visible. Stage labels scroll with their dates. Overview keeps its readings, tasks and Next trims.
+  - Schedule uses 24 pixels per day. Hovering over a task or its caption brackets the work with two vertical
+    guides and highlights the start and end dates. One-day tasks show both edges. Drying ends where trim begins.
+    Flower bars and the rest of the grid keep the single-day hover guide.
   - Use solid blue with white labels for active flower and a dashed blue outline for future runs in both themes.
     Keep the calendar header teal, completed runs gray and selected conflicts red.
   - On Schedule, a preview moves an automatic future start from the first day of flower through the end of trim.
