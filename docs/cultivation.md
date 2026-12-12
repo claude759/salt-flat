@@ -1472,6 +1472,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **Schedule** (2026-12-11). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
   every day, a vertical guide on hover, a separate harvest bubble after each flower bar and leaf pulls on their dates.
   Room columns stay visible. Stage labels scroll with their dates. Overview keeps its readings, tasks and Next trims.
+  - Use solid blue with white labels for active flower and a dashed blue outline for future runs in both themes.
+    Keep the calendar header teal, completed runs gray and selected conflicts red.
   - On Schedule, a preview moves an automatic future start from the first day of flower through the end of trim.
     Keep occupied rooms, saved dates, clone cuts and transplants fixed. Reserve the day after harvest for cleaning.
     Use each current calendar including moves. Project leaf pulls on days 18, 32 and 45 for the next run, two days
