@@ -1491,10 +1491,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - Room cleaning is one projected day after the final harvest day. Show the cyan cleaning button above the
     drying bar. Cleaning moves with the run and has its own hover guides, day entry, card and preview date.
     Past cleaning dates are projections, with no completion assumed.
-  - Compare the same full set of dated runs through their last trim day. One harvest crew handles harvests,
-    cleaning and leaf pulls. Trimming has its own crew. Each crew can take one job per day across all rooms,
-    including rooms on the same site. The two crews can work at once in different rooms. Count each conflict
-    date once and highlight only the jobs involved. Show fixed, cleared and new overlaps.
+  - Compare the same full set of dated runs through their last trim day. One harvest crew handles one harvest,
+    cleaning or leaf pull per day across all sites. The trim crew can work alongside them in different rooms.
+    Count each conflict date once and highlight only the jobs involved. Show fixed, cleared and new overlaps.
+  - **Trim staffing** (2026-12-12). Count every day of each trim across sites. Two trims in different rooms
+    can run together. List those dates and rooms under Double trims and in the save review so extra staffing
+    can be planned about a week ahead. Prefer fewer double trims only when conflict scores, start delays and
+    leaf pull movement are tied. Flag three or more simultaneous trims in red. Same-room conflicts still apply.
   - Each site has one drying room, occupied from harvest until the first day of trim. A new harvest at
     that site can use it on the first trim day. Highlight overlapping drying bars separately from crew work.
   - Suggest delays tries automatic starts zero to three days later. Use the same three-day ceiling for dragging

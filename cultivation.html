@@ -943,7 +943,8 @@
   .sc-hits button{border:0;background:transparent;color:var(--conflict);cursor:pointer;font:inherit;padding:0}
   .sc-hits button:hover{text-decoration:underline}
   @media(max-width:900px){.sc-hits{flex-wrap:wrap;align-content:safe center;gap:4px 12px;font-size:11px}}
-  .pg-schedule [data-jump],#sc-see-pulls{background:none;border:none;padding:0;color:var(--gx-tl-t);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .pg-schedule [data-jump],#sc-see-pulls,#sc-doubles{background:none;border:none;padding:0;color:var(--gx-tl-t);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .sc-staff{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:baseline;margin:8px 0;font-variant-numeric:tabular-nums}
   .sc-key{gap:6px 14px}.sc-key strong{font-size:13px;color:var(--text)}
   .sc-key strong:before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:2px;border-radius:50%;background:var(--conflict)}
   .sc-filters{display:flex;flex-wrap:wrap;gap:4px}
@@ -3473,26 +3474,33 @@ const CM = (() => {
     }
     return out.sort((a,b) => cmpDay(a.to,b.to) || a.room.localeCompare(b.room));
   }
-  // One harvest crew covers harvests, leaf pulls and room cleaning at all sites.
-  // The trim crew can work alongside them in a different room.
+  // One harvest crew covers harvests, leaf pulls and cleaning. Trim capacity
+  // is shared across sites and applies to every occupied day, not just starts.
+  const TRIM_CAP = 2;
+  const isTrim = j => j.k === 'Trim';
+  const trimCount = jobs => jobs.reduce((n, j) => n + Number(isTrim(j)), 0);
+  // Pairwise exclusions still apply even when trim staffing is available.
   function crewClash(a, b) {
     if (a.k === 'Dry room' || b.k === 'Dry room') return a.k === b.k && a.site === b.site;
-    return (a.k === 'Trim') === (b.k === 'Trim') || (a.id != null && a.id === b.id);
+    return (!isTrim(a) && !isTrim(b)) || (a.id != null && a.id === b.id);
   }
-  function crewConflicts(jobs) {
+  function crewBookings(jobs) {
     const dates = new Map();
     for (const job of jobs) {
       if (!dates.has(job.d)) dates.set(job.d, []);
       dates.get(job.d).push(job);
     }
-    const conflicts = new Map();
+    const conflicts = new Map(), doubles = new Map();
     for (const d of [...dates.keys()].sort(cmpDay)) {
-      const list = dates.get(d);
-      const hits = list.filter((a, i) => list.some((b, j) => i !== j && crewClash(a, b)));
+      const list = dates.get(d), trims = list.filter(isTrim);
+      if (trims.length === TRIM_CAP && !crewClash(trims[0], trims[1])) doubles.set(d, trims);
+      const hits = list.filter((a, i) => (isTrim(a) && trims.length > TRIM_CAP) ||
+        list.some((b, j) => i !== j && crewClash(a, b)));
       if (hits.length) conflicts.set(d, hits);
     }
-    return conflicts;
+    return { conflicts, doubles };
   }
+  const crewConflicts = jobs => crewBookings(jobs).conflicts;
   // Each candidate includes the whole run through its final trim day, even off screen.
   function crewOptions(rooms, max) {
     const fixed = rooms.flatMap(x => x.jobs.filter(j => !j.move));
@@ -3586,7 +3594,7 @@ const CM = (() => {
               const prior = (before.get(j.d) || []).filter(x => crewClash(x, j)).length;
               if ((protect && !prior) || (count >= 2 && count >= prior)) { valid = false; break; }
               hits += count;
-              if (!list.some((x,i) => list.some((y,k) => i < k && crewClash(x,y)))) busy++;
+              if (trimCount(list) <= TRIM_CAP && !list.some((x,i) => list.some((y,k) => i < k && crewClash(x,y)))) busy++;
             }
             if (valid) fits.push({ opt, hits, busy });
           }
@@ -3606,9 +3614,12 @@ const CM = (() => {
           if (opt.n) pulls[g.key] = opt.n;
         });
       }
-      let days = 0, pairs = 0, dry = 0, added = 0, newDry = 0;
+      let days = 0, pairs = 0, dry = 0, added = 0, newDry = 0, doubles = 0;
       for (const [d, list] of slots) {
-        let busy = false;
+        const trims = trimCount(list);
+        let busy = trims > TRIM_CAP;
+        if (busy) pairs += trims - TRIM_CAP;
+        if (trims === TRIM_CAP) doubles++;
         for (let i = 1; i < list.length; i++) for (let k = 0; k < i; k++) {
           if (!crewClash(list[i], list[k])) continue;
           if (list[i].k === 'Dry room') {
@@ -3622,7 +3633,8 @@ const CM = (() => {
       }
       const delay = picks.reduce((n,p) => n + p.delay, 0);
       const movement = Object.values(pulls).reduce((n,v) => n + Math.abs(v), 0);
-      return { picks, pulls, rank: [newDry, protect ? added : 0, dry, days + pairs, days, delay, movement] };
+      // Extra staffing is only a tiebreaker, never a reason to move dates by itself.
+      return { picks, pulls, rank: [newDry, protect ? added : 0, dry, days + pairs, days, delay, movement, doubles] };
     }
     // Start from both the original dates and the plan for work that cannot
     // flex. Recheck each room against the others in both directions.
@@ -3661,12 +3673,16 @@ const CM = (() => {
     const taken = Object.create(null), picks = Array(options.length);
     const reserve = j => (taken[j.d] ||= []).push(j);
     fixed.forEach(reserve);
-    const fits = p => p.jobs.every(j => (j.k !== 'Dry room' && allowed.has(j.d)) || !taken[j.d]?.some(x => crewClash(x, j)));
+    const fits = p => p.jobs.every(j => {
+      const list = taken[j.d];
+      if (!list || (j.k !== 'Dry room' && allowed.has(j.d))) return true;
+      return !(isTrim(j) && trimCount(list) >= TRIM_CAP) && !list.some(x => crewClash(x, j));
+    });
     const rows = options.map(row => row.filter(fits));
     let budget = 20000;
     function search(left) {
       if (--budget < 0) return;
-      if (!left) { visit(picks.slice()); return; }
+      if (!left) { visit(picks.slice(), taken); return; }
       let index, choices;
       for (let i = 0; i < rows.length; i++) {
         if (picks[i]) continue;
@@ -3694,9 +3710,11 @@ const CM = (() => {
     const { fixed, options } = crewOptions(rooms, cap);
     let best = null;
     for (let limit = 0; limit <= cap; limit++) {
-      const complete = crewSearch(fixed, options.map(row => row.slice(0, limit + 1)), new Set(), picks => {
+      const complete = crewSearch(fixed, options.map(row => row.slice(0, limit + 1)), new Set(), (picks, taken) => {
         const delay = picks.reduce((sum, p) => sum + p.delay, 0);
-        if (!best || delay < best.delay) best = { picks, delay };
+        if (best && delay > best.delay) return;
+        const doubles = Object.values(taken).filter(list => trimCount(list) === TRIM_CAP).length;
+        if (!best || delay < best.delay || doubles < best.doubles) best = { picks, delay, doubles };
       });
       if (best) return { delays: delayMap(best.picks), limit, complete };
       if (!complete) return { delays: null, complete: false };
@@ -3713,18 +3731,19 @@ const CM = (() => {
     const dates = new Map(), locked = crewConflicts(fixed);
     const allowed = protect ? crewConflicts(fixed.concat(base.flatMap(x => x.jobs))) : null;
     const slot = d => {
-      if (!dates.has(d)) dates.set(d, { jobs: [], fixed: 0, conflict: locked.has(d), blocked: allowed && !allowed.has(d) });
+      if (!dates.has(d)) dates.set(d, { jobs: [], fixed: 0, fixedTrims: 0, conflict: locked.has(d), blocked: allowed && !allowed.has(d) });
       return dates.get(d);
     };
     for (const j of fixed) {
       const day = slot(j.d);
       day.fixed = day.jobs.push(j);
+      if (isTrim(j)) day.fixedTrims++;
     }
     const rows = options.map(row => row.map(item => ({ item, jobs: item.jobs.map(j => ({ ...j, shifted: item.delay, day: slot(j.d) })) })));
     let trial = 0;
     function score(picks) {
       trial++;
-      let days = 0, pairs = 0, delay = 0, changed = 0;
+      let days = 0, pairs = 0, delay = 0, changed = 0, doubles = 0;
       for (const pick of picks) {
         if (!pick) continue;
         delay += pick.item.delay;
@@ -3734,7 +3753,18 @@ const CM = (() => {
           if (day.trial !== trial) {
             day.trial = trial;
             day.count = day.fixed;
+            day.trims = day.fixedTrims;
             day.busy = day.conflict;
+          }
+          if (isTrim(job)) {
+            day.trims++;
+            if (day.trims === TRIM_CAP) doubles++;
+            if (day.trims > TRIM_CAP) {
+              if (day.blocked) return null;
+              if (day.trims === TRIM_CAP + 1) doubles--;
+              pairs++;
+              if (!day.busy) { day.busy = true; days++; }
+            }
           }
           for (let i = 0; i < day.count; i++) if (crewClash(job, day.jobs[i])) {
             if (day.blocked || (job.k === 'Dry room' && (pick.item.delay || day.jobs[i].shifted))) return null;
@@ -3744,10 +3774,11 @@ const CM = (() => {
           day.jobs[day.count++] = job;
         }
       }
-      return { picks, days, pairs, delay, changed };
+      return { picks, days, pairs, delay, changed, doubles };
     }
-    // Penalize every pair as well as each date so piling work onto busy days costs more.
-    const rank = (a, b) => (a.days + a.pairs) - (b.days + b.pairs) || a.days - b.days || a.delay - b.delay || a.changed - b.changed;
+    // Count each pairwise clash and each trim over capacity, as well as each busy date.
+    const rank = (a, b) => (a.days + a.pairs) - (b.days + b.pairs) || a.days - b.days ||
+      a.delay - b.delay || a.changed - b.changed || a.doubles - b.doubles;
     const original = score(rows.map(row => row[0]));
     if (!original.days) return base;
     const improves = value => value && value.days < original.days && value.pairs <= original.pairs;
@@ -5162,7 +5193,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, crewDiff, crewChanges, crewConflicts, crewDelays, crewSuggest, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, crewDiff, crewChanges, crewBookings, crewConflicts, crewDelays, crewSuggest, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
 })();
@@ -10331,6 +10362,10 @@ function scheduleMark(grid, diff) {
     }
   }
 }
+function scheduleStaffing(doubles, byId) {
+  return `<div class="sc-staff">${[...doubles].map(([d, trims]) =>
+    `<b>${CM.wday(d)}</b><span>${trims.map(j => esc(byId.get(j.id).room.name)).join(' / ')}</span>`).join('')}</div>`;
+}
 function renderSchedule() {
   const today = CM.todayLA(), el = $('view-rooms');
   if (!S.rooms.length) { el.innerHTML = '<div class="empty">No rooms are switched on yet.</div>'; return; }
@@ -10344,7 +10379,7 @@ function renderSchedule() {
   const prepared = scheduleGroups(inputs, today, sched.manual), groups = scheduleRows(prepared, today);
   const rows = groups.flatMap(g => g.rooms), byId = new Map(rows.map(x => [x.id, x]));
   const jobs = rows.flatMap(x => x.jobs), changed = rows.filter(x => x.delay);
-  const before = CM.crewConflicts(baseline.flatMap(x => x.jobs)), after = CM.crewConflicts(jobs);
+  const before = CM.crewConflicts(baseline.flatMap(x => x.jobs)), { conflicts: after, doubles } = CM.crewBookings(jobs);
   const shiftsList = rows.flatMap(x => x.leaves.filter(l => l.offset).map(l => ({ ...l, room: x.room }))).sort((a,b) => a.d.localeCompare(b.d));
   const preview = changed.length + shiftsList.length + sched.manual.length;
   const diff = preview ? CM.crewDiff(baseline,rows,sched.manual) : [];
@@ -10384,7 +10419,8 @@ function renderSchedule() {
     <button class="btn" type="button" id="sc-reset" title="Clear unsaved changes and show saved dates"${preview ? '' : ' disabled'}>Reset preview</button>
     ${scheduleEditor() ? '<button class="btn" id="sc-history" type="button">History &amp; restore</button>' : ''}</div>
     <div class="sc-key"><strong aria-live="polite" title="Conflicts include all tasks. Select a red dot to see the work involved.">${esc(info)}</strong>
-    ${ready && after.size ? jump([...after.keys()][0], 'First overlap') : ''}${ready && drying.length ? jump(drying[0][0], `Dry room · ${ovxDays(drying.length)}`) : ''}<span class="grow"></span>
+    ${ready && after.size ? jump([...after.keys()][0], 'First overlap') : ''}${ready && drying.length ? jump(drying[0][0], `Dry room · ${ovxDays(drying.length)}`) : ''}
+    ${ready && doubles.size ? `<button type="button" id="sc-doubles" aria-haspopup="dialog">Double trims · ${ovxDays(doubles.size)}</button>` : ''}<span class="grow"></span>
     <div class="sc-filters" role="group" aria-label="Show task types on the timeline">
       <button type="button" data-stage="all">All</button>
       <button type="button" data-stage="flower" class="swatch" style="--sw:var(--flower)">Flower</button>
@@ -10456,7 +10492,10 @@ function renderSchedule() {
     const left = CM.diff(grid.dataset.w0, to) * OT_DW - w.scrollLeft;
     if (left < 0 || left + OT_DW > w.clientWidth - grid.querySelector('.ot-rh').offsetWidth) otToday(to);
   };
-  if ($('sc-apply')) $('sc-apply').onclick = () => scheduleReview(rows, signature, before.size, after, added, diff);
+  const staffing = ready && doubles.size ? scheduleStaffing(doubles, byId) : '';
+  if ($('sc-doubles')) $('sc-doubles').onclick = () => scheduleDialog('Double trims',
+    'Plan extra staff about a week ahead. Three or more trims on the same day count as a conflict.', staffing);
+  if ($('sc-apply')) $('sc-apply').onclick = () => scheduleReview(rows, signature, before.size, after, added, diff, staffing);
   if ($('sc-history')) $('sc-history').onclick = scheduleHistory;
   $('sc-protect').onchange = e => { sched.protect = e.target.checked; };
   if ($('sc-see-pulls')) $('sc-see-pulls').onclick = () => {
@@ -10569,7 +10608,7 @@ function scheduleConfirm(view, label, rpc, args) {
     dialog.close();
   };
 }
-async function scheduleReview(rows, signature, before, after, added, diff) {
+async function scheduleReview(rows, signature, before, after, added, diff, staffing) {
   if (!scheduleEditor() || $('sc-review').open) return;
   const changes = [...sched.manual,...CM.crewChanges(rows)];
   const view = scheduleDialog('Review schedule changes', `${before} → ${after.size} conflict days · ${added} new`, '<p>Checking room dates…</p>');
@@ -10589,6 +10628,7 @@ async function scheduleReview(rows, signature, before, after, added, diff) {
     const overlap = [...after].map(([d,jobs]) => `<p><b>${CM.wday(d)}</b> · ${jobs.map(j => esc(rows.find(x => x.id === j.id).room.name + ' ' + j.k)).join(' / ')}</p>`).join('');
     section.innerHTML = `<p>${S.demo ? 'Local demo only.' : 'Confirming updates the shared run plans and room calendars.'} Recurring templates stay the same.</p>
       ${after.size ? `<button type="button" class="sc-warn" aria-expanded="false" aria-controls="sc-remaining">${after.size} conflict days remain${added ? ' including ' + added + ' new' : ''}</button><div id="sc-remaining" hidden>${overlap}</div>` : ''}
+      ${staffing ? `<div><button type="button" aria-expanded="false" aria-controls="sc-staffing">Double trims · staffing</button><div id="sc-staffing" hidden>${staffing}</div></div>` : ''}
       <button type="button" aria-expanded="false" aria-controls="sc-effects">All date changes · ${diff.length} including linked dates</button>
       <div id="sc-effects" hidden>${scheduleChangeList(diff,rows)}</div>
       ${scheduleDiff(changes, rows)}`;

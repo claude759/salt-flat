@@ -1582,7 +1582,15 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.equal(CM.crewConflicts([harvest,trim]).size, 0, 'different rooms can harvest and trim at the same time'); n++;
     assert.equal(CM.crewConflicts([harvest,job('A1',0,'Trim')]).size, 1, 'the same room cannot host both crews'); n++;
     assert.deepEqual(CM.crewConflicts([harvest,trim,clean]).get(0), [harvest,clean], 'only the two conflicting harvest crew tasks turn red'); n++;
-    assert.deepEqual(CM.crewConflicts([harvest,trim,job('B2',0,'Trim')]).get(0).map(j => j.id), ['B1','B2'], 'two trims conflict even at the same site and leave the harvest free'); n++;
+    const double = [trim,job('B2',0,'Trim')], triple = [...double,job('C1',0,'Trim')];
+    const staffing = CM.crewBookings([harvest,...double]);
+    assert.deepEqual([staffing.conflicts.size,staffing.doubles.get(0)], [0,double], 'two different rooms can trim at one site alongside another room’s harvest'); n++;
+    assert.deepEqual(CM.crewConflicts([harvest,...double,clean]).get(0), [harvest,clean], 'a staffing heads-up does not hide or join a harvest crew conflict'); n++;
+    assert.deepEqual(CM.crewConflicts([harvest,...triple]).get(0), triple, 'three trims across sites flag all three, leaving other crews free'); n++;
+    const four = [...triple,job('D1',0,'Trim')];
+    assert.deepEqual(CM.crewConflicts(four).get(0), four, 'all trims beyond two are flagged'); n++;
+    const duplicate = CM.crewBookings([trim,{ ...trim }]);
+    assert.deepEqual([duplicate.conflicts.size,duplicate.doubles.size], [1,0], 'two bookings in the same room remain a conflict'); n++;
     for (const k of ['Harvest','Cleaning','Leaf pull'])
       assert.equal(CM.crewConflicts([harvest,job('A2',0,k)]).size, 1, k + ' shares the harvest crew across rooms');
     n++;
@@ -1592,10 +1600,23 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'No new overlap days rejects a net improvement if another date would become a conflict'); n++;
     assert.equal(CM.crewSuggest(fixed, options, true)[0].delay, 1, 'joint shifts can still clear a conflict without using new days'); n++;
     const other = { ...original, id: 'B', movable: false, jobs: [job('B', original.RN.next[0].trim.z, 'Trim')] };
-    assert.deepEqual(CM.crewDelays([original,other], 3), { [room.id]: 3 }, 'the last trim day still matters beyond the visible dates, and the shortest clear shift wins'); n++;
-    assert.deepEqual(CM.crewClear([original,other]).delays, { [room.id]: 3 }, 'the search covers the entire trim even when its last day is off screen'); n++;
+    const third = { jobs: [job('C', original.RN.next[0].trim.z, 'Trim')] };
+    assert.deepEqual([CM.crewDelays([original,other],3),CM.crewClear([original,other]).delays,CM.crewPreview([original,other],3,true,2)],
+      [{},{},{ delays:{}, pulls:{} }], 'a double trim alone never shifts a start or leaf pull'); n++;
+    assert.deepEqual(CM.crewDelays([original,other,third], 3), { [room.id]: 3 }, 'the last trim day still matters beyond the visible dates, and the shortest clear shift wins'); n++;
+    assert.deepEqual(CM.crewClear([original,other,third]).delays, { [room.id]: 3 }, 'the search covers the entire trim even when its last day is off screen'); n++;
     const future = (id, site, d, k = 'Harvest') => ({ id, delay: 0, movable: true, jobs: [{ id, site, d, k, move: true }] });
     const day = n => CM.addDays('2027-01-01', n);
+    const booked = { jobs: [job('A',day(0),'Trim'),job('B',day(0),'Trim'),job('B',day(1),'Trim')] };
+    const extraTrim = [booked,future('C','C',day(0),'Trim')];
+    assert.deepEqual([CM.crewClear(extraTrim).delays,CM.crewDelays(extraTrim,3,true),CM.crewPreview(extraTrim,3,true,2).delays],
+      [{ C:1 },{ C:1 },{ C:1 }], 'a third trim can move onto a single trim even with no new overlap days checked'); n++;
+    const tied = [future('A','A',day(0)), future('B','B',day(0)), { jobs: [job('C',day(11),'Trim')] }];
+    tied[1].jobs.push({ ...job('B',day(10),'Trim'), move:true });
+    for (const order of [tied,tied.slice().reverse()]) {
+      assert.deepEqual([CM.crewClear(order,1).delays,CM.crewDelays(order,1,true),CM.crewDelays(order,1),CM.crewPreview(order,1,true,2).delays],
+        [{ A:1 },{ A:1 },{ A:1 },{ A:1 }], 'prefer fewer double trims for equal delays regardless of room order'); n++;
+    }
     const block = { jobs: [job('A',day(0)), job('B',day(0)), job('C',day(1))] };
     const preview = [block, future('x','A',day(0)), future('y','B',day(2))];
     assert.deepEqual(CM.crewClear(preview, 2), { delays: { x: 2, y: 1 }, limit: 2, complete: true },
