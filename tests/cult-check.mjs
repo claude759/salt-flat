@@ -2306,8 +2306,13 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(!/\.ovtl\s+\.ovx-w\s*\{[^}]*max-height/.test(html) && html.includes('grid-auto-rows:var(--ot-row)')
     && scheduleUI.includes('--ot-rows:${Math.max(1,S.otCtx.size)}') && !scheduleUI.includes('w.scrollTop'),
     'Schedule fits the visible rooms and leaves vertical scrolling to the page on desktop and mobile');
+  ok(/<div class="ot-site" data-otsite="\$\{esc\(g.site.id\)\}">/.test(scheduleUI)
+    && scheduleUI.includes('Math.max(0,groups.length - 1)') && html.includes('var(--ot-gaps) * var(--ot-gap)')
+    && html.includes('.ot-site+.ot-site{border-top:var(--ot-gap)') && html.includes('otFacilityFocus(anchor);')
+    && html.includes('otFacilityFocus();') && html.includes('.ot-ln:not(:has(.ot-hit))'),
+    'Schedule budgets space between facilities, highlights the open site and keeps conflicting work visible');
   // (2026-12-10, Gianni: "a today button right here to center things")
-  ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span>Room<\/span><button type="button" class="ot-clear"/.test(html)
+  ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span><span>Facility<\/span>Room<\/span><button type="button" class="ot-clear"/.test(html)
     && /const view = w\.clientWidth - \(c \? c\.getBoundingClientRect\(\)\.width : 0\), mid = CM\.diff\(g\.dataset\.w0, day\) \* OT_DW \+ OT_DW \/ 2;/.test(html)
     && /w\.scrollTo\(\{ left: Math\.max\(0, Math\.round\(mid - view \/ 2\)\), behavior: calm \? 'auto' : 'smooth' \}\);/.test(html)
     && /if \(e\.target\.closest\('\[data-ottoday\]'\)\) \{ otToday\(\); return; \}/.test(html) && /\.ot-today\{all:unset;cursor:pointer;/.test(html),
@@ -2332,6 +2337,11 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const mix = (a, b, p) => '#' + hex(a).map((x, i) => Math.round(x * p + hex(b)[i] * (1 - p)).toString(16).padStart(2, '0')).join('');
     ok(['cyc', 'air', 'root', 'lit', 'neg', 'tl', 'hv'].every(k => /^#[0-9a-f]{6}$/.test(V[`--gx-${k}-t`] || '') && ['#ffffff', '#f6f7f4', mix(V[`--gx-${k}`], '#f6f7f4', 0.17)].every(bg => cr(V[`--gx-${k}-t`], bg) >= 4.5)),
       "the tracker look's text colours read 4.5:1 or better in the light look");
+    const rails = [...html.matchAll(/\.ot-site\[data-otsite="(\w+)"\]\{--ot-light:(#\w+);--ot-dark:(#\w+)\}/g)];
+    ok(['S','F','I','O'].every(id => rails.some(r => r[1] === id)) &&
+      [[2,'#f6f7f4'],[3,'#121614']].every(([i,bg]) => new Set(rails.map(r => r[i])).size === rails.length &&
+        rails.every(r => cr(r[i], mix(r[i], bg, .14)) >= 4.5)),
+      'each facility has its own readable Schedule rail color in both themes');
   }
   {   // the Overview's 24-hour graph: values, the plan each was held to (CO2 none in the dark), the dark hours
     const now = Date.parse('2026-11-25T23:00:00Z'), lights = { on: '13:00', off: '01:00', tz: 'America/Los_Angeles' };
