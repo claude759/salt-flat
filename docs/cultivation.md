@@ -1498,6 +1498,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     can run together. List those dates and rooms under Double trims and in the save review so extra staffing
     can be planned about a week ahead. Prefer fewer double trims only when conflict scores, start delays and
     leaf pull movement are tied. Flag three or more simultaneous trims in red. Same-room conflicts still apply.
+  - **Check timesheets** (2026-12-12). Compare saved leaf pulls and harvests for the last four weeks and today
+    with site activity from the Timesheets app. Show each day of a pull, the room status, Metrc harvest dates
+    and any different checkoff date. Include the comparison on the corresponding Schedule cards. Deleaf/Harvest
+    is one shared job code. A shift cannot establish which room or task was worked. Missing hours can reflect
+    access or reporting delays. Never change dates, completion status, conflicts or payroll based on this check.
+    The read in `supabase/cult-schedule-timesheets.sql` runs with caller permissions. Require both apps and
+    exclude Grower view. Use the CA shifts visible in Timesheets, the per-shift job before the day title,
+    and a known clock site for a generic job. Flag location discrepancies and open shifts separately.
+    Include authorized crew sheets and off-cycle entries through the existing board functions. Show when crew
+    sheets are outside this viewer's scope. Return only dates, facility codes, source flags and coverage.
   - Each site has one drying room, occupied from harvest until the first day of trim. A new harvest at
     that site can use it on the first trim day. Highlight overlapping drying bars separately from crew work.
   - Suggest delays tries automatic starts zero to three days later. Use the same three-day ceiling for dragging

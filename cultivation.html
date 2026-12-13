@@ -943,7 +943,14 @@
   .sc-hits button{border:0;background:transparent;color:var(--conflict);cursor:pointer;font:inherit;padding:0}
   .sc-hits button:hover{text-decoration:underline}
   @media(max-width:900px){.sc-hits{flex-wrap:wrap;align-content:safe center;gap:4px 12px;font-size:11px}}
-  .pg-schedule [data-jump],#sc-see-pulls,#sc-doubles{background:none;border:none;padding:0;color:var(--gx-tl-t);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .pg-schedule [data-jump],#sc-see-pulls,#sc-doubles,#sc-timesheets{background:none;border:none;padding:0;color:var(--gx-tl-t);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .sc-clock{border-top:1px solid var(--line);padding:10px 0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+  .sc-clock>div{color:var(--muted)}
+  .sc-clock .sc-clock-row{display:flex;gap:12px;justify-content:space-between;color:var(--text);font-variant-numeric:tabular-nums}
+  .sc-clock-row span:last-child{text-align:right}
+  .sc-clock-row .sc-hours{color:var(--gx-cyc-t);font-weight:600}
+  .sc-clock-row .sc-missing{color:var(--muted)}
+  #pop .sc-clock{padding:9px 12px;font-size:12px}
   .sc-staff{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:baseline;margin:8px 0;font-variant-numeric:tabular-nums}
   .sc-key{gap:6px 14px}.sc-key strong{font-size:13px;color:var(--text)}
   .sc-key strong:before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:2px;border-radius:50%;background:var(--conflict)}
@@ -3279,7 +3286,7 @@ const CM = (() => {
     const extra = key => {
       const record = (done || []).filter(t => t.room_id === room.id && t.task_key === key && Math.abs(diff(flip, t.cycle)) <= PLAN_WIN)
         .sort((a,b) => Math.abs(diff(flip,a.cycle)) - Math.abs(diff(flip,b.cycle)))[0];
-      return { key, date: record?.moved_to, pinned: !!record?.moved_to, status: record?.status };
+      return { key, date: record?.moved_to, pinned: !!record?.moved_to, status: record?.status, doneAt: record?.done_at };
     };
     const pulls = list.filter(t => /deleaf|leaf pull|defoliat/i.test(t.text));
     return {
@@ -3499,6 +3506,45 @@ const CM = (() => {
       if (hits.length) conflicts.set(d, hits);
     }
     return { conflicts, doubles };
+  }
+  // Compare posted site activity with actual room records and the calendar.
+  // One site's Deleaf/Harvest entry can cover several tasks. It never closes one.
+  function crewChecks(rows, period) {
+    const { from, through, days } = period, out = [];
+    const shifts = new Map(days.map(x => [x.site + x.day, x.sources]));
+    for (const row of rows) {
+      const { room, RN } = row;
+      function add(ri, kind, dates, task, metrc = false) {
+        if (!metrc && task?.status === 'skipped') return;
+        const state = task?.status;
+        const stamp = ['done','progress'].includes(state) ? Date.parse(task.doneAt) : NaN;
+        const tick = Number.isFinite(stamp) ? todayLA(new Date(stamp)) : null;
+        const inside = d => isDay(d) && d >= from && d <= through;
+        const shown = [...new Set(dates.filter(inside))].sort(cmpDay);
+        if (!shown.length && !inside(tick)) return;
+        const status = state === 'done' ? 'Checked off' : state === 'progress' ? 'In progress' : '';
+        const record = [metrc ? 'Metrc harvest' : '', status && status + (tick ? ' ' + short(tick) : '')].filter(Boolean).join(' · ')
+          || (task?.estimate ? 'Estimate only' : 'No room confirmation');
+        const evidence = shown.map(d => ({ d, sources: shifts.get(room.site + d) || [] }));
+        if (inside(tick) && !shown.includes(tick)) evidence.push({ d:tick, sources:shifts.get(room.site + tick) || [], tick:true });
+        out.push({ id:room.id, room:room.name, ri, kind, task:task?.key, d:shown[0] || tick, record, evidence });
+      }
+      RN.runs.forEach((r,ri) => {
+        if (r.kind === 'next' || !r.harvest) return;
+        const hv = r.harvest, cal = r.calendar;
+        if (hv.src === 'metrc') add(ri, 'Harvest', [hv.d,...(r.crop?.days || []),hv.last], cal?.harvest, true);
+        else if (r === RN.cur) add(ri, 'Harvest', [row.V.C.harvestDate || hv.planned || hv.d], cal?.harvest);
+        // Do not reconstruct unrecorded pulls on past runs from today's template.
+        for (const t of cal?.pulls || []) {
+          const leaf = row.leaves.find(l => l.ri === ri && l.task === t.key);
+          if (!leaf && !['done','progress'].includes(t.status)) continue;
+          const a = leaf?.d || t.date;
+          const z = leaf?.z || (['S','O'].includes(room.site) && addDays(a,1) < hv.d ? addDays(a,1) : a);
+          add(ri, 'Leaf pull', [a,z], t);
+        }
+      });
+    }
+    return out.sort((a,b) => cmpDay(b.d,a.d) || a.room.localeCompare(b.room));
   }
   const crewConflicts = jobs => crewBookings(jobs).conflicts;
   // Each candidate includes the whole run through its final trim day, even off screen.
@@ -5193,7 +5239,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, crewDiff, crewChanges, crewBookings, crewConflicts, crewDelays, crewSuggest, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
 })();
@@ -5966,6 +6012,7 @@ async function tsLoad() {
   const ok = !r.error && !!(r.data && r.data.active);
   if (ok === S.tsOk) return;
   S.tsOk = ok;
+  if (S.schedule) scheduleSoon();
   if (/(?:^#|&)timesheets\b/.test(location.hash)) route(); else topNav();
 }
 function tsShow(on) {
@@ -10276,7 +10323,67 @@ function scheduleSoon() {
     renderSchedule();
   }, 160);
 }
+// No employee data in Schedule. The grouped read uses this sign-in's Timesheets
+// views. A failed read must never look like a day with no hours.
+const canCheckTime = () => S.tsOk && !S.me?.preview;
+let scTime = null;
+async function scheduleTimeLoad(force) {
+  if (!canCheckTime()) { scTime = null; return; }
+  const today = CM.todayLA();
+  if (scTime && scTime.user === S.me && scTime.day === today && (scTime.busy || (!force && Date.now() - scTime.at < 5 * 60e3))) return;
+  const entry = scTime = { user:S.me, day:today, busy:true, period:null };
+  try {
+    const { data, error } = await sb.rpc('cult_schedule_timesheets');
+    if (!error && data?.through === today && data.from === CM.addDays(today,-28) && Array.isArray(data.days) &&
+        data.days.every(x => x && Array.isArray(x.sources) && x.sources.length && CM.isDay(x.day))) entry.period = data;
+  } catch { /* Keep the schedule usable when the time feed is offline. */ }
+  entry.busy = false;
+  entry.at = Date.now();
+  if (entry === scTime && S.schedule) {
+    const pending = $('pop').querySelector('[data-time-pending]');
+    if (pending) {
+      const { room, key } = pending.dataset, x = S.otCtx.get(room);
+      pending.outerHTML = x ? scheduleTimeCard(x,key,+key.slice(1),today) : '';
+      const pop = $('pop');
+      if (pop.getBoundingClientRect().bottom > innerHeight - 8) pop.style.top = Math.max(8,innerHeight - pop.offsetHeight - 8) + 'px';
+    }
+    scheduleSoon();
+  }
+}
+function scheduleTimeRows(check) {
+  const labels = { gusto:'Gusto hours', sheet:'Crew sheet', correction:'Off-cycle hours', open:'Shift still open', check:'Check job location' };
+  return check.evidence.map(e => {
+    const text = e.sources.map(k => labels[k]).filter(Boolean).join(' · ') || 'No matching hours visible';
+    const kind = e.sources.some(k => ['gusto','sheet','correction'].includes(k)) ? 'sc-hours' : !e.sources.length ? 'sc-missing' : '';
+    return `<div class="sc-clock-row"><span>${CM.short(e.d)}${e.tick ? ' log date' : ''}</span><span class="${kind}">${esc(text)}</span></div>`;
+  }).join('');
+}
+function scheduleTimeList(rows) {
+  const period = scTime?.user === S.me && scTime.period;
+  if (!period) return scheduleDialog('Check timesheets', 'Timesheets unavailable', '<p>Refresh Schedule to try again. Room records are unchanged.</p>');
+  const checks = CM.crewChecks(rows, period);
+  const list = checks.map(c => `<article class="sc-clock"><b>${esc(c.room)} · ${c.kind}</b><div>${esc(c.record)}</div>${scheduleTimeRows(c)}</article>`).join('');
+  const scope = period.sheets ? 'Includes crew sheets.' : 'Crew sheets are outside this Timesheets view.';
+  const empty = period.days.length ? '' : '<p><b>No Deleaf/Harvest entries visible for these sites and dates.</b></p>';
+  scheduleDialog('Deleaf/Harvest · ' + CM.short(period.from) + ' to ' + CM.short(period.through),
+    'Both tasks use the same job code. Site hours alone cannot confirm which room was worked.',
+    `<p>Saved dates and hours visible to you. ${scope} Log dates show when room updates were entered.</p>` + empty +
+    (list || '<p>No recent leaf pulls or harvests on this schedule.</p>'));
+}
+function scheduleTimeCard(x, key, index, today) {
+  if (!canCheckTime() || !scTime || scTime.user !== S.me || scTime.day !== today || !['h','l'].includes(key[0])) return '';
+  const leaf = key[0] === 'l', item = (leaf ? x.L.leaves : x.L.bars)[index];
+  const d = leaf ? item.d : item.harvest;
+  if (!d || d > today) return '';
+  if (scTime.busy) return `<div class="sc-clock" data-time-pending data-room="${esc(x.id)}" data-key="${esc(key)}">Checking timesheets…</div>`;
+  if (!scTime.period) return '<div class="sc-clock">Timesheets unavailable. Refresh to retry.</div>';
+  const c = CM.crewChecks([x],scTime.period).find(t => t.ri === item.ri &&
+    (leaf ? t.kind === 'Leaf pull' && t.task === item.task : t.kind === 'Harvest'));
+  if (!c) return '';
+  return `<div class="sc-clock"><b>${esc(c.record)}</b><div>Deleaf/Harvest · site activity only</div>${scheduleTimeRows(c)}${scTime.period.sheets ? '' : '<div>Crew sheets outside this view</div>'}</div>`;
+}
 function scheduleLoad(force) {
+  scheduleTimeLoad(force);
   for (const room of S.rooms) {
     loadHistory(room.id, force);
     if (force || !S.runsBy[room.id]?.busy) loadRuns(room, force).then(ok => { if (ok && S.schedule) scheduleSoon(); });
@@ -10420,7 +10527,8 @@ function renderSchedule() {
     ${scheduleEditor() ? '<button class="btn" id="sc-history" type="button">History &amp; restore</button>' : ''}</div>
     <div class="sc-key"><strong aria-live="polite" title="Conflicts include all tasks. Select a red dot to see the work involved.">${esc(info)}</strong>
     ${ready && after.size ? jump([...after.keys()][0], 'First overlap') : ''}${ready && drying.length ? jump(drying[0][0], `Dry room · ${ovxDays(drying.length)}`) : ''}
-    ${ready && doubles.size ? `<button type="button" id="sc-doubles" aria-haspopup="dialog">Double trims · ${ovxDays(doubles.size)}</button>` : ''}<span class="grow"></span>
+    ${ready && doubles.size ? `<button type="button" id="sc-doubles" aria-haspopup="dialog">Double trims · ${ovxDays(doubles.size)}</button>` : ''}
+    ${canCheckTime() ? `<button type="button" id="sc-timesheets" aria-haspopup="dialog"${!ready || scTime?.busy ? ' disabled' : ''}>Check timesheets</button>` : ''}<span class="grow"></span>
     <div class="sc-filters" role="group" aria-label="Show task types on the timeline">
       <button type="button" data-stage="all">All</button>
       <button type="button" data-stage="flower" class="swatch" style="--sw:var(--flower)">Flower</button>
@@ -10493,6 +10601,7 @@ function renderSchedule() {
     if (left < 0 || left + OT_DW > w.clientWidth - grid.querySelector('.ot-rh').offsetWidth) otToday(to);
   };
   const staffing = ready && doubles.size ? scheduleStaffing(doubles, byId) : '';
+  if ($('sc-timesheets')) $('sc-timesheets').onclick = () => scheduleTimeList(baseline);
   if ($('sc-doubles')) $('sc-doubles').onclick = () => scheduleDialog('Double trims',
     'Plan extra staff about a week ahead. Three or more trims on the same day count as a conflict.', staffing);
   if ($('sc-apply')) $('sc-apply').onclick = () => scheduleReview(rows, signature, before.size, after, added, diff, staffing);
@@ -11267,6 +11376,7 @@ function otOpen(t) {
   }
   if (!h) return;
   const field = scheduleField(X,k,today);
+  h += scheduleTimeCard(X,k,i,today);
   h += scheduleDateForm(field);
   showPop(h, t, { card: true });
   const form = $('pop').querySelector('form.sc-date');
@@ -16015,6 +16125,7 @@ function demoClient(D) {
       else { const i = T.cult_photos.findIndex(x => x.id === a.p_id); if (i >= 0) phGone.push(T.cult_photos.splice(i, 1)[0]); } return { ok: true }; },
     cult_whoami: () => ({ view: true, work: true, edit: true, lists: true, yields: true, listed: true, email: PV, live: true, ...(D.whoami || {}) }),
     ts_me: () => ({ email: PV, active: true, views: [], grants: [], is_admin: false, ...(D.ts_me || {}) }),
+    cult_schedule_timesheets: () => D.schedule_timesheets || { from:CM.addDays(CM.todayLA(),-28), through:CM.todayLA(), days:[], sheets:false },
     cult_session_state: () => D.session || { live: true, view: true, removed: false },
     cult_people_sessions: a => { const L = (D.sessions || {})[a.p_user] || []; return { total: L.length, rows: L }; },
     cult_people_signout: a => { D.sessions = D.sessions || {}; const L = D.sessions[a.p_user] || [], keep = L.filter(x => (a.p_session ? x.id !== a.p_session : x.current)), now = new Date().toISOString();

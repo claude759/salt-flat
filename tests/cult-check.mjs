@@ -1617,6 +1617,37 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       assert.deepEqual([CM.crewClear(order,1).delays,CM.crewDelays(order,1,true),CM.crewDelays(order,1),CM.crewPreview(order,1,true,2).delays],
         [{ A:1 },{ A:1 },{ A:1 },{ A:1 }], 'prefer fewer double trims for equal delays regardless of room order'); n++;
     }
+    // Room evidence and timesheet activity are independent. A checkoff may happen on another LA date.
+    {
+      const clock = { from:day(0), through:day(5), days:[
+        { site:'S', day:day(1), sources:['gusto'] }, { site:'S', day:day(2), sources:['sheet'] },
+        { site:'S', day:day(4), sources:['open'] }, { site:'F', day:day(2), sources:['check'] }
+      ] };
+      const task = { key:'p', date:day(1), status:'done', doneAt:day(4)+'T03:00:00Z' };
+      const run = { kind:'cur', harvest:{ d:day(7), src:'plan' }, calendar:{ pulls:[task], harvest:{} } };
+      const row = { room:{ site:'S', id:'S1', name:'One' }, RN:{ cur:run, runs:[run] }, V:{ C:{} },
+        leaves:[{ ri:0, task:'p', d:day(1), z:day(2) }] };
+      const saved = JSON.stringify([row,clock]);
+      const [leaf] = CM.crewChecks([row],clock);
+      assert.deepEqual([leaf.record,leaf.evidence],['Checked off 1/4',[
+        { d:day(1),sources:['gusto'] },{ d:day(2),sources:['sheet'] },{ d:day(3),sources:[],tick:true }
+      ]], 'two days of crew activity stay distinct from a later room checkoff'); n++;
+      assert.equal(JSON.stringify([row,clock]),saved,'checking timesheets never changes room dates or time records'); n++;
+      task.status='open';
+      const other = { ...row, room:{ site:'F', id:'F2', name:'Two' } };
+      const recent = CM.crewChecks([row,other],clock);
+      assert.deepEqual(recent.map(t=>[t.record,t.evidence.map(e=>e.sources)]),
+        [['No room confirmation',[['gusto'],['sheet']]], ['No room confirmation',[[],['check']]]],
+        'same-site time cannot verify a specific room and another site never supplies a match'); n++;
+      task.status='skipped';
+      assert.deepEqual(CM.crewChecks([row],clock),[],'skipped pulls and future harvests do not need checking'); n++;
+      run.harvest = { d:day(1), last:day(4), src:'metrc' };
+      run.kind='past';
+      run.calendar.harvest={ status:'done', doneAt:day(4)+'T03:00:00Z' };
+      const [record] = CM.crewChecks([row],clock);
+      assert.deepEqual([record.record,record.evidence.map(e=>[e.d,e.sources])],['Metrc harvest · Checked off 1/4',
+        [[day(1),['gusto']],[day(4),['open']],[day(3),[]]]], 'Metrc dates remain authoritative even without closed shifts or with gaps'); n++;
+    }
     const block = { jobs: [job('A',day(0)), job('B',day(0)), job('C',day(1))] };
     const preview = [block, future('x','A',day(0)), future('y','B',day(2))];
     assert.deepEqual(CM.crewClear(preview, 2), { delays: { x: 2, y: 1 }, limit: 2, complete: true },
@@ -1948,6 +1979,18 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ok(['leaf','harvest','clean','dry'].every(k => html.includes(`.hide-${k} .ot-${k}:not(.ot-hit)`))
       && html.includes('.hide-trim :is(.ot-m,.ot-ml).trim:not(.ot-hit)'), 'selected conflicts reveal hidden jobs and trim captions');
   }
+  const timeRead = readFileSync(new URL('../supabase/cult-schedule-timesheets.sql', import.meta.url), 'utf8');
+  ok(timeRead.includes('stable security invoker') && timeRead.includes('public.cult_can_view() is not true') &&
+    timeRead.includes('public.cult_preview_site() is not null') && timeRead.includes("public.ts_me()->>'active'") &&
+    timeRead.includes('code = any(public.cult_my_sites())') && timeRead.includes('from public, anon, authenticated;') &&
+    !/security definer|insert into|update public|delete from|employee_name|employee_uuid|distro_shifts/i.test(timeRead),
+    'the time comparison respects both apps, row policies, facility scope and Grower view without writing');
+  ok(timeRead.includes('jsonb_array_elements(d.shifts)') && timeRead.includes("s#>>'{job,title}'") &&
+    timeRead.includes("d.region = 'CA'") && timeRead.includes("s->>'worked_min'") && timeRead.includes('public.crew_board(') &&
+    timeRead.includes('public.crew_board_missed(') && timeRead.includes("'site',code,'day',day,'sources',sources") &&
+    scheduleUI.includes('scheduleTimeList(baseline)') && scheduleUI.includes('scheduleTimeCard(X,k,i,today)') &&
+    scheduleUI.includes('S.tsOk && !S.me?.preview') && !scheduleUI.includes(".from('ts_days')"),
+    'Schedule shows only grouped site activity in the saved-date review and the relevant task cards');
   const approval = readFileSync(new URL('../supabase/cult-schedule.sql', import.meta.url), 'utf8');
   ok(scheduleUI.includes('Apply suggested schedule') && scheduleUI.includes("scheduleConfirm(view, 'Confirm and save', 'cult_schedule_apply'")
     && scheduleUI.includes("scheduleConfirm(view, 'Confirm restore', 'cult_schedule_restore'") && scheduleUI.includes('!S.me.preview'),
