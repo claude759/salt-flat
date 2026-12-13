@@ -1514,14 +1514,17 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Include authorized crew sheets and off-cycle entries through the existing board functions. Show when crew
     sheets are outside this viewer's scope. Return only dates, facility codes, source flags and coverage.
   - Each site has one drying room, occupied from harvest until the first day of trim. A new harvest at
-    that site can use it on the first trim day. Highlight overlapping drying bars separately from crew work.
+    that site can use it on the first trim day. Different sites can dry simultaneously. Group conflicts
+    by facility, show each competing reservation through the day before trim and underline its full span
+    including harvest. Keep the editable drying start separate from the day the room is reserved.
   - Suggest delays tries automatic starts zero to three days later. Use the same three-day ceiling for dragging
     and arrow keys. Fixed keeps starts in place. The default leaf pull window is two days either way relative
     to the run. Fixed keeps pulls on their target day. Keep both days of a two-day pull together.
     Leave saved, skipped, completed, already moved and in-progress tasks alone. Try nearby pulls together.
   - **Preview limits** (updated 2026-12-13). Show Max run start delay (default +3d), Leaf pull window
     (Fixed through ±5d, default ±2d) and fixed harvest timing. Undo restores the previous suggestion and
-    its limits. Wider leaf pull windows remain hypothetical. The manual editor and save limits are unchanged.
+    its limits. Mark leaf pull windows wider than two days each way as what-if only. The manual editor
+    and save limits are unchanged.
   - No new overlap days starts checked. Favor clearing dry room conflicts and penalize crowded dates.
     The bounded search can return a partial improvement. Show any remaining conflicts, including fixed dates
     with conflicting movable work. Suggestions, manual changes, undo and reset affect this tab only.
@@ -1549,7 +1552,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     with the preceding harvest and preserve manually set dates. Count only work inside the year. The last
     run can be partial. Never split a two-day pull to optimize the last day.
     Compare the entire year when adjusting near-term dates, then test additional delays at later turnovers
-    and place pulls across the year. The search is bounded. Use only guaranteed near-term work for the
+    and place pulls across the year. Try redistributing holds between consecutive loads while protecting
+    the original dates from new overlaps. Search both ways in harvest order and keep several alternatives
+    at each step. Stop when the holds settle or after six rounds. Use only guaranteed near-term work for the
     coverage lower bound. Keep generated runs, their date edits and all suggestions in preview. They
     never create room plans or task records. Independent edits to existing plans keep their normal review.
   - **Fixed harvest timing** (2026-12-13). Suggest delays may hold each automatic future room load by
@@ -1567,7 +1572,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     whole batch only if the affected records are unchanged and still eligible. No messages are sent.
   - On Schedule (2026-12-12) the harvest takes its own day, with the date under a basket. Use scissors on
     the purple trim block and a leaf on each green pull with the flower day below it. Use the same icons in
-    the legend. Omit clone cuts from Schedule and its cards. Leave them in the room records and Overview.
+    the legend. Each trim has one control with scissors and a plain date beside it. Only the colored bar
+    spans booked days. Clicking the date opens the same card. Omit clone cuts from Schedule and its cards.
+    Leave them in the room records and Overview.
     A red dot below the date selects only that day's crew and dry room conflicts.
     Highlight the booked tasks and their rooms in red,
     including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.

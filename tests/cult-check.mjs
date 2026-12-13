@@ -1534,6 +1534,18 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         held[0].delay + held[1].delay === 4, 'the planner can hold two successive loads separately without extending either flower cycle');
       assert.equal(CM.crewConflicts([moved,...cluster.slice(1).map(x=>CM.crewRoom(x,today))].flatMap(x=>x.jobs)).size,0,
         'the two load changes clear both clusters'); n++;
+      // The next harvest fits only at +2, the one after that only at +3.
+      // Holding the second load by three days works first. Neither changing
+      // that hold alone nor adding two more days to the first can finish it.
+      const firstHarvest = row.RN.next[0].harvest.d;
+      const occupied = [blocker('A',firstHarvest),blocker('B',CM.addDays(firstHarvest,4)),
+        blocker('C',CM.addDays(second.harvest.d,1)),blocker('D',CM.addDays(second.harvest.d,5))];
+      const balanced = CM.crewPlan([full,...occupied],today,3,true,0);
+      const combined = CM.crewRoom(full,today,balanced.delays[room.id],{},balanced);
+      assert.deepEqual(combined.RN.next.slice(0,2).map(r=>r.delay),[2,1],
+        'rebalance consecutive load delays together while protecting clear days'); n++;
+      assert.equal(CM.crewConflicts([...combined.jobs,...occupied.flatMap(x=>CM.crewRoom(x,today).jobs)]).size,0,
+        'coordinated loads clear the conflict without pushing it to another room or run'); n++;
     }
     const q = later.RN.next[0];
     assert.deepEqual([original.base, later.movable, later.delay, q.flip.d, q.harvest.d, q.trim.a, q.trim.z],
@@ -1872,6 +1884,16 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const dryRun = id => future(id,id[0],day(0),'Dry room');
     assert.deepEqual(CM.crewPreview([drying,dryRun('A2')],3,true,2).delays, { A2: 1 }, 'one drying room per site is available again on trim day one'); n++;
     assert.deepEqual(CM.crewPreview([drying,dryRun('B2')],3,true,2).delays, {}, 'other sites have their own drying rooms'); n++;
+    {
+      const reservation = (id, start) => ({ jobs:Array.from({length:10},(_,i)=>job(id,day(start+i),'Dry room')) });
+      const sites = [reservation('A1',0),reservation('B1',0),reservation('C1',4)];
+      const load = { ...future('A2','A',day(7),'Dry room'), jobs:reservation('A2',7).jobs.map(j=>({...j,move:true})) };
+      const byDay = CM.crewBookings([...sites,load].flatMap(x=>x.jobs)).byType.get('Dry room');
+      assert.deepEqual([...byDay].map(([d,js])=>[d,...js.map(j=>j.id)]),[7,8,9].map(i=>[day(i),'A1','A2']),
+        'three days of dry room overlap involve only the two rooms at the same facility'); n++;
+      assert.deepEqual(CM.crewPreview([...sites,load],3,true,2).delays,{A2:3},
+        'start on the first free day at the site even while a different facility is still drying'); n++;
+    }
     const pull = { key: 'p', min: -2, max: 2 };
     const pair = [4,5].map(i => ({ ...job('S1',day(i),'Leaf pull'), pull }));
     const collision = [{ jobs: [...pair,job('A1',day(4),'Cleaning'),job('B1',day(5))] }];
@@ -2191,7 +2213,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     keys.slice(1).forEach(click);
     ok(shows(), 'choosing every task returns to All');
     ok(['leaf','harvest','clean','dry'].every(k => html.includes(`.hide-${k} .ot-${k}:not(.ot-hit)`))
-      && html.includes('.hide-trim :is(.ot-m,.ot-ml).trim:not(.ot-hit)'), 'selected conflicts reveal hidden jobs and trim captions');
+      && html.includes('.hide-trim .ot-m.trim:not(.ot-hit)'), 'selected conflicts reveal hidden jobs and trim captions');
   }
   const timeRead = readFileSync(new URL('../supabase/cult-schedule-timesheets.sql', import.meta.url), 'utf8');
   ok(timeRead.includes('stable security invoker') && timeRead.includes('public.cult_can_view() is not true') &&
@@ -2268,9 +2290,10 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // (2026-12-10, Gianni: "I want the on click trim popup to look more like these. Trim, drying, clone cuts need to stand out
   // more", "there should be more historical data as well")
   ok(/\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html) && /\.ot-m\{position:absolute;top:31px;height:18px;[^}]*background:var\(--gx-lit\)/.test(html)
-    && /\.ot-ml\{[^}]*border-radius:9px;color:var\(--gx-lit-t\);background:color-mix\(in srgb,var\(--gx-lit\) 16%,var\(--bg\)\)/.test(html)
+    && /\.ot-m span\{[^}]*color:var\(--gx-lit-t\)/.test(html) && !/\.ot-m span\{[^}]*background/.test(html)
+    && !html.includes('ot-ml') && /\$\{OT_ICON\.trim\}\$\{caption\}<\/div>/.test(scheduleUI)
     && /grid-auto-rows:54px/.test(html) && /<div class="ot-m trim\$\{k\}" style="left:\$\{m\.s\[0\]\}px;width:\$\{m\.s\[1\] - m\.s\[0\]\}px"/.test(html),
-    'drying and trim keep their full spans below flower and trim captions stay beside the bar');
+    'the trim bar spans booked days and owns a plain date caption with a single click target');
   ok(/function otCard\(o\)/.test(html) && /<button class="nm" type="button" data-otgo="\$\{esc\(o\.room\.id\)\}"/.test(html) && /showPop\(h, t, \{ card: true \}\);/.test(html)
     && /p\.classList\.toggle\('otp', !!\(o && o\.card\)\);/.test(html) && /const tr = ovTrim\(V, RN\), rows = ovNowRows\(V\);/.test(html)
     && /const otNow = \(V, sw\) => ovNowRows\(V\)\.map\(z => \(\{ name: z\.name, sw: sw\(z\.name\), right: ovPlantsWords\(z\) \}\)\);/.test(html)
