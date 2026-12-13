@@ -1491,7 +1491,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - Room cleaning is one projected day after the final harvest day. Show the cyan cleaning button above the
     drying bar. Cleaning moves with the run and has its own hover guides, day entry, card and preview date.
     Past cleaning dates are projections, with no completion assumed.
-  - Compare the same full set of dated runs through their last trim day. One harvest crew handles one harvest,
+  - Compare all dated work inside the forecast window. One harvest crew handles one harvest,
     cleaning or leaf pull per day across all sites. The trim crew can work alongside them in different rooms.
     Count each conflict date once and highlight only the jobs involved. Show fixed, cleared and new overlaps.
   - **Trim staffing** (2026-12-12). Count every day of each trim across sites. Two trims in different rooms
@@ -1538,6 +1538,18 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - **6 Lighter** (2026-12-13). Its harvest can share a day with one traveling crew task in a different
     room. Show an amber staffing note and ask the scheduler to check travel time. A third job still flags
     a conflict. Keep the usual room, drying, cleaning, leaf pull and trim rules. No hours are assumed.
+  - **Rolling 12-month forecast** (2026-12-13). On Schedule, show today in Los Angeles through the day
+    before its next anniversary. Include Feb 28 at the end of a forecast starting Feb 29. Keep the history
+    to the left. Month buttons jump to the first visible date of each month and count distinct conflict
+    days within the window. Refresh as the local date changes, including when returning to the tab.
+    Keep the existing room queue. Extend only rooms with a dated next run. Each later forecast uses the
+    room's flower duration, recurring tasks and turnaround, starting after cleaning. Shift downstream work
+    with the preceding harvest and preserve manually set dates. Count only work inside the year. The last
+    run can be partial. Never split a two-day pull to optimize the last day.
+    Compare the entire year when adjusting near-term dates, then test additional delays at later turnovers
+    and place pulls across the year. The search is bounded. Use only guaranteed near-term work for the
+    coverage lower bound. Keep generated runs, their date edits and all suggestions in preview. They
+    never create room plans or task records. Independent edits to existing plans keep their normal review.
   - Apply suggested schedule (2026-12-12) opens a review for room setup editors. Refresh the inputs and show
     each start, its downstream dates, leaf pull changes and remaining conflicts. Only Confirm and save writes.
     Save the original run key with the new flower date and each adjusted pull's calendar key with the approved

@@ -937,6 +937,11 @@
   .sc-head,.sc-key,.sc-msg,.sc-changes{margin-bottom:10px}
   .sc-key,.sc-cap,.sc-changes,.sc-msg{font-size:12px;color:var(--muted)}
   .sc-key .grow{flex:1}
+  .sc-months{display:flex;align-items:center;gap:4px;overflow-x:auto;padding-bottom:8px;scrollbar-width:thin;font-size:12px;white-space:nowrap}
+  .sc-months span{color:var(--muted);margin-right:4px}
+  .sc-months button{flex:1 0 auto;cursor:pointer;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);padding:7px 9px;font:inherit;font-variant-numeric:tabular-nums}
+  .sc-months button:hover,.sc-months button:focus-visible{border-color:var(--gx-tl-t);background:var(--panel2);outline-offset:-2px}
+  .sc-months b{margin-left:5px;color:var(--conflict)}
   .sc-limits{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;padding:10px 0;margin-bottom:10px;border-block:1px solid var(--line)}
   .sc-limit{display:grid;gap:6px;font-size:12px;font-weight:650;color:var(--text)}
   .sc-limit .seg{background:var(--panel);border-color:var(--line2)}
@@ -3250,7 +3255,7 @@ const CM = (() => {
     // room or past it (Metrc's day the clones were entered), else as the plan or the calendar has it
     const cutOf = (r, ri) => { if (!o.schedule && r.cut) mark('cut', r.cut.d, r.kind !== 'next' || r.cut.done ? 'done' : r.cut.late ? 'late' : '', r.n, ri); };
     for (const r of runs) {
-      const fl = r.flip && r.flip.d, N = name(r), ri = runs.indexOf(r);
+      const fl = r.flip && r.flip.d, N = (r.forecast ? 'Forecast · ' : '') + name(r), ri = runs.indexOf(r);
       if (r.cleaning && r.cleaning >= W0 && r.cleaning < W1) cleanings.push({ ri, d: r.cleaning });
       if (r.kind === 'next' || (r === cur && C.state === 'upcoming')) {
         const hv = r.harvest && r.harvest.d;
@@ -3353,7 +3358,7 @@ const CM = (() => {
   // Separate hard ordering errors from crew overlaps, which an editor can review and resolve.
   function crewCheck(old, row, edits, today) {
     const { runs } = row.RN;
-    if (runs.length !== old.RN.runs.length) return 'This would change which cycle a room plan belongs to. Check the room plan first.';
+    if (runs.filter(r=>!r.forecast).length !== old.RN.runs.filter(r=>!r.forecast).length) return 'This would change which cycle a room plan belongs to. Check the room plan first.';
     for (const e of edits) {
       if (crewDate(row,e.ri,e.kind,e.key) !== e.to) return 'This date would detach a task from its run. Check the flower and harvest dates.';
     }
@@ -3389,6 +3394,11 @@ const CM = (() => {
     }
     return '';
   }
+  // The window is the twelve calendar months starting today in Los Angeles.
+  // Date.UTC normalizes a Feb 29 anniversary to March 1 in a non-leap year.
+  function forecastThrough(today) {
+    return iso(Date.UTC(+today.slice(0,4) + 1, +today.slice(5,7) - 1, +today.slice(8,10)) - DAY);
+  }
   function crewRoom(x, today, days = 0, pullsByKey = {}, timing = {}) {
     const { room, V, RN } = x, id = room.id, site = room.site;
     const flex = Math.min(PULL_PREVIEW, timing.flex ?? PULL_LIMIT);
@@ -3411,17 +3421,17 @@ const CM = (() => {
     const movable = !!(auto && base > today && !(x.done || []).some(t => t.room_id === id &&
       Math.abs(diff(base,t.cycle)) <= PLAN_WIN && !/^(VEG|RUNOFF)\|/.test(t.task_key)));
     const delay = movable ? Math.max(0, Math.min(CREW_LIMIT, Math.round(days) || 0)) : 0;
-    const jobs = [], leaves = [];
+    const jobs = [], leaves = [], through = x.through;
     const book = (k, d, z, move, status, pull) => {
       if (status === 'skipped' || status === 'done') return;
-      for (let a = d; a <= z; a = addDays(a, 1)) if (a >= today) jobs.push({ id, site, d: a, start: d, k, move, pull,
+      for (let a = d; a <= z && (!through || a <= through); a = addDays(a, 1)) if (a >= today) jobs.push({ id, site, d: a, start: d, k, move, pull,
         // Only the 6 Lighter harvest can share a travel day. Its cleaning
         // and dry-room booking still require the normal full windows.
         short: id === 'IC' && site === 'I' && k === 'Harvest' });
     };
-    const runs = RN.runs.map((original, ri) => {
+    function project(original, ri) {
       const r = { ...original }, current = original === RN.cur;
-      const move = original === nx && movable;
+      const move = r.forecast ? r.movable : original === nx && movable;
       if (!r.harvest || !r.flip) return r;
       if (original === nx && auto) {
         const d = addDays(base, delay), hv = addDays(d, RN.usual.H - 1);
@@ -3430,6 +3440,11 @@ const CM = (() => {
         r.delay = delay;
       }
       const dates = r.calendar = calendar(r.flip.d), hvTask = dates.harvest;
+      // Forecast edits belong only to this ordinal run in this preview.
+      if (r.forecast) for (const e of r.edits) {
+        const task = e.kind === 'leaf' ? dates.pulls.find(t => t.key === e.key) : dates[e.kind];
+        if (task) Object.assign(task, { date:e.to, moved:true, pinned:true });
+      }
       if (((current && live) || r.kind === 'next') && (hvTask.moved || hvTask.pinned)) {
         const d = hvTask.date < today ? today : hvTask.date;
         r.harvest = { ...r.harvest, planned: hvTask.date, d, last: d };
@@ -3438,7 +3453,7 @@ const CM = (() => {
       // start has its own budget and must still clear turnover and cleaning.
       const initial = r.harvest.last || r.harvest.d;
       const closedStage = t => ['done','progress','skipped'].includes(t.status);
-      const eligible = ((current && live) || original === nx) && initial > today &&
+      const eligible = ((current && live) || original === nx || r.forecast) && initial > today &&
         (r.harvest.planned || initial) > today && r.harvest.src !== 'metrc' && !r.early?.length &&
         !hvTask.moved && !hvTask.pinned && r.trim?.src !== 'sheet' &&
         (!dates.clean.date || dates.clean.date > addDays(initial,1)) &&
@@ -3462,9 +3477,9 @@ const CM = (() => {
         for (const t of dates.pulls) {
           if (t.status === 'skipped' || t.date >= hv || t.date < r.flip.d) continue;
           const end = (site === 'S' || site === 'O') && addDays(t.date, 1) < hv ? addDays(t.date, 1) : t.date;
-          const flexible = t.key && !t.estimate && (move || current) && !t.moved && !t.pinned && t.date > today && !['progress','done'].includes(t.status);
+          const flexible = (!through || end <= through) && t.key && !t.estimate && (move || current || r.forecast) && !t.moved && !t.pinned && t.date > today && !['progress','done'].includes(t.status);
           const pull = flexible ? { key: id + ':' + ri + ':' + leaves.length,
-            min: Math.max(-flex, diff(t.date, today) + 1, diff(t.date, r.flip.d)), max: Math.min(flex, diff(end, hv) - 1) } : null;
+            min: Math.max(-flex, diff(t.date, today) + 1, diff(t.date, r.flip.d)), max: Math.min(flex, diff(end, hv) - 1, through ? diff(end,through) : flex) } : null;
           const offset = pull ? Math.max(pull.min, Math.min(pull.max, pullsByKey[pull.key] || 0)) : 0;
           const d = addDays(t.date, offset), z = addDays(end, offset);
           leaves.push({ ri, d, z, day: diff(r.flip.d, d) + 1, done: t.status === 'done', status: t.status, moved: t.moved || t.pinned, estimate: t.estimate,
@@ -3488,8 +3503,31 @@ const CM = (() => {
         if (j.k === 'Harvest' || j.k === 'Dry room' || (j.k === 'Cleaning' && !dates.clean.date) ||
             (j.k === 'Trim' && !dates.trim.pinned && !dates.trim.moved)) j.harvestFlex = true;
       }
+      if (r.forecast) for (let i=firstJob; i<jobs.length; i++) jobs[i].forecast = true;
       return r;
-    });
+    }
+    const runs = RN.runs.map(project);
+    // Only Schedule extends the queue. Never guess a date for an empty room
+    // or fill an intentional gap before an existing plan.
+    const { H, turn } = RN.usual;
+    while (through && H > 0) {
+      const prev = runs.at(-1);
+      if (prev?.kind !== 'next' || !prev.flip || !prev.harvest || !prev.cleaning) break;
+      const ri = runs.length, key = id + ':' + ri;
+      const first = [addDays(prev.harvest.last || prev.harvest.d, Math.max(2,turn)),addDays(prev.cleaning,1)].sort().pop();
+      if (first <= prev.flip.d || first <= today || first > through) break;
+      const edits = (x.forecastEdits || []).filter(e => e.ri === ri);
+      const pinned = edits.find(e => e.kind === 'plan');
+      const canDelay = !pinned && !(x.done || []).some(t => t.room_id === id &&
+        Math.abs(diff(first,t.cycle)) <= PLAN_WIN && !/^(VEG|RUNOFF)\|/.test(t.task_key));
+      const wait = canDelay ? Math.max(0,Math.min(CREW_LIMIT,timing.delays?.[key] || 0)) : 0;
+      const d = pinned?.to || addDays(first,wait);
+      if (d > through || d <= prev.flip.d) break;
+      const hv = addDays(d,H-1);
+      runs.push(project({ kind:'next', state:'planned', n:prev.n == null ? null : prev.n+1,
+        forecast:true, key, base:first, movable:canDelay, delay:wait, edits,
+        flip:{d,src:'forecast'}, harvest:{d:hv,last:hv,src:'plan'}, plan:null, cut:null, tr:null },ri));
+    }
     const cur = runs.find(r => r.kind === 'cur') || null, t = cur?.trim;
     const trim = t ? { d: t.a, z: t.z, src: t.src, st: t.done || (t.src === 'sheet' && t.z < today) ? 'done' : t.z < today ? 'late' : '' } : null;
     return { ...x, id, base, delay, movable, recent, leaves, jobs, trim, V: { ...V, C },
@@ -3507,9 +3545,9 @@ const CM = (() => {
         if (!r.flip || !prior?.flip) return;
         function add(kind,key,end,oldEnd) {
           const from = crewDate(old,ri,kind,key), to = crewDate(row,ri,kind,key);
-          if (!from || !to || (from === to && end === oldEnd)) return;
+          if (!from || !to || (row.through && from > row.through && to > row.through) || (from === to && end === oldEnd)) return;
           const direct = manual.find(e => e.room === row.id && e.ri === ri && e.kind === kind && e.key === key);
-          const suggested = kind === 'plan' && row.delay || kind === 'harvest' && r.harvestDelay ||
+          const suggested = kind === 'plan' && r.delay || kind === 'harvest' && r.harvestDelay ||
             kind === 'leaf' && row.leaves.some(l => l.ri === ri && l.task === key && l.offset);
           out.push({ room:row.id, ri, kind, key, from, to, end, oldEnd, source:direct?.suggested || suggested ? 'Suggested' : direct ? 'Manual' : 'Linked' });
         }
@@ -3529,7 +3567,7 @@ const CM = (() => {
     for (const x of rows) {
       const r = x.RN.next[0];
       if (x.delay) out.push({ kind: 'start', room: x.id, key: r.key, from: x.base, to: r.flip.d });
-      for (const l of x.leaves) if (l.offset) out.push({ kind: 'pull', room: x.id, key: l.task,
+      for (const l of x.leaves) if (l.offset && !x.RN.runs[l.ri]?.forecast) out.push({ kind: 'pull', room: x.id, key: l.task,
         cycle: l.cycle, from: l.target, to: l.d });
     }
     return out.sort((a,b) => cmpDay(a.to,b.to) || a.room.localeCompare(b.room));
@@ -3639,7 +3677,7 @@ const CM = (() => {
           if (b) harvests[row.id + ':' + next] = b;
           const trial = start || a || b ? crewRoom(inputs[index], today, start, {}, { flex, harvests }) : row;
           if (start || a || b) {
-            if (crewCheck(row,trial,[],today)) continue;
+            if (crewCheck(row,trial,inputs[index].forecastEdits || [],today)) continue;
             if (a && row.movable && trial.RN.next[0].flip.d < addDays(trial.RN.cur.harvest.d,Math.max(2,row.RN.usual.turn))) continue;
           }
           variants.push({ id:row.id, delay:start, harvests, extra:a+b, jobs:trial.jobs });
@@ -3647,10 +3685,50 @@ const CM = (() => {
       }
       return variants;
     });
-    const plan = solve(options, protect, TRIM_CAP);
+    const solvePass = lists => solve(lists, protect, TRIM_CAP);
+    const firstPlan = solvePass(options);
+    // Seed the next pass with the coordinated near-term plan. Give each
+    // room alternatives at every subsequent turnover without taking the
+    // Cartesian product of six or seven cycles. Always compare the full
+    // calendar, including the shifted work after the selected run.
+    function refine(plan) {
+      if (!(cap || limit) || !rooms.some(row => row.RN.next.some(r => r.forecast))) return plan;
+      const next = rooms.map((row,i) => {
+        const start = plan.delays[row.id] || 0;
+        const seed = options[i].find(v => v.delay === start && row.RN.runs.every((r,ri) => {
+          const key = row.id + ':' + ri;
+          return v.harvests[key] === plan.harvests[key];
+        }));
+        const variants = [options[i][0], { ...seed, seed:true }];
+        const input = inputs[i];
+        const current = crewRoom(input,today,start,{}, {flex,harvests:seed.harvests});
+        for (const r of current.RN.next) {
+          if (!r.forecast) continue;
+          const maxDelay = r.movable ? Math.min(CREW_LIMIT,cap) : 0;
+          const maxHarvest = r.harvestFlex && r.harvest.d <= row.through ? limit : 0;
+          for (let wait = 0; wait <= maxDelay; wait++) for (let hold = 0; hold <= maxHarvest; hold++) {
+            if (!wait && !hold) continue;
+            const delays = wait ? { [r.key]:wait } : {};
+            const harvests = hold ? { ...seed.harvests,[r.key]:hold } : seed.harvests;
+            const trial = crewRoom(input,today,start,{}, {flex,delays,harvests});
+            const moved = trial.RN.next.find(t => t.key === r.key);
+            if (!moved || moved.harvestDelay !== hold || crewCheck(current,trial,input.forecastEdits || [],today)) continue;
+            variants.push({ id:row.id, delay:start, delays, wait, harvests, extra:seed.extra+hold, jobs:trial.jobs });
+          }
+        }
+        return variants;
+      });
+      if (!next.some(list=>list.length > 2)) return plan;
+      const result = solvePass(next);
+      // Preserve the bound calculated over all legal near-term choices.
+      return result.then ? result.then(x=>({ ...x,proof:plan.proof })) : result;
+    }
+    if (firstPlan.then) return firstPlan.then(refine);
+    const plan = refine(firstPlan);
     if (!limit && solve === crewOptimize) return { delays:plan.delays, pulls:plan.pulls };
     return plan;
   }
+
   // Use the same placement routine when only flat jobs are available.
   function crewPreview(rooms, cap, protect, flex) {
     const { fixed, options } = crewOptions(rooms,cap);
@@ -3675,7 +3753,9 @@ const CM = (() => {
   function crewCapacity(options) {
     const windows = [];
     for (const list of options) {
-      const alternatives = list.map(v => v.jobs.filter(j => !j.short && j.k !== 'Trim' && j.k !== 'Dry room')
+      // Later projections can take independent delays. The enumerated
+      // near-term windows alone supply a guaranteed lower bound.
+      const alternatives = list.map(v => v.jobs.filter(j => !j.forecast && !j.short && j.k !== 'Trim' && j.k !== 'Dry room')
         .map(j => [addDays(j.d, j.pull?.min || 0), addDays(j.d, j.pull?.max || 0)]));
       const required = Math.min(...alternatives.map(a => a.length));
       for (let i = 0; i < required; i++) {
@@ -3821,7 +3901,7 @@ const CM = (() => {
       for (let i = 0; i < picks.length; i++) {
         const c = picks[i], busy = occupied[i];
         busy.fill(0);
-        delay += c.v.delay;
+        delay += c.v.delay + (c.v.wait || 0);
         harvest += c.v.extra;
         for (const j of c.jobs) {
           const t = j.day;
@@ -3881,7 +3961,8 @@ const CM = (() => {
     }
     let best = evaluate(base,true);
     const chosen = () => ({
-      delays:Object.fromEntries(best.picks.filter(c=>c.v.delay).map(c=>[c.v.id,c.v.delay])),
+      delays:Object.assign(Object.fromEntries(best.picks.filter(c=>c.v.delay).map(c=>[c.v.id,c.v.delay])),
+        ...best.picks.map(c=>c.v.delays)),
       harvests:Object.assign({},...best.picks.map(c=>c.v.harvests)),
       pulls:best.pulls
     });
@@ -3892,14 +3973,19 @@ const CM = (() => {
     // A small beam retains coordinated alternatives, including a seed with
     // every automatic start delayed. A single-room improvement can otherwise
     // block a better combination that needs several starts to move together.
+    const refining = choices.some(list=>list[1]?.v.seed);
+    if (refining) {
+      const seed = evaluate(choices.map(list=>list[1]));
+      if (seed && compare(seed,best) < 0) best = seed;
+    }
     const late = choices.map(row=>row.find(x=>x.v.delay===row.at(-1).v.delay));
     let beam = [best];
-    for (let pass=0; pass<2; pass++) {
+    for (let pass=0; pass<(refining ? 1 : 2); pass++) {
       for (let k=0; k<choices.length; k++) {
         const i = !pass ? choices.length-1-k : k;
         if (choices[i].length === 1) continue;
         const seen = new Set(), next = [];
-        if (!pass) beam.push({picks:late});
+        if (!pass && !refining) beam.push({picks:late});
         for (const s of beam) {
           const key = s.picks.map((c,j)=>j === i ? '-' : c.vi).join(',');
           if (seen.has(key)) continue;
@@ -3912,7 +3998,7 @@ const CM = (() => {
             next.push(test);
           }
         }
-        if (next.length) beam = next.sort(compare).slice(0,5);
+        if (next.length) beam = next.sort(compare).slice(0,refining ? 1 : 5);
       }
     }
     if (best !== originalPlan) best = evaluate(best.picks,false,true);
@@ -5446,7 +5532,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, HARVEST_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, HARVEST_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
 })();
@@ -10512,7 +10598,7 @@ function ovRoomsHTML(groups, today) {
   return h;
 }
 /* ----- Schedule. Keep the same day in view when the history extends the left edge. ----- */
-const OT_DW = 24, OT_DAYS = 182, OT_BACK = 52;
+const OT_DW = 24, OT_BACK = 52;
 // The legend and timeline share the same task symbols.
 const OT_ICON = {
   leaf: '<svg class="ot-icon leaf" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2C17 5 9 2 5 9c-1.5 2.7-1 5.6.1 7.6C8 13.3 12 11.3 17 8 12.3 12.8 5 16.6 2 21l1.8 1.2 3.4-4C16 23 22 14 22 2Z"/></svg>',
@@ -10523,6 +10609,13 @@ const OT_ICON = {
 // Session-only previews. Recalculate from source runs, including fixed work from earlier harvests.
 const sched = { search:null, proof:null, limits:null, cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, harvest: 0, protect: true, overlap: null, delays: {}, pulls: {}, harvests: {}, manual: [], undo: [], signature: '', message: '', drag: null, panels: new Set(), stages: [] };
 let scheduleTimer;
+function scheduleRollover() {
+  if (!S.schedule || document.hidden) return;
+  const grid = document.querySelector('#ov-tl .ot-g');
+  if (grid && grid.dataset.today !== CM.todayLA()) scheduleSoon();
+}
+setInterval(scheduleRollover, 60e3);
+document.addEventListener('visibilitychange',scheduleRollover);
 function scheduleSoon() {
   clearTimeout(scheduleTimer);
   scheduleTimer = setTimeout(() => {
@@ -10598,8 +10691,9 @@ function scheduleLoad(force) {
   }
 }
 function scheduleData(today) {
+  const through = CM.forecastThrough(today);
   const inputs = ovRooms(today).map(g => ({ site: g.site, rooms: g.rooms.filter(x => x.room.active !== false)
-    .map(x => ({ ...x, done: S.done })) })).filter(g => g.rooms.length);
+    .map(x => ({ ...x, done: S.done, through })) })).filter(g => g.rooms.length);
   const baseline = inputs.flatMap(g => g.rooms.map(x => CM.crewRoom(x, today)));
   const pending = baseline.some(x => [S.hist[x.id], S.runsBy[x.id]].some(e => !e || e.busy || !e.at));
   const failed = baseline.filter(x => S.hist[x.id]?.err || S.runsBy[x.id]?.err);
@@ -10611,17 +10705,19 @@ function scheduleData(today) {
 const scheduleEditor = () => !!(S.me?.edit && !S.me.preview);
 const SC_LABEL = { plan: 'Future start', flip: 'Flower start', leaf: 'Leaf pull', harvest: 'Harvest', clean: 'Room cleaning', dry: 'Drying start', trim: 'Trim start' };
 function scheduleInput(x, today, edits) {
-  if (!edits.some(e => e.room === x.room.id)) return x;
-  const { room, plans, done } = CM.crewDraft(x.room, S.runsBy[x.room.id]?.plans || [], x.done, edits);
+  const own = edits.filter(e => e.room === x.room.id);
+  const forecastEdits = own.filter(e => e.forecast), real = own.filter(e => !e.forecast);
+  if (!real.length) return forecastEdits.length ? { ...x, forecastEdits } : x;
+  const { room, plans, done } = CM.crewDraft(x.room, S.runsBy[x.room.id]?.plans || [], x.done, real);
   const C = CM.cycle(room, x.V.P, today);
   const V = { ...x.V, room, C, T: CM.tasks(room, C, done, today) };
-  return { ...x, room, done, V, RN: runsOf(V, today, plans) };
+  return { ...x, room, done, V, forecastEdits, RN: runsOf(V, today, plans) };
 }
 function scheduleGroups(inputs, today, manual) {
   return inputs.map(g => ({ site: g.site, rooms: g.rooms.map(x => scheduleInput(x, today, manual)) }));
 }
 function scheduleRows(groups, today) {
-  const timing = { flex:CM.PULL_PREVIEW, harvests:sched.harvests };
+  const timing = { flex:CM.PULL_PREVIEW, harvests:sched.harvests, delays:sched.delays };
   return groups.map(g => ({ site: g.site, rooms: g.rooms.map(x => CM.crewRoom(x, today, sched.delays[x.room.id], sched.pulls, timing)) }));
 }
 // Keep a room's pending suggestions when its dates are edited by hand. Repeated edits
@@ -10634,12 +10730,13 @@ function scheduleEdits(x, field, to) {
       from = edits[at].from;
       edits.splice(at, 1);
     }
-    if (date !== from) edits.push({ kind, ri, key, cycle, room: x.id, from, to: date, suggested, ...(trial ? { trial } : {}) });
+    if (date !== from) edits.push({ kind, ri, key, cycle, room: x.id, from, to: date, suggested, ...(x.RN.runs[ri]?.forecast ? { forecast:true, trial:true } : trial ? { trial } : {}) });
   }
   const r = x.RN.next[0];
   if (x.delay) put('plan', x.RN.runs.indexOf(r), r.key, x.base, x.base, r.flip.d, true);
   for (const l of x.leaves) if (l.offset) put('leaf',l.ri,l.task,l.cycle,l.target,l.d,true,Math.abs(l.offset) > CM.PULL_LIMIT);
   x.RN.runs.forEach((run,ri) => {
+    if (run.forecast && run.delay) put('plan',ri,run.key,run.base,run.base,run.flip.d,true,true);
     if (run.harvestDelay) put('harvest',ri,run.calendar.harvest.key,run.flip.d,CM.addDays(run.harvest.d,-run.harvestDelay),run.harvest.d,true,true);
   });
   put(field.kind,field.ri,field.key,field.cycle,field.from,to);
@@ -10736,8 +10833,24 @@ function scheduleCoverage(proof, extra, conflicts, byId) {
 }
 
 function scheduleTrial(rows) {
-  return !!sched.limits || sched.manual.some(e => e.trial || e.suggested) || rows.some(x => x.RN.runs.some(r => r.harvestDelay) ||
+  return !!sched.limits || sched.manual.some(e => e.trial || e.suggested) || rows.some(x => x.RN.runs.some(r => r.harvestDelay || (r.forecast && r.delay)) ||
     x.leaves.some(l => Math.abs(l.offset) > CM.PULL_LIMIT));
+}
+// Each button includes just the portion of its month inside the rolling window.
+function scheduleMonths(today,finish,conflicts) {
+  const counts = new Map();
+  for (const d of conflicts?.keys() || []) {
+    const key = d.slice(0,7);
+    counts.set(key,(counts.get(key) || 0) + 1);
+  }
+  let buttons = '';
+  for (let d = today; d <= finish; d = ckNextMonth(d.slice(0,7)) + '-01') {
+    const month = TL_MON[+d.slice(5,7)-1], n = counts.get(d.slice(0,7)) || 0;
+    const title = month + ' ' + d.slice(0,4) + (conflicts ? ' · ' + n + ' conflict ' + (n === 1 ? 'day' : 'days') : '');
+    const year = d === today || d.slice(5,7) === '01' || d.slice(0,7) === finish.slice(0,7);
+    buttons += `<button type="button" data-month="${d}" title="${title}" aria-label="${title}">${month.slice(0,3)}${year ? ' ’' + d.slice(2,4) : ''}${n ? `<b>${n}</b>` : ''}</button>`;
+  }
+  return `<nav class="sc-months" aria-label="Jump to month"><span>Conflict days</span>${buttons}</nav>`;
 }
 function renderSchedule() {
   const today = CM.todayLA(), el = $('view-rooms');
@@ -10751,7 +10864,9 @@ function renderSchedule() {
   }
   const prepared = scheduleGroups(inputs, today, sched.manual), groups = scheduleRows(prepared, today);
   const rows = groups.flatMap(g => g.rooms), byId = new Map(rows.map(x => [x.id, x]));
-  const jobs = rows.flatMap(x => x.jobs), changed = rows.filter(x => x.delay);
+  const jobs = rows.flatMap(x => x.jobs);
+  const starts = rows.flatMap(x => x.RN.next.filter(r => r.flip && r.flip.d <= x.through).map(r => ({ x, r })));
+  const changed = starts.filter(({r}) => r.delay);
   const before = CM.crewConflicts(baseline.flatMap(x => x.jobs)), { conflicts: after, doubles, shared:shortDays, extra } = CM.crewBookings(jobs);
   const shiftsList = rows.flatMap(x => x.leaves.filter(l => l.offset).map(l => ({ ...l, room: x.room }))).sort((a,b) => a.d.localeCompare(b.d));
   const later = rows.flatMap(x => x.RN.runs.filter(r => r.harvestDelay).map(r => ({ room:x.room, days:r.harvestDelay, to:r.harvest.d })));
@@ -10767,27 +10882,31 @@ function renderSchedule() {
   const shared = [...fixed.keys()].filter(d => after.get(d).some(canMove));
   const counts = [changed.length && `${changed.length} run start${changed.length === 1 ? '' : 's'}`,
     later.length && `${later.length} harvest${later.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
-  const finish = jobs.reduce((z, j) => j.d > z ? j.d : z, today);
+  const finish = CM.forecastThrough(today);
+  const missing = rows.filter(x => !x.RN.next.some(r => r.flip));
   const any = jobs.some(canMove);
   const info = failed.length ? `Incomplete data · ${failed.map(x => x.room.name).join(', ')} · Refresh to retry` : pending ? 'Loading room history and plans…'
     : `${preview ? before.size + ' → ' : ''}${after.size} conflict days · ${fixed.size} fixed`;
   const panel = (id, title) => `<div class="sc-list"><button type="button" aria-controls="${id}" aria-expanded="${sched.panels.has(id)}">${title}</button><div id="${id}"${sched.panels.has(id) ? '' : ' hidden'}>`;
   const jump = (d, label) => `<button class="lnk" type="button" data-jump="${d}">${esc(label)}</button>`;
-  const shifts = rows.map(x => {
-    const r = x.RN.next[0], d = r?.flip?.d;
-    const original = baseline.find(y => y.id === x.id).RN.next[0]?.flip?.d;
-    const days = d && original ? CM.diff(original,d) : 0;
+  const stageDate = d => !d ? '–' : d <= finish ? jump(d,CM.wday(d)) : CM.short(d) + '/' + d.slice(2,4);
+  const shifts = starts.map(({x,r}) => {
+    const d = r.flip.d, ri = x.RN.runs.indexOf(r);
+    const original = baseline.find(y => y.id === x.id).RN.runs[ri]?.flip?.d;
+    const days = original ? CM.diff(original,d) : 0;
     const manual = scheduleEditor() && d > today;
-    const plan = manual || x.movable ? `<input type="date" data-start="${esc(x.id)}" aria-label="${esc(x.room.name)} preview start" min="${manual ? CM.addDays(today,1) : x.base}" max="${manual ? CM.addDays(today,400) : CM.addDays(x.base, CM.CREW_LIMIT)}" value="${d}"${ready ? '' : ' disabled'}>` : d ? 'Fixed' : 'No start';
+    const start = scheduleStart(x,ri), label = x.room.name + ' · ' + (r.forecast ? 'Forecast · ' : '') + runName(r);
+    const canDelay = r.forecast ? r.movable : r === x.RN.next[0] && x.movable;
+    const plan = manual || canDelay ? `<input type="date" data-start="${esc(x.id)}" data-ri="${ri}" aria-label="${esc(label)} preview start" min="${manual ? CM.addDays(today,1) : start.base}" max="${manual ? finish : [finish,CM.addDays(start.base,CM.CREW_LIMIT)].sort()[0]}" value="${d}"${ready ? '' : ' disabled'}>` : 'Fixed';
     const history = 'Trim crew · 3 days' + (x.recent.length ? ' · Recent full trims (days) · ' + x.recent.join(', ') : '');
-    return `<tr${days ? ' class="shifted"' : ''}><th>${esc(x.room.name)}</th><td>${original ? jump(original, CM.wday(original)) : '–'}</td><td>${plan}</td><td>${days ? (days > 0 ? '+' : '') + days + 'd' : '–'}</td><td>${d ? CM.wday(r.harvest.d) : '–'}</td><td>${r?.cleaning ? jump(r.cleaning, CM.wday(r.cleaning)) : '–'}</td><td title="${esc(history)}">${r?.trim ? CM.short(r.trim.a) + ' to ' + CM.short(r.trim.z) + ' · ' + x.RN.usual.trimDays + 'd' : '–'}</td></tr>`;
+    return `<tr${days ? ' class="shifted"' : ''}><th>${esc(label)}</th><td>${original ? jump(original, CM.wday(original)) : '–'}</td><td>${plan}</td><td>${days ? (days > 0 ? '+' : '') + days + 'd' : '–'}</td><td>${stageDate(r.harvest?.d)}</td><td>${stageDate(r.cleaning)}</td><td title="${esc(history)}">${r.trim ? stageDate(r.trim.a) + ' to ' + CM.short(r.trim.z) + ' · ' + x.RN.usual.trimDays + 'd' : '–'}</td></tr>`;
   }).join('');
   const clashes = dates.map(d => {
     const status = fixed.has(d) ? 'Fixed' : !before.has(d) ? 'New' : !after.has(d) ? 'Cleared' : 'Overlap';
     const work = (after.get(d) || before.get(d)).map(j => `${esc(byId.get(j.id).room.name)} · ${j.k.toLowerCase()}`);
     return `<li>${jump(d, CM.wday(d))}<b class="${status.toLowerCase()}">${status}</b><span>${work.join(' &nbsp; / &nbsp; ')}</span></li>`;
   }).join('');
-  const h = `<div class="rhead sc-head"><div><h1>Schedule</h1><div class="sub">${rows.length} rooms · Current and next runs through ${CM.short(finish)}/${finish.slice(0, 4)}</div></div>
+  const h = `<div class="rhead sc-head"><div><h1>Schedule</h1><div class="sub">Rolling 12-month forecast · ${CM.short(today)}/${today.slice(0,4)} – ${CM.short(finish)}/${finish.slice(0,4)} · ${rows.length} rooms</div></div>
     <span class="grow"></span>
     <button class="btn" type="button" id="sc-undo" title="Undo the last preview change"${sched.undo.length ? '' : ' disabled'}>Undo${sched.undo.length ? ' (' + sched.undo.length + ')' : ''}</button>
     <button class="btn" type="button" id="sc-reset" title="Clear unsaved changes and show saved dates"${preview ? '' : ' disabled'}>Reset preview</button>
@@ -10818,20 +10937,22 @@ function renderSchedule() {
       <button type="button" data-stage="trim" class="task-key" style="--sw:var(--gx-lit)">${OT_ICON.trim}Trim</button>
     </div>
     <div class="sc-hits" aria-live="polite" hidden></div></div>
+    ${ready && missing.length ? `<div class="sc-msg">No next start for ${missing.map(x => esc(x.room.name)).join(', ')}. Set a start to forecast later runs.</div>` : ''}
     ${!trial ? '<div class="sc-msg">Suggestions are preview-only. Leaf pull and harvest limits apply after any run start delay.</div>' : ''}
     ${sched.message ? `<div role="status" class="sc-msg">${esc(sched.message)}</div>` : ''}
-    ${preview ? `<div class="sc-changes"><b>Preview only · ${preview} unsaved</b>${trial ? '<strong class="sc-try">Suggested dates cannot be saved.</strong>' : scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>${sched.manual.length ? 'Review changes' : 'Apply suggested schedule'}</button>` : ''}
+    ${preview ? `<div class="sc-changes"><b>Preview only · ${preview} unsaved</b>${trial ? '<strong class="sc-try">Forecast and suggested dates cannot be saved.</strong>' : scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>${sched.manual.length ? 'Review changes' : 'Apply suggested schedule'}</button>` : ''}
       <button type="button" class="sc-show" id="sc-show">What changed · ${diff.length} ${diff.length === 1 ? 'date' : 'dates'}</button>
       ${lastEdit ? `<span class="sc-latest">Last edit · ${esc(byId.get(lastEdit.room)?.room.name)} · ${SC_LABEL[lastEdit.kind]} ${CM.short(lastEdit.from)} → ${CM.short(lastEdit.to)}</span>` : ''}
       ${ready ? `<span>${cleared} cleared · ${added} new</span>${shared.length ? jump(shared[0], `Future work on ${shared.length} fixed conflict ${shared.length === 1 ? 'day' : 'days'}`) : after.size === fixed.size ? '<b>No conflicts for movable work</b>' : ''}` : ''}
       ${shiftsList.length ? `<button type="button" class="lnk" id="sc-see-pulls">${shiftsList.length} leaf pull changes ↓</button>` : ''}
       ${counts ? `${panel('sc-delayed', 'Delayed · ' + counts)}<div class="sc-date-links">
-        ${changed.map(x => jump(x.RN.next[0].flip.d, `${x.room.name} · Start ${CM.short(x.base)} → ${CM.short(x.RN.next[0].flip.d)}`)).join('')}
+        ${changed.map(({x,r}) => jump(r.flip.d, `${x.room.name} · ${runName(r)} · Start ${CM.short(r.forecast ? r.base : x.base)} → ${CM.short(r.flip.d)}`)).join('')}
         ${later.map(x => jump(x.to, `${x.room.name} · Harvest +${x.days}d · ${CM.short(x.to)}`)).join('')}
       </div></div></div>` : ''}</div>` : ''}
+    ${scheduleMonths(today,finish,ready ? after : null)}
     <div id="ov-tl" class="ovtl-all">${ovTlHTML(groups, today, ready ? after : new Map(), ready, finish)}</div>
     ${shiftsList.length ? `${panel('sc-pulls', `Leaf pull changes · ${shiftsList.length}`)}<ul>${shiftsList.map(l => `<li>${jump(l.d, CM.wday(l.d))}<b>${l.offset > 0 ? '+' : ''}${l.offset}d</b><span>${esc(l.room.name)} · ${CM.short(l.target)} → ${CM.short(l.d)}${l.z !== l.d ? ' to ' + CM.short(l.z) : ''}</span></li>`).join('')}</ul></div></div>` : ''}
-    ${panel('sc-starts', `Preview start dates · ${rows.filter(x => x.movable).length} automatic starts`)}
+    ${panel('sc-starts', `Preview start dates · ${starts.length} dated runs`)}
     <div class="ovx-w"><table><thead><tr><th>Room</th><th>Original</th><th>Flower start</th><th>Delay</th><th>Harvest</th><th>Cleaning</th><th>Trim</th></tr></thead><tbody>${shifts}</tbody></table></div></div></div>
     ${ready ? `${panel('sc-clashes', `Crew and dry room conflicts · ${after.size} days${preview ? ' · ' + cleared + ' cleared · ' + added + ' new' : ''}`)}<ul>${clashes || '<li>No conflicts in these runs</li>'}</ul></div></div>` : ''}
     `;
@@ -10860,11 +10981,17 @@ function renderSchedule() {
     renderSchedule();
   }
   function shift(x, delay) {
-    if (x.RN.cur?.harvestDelay && CM.addDays(x.base,delay) < CM.addDays(x.RN.cur.harvest.d, Math.max(2,x.RN.usual.turn))) {
+    if (!x.startKey && x.RN.cur?.harvestDelay && CM.addDays(x.base,delay) < CM.addDays(x.RN.cur.harvest.d, Math.max(2,x.RN.usual.turn))) {
       sched.message = 'Leave time for cleaning after the delayed harvest.'; renderSchedule(); return;
     }
-    const next = { ...sched.delays };
-    if (delay) next[x.id] = delay; else delete next[x.id];
+    const next = { ...sched.delays }, key = x.startKey || x.id;
+    if (delay) next[key] = delay; else delete next[key];
+    const input = prepared.flatMap(g => g.rooms).find(y => y.room.id === x.id);
+    const trial = CM.crewRoom(input,today,next[x.id],sched.pulls,{ flex:CM.PULL_PREVIEW, harvests:sched.harvests, delays:next });
+    const error = CM.crewCheck(x,trial,sched.manual.filter(e => e.room === x.id),today);
+    if (error || (x.startKey && !trial.RN.next.some(r => r.key === key))) {
+      sched.message = error || 'Choose a date within the forecast.'; renderSchedule(); return;
+    }
     change(next, '', sched.pulls);
   }
   $('sc-undo').onclick = () => {
@@ -10881,8 +11008,7 @@ function renderSchedule() {
     const next = CM.crewRoom(scheduleInput(input, today, edits), today);
     const error = CM.crewCheck(x, next, edits.filter(e => e.room === x.id), today);
     if (error) return error;
-    const delays = { ...sched.delays };
-    delete delays[x.id];
+    const delays = Object.fromEntries(Object.entries(sched.delays).filter(([k]) => k !== x.id && !k.startsWith(x.id + ':')));
     const pulls = Object.fromEntries(Object.entries(sched.pulls).filter(([k]) => !k.startsWith(x.id + ':')));
     closePop();
     const harvests = Object.fromEntries(Object.entries(sched.harvests).filter(([k]) => !k.startsWith(x.id + ':')));
@@ -10951,14 +11077,21 @@ function renderSchedule() {
     renderSchedule();
     el.querySelector(`[data-${field}="${sched[field]}"]`).focus({ preventScroll:true });
   };
+  for (const b of el.querySelectorAll('.sc-months [data-month]')) b.onclick = () => {
+    const grid = el.querySelector('.ot-g');
+    grid.parentElement.scrollLeft = CM.diff(grid.dataset.w0,b.dataset.month) * OT_DW;
+  };
   for (const b of el.querySelectorAll('[data-jump]')) b.onclick = () => {
     $('ov-tl').scrollIntoView({ block: 'nearest' }); otToday(b.dataset.jump);
   };
   for (const input of el.querySelectorAll('[data-start]')) input.onchange = () => {
     const x = byId.get(input.dataset.start);
-    const r = x.RN.next[0], ctx = S.otCtx.get(x.id);
+    const ri = +input.dataset.ri, r = x.RN.runs[ri], ctx = S.otCtx.get(x.id);
     if (input.value && input.checkValidity() && input.value > today) {
-      if (!ctx.moveDate) return shift(x, CM.diff(x.base, input.value));
+      if (!ctx.moveDate) {
+        const start = scheduleStart(x,ri);
+        return shift(start, CM.diff(start.base, input.value));
+      }
       const error = ctx.moveDate({ kind:'plan',ri:x.RN.runs.indexOf(r),key:r.key,cycle:r.flip.d,from:r.flip.d },input.value);
       if (!error) return;
       input.setCustomValidity(error);
@@ -11111,6 +11244,10 @@ function scheduleFilters(grid, buttons, stages) {
   };
   sync();
 }
+function scheduleStart(x,ri) {
+  const r = x.RN.runs[ri];
+  return r?.forecast ? { ...x, startKey:r.key, base:r.base, delay:r.delay } : x;
+}
 function scheduleWire(grid, shift, conflicts) {
   scheduleFilters(grid, $('view-rooms').querySelectorAll('.sc-filters [data-stage]'), sched.stages);
   const w = grid.parentElement, band = grid.querySelector('.ot-days'), guide = grid.querySelector('.ot-guide');
@@ -11211,10 +11348,10 @@ function scheduleWire(grid, shift, conflicts) {
   grid.onpointerdown = e => {
     const bar = e.target.closest('[data-drag]');
     if (!bar || e.button || !e.isPrimary) return;
-    const line = bar.closest('[data-otr]'), x = S.otCtx.get(line.dataset.otr);
+    const line = bar.closest('[data-otr]'), ri = +bar.dataset.drag, x = scheduleStart(S.otCtx.get(line.dataset.otr),ri);
     const nodes = [...line.children].filter(n => {
       const key = n.dataset.otk, item = ({ b: x.L.bars, h: x.L.bars, c: x.L.cleanings, l: x.L.leaves, m: x.L.marks, d: x.L.dry })[key[0]]?.[+key.slice(1)];
-      return item?.ri === x.L.drag;
+      return item?.ri === ri;
     });
     sched.drag = { pointer: e.pointerId, start: e.clientX, left: w.scrollLeft, x, line, nodes, delay: x.delay };
     bar.setPointerCapture(e.pointerId);
@@ -11237,9 +11374,9 @@ function scheduleWire(grid, shift, conflicts) {
     if (e.key === 'Escape') { if (sched.drag) end(e, true); else highlight(null); return; }
     if (!e.target.matches('[data-drag]') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
-    const line = e.target.closest('[data-otr]'), x = S.otCtx.get(line.dataset.otr);
+    const line = e.target.closest('[data-otr]'), ri = +e.target.dataset.drag, x = scheduleStart(S.otCtx.get(line.dataset.otr),ri);
     shift(x, Math.max(0, Math.min(CM.CREW_LIMIT, x.delay + (e.key === 'ArrowRight' ? 1 : -1))));
-    document.querySelector(`[data-otr="${CSS.escape(x.id)}"] [data-drag]`)?.focus({ preventScroll: true });
+    document.querySelector(`[data-otr="${CSS.escape(x.id)}"] [data-drag="${ri}"]`)?.focus({ preventScroll: true });
   };
 }
 
@@ -11306,12 +11443,12 @@ function otLaneHTML(L, W0, N, today) {
   let h = '';
   const harvests = [];
   L.bars.forEach((b, i) => {
-    const a = x(b.a), w = x(b.harvest || b.z) - a - 2, drag = b.ri === L.drag;
+    const a = x(b.a), w = x(b.harvest || b.z) - a - 2, drag = L.drags.has(b.ri);
     const tip = b.txt.length ? b.txt[0].filter(Boolean).join(' · ') : 'Past its harvest day';
     if (w > 0) {
       const label = b.txt.find(([l]) => otTw(l) <= w - 16)?.[0] || '';
       const cleaning = L.cleanings.some(c => c.d === b.a);
-      h += `<div class="ot-b ${b.k}${cleaning ? ' clean-first' : ''}" style="left:${a + 1}px;width:${w}px" title="${esc(tip + (drag ? ' · Drag to preview a later start' : ''))}" ${act(`b${i}`, tip)}${drag ? ' data-drag aria-keyshortcuts="ArrowLeft ArrowRight"' : ''}><span>${esc(label)}</span></div>`;
+      h += `<div class="ot-b ${b.k}${cleaning ? ' clean-first' : ''}" style="left:${a + 1}px;width:${w}px" title="${esc(tip + (drag ? ' · Drag to preview a later start' : ''))}" ${act(`b${i}`, tip)}${drag ? ` data-drag="${b.ri}" aria-keyshortcuts="ArrowLeft ArrowRight"` : ''}><span>${esc(label)}</span></div>`;
     }
     if (b.harvest && x(b.z) > x(b.harvest)) harvests.push({ b, i, left: x(b.harvest) });
   });
@@ -11373,7 +11510,7 @@ function otLaneHTML(L, W0, N, today) {
   return h;
 }
 function ovTlHTML(groups, today, conflicts, ready, finish) {
-  const W0 = otFirst(groups, today), W1 = [CM.addDays(otStart(today), OT_DAYS), CM.addDays(finish, 14)].sort().pop(), N = CM.diff(W0, W1), W = N * OT_DW, x = d => CM.diff(W0, d) * OT_DW;
+  const W0 = otFirst(groups, today), W1 = CM.addDays(finish, 1), N = CM.diff(W0, W1), W = N * OT_DW, x = d => CM.diff(W0, d) * OT_DW;
   const LW = 'calc(var(--ot-fw) + var(--ot-rw))';
   // Month and task labels scroll with their own dates. The day number opens that day’s work.
   let mo = '', dd = '', bg = '', m0 = 0;
@@ -11402,7 +11539,7 @@ function ovTlHTML(groups, today, conflicts, ready, finish) {
       const { room, V, RN, trim, leaves } = row;
       const L = CM.ovLane({ runs: RN.runs, cur: RN.cur, C: V.C, trim, today, W0, W1, schedule: true });
       L.leaves = leaves;
-      L.drag = ready && row.movable ? RN.runs.indexOf(RN.next[0]) : -1;
+      L.drags = new Set(ready ? RN.next.filter(r => r.forecast ? r.movable : r === RN.next[0] && row.movable).map(r => RN.runs.indexOf(r)) : []);
       S.otCtx.set(room.id, { ...row, L });
       const [st, stK] = otState(V, RN), nm = ovxShort(room), f = i ? '' : ' f';
       if (!i) rows += `<div class="ot-c ot-fac" style="grid-row:span ${g.rooms.length}" data-otfac="${esc(g.site.id)}" role="button" tabindex="0"><span class="fn">${esc(g.site.short || g.site.name)}</span><small>${esc(g.site.sub || '')}</small></div>`;
@@ -11412,7 +11549,7 @@ function ovTlHTML(groups, today, conflicts, ready, finish) {
   }
   const top = 82;
   return `<div class="ovx-f ovtl gx5">`
-    + `<div class="ovx-w"><div class="ot-g" data-w0="${W0}" style="--ot-dw:${OT_DW}px;width:calc(${LW} + ${W}px);grid-template-columns:var(--ot-fw) var(--ot-rw) ${W}px">`
+    + `<div class="ovx-w"><div class="ot-g" data-w0="${W0}" data-today="${today}" style="--ot-dw:${OT_DW}px;width:calc(${LW} + ${W}px);grid-template-columns:var(--ot-fw) var(--ot-rw) ${W}px">`
     + `<div class="ot-bg" style="left:${LW};top:${top}px;width:${W}px">${bg}</div>`
     + `<div class="ot-now" style="left:calc(${LW} + ${x(today) + OT_DW / 2 - 1}px);top:${top}px" title="Today"></div>`
     + `<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today</button><span>Room</span><button type="button" class="ot-clear" title="Clear highlights" aria-live="polite" hidden></button></div><div class="ot-band">${mo}</div><div class="ot-days">${dd}</div><div class="ot-guide" hidden></div><div class="ot-stripe" hidden></div>${rows}</div></div></div>`;
@@ -11440,7 +11577,7 @@ function otCard(o) {
   return h + '</div>';
 }
 const otWhen = (d, today) => { const n = CM.diff(today, d); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 0 ? `in ${ovxDays(n)}` : `${ovxDays(-n)} ago`; };
-const otNone = r => (r && r.plan ? 'No strains planned yet' : 'Not planned yet');
+const otNone = r => (r?.forecast ? 'Forecast only · No room plan' : r?.plan ? 'No strains planned yet' : 'Not planned yet');
 const otPl = n => `${num(n)} plant${n === 1 ? '' : 's'}`;
 const otJoin = a => a.filter(Boolean).join(' · ');
 // a strain's swatch: its colour in the room now, else the room's next colour
@@ -11506,7 +11643,7 @@ function otHvHTML(X, b, today) {
   if (!r) return '';
   if (b.k === 'pl') {
     const d = CM.addDays(b.z, -1);
-    return otCard({ room, k: 'hv', tag: `Harvest, planned · ${runName(r)}`, day: CM.wday(d), when: [otWhen(d, today), ''], rows: otPlanRows(r, sw), empty: otNone(r),
+    return otCard({ room, k: 'hv', tag: `Harvest · ${r.forecast ? 'Forecast' : 'Planned'} · ${runName(r)}`, day: CM.wday(d), when: [otWhen(d, today), ''], rows: otPlanRows(r, sw), empty: otNone(r),
       facts: [['Crew', 'Harvest crew'], r.flip ? ['Flip', CM.wday(r.flip.d), 'c-fl'] : null, ['Cycle', `${weeksOf(RN.usual.H)} flower`]] });
   }
   const plan = C.harvestDate || (r.harvest && (r.harvest.planned || r.harvest.d)), n = CM.diff(today, plan);
@@ -11533,12 +11670,12 @@ function otPlanHTML(X, b, today) {
   const { room, V, RN } = X, r = RN.runs[b.ri], sw = otSw(V);
   if (!r) return '';
   const cur = r === RN.cur;
-  return otCard({ room, k: 'fl', tag: `${cur ? 'Flips soon' : r === RN.next[0] ? 'Next run' : 'Planned run'} · ${runName(r)}`,
+  return otCard({ room, k: 'fl', tag: `${cur ? 'Flips soon' : r.forecast ? 'Forecast' : r === RN.next[0] ? 'Next run' : 'Planned run'} · ${runName(r)}`,
     day: r.flip ? `Flip ${CM.wday(r.flip.d)}` : 'No flip day yet', when: r.flip ? [otWhen(r.flip.d, today), ''] : null,
     rows: cur ? otNow(V, sw) : otPlanRows(r, sw), empty: cur ? otMetrcNone() : otNone(r),
     facts: [r.tr ? ['Transplant', `${r.tr.src === 'est' ? '≈ ' : ''}${CM.wday(r.tr.d)}`] : null,
       r.harvest ? ['Harvest', CM.wday(r.harvest.d), 'c-hv'] : null, r.trim ? ['Trim', `≈ ${CM.wday(r.trim.a)}`, 'c-trim'] : null],
-    note: r.delay ? `Preview · ${ovxDays(r.delay)} later` : !cur && r.flip ? flipWords(r, RN.usual.turn) : '' });
+    note: r.delay ? `Preview · ${ovxDays(r.delay)} later` : r.forecast ? 'Estimated from the preceding harvest and room turnaround.' : !cur && r.flip ? flipWords(r, RN.usual.turn) : '' });
 }
 // a dry: the day after the harvest to the trim, its harvest's strains, the dry room and weights
 function otDryHTML(X, d, today) {
@@ -11597,7 +11734,7 @@ function otEvents(X) {
     const w = m.st === 'done' ? 'trimmed' : 'trim';
     for (let d = m.d; d <= m.z; d = CM.addDays(d, 1)) out.push({ d, w: m.st === 'late' ? `${w} (overdue)` : w, c: m.st === 'done' ? 'dn' : m.st === 'late' ? 'late' : 'c-trim', k: m.k });
   }
-  return out;
+  return out.filter(e => !X.through || e.d <= X.through);
 }
 function otDayPop(d, today, anchor) {
   const rows = [];
@@ -11659,7 +11796,8 @@ function scheduleField(x, key, today) {
     trim: 'Moves all three trim days. The dry room is free on the first trim day.'
   }[kind];
   const label = type === 'b' && kind === 'harvest' ? 'Flower end (harvest)' : type === 'd' && kind === 'trim' ? 'Drying ends / trim starts' : SC_LABEL[kind];
-  return { kind, key:id, ri, cycle, from, min, max, note, label };
+  if (r.forecast && max > x.through) max = x.through;
+  return { kind, key:id, ri, cycle, from, min, max, note:r.forecast ? 'Forecast only. ' + note : note, label };
 }
 function scheduleDateForm(f) {
   if (!f) return '';
@@ -11682,13 +11820,13 @@ function otOpen(t) {
     h = otCard({ room: X.room, k: 'clean', tag: `Room cleaning · ${runName(r)}`,
       day: CM.wday(c.d), when: [otWhen(c.d, today), ''],
       facts: [['Task', 'Clean and sanitize room'], ['Crew', 'Harvest crew'], ['Duration', '1 day'],
-        ['After harvest', CM.wday(r.harvest.last || r.harvest.d), 'c-hv'], ['From', r.calendar.clean.pinned ? 'Manual date' : 'Projected from harvest']] });
+        ['After harvest', CM.wday(r.harvest.last || r.harvest.d), 'c-hv'], ['From', r.calendar.clean.pinned ? 'Manual date' : r.forecast ? 'Forecast' : 'Projected from harvest']] });
   } else if (k[0] === 'l') {
     const l = L.leaves[i], r = X.RN.runs[l.ri];
     h = otCard({ room: X.room, k: 'leaf', tag: `Leaf pull · ${runName(r)}`,
       day: CM.wday(l.d) + (l.z === l.d ? '' : ' to ' + CM.wday(l.z)), when: l.done ? ['✓ done', 'dn'] : [otWhen(l.d, today), ''],
       facts: [['Flower day', l.day], ['Crew', 'Harvest crew'], ['Duration', ovxDays(CM.diff(l.d, l.z) + 1)],
-        ['From', l.offset ? 'Preview from ' + CM.wday(l.target) : l.moved ? 'Rescheduled' : l.estimate ? 'Estimated' : r.kind === 'next' ? 'Projected' : 'Room calendar']] });
+        ['From', l.offset ? 'Preview from ' + CM.wday(l.target) : l.moved ? 'Rescheduled' : l.estimate ? 'Estimated' : r.forecast ? 'Forecast' : r.kind === 'next' ? 'Projected' : 'Room calendar']] });
   } else if (k[0] === 'm') h = otMarkHTML(X, L.marks[i], today);
   else if (k[0] === 'd') h = otDryHTML(X, L.dry[i], today);
   else {

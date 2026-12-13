@@ -1467,6 +1467,50 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       { src: 'cal', day: 42, date: '2026-12-09', text: 'Final leaf pull', status: 'skipped' }
     ] }, RN: R };
     const saved = JSON.stringify(input), original = CM.crewRoom(input, today), later = CM.crewRoom(input, today, 3);
+    {
+      const through = CM.forecastThrough(today);
+      assert.deepEqual([through, CM.forecastThrough('2027-03-01'), CM.forecastThrough('2028-02-29'),
+        CM.forecastThrough('2026-12-13'), CM.forecastThrough('2026-12-14')],
+        ['2027-11-23','2028-02-29','2029-02-28','2027-12-12','2027-12-13'],
+        'rolling year includes today and ends just before the next anniversary, including leap days'); n++;
+      const full = { ...input, through }, row = CM.crewRoom(full,today);
+      assert.deepEqual(row.RN.next.map(r=>r.flip.d),['2027-01-01','2027-03-06','2027-05-09','2027-07-12','2027-09-14','2027-11-17'],
+        'later starts use the room flower length and turnover even when the final run is partial'); n++;
+      ok(row.RN.next.slice(1).every(r=>r.forecast && !r.plan && !r.cut && !r.tr) && row.jobs.every(j=>j.d >= today && j.d <= through) &&
+        R.next.length === 1 && JSON.stringify(input) === saved, 'the forecast never extends the saved queue or books work past the last day');
+      const blank = { ...nx, flip:null, harvest:null, trim:null };
+      const empty = CM.crewRoom({...full,RN:{...R,runs:[blank],next:[blank],cur:null,past:[]}},today);
+      ok(!empty.jobs.length && empty.RN.next.length === 1 && !empty.RN.next[0].flip, 'no invented start for an undated room');
+      const second = row.RN.next[1], ri = row.RN.runs.indexOf(second), k = second.key;
+      const pull = row.jobs.find(j=>j.forecast && j.pull);
+      const shifted = CM.crewRoom(full,today,0,{ [pull.pull.key]:-2 },{ delays:{[k]:3},harvests:{[k]:2} });
+      const next = shifted.RN.next;
+      assert.deepEqual([next[0].flip.d,next[1].flip.d,next[1].harvest.d,next[1].cleaning,next[1].trim.a,next[2].flip.d,next[4].flip.d],
+        ['2027-01-01','2027-03-09','2027-05-12','2027-05-13','2027-05-22','2027-05-14','2027-09-19'],
+        'a later start and harvest delay propagate through cleanup, drying, trim and subsequent starts'); n++;
+      assert.deepEqual(shifted.leaves.filter(l=>l.ri===ri).map(l=>[l.day,CM.diff(l.d,l.z)+1]),[[16,2],[32,2],[45,2]],
+        'a later forecast uses the room calendar and moves both days of just the selected pull'); n++;
+      assert.deepEqual(CM.crewChanges([shifted]),[], 'forecast adjustments never become writes'); n++;
+      const pinned = [{ri,kind:'plan',key:k,to:'2027-03-10'}, {ri,kind:'clean',key:'SCHEDULE|CLEAN',to:'2027-05-16'}];
+      const manual = CM.crewRoom({...full,forecastEdits:pinned},today,0,{}, {delays:{[k]:3}});
+      assert.deepEqual([manual.RN.next[1].flip.d,manual.RN.next[2].flip.d,CM.crewCheck(row,manual,pinned,today)],
+        ['2027-03-10','2027-05-17',''], 'manual forecast dates stick and later flower waits for room cleaning'); n++;
+      const partial = CM.crewRoom({...full,through:pull.d},today,0,{}, {flex:5});
+      ok(partial.jobs.some(j=>j.d===pull.d && j.k==='Leaf pull' && !j.pull) && partial.jobs.every(j=>j.d<=pull.d),
+        'a two-day pull crossing the end cannot be optimized as a single day');
+      const fixed = {...full,RN:run({plans:[{run_key:nx.key,flip_on:nx.flip.d}]})};
+      const hv = row.RN.next[2].harvest.d, flip = CM.addDays(hv,-55);
+      const block = {kind:'cur',flip:{d:flip},harvest:{d:hv,last:hv,src:'plan'}};
+      const other = {room:{id:'I2',site:'I',harvest_day:56,tasks:[]},through,
+        RN:{cur:block,runs:[block],next:[],past:[],usual:{H:56,turn:2}},
+        V:{C:{state:'flower',flip,harvestDate:hv},T:[{src:'cal',key:'h',text:'Harvest',date:hv,pinned:true}]}};
+      const busy = CM.crewRoom(other,today).jobs, base = CM.crewRoom(fixed,today);
+      const answer = CM.crewPlan([fixed,other],today,3,true,0,0);
+      const proposed = CM.crewRoom(fixed,today,0,{},answer);
+      ok(CM.crewConflicts([...base.jobs,...busy]).has(hv) && !CM.crewConflicts([...proposed.jobs,...busy]).size &&
+        proposed.RN.next[0].flip.d === nx.flip.d && proposed.RN.next[2].flip.d > base.RN.next[2].flip.d,
+        'optimizer clears a third-run collision across sites while keeping the saved next start fixed');
+    }
     const q = later.RN.next[0];
     assert.deepEqual([original.base, later.movable, later.delay, q.flip.d, q.harvest.d, q.trim.a, q.trim.z],
       ['2027-01-01', true, 3, '2027-01-04', '2027-03-07', '2027-03-17', '2027-03-19'], 'the whole next run moves through its last trim day'); n++;
@@ -2032,7 +2076,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // Schedule is its own page, separate from the readings.
   ok(/S\.schedule = location\.hash === '#schedule';/.test(html) && /if \(S\.schedule\) return renderSchedule\(\);/.test(html)
     && /<div id="ov-tl" class="ovtl-all">\$\{ovTlHTML\(groups, today, ready \? after : new Map\(\), ready, finish\)\}/.test(html)
-    && /<div id="ov-gl" class="ovx-all">/.test(html) && /const OT_DW = 24, OT_DAYS = 182, OT_BACK = 52;/.test(html)
+    && /<div id="ov-gl" class="ovx-all">/.test(html) && /const OT_DW = 24, OT_BACK = 52;/.test(html)
     && /--gx-tl:#0891b2;--gx-tl-t:#155e75;/.test(html) && /--gx-tl:#22d3ee;--gx-tl-t:#22d3ee;/.test(html)
     && /CM\.ovLane\(\{ runs: RN\.runs, cur: RN\.cur, C: V\.C, trim, today, W0, W1, schedule: true \}\)/.test(html)
     && !/ovxDate\(|ovxDay\(|>Day of flower</.test(html),
@@ -2097,6 +2141,11 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     scheduleUI.includes('sched.search !== limits') && scheduleUI.includes('fresh.signature !== signature'),
     'show the short harvest and capacity evidence separately and discard stale search results');
   const approval = readFileSync(new URL('../supabase/cult-schedule.sql', import.meta.url), 'utf8');
+  ok(scheduleUI.includes('through = CM.forecastThrough(today)') && scheduleUI.includes('scheduleMonths(today,finish,ready ? after : null)') &&
+    scheduleUI.includes('grid.dataset.today !== CM.todayLA()') && scheduleUI.includes('delays:sched.delays'),
+    'month jumps, the rolling cutoff and the optimizer use the same schedule window');
+  ok(scheduleUI.includes('real = own.filter(e => !e.forecast)') && scheduleUI.includes('forecast:true, trial:true') &&
+    scheduleUI.includes('r.forecast && r.delay'), 'manual edits and drag previews of extrapolated runs stay separate from real plans');
   ok(scheduleUI.includes('Apply suggested schedule') && scheduleUI.includes("scheduleConfirm(view, 'Confirm and save', 'cult_schedule_apply'")
     && scheduleUI.includes("scheduleConfirm(view, 'Confirm restore', 'cult_schedule_restore'") && scheduleUI.includes('!S.me.preview'),
     'only the review confirmation writes schedule dates and history includes a separate restore confirmation');
@@ -2150,7 +2199,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /const otNow = \(V, sw\) => ovNowRows\(V\)\.map\(z => \(\{ name: z\.name, sw: sw\(z\.name\), right: ovPlantsWords\(z\) \}\)\);/.test(html)
     && /total: full \? otCropTotal\(c\) : P && P\.total != null \? \['Expected', `\u2248 \$\{lbFmt\(P\.total, 1\)\} lb`\] : null,/.test(html),
     "the timeline's cards in the Next trims cards' look: the room's name (it opens the room), the day in bold, a row a strain with its plants and lights, or its pounds once trimmed; a trim to come, its expected pounds");
-  ok(/const W0 = otFirst\(groups, today\), W1 = \[CM\.addDays\(otStart\(today\), OT_DAYS\), CM\.addDays\(finish, 14\)/.test(html) && /<div class="ot-g" data-w0="\$\{W0\}"/.test(html)
+  ok(/const W0 = otFirst\(groups, today\), W1 = CM\.addDays\(finish, 1\)/.test(html) && /<div class="ot-g" data-w0="\$\{W0\}"/.test(html)
     && /otKeep\(\);\n  el\.innerHTML = h;\n  otPlace\(\);/.test(html)
     && /loadHistory\(room\.id, force\);/.test(html) && /loadRuns\(room, force\)\.then/.test(html) && /if \(S\.schedule\) scheduleSoon\(\);/.test(html),
     "the timeline reaches back to the rooms' earliest run on record (up to a year), opens on last week, keeps its place by its days, and reads each room's history while open");
