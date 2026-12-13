@@ -3329,6 +3329,13 @@ const CM = (() => {
   // The Schedule is a copy. One set of dated runs feeds the bars, cards and crew comparison.
   // Shift only a future, automatic start. Never shift a saved plan, a cut or a transplant.
   const CREW_LIMIT = 3, PULL_LIMIT = 2;
+  // Projected crew days by room. Keep the three-day allowance for unlisted rooms.
+  const CREW_TRIM_DAYS = {
+    S1: 2, S2: 3, S3: 3,
+    F1: 2, F2: 2, F3: 2,
+    IA: 2, IB: 2, IC: 1,
+    O1: 2, O2: 2, O3: 2
+  };
   // Wider windows are for planning only. The approval limits stay unchanged.
   const PULL_PREVIEW = 5;
   // Match the same cycle as tasks(), including a corrected flower date. Stages without a
@@ -3428,7 +3435,7 @@ const CM = (() => {
     const recent = RN.runs.filter(r => r.crop && r.crop.state === 'trimmed' && !r.crop.double && r.crop.mainTab?.full
       && r.trim?.src === 'sheet' && r.crop.mainTab.end && r.trim.z < today)
       .map(r => diff(r.trim.a, r.trim.z) + 1).filter(n => n >= 1 && n <= 10).slice(-5);
-    const trimDays = 3;   // Reserve the full crew window. Recorded sheets keep their own dates.
+    const trimDays = CREW_TRIM_DAYS[id] ?? 3;   // Recorded sheets keep their own dates.
     const cal = V.T.filter(t => t.src === 'cal' && isDay(t.date));
     const live = V.C.state === 'flower' || V.C.state === 'upcoming';
     const calendar = flip => crewCalendar(room, flip, x.done, today, flip === V.C.flip ? cal : null);
@@ -10919,8 +10926,10 @@ function renderSchedule() {
     const start = scheduleStart(x,ri), label = x.room.name + ' · ' + (r.forecast ? 'Forecast · ' : '') + runName(r);
     const canDelay = r.forecast ? r.movable : r === x.RN.next[0] && x.movable;
     const plan = manual || canDelay ? `<input type="date" data-start="${esc(x.id)}" data-ri="${ri}" aria-label="${esc(label)} preview start" min="${manual ? CM.addDays(today,1) : start.base}" max="${manual ? finish : [finish,CM.addDays(start.base,CM.CREW_LIMIT)].sort()[0]}" value="${d}"${ready ? '' : ' disabled'}>` : 'Fixed';
-    const history = 'Trim crew · 3 days' + (x.recent.length ? ' · Recent full trims (days) · ' + x.recent.join(', ') : '');
-    return `<tr${days ? ' class="shifted"' : ''}><th>${esc(label)}</th><td>${original ? jump(original, CM.wday(original)) : '–'}</td><td>${plan}</td><td>${days ? (days > 0 ? '+' : '') + days + 'd' : '–'}</td><td>${stageDate(r.harvest?.d)}</td><td>${stageDate(r.cleaning)}</td><td title="${esc(history)}">${r.trim ? stageDate(r.trim.a) + ' to ' + CM.short(r.trim.z) + ' · ' + x.RN.usual.trimDays + 'd' : '–'}</td></tr>`;
+    const duration = r.trim && CM.diff(r.trim.a,r.trim.z) + 1;
+    const history = (duration ? 'Trim crew · ' + ovxDays(duration) : 'No trim scheduled') + (x.recent.length ? ' · Recent full trims (days) · ' + x.recent.join(', ') : '');
+    const trim = r.trim ? stageDate(r.trim.a) + (duration > 1 ? ' to ' + CM.short(r.trim.z) : '') + ' · ' + duration + 'd' : '–';
+    return `<tr${days ? ' class="shifted"' : ''}><th>${esc(label)}</th><td>${original ? jump(original, CM.wday(original)) : '–'}</td><td>${plan}</td><td>${days ? (days > 0 ? '+' : '') + days + 'd' : '–'}</td><td>${stageDate(r.harvest?.d)}</td><td>${stageDate(r.cleaning)}</td><td title="${esc(history)}">${trim}</td></tr>`;
   }).join('');
   const clashes = dates.map(d => {
     const status = fixed.has(d) ? 'Fixed' : !before.has(d) ? 'New' : !after.has(d) ? 'Cleared' : 'Overlap';
@@ -11164,7 +11173,7 @@ function scheduleDiff(changes, rows = []) {
     return line(c, [SC_LABEL[c.kind],detail].filter(Boolean).join(' · '));
   }).join('') : '') + (starts.length ? `<h3>Flower starts · ${starts.length}</h3>` + starts.map(c => {
     const r = rows.find(x => x.id === c.room)?.RN.next[0];
-    return line(c, r ? `Harvest ${CM.short(r.harvest.d)} · Clean ${CM.short(r.cleaning)} · Trim ${CM.short(r.trim.a)} to ${CM.short(r.trim.z)}` : '');
+    return line(c, r ? `Harvest ${CM.short(r.harvest.d)} · Clean ${CM.short(r.cleaning)} · Trim ${r.trim ? scheduleSpan(r.trim.a,r.trim.z) : '–'}` : '');
   }).join('') : '') + (pulls.length ? `<h3>Leaf pull adjustments · ${pulls.length}</h3><p>Dates include any run delay. The two-day limit applies to the flower day. Two-day pulls move together.</p>` +
     pulls.map(c => {
       const run = starts.find(r => r.room === c.room && r.to === c.cycle);
@@ -11915,7 +11924,7 @@ function scheduleField(x, key, today) {
     harvest: 'Use this for date corrections. To change a future harvest, move the room load. Cleaning, drying and trim follow unless set manually.',
     clean: 'Moves cleaning only. The room must be clean before its next run.',
     dry: 'To change when the dry room becomes available, move trim.',
-    trim: 'Moves all three trim days. The dry room is free on the first trim day.'
+    trim: `Moves the ${RN.usual.trimDays}-day trim. The dry room is free on the first trim day.`
   }[kind];
   const label = type === 'b' && kind === 'harvest' ? 'Flower end (harvest)' : type === 'd' && kind === 'trim' ? 'Drying ends / trim starts' : SC_LABEL[kind];
   if (r.forecast && max > x.through) max = x.through;

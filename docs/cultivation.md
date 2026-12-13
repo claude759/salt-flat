@@ -1486,7 +1486,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Use each room's actual calendar and cycle moves for both current and future leaf pulls, two days at 23rd
     and Olympic and one elsewhere. Without matching calendar tasks show days 18, 32 and 45 as estimates
     only. Trim starts ten days after harvest unless recorded or moved.
-    Schedule reserves three calendar days per projected trim. Dated sheets keep their recorded dates.
+    Schedule reserves calendar days per projected trim by room (2026-12-13). Allow three days for
+    23rd Rooms 2 and 3, one day for Imperial's 6 Lighter, and two days for 23rd Room 1, all three
+    25th rooms, Imperial Rooms A and B and all three Olympic rooms. The 6 Lighter and Olympic
+    allowances are estimates based on limited history. Keep three days for unlisted rooms.
+    Dated sheets keep their recorded dates. This changes crew duration only, including on later
+    forecast runs and after a date move. Drying capacity still frees up when trim starts.
     The last five completed, unambiguous full trims are available for context in the preview table.
   - Room cleaning is one projected day after the final harvest day. Show the cyan cleaning button above the
     drying bar. Cleaning moves with the run and has its own hover guides, day entry, card and preview date.

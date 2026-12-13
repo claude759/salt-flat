@@ -1664,6 +1664,34 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       trim: { a: '2026-10-01', z: CM.addDays('2026-10-01', days - 1), src: 'sheet' } });
     const rec = [dated(3), dated(3), dated(2), dated(1, { double: true }), dated(1, { mainTab: { full: false } })];
     const ongoing = { ...r3, trim: { a: today, z: CM.addDays(today, 3), src: 'sheet' } };
+    {
+      const through = CM.forecastThrough(today);
+      const forecast = (id, extra = {}) => CM.crewRoom({ ...input, through, room: { ...input.room, id, site:id[0] }, ...extra }, today, 2);
+      for (const [length, ids] of [[1,['IC']], [2,['S1','F1','F2','F3','IA','IB','O1','O2','O3']], [3,['S2','S3','F9']]]) {
+        for (const id of ids) {
+          const x = forecast(id);
+          const runs = [x.RN.cur, ...x.RN.next];
+          ok(x.RN.usual.trimDays === length && runs.every(r => CM.diff(r.trim.a,r.trim.z)+1 === length &&
+            r.trim.a === CM.addDays(r.harvest.d,10)), id + ' keeps the room trim allowance and drying period across delayed runs');
+          const dates = runs.flatMap(r => Array.from({length}, (_,i) => CM.addDays(r.trim.a,i))).filter(d => d <= through);
+          assert.deepEqual(x.jobs.filter(j => j.k === 'Trim').map(j => j.d),dates,id + ' books exactly the planned crew days'); n++;
+        }
+      }
+      const booked = ['S2','O1','IC'].map(id => forecast(id));
+      const staff = CM.crewBookings(booked.flatMap(x => x.jobs.filter(j => j.k === 'Trim')));
+      const start = booked[0].RN.cur.trim.a;
+      assert.deepEqual([0,1,2].map(i => {
+        const d = CM.addDays(start,i);
+        return [staff.byType.get('3+ trims').has(d),staff.doubles.has(d)];
+      }),[[true,false],[false,true],[false,false]],'simultaneous one, two and three day trims leave one conflict and one double'); n++;
+      const recorded = forecast('IC', { RN:{ ...R, runs:[ongoing,cur,nx] } });
+      assert.equal(recorded.jobs.filter(j => j.k === 'Trim' && j.start === today).length,4,
+        'the one-day estimate never shortens an actual sheet span'); n++;
+      const ri = booked[1].RN.runs.indexOf(booked[1].RN.next[1]);
+      const pinned = forecast('O1', { forecastEdits:[{ ri, kind:'trim', to:'2027-05-21' }] });
+      assert.deepEqual([pinned.RN.next[1].trim.a,pinned.RN.next[1].trim.z],['2027-05-21','2027-05-22'],
+        'a manually rescheduled Olympic trim still reserves two days'); n++;
+    }
     const measured = CM.crewRoom({ ...input, RN: { ...R, runs: [...rec, ongoing, cur, nx] } }, today);
     assert.deepEqual([measured.recent, measured.RN.usual.trimDays, jobs(measured,'Trim').length], [[3,3,2],3,3], 'partial, double and ongoing trims do not bias room durations'); n++;
     ok(measured.jobs.filter(j => !j.move && j.k === 'Trim' && j.d < cur.harvest.d).length === 4, 'a recorded trim still in progress overrides its estimated duration');
