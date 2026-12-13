@@ -1636,6 +1636,48 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const future = (id, site, d, k = 'Harvest') => ({ id, delay: 0, movable: true, jobs: [{ id, site, d, k, move: true }] });
     const day = n => CM.addDays('2027-01-01', n);
     {
+      const light = CM.crewRoom({ ...input, room:{...room,id:'IC',site:'I'} },today);
+      const cut = light.jobs.find(j=>j.k==='Harvest');
+      const pull = job('other',cut.d,'Leaf pull');
+      const shared = CM.crewBookings([cut,pull]);
+      ok(cut.short && light.jobs.every(j=>!j.short || j.k==='Harvest') &&
+        !CM.crewRoom({ ...input, room:{...room,id:'IA',site:'I'} },today).jobs.some(j=>j.short),
+        'only the small room harvest has the shared-day exception');
+      assert.deepEqual([shared.extra,shared.conflicts.size,shared.shared.get(cut.d)],[0,0,[cut,pull]],
+        'one other room can share the short harvest day with a staffing note'); n++;
+      const crowded = CM.crewBookings([cut,pull,job('another',cut.d,'Cleaning')]);
+      assert.deepEqual([crowded.extra,crowded.conflicts.size,crowded.shared.size],[1,1,0],
+        'a third traveling job still needs extra staff'); n++;
+      const clean = light.jobs.find(j=>j.k==='Cleaning');
+      ok(CM.crewConflicts([clean,{...pull,d:clean.d}]).size && CM.crewConflicts([cut,{...pull,id:cut.id}]).size,
+        'small room cleaning and same-room exclusions remain in force');
+      const dry = [job('IC',cut.d,'Dry room'),job('IA',cut.d,'Dry room')];
+      assert.deepEqual(CM.crewConflicts([cut,pull,...dry]).get(cut.d),dry,'sharing never masks drying conflicts'); n++;
+      const other = future('other','F',cut.d,'Leaf pull');
+      assert.deepEqual(CM.crewPreview([{jobs:[cut]},other],3,true,0).delays,{},
+        'a short harvest alone is no reason to postpone a run'); n++;
+    }
+    {
+      const a = { ...job('F1',day(1),'Leaf pull'),pull:{key:'a',min:0,max:1} };
+      const b = { ...job('I1',day(2),'Leaf pull'),pull:{key:'b',min:0,max:1} };
+      const chain = [{jobs:[job('S1',day(1)),a,b]}];
+      assert.deepEqual(CM.crewPreview(chain,0,true,1).pulls,{a:1,b:1},
+        'move a clear pull too when it is the only way to make room for another'); n++;
+      const starts = [future('A','A',day(1)),future('B','B',day(2)),{jobs:[job('C',day(1))]}];
+      assert.deepEqual(CM.crewPreview(starts,1,true,0).delays,{A:1,B:1},'compare coordinated starts across rooms'); n++;
+      const fixed = jobs => [{ jobs }];
+      const bottleneck = [fixed([job('S1',day(0)),job('I1',day(0),'Cleaning')]),
+        fixed([job('F2',day(8)),job('S2',day(9)),{...a,d:day(8)}]),
+        fixed([job('S1',day(0),'Dry room'),job('I2',day(8),'Trim'),{...job('IC',day(8)),short:true}])];
+      assert.deepEqual(CM.crewCapacity(bottleneck),{extra:2,spans:[
+        {from:day(0),to:day(0),need:2,days:1},{from:day(8),to:day(9),need:3,days:2}]},
+        'independent shortages add without counting overlapping windows twice or charging for other crews'); n++;
+      bottleneck[1].push({jobs:[job('F2',day(9)),job('S2',day(10)),{...a,d:day(9)}]});
+      assert.equal(CM.crewCapacity(bottleneck).extra,1,'a later run widens the possible window before a minimum is claimed'); n++;
+      const tight = [{jobs:[a,b,job('C',day(1)),job('D',day(2)),job('E',day(3))]}];
+      assert.deepEqual(CM.crewPreview(tight,0,true,1).pulls,{},'protected search cannot move a conflict onto a clear day'); n++;
+    }
+    {
       // Two due harvests share a crew. Only one may move. Their cleanings
       // still overlap with a one-day delay, but two days clears both.
       const currentRoom = (id,pinned) => {
@@ -2047,9 +2089,13 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     scheduleUI.includes("scheduleLimit('Leaf pull window','flex'") && scheduleUI.includes("scheduleLimit('Max harvest delay','harvest'") &&
     scheduleUI.includes('flex: CM.PULL_LIMIT, harvest: 0') && scheduleUI.includes('CM.crewPlan('),
     'run start, leaf pull and additional harvest limits are distinct and keep their original defaults');
-  ok(scheduleUI.includes('!scheduleEditor() || scheduleTrial(rows)') && scheduleUI.includes('sched.manual.some(e => e.trial)') &&
+  ok(scheduleUI.includes('!scheduleEditor() || scheduleTrial(rows)') && scheduleUI.includes('!!sched.limits || sched.manual.some(e => e.trial || e.suggested)') &&
     scheduleUI.includes('Math.abs(l.offset) > CM.PULL_LIMIT') && scheduleUI.includes('limits: sched.limits, ...sched.limits'),
-    'extended suggestions stay in preview even after other edits and undo restores the prior limits');
+    'all optimizer suggestions stay in preview even after other edits and undo restores the prior limits');
+  ok(scheduleUI.includes('CM.crewCapacity(options)') && scheduleUI.includes('proof.extra === extra') &&
+    scheduleUI.includes('id="sc-short"') && scheduleUI.includes('id="sc-coverage"') &&
+    scheduleUI.includes('sched.search !== limits') && scheduleUI.includes('fresh.signature !== signature'),
+    'show the short harvest and capacity evidence separately and discard stale search results');
   const approval = readFileSync(new URL('../supabase/cult-schedule.sql', import.meta.url), 'utf8');
   ok(scheduleUI.includes('Apply suggested schedule') && scheduleUI.includes("scheduleConfirm(view, 'Confirm and save', 'cult_schedule_apply'")
     && scheduleUI.includes("scheduleConfirm(view, 'Confirm restore', 'cult_schedule_restore'") && scheduleUI.includes('!S.me.preview'),

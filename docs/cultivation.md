@@ -1524,6 +1524,20 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     The bounded search can return a partial improvement. Show any remaining conflicts, including fixed dates
     with conflicting movable work. Suggestions, manual changes, undo and reset affect this tab only.
     Refreshing changed room dates or crew tasks invalidates old suggestions.
+  - **Coordinated preview** (2026-12-13). Until timing is confirmed, all results from Suggest delays are
+    preview-only, including results inside the usual limits. Keep the lock through further edits and Undo.
+    Reset returns to the saved calendar. Independent manual edits and history remain available.
+    Compare complete room calendars together in a local worker. Keep several candidate combinations of
+    starts and harvests, then place flexible one- and two-day pulls across rooms by date. Allow a pull on
+    an otherwise clear day to move to make space. Leave today's work and earlier work alone. Protect
+    drying rooms, trim capacity and fixed work. Minimize extra traveling crew-days, avoid stacking work
+    or pairing harvests and cleaning, then prefer less movement. Double trims remain a staffing tiebreaker.
+    A search result alone cannot prove an overlap is unavoidable. Only label extra crew-days as a minimum
+    when the result meets the independent lower bound from nonoverlapping windows of required work.
+    Show these periods and the remaining dates in the coverage dialog.
+  - **6 Lighter** (2026-12-13). Its harvest can share a day with one traveling crew task in a different
+    room. Show an amber staffing note and ask the scheduler to check travel time. A third job still flags
+    a conflict. Keep the usual room, drying, cleaning, leaf pull and trim rules. No hours are assumed.
   - Apply suggested schedule (2026-12-12) opens a review for room setup editors. Refresh the inputs and show
     each start, its downstream dates, leaf pull changes and remaining conflicts. Only Confirm and save writes.
     Save the original run key with the new flower date and each adjusted pull's calendar key with the approved
