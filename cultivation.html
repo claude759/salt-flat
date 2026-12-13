@@ -937,6 +937,27 @@
   .sc-head,.sc-key,.sc-msg,.sc-changes{margin-bottom:10px}
   .sc-key,.sc-cap,.sc-changes,.sc-msg{font-size:12px;color:var(--muted)}
   .sc-key .grow{flex:1}
+  .sc-limits{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;padding:10px 0;margin-bottom:10px;border-block:1px solid var(--line)}
+  .sc-limit{display:grid;gap:6px;font-size:12px;font-weight:650;color:var(--text)}
+  .sc-limit .seg{background:var(--panel);border-color:var(--line2)}
+  .sc-limit .seg button{padding:6px 10px;min-height:30px;font-size:12px;font-variant-numeric:tabular-nums;font-weight:600}
+  .sc-limit .seg button+button{border-left:1px solid var(--line)}
+  .sc-limit .seg button:hover{color:var(--text);background:var(--panel2)}
+  .sc-limit .seg button[aria-pressed=true]{background:var(--gx-tl-t);color:var(--bg)}
+  .sc-limit .seg button:focus-visible{outline:2px solid var(--text);outline-offset:-3px}
+  .sc-actions{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;margin-left:auto}
+  .sc-actions label{cursor:pointer;color:var(--text)}
+  .sc-try{color:var(--gx-root-t);font-size:12px}
+  .sc-changes .sc-list{flex-basis:100%;border:0;font-size:inherit}
+  .sc-changes .sc-list [aria-expanded]{color:var(--gx-tl-t);padding:3px 0}
+  .sc-date-links{display:flex;flex-wrap:wrap;gap:8px 16px;padding:5px 0}
+  @media(max-width:950px){.sc-limits{gap:10px 14px}.sc-limit .seg button{padding-inline:8px}.sc-actions{margin-left:0}}
+  @media(max-width:700px){
+    .sc-limits{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+    .sc-limit{grid-template-columns: minmax(85px,1fr) minmax(0,2.25fr);align-items:center}
+    .sc-limit .seg button{flex:1 0 auto;padding:6px 3px;min-height:34px}
+    .sc-actions{justify-content:space-between;gap:6px;margin-top:2px}
+  }
   .sc-key{position:relative}
   .sc-key.picked>:not(.sc-hits){visibility:hidden}
   .sc-hits{position:absolute;inset:0;display:flex;align-items:center;gap:5px 18px;overflow:auto;white-space:nowrap;font-weight:700}
@@ -3279,6 +3300,8 @@ const CM = (() => {
   // The Schedule is a copy. One set of dated runs feeds the bars, cards and crew comparison.
   // Shift only a future, automatic start. Never shift a saved plan, a cut or a transplant.
   const CREW_LIMIT = 3, PULL_LIMIT = 2;
+  // Wider windows are for planning only. The approval limits stay unchanged.
+  const PULL_PREVIEW = 5, HARVEST_PREVIEW = 2;
   // Match the same cycle as tasks(), including a corrected flower date. Stages without a
   // recurring task have a reserved key, never a fabricated entry in the room's template.
   function crewCalendar(room, flip, done, today, cal) {
@@ -3365,8 +3388,9 @@ const CM = (() => {
     }
     return '';
   }
-  function crewRoom(x, today, days = 0, pullsByKey = {}) {
+  function crewRoom(x, today, days = 0, pullsByKey = {}, timing = {}) {
     const { room, V, RN } = x, id = room.id, site = room.site;
+    const flex = Math.min(PULL_PREVIEW, timing.flex ?? PULL_LIMIT);
     const recent = RN.runs.filter(r => r.crop && r.crop.state === 'trimmed' && !r.crop.double && r.crop.mainTab?.full
       && r.trim?.src === 'sheet' && r.crop.mainTab.end && r.trim.z < today)
       .map(r => diff(r.trim.a, r.trim.z) + 1).filter(n => n >= 1 && n <= 10).slice(-5);
@@ -3375,7 +3399,7 @@ const CM = (() => {
     const live = V.C.state === 'flower' || V.C.state === 'upcoming';
     const calendar = flip => crewCalendar(room, flip, x.done, today, flip === V.C.flip ? cal : null);
     const harvest = live && calendar(V.C.flip).harvest;
-    const C = live && (harvest.moved || harvest.pinned) ? { ...V.C, harvestDate: harvest.date, daysLeft: diff(today, harvest.date) } : V.C;
+    let C = live && (harvest.moved || harvest.pinned) ? { ...V.C, harvestDate: harvest.date, daysLeft: diff(today, harvest.date) } : V.C;
     const nx = RN.next[0], prior = RN.cur || RN.past[RN.past.length - 1];
     const last = live ? (C.harvestDate < today ? today : C.harvestDate) : prior?.harvest?.last;
     const cleaning = prior?.flip && calendar(prior.flip.d).clean.date;
@@ -3406,7 +3430,26 @@ const CM = (() => {
         const d = hvTask.date < today ? today : hvTask.date;
         r.harvest = { ...r.harvest, planned: hvTask.date, d, last: d };
       }
-      const hv = r.harvest.last || r.harvest.d;
+      // A harvest offset is relative to this run's flower dates. The next
+      // start has its own budget and must still clear turnover and cleaning.
+      const initial = r.harvest.last || r.harvest.d;
+      const closedStage = t => ['done','progress','skipped'].includes(t.status);
+      const eligible = ((current && live) || original === nx) && initial > today &&
+        (r.harvest.planned || initial) > today && r.harvest.src !== 'metrc' && !r.early?.length &&
+        !hvTask.moved && !hvTask.pinned && r.trim?.src !== 'sheet' &&
+        (!dates.clean.date || dates.clean.date > addDays(initial,1)) &&
+        (!dates.dry.date || dates.dry.date > addDays(initial,1)) &&
+        ![hvTask,dates.clean,dates.dry,dates.trim].some(closedStage);
+      const hKey = id + ':' + ri;
+      const extra = eligible ? Math.min(HARVEST_PREVIEW, Math.max(0, Math.round(timing.harvests?.[hKey]) || 0)) : 0;
+      const hv = extra ? addDays(initial,extra) : initial;
+      r.harvestFlex = eligible;
+      r.harvestDelay = extra;
+      if (extra) {
+        r.harvest = { ...r.harvest, d:hv, last:hv, planned:hv };
+        if (current) C = { ...C, harvestDate:hv, daysLeft:diff(today,hv) };
+      }
+      const firstJob = jobs.length;
       r.dryStart = dates.dry.date || addDays(hv, 1);
       // One room cleaning follows the last harvest day, even if no trim is scheduled.
       r.cleaning = hvTask.status === 'skipped' ? null : dates.clean.date || addDays(hv, 1);
@@ -3417,7 +3460,7 @@ const CM = (() => {
           const end = (site === 'S' || site === 'O') && addDays(t.date, 1) < hv ? addDays(t.date, 1) : t.date;
           const flexible = t.key && !t.estimate && (move || current) && !t.moved && !t.pinned && t.date > today && !['progress','done'].includes(t.status);
           const pull = flexible ? { key: id + ':' + ri + ':' + leaves.length,
-            min: Math.max(-PULL_LIMIT, diff(t.date, today), diff(t.date, r.flip.d)), max: Math.min(PULL_LIMIT, diff(end, hv) - 1) } : null;
+            min: Math.max(-flex, diff(t.date, today), diff(t.date, r.flip.d)), max: Math.min(flex, diff(end, hv) - 1) } : null;
           const offset = pull ? Math.max(pull.min, Math.min(pull.max, pullsByKey[pull.key] || 0)) : 0;
           const d = addDays(t.date, offset), z = addDays(end, offset);
           leaves.push({ ri, d, z, day: diff(r.flip.d, d) + 1, done: t.status === 'done', status: t.status, moved: t.moved || t.pinned, estimate: t.estimate,
@@ -3436,6 +3479,11 @@ const CM = (() => {
       if (r.trim && !r.trim.done) book('Trim', r.trim.a, r.trim.z, move);
       // One drying room per facility. Reserve it at harvest until trim starts.
       if (r.cleaning && !r.trim?.done) book('Dry room', hv, addDays(r.trim?.a || addDays(hv, 10), -1), move);
+      if (eligible) for (let i = firstJob; i < jobs.length; i++) {
+        const j = jobs[i];
+        if (j.k === 'Harvest' || j.k === 'Dry room' || (j.k === 'Cleaning' && !dates.clean.date) ||
+            (j.k === 'Trim' && !dates.trim.pinned && !dates.trim.moved)) j.harvestFlex = true;
+      }
       return r;
     });
     const cur = runs.find(r => r.kind === 'cur') || null, t = cur?.trim;
@@ -3457,7 +3505,8 @@ const CM = (() => {
           const from = crewDate(old,ri,kind,key), to = crewDate(row,ri,kind,key);
           if (!from || !to || (from === to && end === oldEnd)) return;
           const direct = manual.find(e => e.room === row.id && e.ri === ri && e.kind === kind && e.key === key);
-          const suggested = kind === 'plan' && row.delay || kind === 'leaf' && row.leaves.some(l => l.ri === ri && l.task === key && l.offset);
+          const suggested = kind === 'plan' && row.delay || kind === 'harvest' && r.harvestDelay ||
+            kind === 'leaf' && row.leaves.some(l => l.ri === ri && l.task === key && l.offset);
           out.push({ room:row.id, ri, kind, key, from, to, end, oldEnd, source:direct?.suggested || suggested ? 'Suggested' : direct ? 'Manual' : 'Linked' });
         }
         add(r.kind === 'next' ? 'plan' : 'flip',r.kind === 'next' ? r.key : 'flip_date');
@@ -3562,12 +3611,40 @@ const CM = (() => {
     const { fixed, options } = crewOptions(rooms, max);
     return delayMap(crewSuggest(fixed, options, protect));
   }
+  // A harvest can move without moving the flower start. Build full room
+  // alternatives so that pinned dates, dry-room occupancy and following
+  // starts use exactly the same calendar rules as the displayed preview.
+  function crewPlan(inputs, today, cap, protect, flex, harvest = 0) {
+    const limit = Math.min(HARVEST_PREVIEW, harvest);
+    const rooms = inputs.map(x => crewRoom(x, today, 0, {}, { flex }));
+    if (!limit) return crewPreview(rooms, cap, protect, flex);
+    const options = rooms.map((row, index) => {
+      const variants = [], runs = row.RN.runs;
+      const cur = runs.indexOf(row.RN.cur), next = runs.indexOf(row.RN.next[0]);
+      const max = ri => runs[ri]?.harvestFlex ? limit : 0;
+      for (let start = 0; start <= (row.movable ? Math.min(CREW_LIMIT, cap) : 0); start++) {
+        for (let a = 0; a <= max(cur); a++) for (let b = 0; b <= max(next); b++) {
+          const harvests = {};
+          if (a) harvests[row.id + ':' + cur] = a;
+          if (b) harvests[row.id + ':' + next] = b;
+          const trial = start || a || b ? crewRoom(inputs[index], today, start, {}, { flex, harvests }) : row;
+          if (a || b) {
+            if (crewCheck(row,trial,[],today)) continue;
+            if (a && row.movable && trial.RN.next[0].flip.d < addDays(trial.RN.cur.harvest.d,Math.max(2,row.RN.usual.turn))) continue;
+          }
+          variants.push({ id:row.id, delay:start, harvests, extra:a+b, jobs:trial.jobs });
+        }
+      }
+      return variants;
+    });
+    return crewPreview(rooms, cap, protect, flex, options);
+  }
   // Try alternative starts with the harvest, cleaning, drying and trim dates
   // pinned to each run. Only move a leaf pull that conflicts, as one block.
-  function crewPreview(rooms, cap, protect, flex) {
-    flex = Math.min(flex, PULL_LIMIT);
+  function crewPreview(rooms, cap, protect, flex, variants) {
+    flex = Math.min(flex, PULL_PREVIEW);
     const clear = crewClear(rooms, cap).delays;
-    const { fixed, options } = crewOptions(rooms, cap);
+    const { fixed, options } = variants ? { fixed:[], options:variants } : crewOptions(rooms, cap);
     const before = crewConflicts(rooms.flatMap(x => x.jobs));
     const dryBefore = new Set();
     for (const [d, jobs] of before) for (const j of jobs) if (j.k === 'Dry room') dryBefore.add(j.site + d);
@@ -3678,9 +3755,10 @@ const CM = (() => {
         if (busy) { days++; if (!before.has(d)) added++; }
       }
       const delay = picks.reduce((n,p) => n + p.delay, 0);
+      const harvest = picks.reduce((n,p) => n + (p.extra || 0), 0);
       const movement = Object.values(pulls).reduce((n,v) => n + Math.abs(v), 0);
       // Extra staffing is only a tiebreaker, never a reason to move dates by itself.
-      return { picks, pulls, rank: [newDry, protect ? added : 0, dry, days + pairs, days, delay, movement, doubles] };
+      return { picks, pulls, rank: [newDry, protect ? added : 0, dry, days + pairs, days, harvest, delay, movement, doubles] };
     }
     // Start from both the original dates and the plan for work that cannot
     // flex. Recheck each room against the others in both directions.
@@ -3692,7 +3770,7 @@ const CM = (() => {
     seeds.push(clear || crewDelays(rooms, cap, protect));
     let best = evaluate(options.map(row => row[0]), false);
     for (const seed of seeds) {
-      const picks = options.map(row => row[seed[row[0].id] || 0]);
+      const picks = options.map(row => row.find(p => p.delay === (seed[p.id] || 0)) || row[0]);
       const candidate = evaluate(picks);
       if (better(candidate, best)) best = candidate;
     }
@@ -3710,7 +3788,9 @@ const CM = (() => {
       }
       if (prior === best) break;
     }
-    return { delays: delayMap(best.picks), pulls: best.pulls };
+    const plan = { delays: delayMap(best.picks), pulls: best.pulls };
+    if (variants) plan.harvests = Object.assign({}, ...best.picks.map(p => p.harvests));
+    return plan;
   }
   // Find compatible combinations, starting with the room with the fewest starts left.
   // An empty allowed set also protects dates with fixed conflicts. The other
@@ -5239,7 +5319,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, HARVEST_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
 })();
@@ -10313,7 +10393,7 @@ const OT_ICON = {
   trim: '<svg class="ot-icon trim" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3.5"/><circle cx="6" cy="18" r="3.5"/><path d="M9 8.5 21 21M9 15.5 21 3"/></svg>'
 };
 // Session-only previews. Recalculate from source runs, including fixed work from earlier harvests.
-const sched = { cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, protect: true, overlap: null, delays: {}, pulls: {}, manual: [], undo: [], signature: '', message: '', drag: null, panels: new Set(), stages: [] };
+const sched = { cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, harvest: 0, protect: true, overlap: null, delays: {}, pulls: {}, harvests: {}, manual: [], undo: [], signature: '', message: '', drag: null, panels: new Set(), stages: [] };
 let scheduleTimer;
 function scheduleSoon() {
   clearTimeout(scheduleTimer);
@@ -10413,23 +10493,27 @@ function scheduleGroups(inputs, today, manual) {
   return inputs.map(g => ({ site: g.site, rooms: g.rooms.map(x => scheduleInput(x, today, manual)) }));
 }
 function scheduleRows(groups, today) {
-  return groups.map(g => ({ site: g.site, rooms: g.rooms.map(x => CM.crewRoom(x, today, sched.delays[x.room.id], sched.pulls)) }));
+  const timing = { flex:CM.PULL_PREVIEW, harvests:sched.harvests };
+  return groups.map(g => ({ site: g.site, rooms: g.rooms.map(x => CM.crewRoom(x, today, sched.delays[x.room.id], sched.pulls, timing)) }));
 }
 // Keep a room's pending suggestions when its dates are edited by hand. Repeated edits
 // replace the same change, always comparing against the original saved date.
 function scheduleEdits(x, field, to) {
   const edits = sched.manual.slice();
-  function put(kind, ri, key, cycle, from, date, suggested = false) {
+  function put(kind, ri, key, cycle, from, date, suggested = false, trial = false) {
     const at = edits.findIndex(e => e.room === x.id && e.ri === ri && e.kind === kind && e.key === key);
     if (at >= 0) {
       from = edits[at].from;
       edits.splice(at, 1);
     }
-    if (date !== from) edits.push({ kind, ri, key, cycle, room: x.id, from, to: date, suggested });
+    if (date !== from) edits.push({ kind, ri, key, cycle, room: x.id, from, to: date, suggested, ...(trial ? { trial } : {}) });
   }
   const r = x.RN.next[0];
   if (x.delay) put('plan', x.RN.runs.indexOf(r), r.key, x.base, x.base, r.flip.d, true);
-  for (const l of x.leaves) if (l.offset) put('leaf',l.ri,l.task,l.cycle,l.target,l.d,true);
+  for (const l of x.leaves) if (l.offset) put('leaf',l.ri,l.task,l.cycle,l.target,l.d,true,Math.abs(l.offset) > CM.PULL_LIMIT);
+  x.RN.runs.forEach((run,ri) => {
+    if (run.harvestDelay) put('harvest',ri,run.calendar.harvest.key,run.flip.d,CM.addDays(run.harvest.d,-run.harvestDelay),run.harvest.d,true,true);
+  });
   put(field.kind,field.ri,field.key,field.cycle,field.from,to);
   return edits;
 }
@@ -10473,30 +10557,45 @@ function scheduleStaffing(doubles, byId) {
   return `<div class="sc-staff">${[...doubles].map(([d, trims]) =>
     `<b>${CM.wday(d)}</b><span>${trims.map(j => esc(byId.get(j.id).room.name)).join(' / ')}</span>`).join('')}</div>`;
 }
+function scheduleLimit(label, field, limit, sign) {
+  const choices = Array.from({length:limit+1}, (_,n) => {
+    const text = n ? sign + n + 'd' : 'Fixed';
+    const detail = n ? n + (n === 1 ? ' day' : ' days') + (sign === '±' ? ' earlier or later' : ' later') : 'Fixed';
+    return `<button type="button" data-${field}="${n}" title="${detail}" aria-label="${detail}" aria-pressed="${sched[field] === n}">${text}</button>`;
+  });
+  return `<div class="sc-limit"><span>${label}</span><div class="seg" role="group" aria-label="${label}">${choices.join('')}</div></div>`;
+}
+function scheduleTrial(rows) {
+  return sched.manual.some(e => e.trial) || rows.some(x => x.RN.runs.some(r => r.harvestDelay) ||
+    x.leaves.some(l => Math.abs(l.offset) > CM.PULL_LIMIT));
+}
 function renderSchedule() {
   const today = CM.todayLA(), el = $('view-rooms');
   if (!S.rooms.length) { el.innerHTML = '<div class="empty">No rooms are switched on yet.</div>'; return; }
   scheduleLoad(false);
   const { inputs, baseline, pending, failed, ready, signature } = scheduleData(today);
   if (ready && sched.signature !== signature) {
-    sched.message = sched.signature && (sched.manual.length || Object.keys(sched.delays).length || Object.keys(sched.pulls).length) ? 'Room dates changed. Preview reset.' : '';
-    sched.signature = signature;
-    sched.delays = {}; sched.pulls = {}; sched.manual = []; sched.undo = [];
+    sched.message = sched.signature && (sched.manual.length || Object.keys(sched.delays).length || Object.keys(sched.pulls).length || Object.keys(sched.harvests).length) ? 'Room dates changed. Preview reset.' : '';
+    sched.signature = signature; sched.limits = null;
+    sched.delays = {}; sched.pulls = {}; sched.harvests = {}; sched.manual = []; sched.undo = [];
   }
   const prepared = scheduleGroups(inputs, today, sched.manual), groups = scheduleRows(prepared, today);
   const rows = groups.flatMap(g => g.rooms), byId = new Map(rows.map(x => [x.id, x]));
   const jobs = rows.flatMap(x => x.jobs), changed = rows.filter(x => x.delay);
   const before = CM.crewConflicts(baseline.flatMap(x => x.jobs)), { conflicts: after, doubles } = CM.crewBookings(jobs);
   const shiftsList = rows.flatMap(x => x.leaves.filter(l => l.offset).map(l => ({ ...l, room: x.room }))).sort((a,b) => a.d.localeCompare(b.d));
-  const preview = changed.length + shiftsList.length + sched.manual.length;
+  const later = rows.flatMap(x => x.RN.runs.filter(r => r.harvestDelay).map(r => ({ room:x.room, days:r.harvestDelay, to:r.harvest.d })));
+  const preview = changed.length + shiftsList.length + later.length + sched.manual.length;
+  const trial = scheduleTrial(rows);
   const diff = preview ? CM.crewDiff(baseline,rows,sched.manual) : [];
   const lastEdit = sched.manual.findLast(e => !e.suggested);
-  const canMove = j => (sched.cap && j.move) || (sched.flex && j.pull);
+  const canMove = j => (sched.cap && j.move) || (sched.flex && j.pull) || (sched.harvest && j.harvestFlex);
   const fixed = CM.crewConflicts(jobs.filter(j => !canMove(j))), dates = [...new Set([...before.keys(), ...after.keys()])].sort();
   const drying = [...after].filter(([, list]) => list.some(j => j.k === 'Dry room'));
   const cleared = dates.filter(d => !after.has(d)).length, added = dates.filter(d => !before.has(d)).length;
   const shared = [...fixed.keys()].filter(d => after.get(d).some(canMove));
-  const maxDelay = Math.max(0, ...changed.map(x => x.delay));
+  const counts = [changed.length && `${changed.length} run start${changed.length === 1 ? '' : 's'}`,
+    later.length && `${later.length} harvest${later.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   const finish = jobs.reduce((z, j) => j.d > z ? j.d : z, today);
   const any = jobs.some(canMove);
   const info = failed.length ? `Incomplete data · ${failed.map(x => x.room.name).join(', ')} · Refresh to retry` : pending ? 'Loading room history and plans…'
@@ -10518,13 +10617,19 @@ function renderSchedule() {
     return `<li>${jump(d, CM.wday(d))}<b class="${status.toLowerCase()}">${status}</b><span>${work.join(' &nbsp; / &nbsp; ')}</span></li>`;
   }).join('');
   const h = `<div class="rhead sc-head"><div><h1>Schedule</h1><div class="sub">${rows.length} rooms · Current and next runs through ${CM.short(finish)}/${finish.slice(0, 4)}</div></div>
-    <span class="grow"></span><span class="sc-cap">Max delay <span class="seg" role="group" aria-label="Maximum suggested delay">${[0,1,2,3].map(n => `<button type="button" data-cap="${n}" aria-pressed="${n === sched.cap}">${n}d</button>`).join('')}</span></span>
-    <span class="sc-cap">Leaf pulls <span class="seg" role="group" aria-label="Leaf pull flexibility">${[0,1,2].map(n => `<button type="button" data-flex="${n}" aria-pressed="${n === sched.flex}">${n ? '±' + n + 'd' : 'Fixed'}</button>`).join('')}</span></span>
-    <label class="sc-cap"><input type="checkbox" id="sc-protect"${sched.protect ? ' checked' : ''}>No new overlap days</label>
-    <button class="btn primary" type="button" id="sc-suggest" title="Preview from original start dates"${ready && any ? '' : ' disabled'}>Suggest delays</button>
+    <span class="grow"></span>
     <button class="btn" type="button" id="sc-undo" title="Undo the last preview change"${sched.undo.length ? '' : ' disabled'}>Undo${sched.undo.length ? ' (' + sched.undo.length + ')' : ''}</button>
     <button class="btn" type="button" id="sc-reset" title="Clear unsaved changes and show saved dates"${preview ? '' : ' disabled'}>Reset preview</button>
     ${scheduleEditor() ? '<button class="btn" id="sc-history" type="button">History &amp; restore</button>' : ''}</div>
+    <div class="sc-limits">
+      ${scheduleLimit('Max run start delay','cap',CM.CREW_LIMIT,'+')}
+      ${scheduleLimit('Leaf pull window','flex',CM.PULL_PREVIEW,'±')}
+      ${scheduleLimit('Max harvest delay','harvest',CM.HARVEST_PREVIEW,'+')}
+      <div class="sc-actions">
+        <label class="sc-cap"><input type="checkbox" id="sc-protect"${sched.protect ? ' checked' : ''}>No new overlap days</label>
+        <button class="btn primary" type="button" id="sc-suggest" title="Preview the best dates within these limits"${ready && (any || preview) ? '' : ' disabled'}>Suggest delays</button>
+      </div>
+    </div>
     <div class="sc-key"><strong aria-live="polite" title="Conflicts include all tasks. Select a red dot to see the work involved.">${esc(info)}</strong>
     ${ready && after.size ? jump([...after.keys()][0], 'First overlap') : ''}${ready && drying.length ? jump(drying[0][0], `Dry room · ${ovxDays(drying.length)}`) : ''}
     ${ready && doubles.size ? `<button type="button" id="sc-doubles" aria-haspopup="dialog">Double trims · ${ovxDays(doubles.size)}</button>` : ''}
@@ -10540,13 +10645,17 @@ function renderSchedule() {
       <button type="button" data-stage="trim" class="task-key" style="--sw:var(--gx-lit)">${OT_ICON.trim}Trim</button>
     </div>
     <div class="sc-hits" aria-live="polite" hidden></div></div>
+    ${!trial && (sched.harvest || sched.flex > CM.PULL_LIMIT) ? '<div class="sc-msg sc-try">Preview only for extra harvest delays or leaf pulls beyond ±2 days. Limits apply after any run start shift.</div>' : ''}
     ${sched.message ? `<div role="status" class="sc-msg">${esc(sched.message)}</div>` : ''}
-    ${preview ? `<div class="sc-changes"><b>Preview only · ${preview} unsaved</b>${scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>${sched.manual.length ? 'Review changes' : 'Apply suggested schedule'}</button>` : ''}${changed.length ? `<strong>Longest suggested delay ${maxDelay}d</strong>` : ''}
+    ${preview ? `<div class="sc-changes"><b>Preview only · ${preview} unsaved</b>${trial ? '<strong class="sc-try">What-if only · Harvest delays and leaf pulls beyond ±2 days cannot be saved as suggestions.</strong>' : scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>${sched.manual.length ? 'Review changes' : 'Apply suggested schedule'}</button>` : ''}
       <button type="button" class="sc-show" id="sc-show">What changed · ${diff.length} ${diff.length === 1 ? 'date' : 'dates'}</button>
       ${lastEdit ? `<span class="sc-latest">Last edit · ${esc(byId.get(lastEdit.room)?.room.name)} · ${SC_LABEL[lastEdit.kind]} ${CM.short(lastEdit.from)} → ${CM.short(lastEdit.to)}</span>` : ''}
       ${ready ? `<span>${cleared} cleared · ${added} new</span>${shared.length ? jump(shared[0], `Future work on ${shared.length} fixed conflict ${shared.length === 1 ? 'day' : 'days'}`) : after.size === fixed.size ? '<b>No conflicts for movable work</b>' : ''}` : ''}
       ${shiftsList.length ? `<button type="button" class="lnk" id="sc-see-pulls">${shiftsList.length} leaf pull changes ↓</button>` : ''}
-      ${changed.map(x => jump(x.RN.next[0].flip.d, `${x.room.name} · ${CM.short(x.base)} → ${CM.short(x.RN.next[0].flip.d)}`)).join('')}</div>` : ''}
+      ${counts ? `${panel('sc-delayed', 'Delayed · ' + counts)}<div class="sc-date-links">
+        ${changed.map(x => jump(x.RN.next[0].flip.d, `${x.room.name} · Start ${CM.short(x.base)} → ${CM.short(x.RN.next[0].flip.d)}`)).join('')}
+        ${later.map(x => jump(x.to, `${x.room.name} · Harvest +${x.days}d · ${CM.short(x.to)}`)).join('')}
+      </div></div></div>` : ''}</div>` : ''}
     <div id="ov-tl" class="ovtl-all">${ovTlHTML(groups, today, ready ? after : new Map(), ready, finish)}</div>
     ${shiftsList.length ? `${panel('sc-pulls', `Leaf pull changes · ${shiftsList.length}`)}<ul>${shiftsList.map(l => `<li>${jump(l.d, CM.wday(l.d))}<b>${l.offset > 0 ? '+' : ''}${l.offset}d</b><span>${esc(l.room.name)} · ${CM.short(l.target)} → ${CM.short(l.d)}${l.z !== l.d ? ' to ' + CM.short(l.z) : ''}</span></li>`).join('')}</ul></div></div>` : ''}
     ${panel('sc-starts', `Preview start dates · ${rows.filter(x => x.movable).length} automatic starts`)}
@@ -10562,18 +10671,24 @@ function renderSchedule() {
     $('sc-show').onclick = () => scheduleDialog('What changed', 'Gold outlines mark changes. Linked dates follow another edit.',
       scheduleChangeList(diff,rows) || '<p>No change in the displayed dates.</p>');
   }
-  function change(next, message = '', pulls = {}, manual = sched.manual) {
+  function change(next, message = '', pulls = {}, manual = sched.manual, harvests = sched.harvests, limits = sched.limits) {
     sched.message = message;
-    if (JSON.stringify([sched.delays,sched.pulls,sched.manual]) !== JSON.stringify([next,pulls,manual])) {
-      sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual });
+    if (JSON.stringify([sched.delays,sched.pulls,sched.manual,sched.harvests]) !== JSON.stringify([next,pulls,manual,harvests])) {
+      sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual, harvests: sched.harvests,
+        limits: sched.limits, ...sched.limits });
       sched.delays = next;
       sched.pulls = pulls;
+      sched.harvests = harvests;
       sched.manual = manual;
       sched.overlap = null;
     }
+    sched.limits = limits;
     renderSchedule();
   }
   function shift(x, delay) {
+    if (x.RN.cur?.harvestDelay && CM.addDays(x.base,delay) < CM.addDays(x.RN.cur.harvest.d, Math.max(2,x.RN.usual.turn))) {
+      sched.message = 'Leave time for cleaning after the delayed harvest.'; renderSchedule(); return;
+    }
     const next = { ...sched.delays };
     if (delay) next[x.id] = delay; else delete next[x.id];
     change(next, '', sched.pulls);
@@ -10582,7 +10697,7 @@ function renderSchedule() {
     Object.assign(sched, sched.undo.pop());
     sched.overlap = null; sched.message = 'Last preview change undone.'; renderSchedule();
   };
-  $('sc-reset').onclick = () => change({}, 'Preview cleared. Showing saved dates.', {}, []);
+  $('sc-reset').onclick = () => change({}, 'Preview cleared. Showing saved dates.', {}, [], {}, null);
   if (ready && scheduleEditor()) for (const x of S.otCtx.values()) x.moveDate = (field, to) => {
     if (!scheduleEditor() || !S.schedule || S.otCtx.get(x.id) !== x) return 'Schedule changed. Reopen the task.';
     if (['flip','plan'].includes(field.kind) && to <= CM.todayLA()) return 'Choose tomorrow or later for a run start.';
@@ -10595,7 +10710,8 @@ function renderSchedule() {
     delete delays[x.id];
     const pulls = Object.fromEntries(Object.entries(sched.pulls).filter(([k]) => !k.startsWith(x.id + ':')));
     closePop();
-    change(delays, '', pulls, edits);
+    const harvests = Object.fromEntries(Object.entries(sched.harvests).filter(([k]) => !k.startsWith(x.id + ':')));
+    change(delays, '', pulls, edits, harvests);
     const w = $('ov-tl').querySelector('.ovx-w'), grid = w.querySelector('.ot-g');
     const left = CM.diff(grid.dataset.w0, to) * OT_DW - w.scrollLeft;
     if (left < 0 || left + OT_DW > w.clientWidth - grid.querySelector('.ot-rh').offsetWidth) otToday(to);
@@ -10612,9 +10728,10 @@ function renderSchedule() {
     $('sc-pulls').parentElement.scrollIntoView({ block: 'start' });
   };
   $('sc-suggest').onclick = () => {
-    const next = CM.crewPreview(prepared.flatMap(g => g.rooms.map(x => CM.crewRoom(x, today))), sched.cap, sched.protect, sched.flex);
-    if (Object.keys(next.delays).length || Object.keys(next.pulls).length) change(next.delays, '', next.pulls);
-    else { sched.message = 'No improvement found within these limits. Preview unchanged.'; renderSchedule(); }
+    const next = CM.crewPlan(prepared.flatMap(g => g.rooms), today, sched.cap, sched.protect, sched.flex, sched.harvest);
+    const moves = Object.keys(next.delays).length + Object.keys(next.pulls).length + Object.keys(next.harvests || {}).length;
+    change(next.delays, moves ? '' : 'No suggested changes within these limits.', next.pulls, sched.manual, next.harvests || {},
+      moves ? { cap:sched.cap, flex:sched.flex, harvest:sched.harvest, protect:sched.protect } : null);
   };
   for (const b of el.querySelectorAll('.sc-list [aria-controls]')) b.onclick = () => {
     const id = b.getAttribute('aria-controls'), show = $(id).hidden;
@@ -10622,10 +10739,12 @@ function renderSchedule() {
     $(id).hidden = !show;
     b.setAttribute('aria-expanded', String(show));
   };
-  for (const b of el.querySelectorAll('[data-cap],[data-flex]')) b.onclick = () => {
-    if (b.dataset.cap != null) sched.cap = +b.dataset.cap;
-    else sched.flex = +b.dataset.flex;
-    sched.message = ''; renderSchedule();
+  for (const b of el.querySelectorAll('.sc-limit button')) b.onclick = () => {
+    const field = Object.keys(b.dataset)[0];
+    sched[field] = +b.dataset[field];
+    sched.message = preview ? 'Choose Suggest delays to update this preview.' : '';
+    renderSchedule();
+    el.querySelector(`[data-${field}="${sched[field]}"]`).focus({ preventScroll:true });
   };
   for (const b of el.querySelectorAll('[data-jump]')) b.onclick = () => {
     $('ov-tl').scrollIntoView({ block: 'nearest' }); otToday(b.dataset.jump);
@@ -10709,7 +10828,7 @@ function scheduleConfirm(view, label, rpc, args) {
       save.remove(); cancel.disabled = false; cancel.textContent = 'Close';
       return;
     }
-    sched.delays = {}; sched.pulls = {}; sched.manual = []; sched.undo = []; sched.overlap = null;
+    sched.delays = {}; sched.pulls = {}; sched.harvests = {}; sched.manual = []; sched.undo = []; sched.limits = null; sched.overlap = null;
     sched.message = rpc === 'cult_schedule_apply' ? 'Schedule saved. Use History & restore to undo saved dates.' : 'Previous dates restored.';
     S.alertK = null;
     try { sched.signature = (await scheduleRefresh(false)).signature; }
@@ -10718,7 +10837,7 @@ function scheduleConfirm(view, label, rpc, args) {
   };
 }
 async function scheduleReview(rows, signature, before, after, added, diff, staffing) {
-  if (!scheduleEditor() || $('sc-review').open) return;
+  if (!scheduleEditor() || scheduleTrial(rows) || $('sc-review').open) return;
   const changes = [...sched.manual,...CM.crewChanges(rows)];
   const view = scheduleDialog('Review schedule changes', `${before} → ${after.size} conflict days · ${added} new`, '<p>Checking room dates…</p>');
   const { section, status } = view;

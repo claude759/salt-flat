@@ -1511,9 +1511,15 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - Each site has one drying room, occupied from harvest until the first day of trim. A new harvest at
     that site can use it on the first trim day. Highlight overlapping drying bars separately from crew work.
   - Suggest delays tries automatic starts zero to three days later. Use the same three-day ceiling for dragging
-    and arrow keys. A zero-day suggestion keeps starts fixed. Allow conflicting leaf pulls to move
-    up to two days either way relative to the run, or choose one day or Fixed. Keep both days together.
+    and arrow keys. Fixed keeps starts in place. The default leaf pull window is two days either way relative
+    to the run. Fixed keeps pulls on their target day. Keep both days of a two-day pull together.
     Leave saved, skipped, completed, already moved and in-progress tasks alone. Try nearby pulls together.
+  - **Preview limits** (2026-12-12). Show Max run start delay (default +3d), Leaf pull window (Fixed through
+    ±5d) and Max harvest delay (Fixed by default, +1d or +2d). Harvest delay is additional to any start shift.
+    Only try later unpinned harvests after today. Move linked cleaning, drying and trim, preserve pinned dates,
+    and require room for turnover within the selected start budget. Prefer less harvest movement at equal
+    conflict scores. Undo restores the previous suggestion and its limits. Any suggestion using an extra
+    harvest delay or a pull beyond ±2d is a what-if preview only. The manual editor and save limits are unchanged.
   - No new overlap days starts checked. Favor clearing dry room conflicts and penalize crowded dates.
     The bounded search can return a partial improvement. Show any remaining conflicts, including fixed dates
     with conflicting movable work. Suggestions, manual changes, undo and reset affect this tab only.
