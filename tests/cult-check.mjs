@@ -1486,8 +1486,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       const shifted = CM.crewRoom(full,today,0,{ [pull.pull.key]:-2 },{ delays:{[k]:3},harvests:{[k]:2} });
       const next = shifted.RN.next;
       assert.deepEqual([next[0].flip.d,next[1].flip.d,next[1].harvest.d,next[1].cleaning,next[1].trim.a,next[2].flip.d,next[4].flip.d],
-        ['2027-01-01','2027-03-09','2027-05-12','2027-05-13','2027-05-22','2027-05-14','2027-09-19'],
-        'a later start and harvest delay propagate through cleanup, drying, trim and subsequent starts'); n++;
+        ['2027-01-01','2027-03-09','2027-05-10','2027-05-11','2027-05-20','2027-05-12','2027-09-17'],
+        'only the load delay moves forecast work and later starts, even with a stale harvest offset'); n++;
       assert.deepEqual(shifted.leaves.filter(l=>l.ri===ri).map(l=>[l.day,CM.diff(l.d,l.z)+1]),[[16,2],[32,2],[45,2]],
         'a later forecast uses the room calendar and moves both days of just the selected pull'); n++;
       assert.deepEqual(CM.crewChanges([shifted]),[], 'forecast adjustments never become writes'); n++;
@@ -1505,11 +1505,35 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         RN:{cur:block,runs:[block],next:[],past:[],usual:{H:56,turn:2}},
         V:{C:{state:'flower',flip,harvestDate:hv},T:[{src:'cal',key:'h',text:'Harvest',date:hv,pinned:true}]}};
       const busy = CM.crewRoom(other,today).jobs, base = CM.crewRoom(fixed,today);
-      const answer = CM.crewPlan([fixed,other],today,3,true,0,0);
+      const answer = CM.crewPlan([fixed,other],today,3,true,0);
       const proposed = CM.crewRoom(fixed,today,0,{},answer);
       ok(CM.crewConflicts([...base.jobs,...busy]).has(hv) && !CM.crewConflicts([...proposed.jobs,...busy]).size &&
         proposed.RN.next[0].flip.d === nx.flip.d && proposed.RN.next[2].flip.d > base.RN.next[2].flip.d,
         'optimizer clears a third-run collision across sites while keeping the saved next start fixed');
+      ok(proposed.RN.next.every(r=>CM.diff(r.flip.d,r.harvest.d)+1===R.usual.H && (r.delay || 0)<=3),
+        'each suggested load keeps the full cycle through harvest');
+      assert.deepEqual(CM.crewPlan([fixed,other],today,0,true,0),{delays:{},pulls:{}},
+        'fixed loads leave the collision visible instead of extending the flower cycle'); n++;
+      const locked = {...fixed,forecastEdits:[{ri:ri+1,kind:'harvest',key:row.RN.next[2].calendar.harvest.key,to:hv}]};
+      assert.deepEqual(CM.crewPlan([locked,other],today,3,true,0),{delays:{},pulls:{}},
+        'a pinned harvest cannot be detached from its start by a proposed load shift'); n++;
+      // Two turnovers need four days of hold in total. A single three-day
+      // hold cannot clear both clusters. Use other sites for the fixed work.
+      const blocker = (site,date) => {
+        const start = CM.addDays(date,-55);
+        const active = {kind:'cur',flip:{d:start},harvest:{d:date,last:date,src:'plan'}};
+        return {room:{id:site+'1',site,harvest_day:56,tasks:[]},through,
+          RN:{cur:active,runs:[active],next:[],past:[],usual:{H:56,turn:2}},
+          V:{C:{state:'flower',flip:start,harvestDate:date},T:[{src:'cal',key:'skip',text:'Leaf pull',date:start,status:'skipped'}]}};
+      };
+      const cluster = [fixed,blocker('F',second.harvest.d),blocker('I',hv),blocker('O',CM.addDays(hv,2))];
+      const several = CM.crewPlan(cluster,today,3,false,0);
+      const moved = CM.crewRoom(fixed,today,0,{},several);
+      const held = moved.RN.next.slice(1,3);
+      ok(held.every(r=>r.delay>0 && r.delay<=3 && CM.diff(r.flip.d,r.harvest.d)+1===R.usual.H) &&
+        held[0].delay + held[1].delay === 4, 'the planner can hold two successive loads separately without extending either flower cycle');
+      assert.equal(CM.crewConflicts([moved,...cluster.slice(1).map(x=>CM.crewRoom(x,today))].flatMap(x=>x.jobs)).size,0,
+        'the two load changes clear both clusters'); n++;
     }
     const q = later.RN.next[0];
     assert.deepEqual([original.base, later.movable, later.delay, q.flip.d, q.harvest.d, q.trim.a, q.trim.z],
@@ -1530,31 +1554,29 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ], 'a delayed start keeps its plan key and leaf moves use the approved cycle'); n++;
     {
       const ri = R.runs.indexOf(cur), next = R.runs.indexOf(nx);
-      const held = { [room.id + ':' + ri]:2, [room.id + ':' + next]:1 };
-      const scenario = CM.crewRoom(input,today,2,{ [key]:9 },{ flex:5, harvests:held });
+      const stale = { [room.id + ':' + ri]:2, [room.id + ':' + next]:1 };
+      const scenario = CM.crewRoom(input,today,2,{ [key]:9 },{ flex:5, harvests:stale });
       const current = scenario.RN.cur, future = scenario.RN.next[0];
       assert.deepEqual([scenario.V.C.harvestDate, current.harvest.d,current.cleaning,current.dryStart,current.trim.a,current.trim.z],
-        ['2027-01-01','2027-01-01','2027-01-02','2027-01-02','2027-01-11','2027-01-13'],
-        'holding a harvest carries cleaning, drying and three trim days with it'); n++;
+        ['2026-12-30','2026-12-30','2026-12-31','2026-12-31','2027-01-09','2027-01-11'],
+        'a room already in flower keeps its harvest, cleaning, drying and trim dates'); n++;
       assert.deepEqual([future.flip.d,future.harvest.d,scenario.leaves.find(l=>l.ri===next).offset],
-        ['2027-01-03','2027-03-07',5], 'a future harvest delay is added to its own start delay and the wider pull limit stops at five'); n++;
+        ['2027-01-03','2027-03-06',5], 'loading two days later shifts harvest exactly two days, and pull flexibility stops at five'); n++;
       assert.deepEqual(scenario.jobs.filter(j=>j.k==='Dry room' && !j.move && j.d >= cur.harvest.d).map(j=>j.d),
-        Array.from({length:10},(_,i)=>CM.addDays(current.harvest.d,i)), 'a delayed harvest still reserves its dry room until trim'); n++;
-      ok(CM.crewCheck(original,CM.crewRoom(input,today,0,{}, {harvests:held}),[],today).includes('cleaning'),
-        'a delayed current harvest must leave room to clean before the next start');
-      ok(CM.crewDiff([original],[scenario],[]).filter(d=>d.kind==='harvest' && d.source==='Suggested').length===2,
-        'both independent harvest delays are identified as suggestions');
+        Array.from({length:10},(_,i)=>CM.addDays(current.harvest.d,i)), 'the dry room is reserved from harvest until trim'); n++;
+      assert.deepEqual(CM.crewDiff([original],[scenario],[]).filter(d=>d.kind==='harvest').map(d=>[d.ri,d.source]),
+        [[next,'Linked']],'changed harvest dates are linked to the new load, never independent suggestions'); n++;
       const pin = (kind,date) => ({room_id:room.id,cycle:C.flip,task_key:'SCHEDULE|'+kind,status:'open',moved_to:date});
-      const pinned = CM.crewRoom({...input,done:[pin('CLEAN','2027-01-03'),pin('DRY','2027-01-04')]},today,2,{}, {harvests:held});
+      const pinned = CM.crewRoom({...input,done:[pin('CLEAN','2027-01-03'),pin('DRY','2027-01-04')]},today,2);
       assert.deepEqual([pinned.RN.cur.cleaning,pinned.RN.cur.dryStart], ['2027-01-03','2027-01-04'],'manually pinned downstream dates stay put'); n++;
       for (const status of ['done','progress','skipped']) {
-        const immutable = CM.crewRoom({...input,done:[{...pin('HARVEST',null),status}]},today,2,{}, {harvests:held});
-        assert.equal(immutable.RN.cur.harvestDelay,0,'never delay a '+status+' harvest'); n++;
+        const immutable = CM.crewRoom({...input,done:[{...pin('HARVEST',null),status}]},today,2,{}, {harvests:stale});
+        assert.equal(immutable.RN.cur.harvest.d,cur.harvest.d,'never delay a '+status+' harvest'); n++;
       }
       const wide = CM.crewRoom(input,today,3,{[key]:-8},{flex:5});
       const leaf = wide.leaves.find(l=>l.ri===next);
       assert.deepEqual([leaf.offset,CM.diff(leaf.d,leaf.z)],[-5,1], 'a two-day pull moves earlier as one block'); n++;
-      assert.equal(JSON.stringify(input),saved,'harvest and wider pull scenarios are read-only'); n++;
+      assert.equal(JSON.stringify(input),saved,'load and wider pull scenarios are read-only'); n++;
     }
     const recorded = [{ room_id: room.id, task_key: edits[1].key, cycle: edits[1].cycle, moved_to: edits[1].to, status: 'open' }];
     const applied = CM.crewRoom({ ...input, done: recorded, RN: run({ plans: [{ run_key: nx.key, flip_on: edits[0].to }] }) }, today);
@@ -1722,8 +1744,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       assert.deepEqual(CM.crewPreview(tight,0,true,1).pulls,{},'protected search cannot move a conflict onto a clear day'); n++;
     }
     {
-      // Two due harvests share a crew. Only one may move. Their cleanings
-      // still overlap with a one-day delay, but two days clears both.
+      // Both rooms are already in flower. Even an unpinned harvest stays on schedule.
       const currentRoom = (id,pinned) => {
         const flip=day(-50), harvestDate=day(5);
         const r={kind:'cur',flip:{d:flip},harvest:{d:harvestDate,last:harvestDate,src:'plan'}};
@@ -1731,12 +1752,13 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
           V:{C:{state:'flower',flip,harvestDate},T:[{src:'cal',key:'h',text:'Harvest',date:harvestDate,pinned}]}};
       };
       const pair=[currentRoom('F1',true),currentRoom('I1',false)];
-      const hold = n => CM.crewPlan(pair,day(0),0,true,0,n);
-      assert.deepEqual(hold(0),{delays:{},pulls:{}},'fixed harvests do not shift'); n++;
-      assert.deepEqual(hold(1).harvests,{'I1:0':1},'one day moves only the unpinned harvest'); n++;
-      assert.deepEqual(hold(2),{delays:{},pulls:{},harvests:{'I1:0':2}},'two days clears the competing harvest and cleaning without moving starts'); n++;
-      assert.deepEqual(hold(9),hold(2),'a harvest suggestion is capped at two days later'); n++;
-      assert.deepEqual(CM.crewPlan(pair,day(5),0,true,0,2).harvests,{},'no automatic delay for a harvest due today'); n++;
+      for (const cap of [0,1,2,3]) {
+        assert.deepEqual(CM.crewPlan(pair,day(0),cap,true,5),{delays:{},pulls:{}},
+          'a '+cap+'-day hold applies only to future loads'); n++;
+      }
+      const fixedJobs = pair.flatMap(x=>CM.crewRoom(x,day(0)).jobs);
+      assert.deepEqual([...CM.crewConflicts(fixedJobs).keys()],[day(5),day(6)],
+        'overlapping harvests and cleaning stay visible for crew planning'); n++;
       for (const limit of [3,4,5]) {
         const pull={key:'window',min:-5,max:5};
         const jobs=[{...job('S1',day(8),'Leaf pull'),pull}];
@@ -2130,9 +2152,10 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     scheduleUI.includes('S.tsOk && !S.me?.preview') && !scheduleUI.includes(".from('ts_days')"),
     'Schedule shows only grouped site activity in the saved-date review and the relevant task cards');
   ok(scheduleUI.includes("scheduleLimit('Max run start delay','cap'") &&
-    scheduleUI.includes("scheduleLimit('Leaf pull window','flex'") && scheduleUI.includes("scheduleLimit('Max harvest delay','harvest'") &&
-    scheduleUI.includes('flex: CM.PULL_LIMIT, harvest: 0') && scheduleUI.includes('CM.crewPlan('),
-    'run start, leaf pull and additional harvest limits are distinct and keep their original defaults');
+    scheduleUI.includes("scheduleLimit('Leaf pull window','flex'") && scheduleUI.includes('Fixed to the flower cycle') &&
+    !scheduleUI.includes('Max harvest delay') && !scheduleUI.includes('sched.harvest') && !html.includes('harvestFlex') &&
+    scheduleUI.includes('flex: CM.PULL_LIMIT, protect: true') && scheduleUI.includes('CM.crewPlan('),
+    'suggestions use future room loads and flexible leaf pulls, with fixed harvest timing');
   ok(scheduleUI.includes('!scheduleEditor() || scheduleTrial(rows)') && scheduleUI.includes('!!sched.limits || sched.manual.some(e => e.trial || e.suggested)') &&
     scheduleUI.includes('Math.abs(l.offset) > CM.PULL_LIMIT') && scheduleUI.includes('limits: sched.limits, ...sched.limits'),
     'all optimizer suggestions stay in preview even after other edits and undo restores the prior limits');
@@ -2152,7 +2175,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(scheduleUI.includes('function scheduleDateForm(') && scheduleUI.includes('X.moveDate(field,input.value)') &&
     scheduleUI.includes('CM.crewCheck(x, next') && scheduleUI.includes('scheduleMark(el.querySelector') && scheduleUI.includes('What changed'),
     'card date changes go through the preview, validation and the change list');
-  ok(scheduleUI.includes('sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual, harvests: sched.harvests,') &&
+  ok(scheduleUI.includes('sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual,') &&
     scheduleUI.includes('Object.assign(sched, sched.undo.pop())') && scheduleUI.includes('Preview cleared. Showing saved dates.') &&
     scheduleUI.includes('History &amp; restore'), 'undo and reset include manual dates and saved changes have a separate restore');
   ok(approval.includes("stage in ('start','plan','flip') and least(a,b) <= today") &&

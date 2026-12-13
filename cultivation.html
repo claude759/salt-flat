@@ -944,6 +944,9 @@
   .sc-months b{margin-left:5px;color:var(--conflict)}
   .sc-limits{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;padding:10px 0;margin-bottom:10px;border-block:1px solid var(--line)}
   .sc-limit{display:grid;gap:6px;font-size:12px;font-weight:650;color:var(--text)}
+  .sc-timing{display:grid;gap:6px;color:var(--muted);font-size:12px}
+  .sc-timing b{color:var(--text);font-weight:650}
+  .sc-timing span{display:flex;align-items:center;min-height:30px}
   .sc-limit .seg{background:var(--panel);border-color:var(--line2)}
   .sc-limit .seg button{padding:6px 10px;min-height:30px;font-size:12px;font-variant-numeric:tabular-nums;font-weight:600}
   .sc-limit .seg button+button{border-left:1px solid var(--line)}
@@ -959,7 +962,7 @@
   @media(max-width:950px){.sc-limits{gap:10px 14px}.sc-limit .seg button{padding-inline:8px}.sc-actions{margin-left:0}}
   @media(max-width:700px){
     .sc-limits{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
-    .sc-limit{grid-template-columns: minmax(85px,1fr) minmax(0,2.25fr);align-items:center}
+    .sc-limit,.sc-timing{grid-template-columns: minmax(85px,1fr) minmax(0,2.25fr);align-items:center}
     .sc-limit .seg button{flex:1 0 auto;padding:6px 3px;min-height:34px}
     .sc-actions{justify-content:space-between;gap:6px;margin-top:2px}
   }
@@ -3307,7 +3310,7 @@ const CM = (() => {
   // Shift only a future, automatic start. Never shift a saved plan, a cut or a transplant.
   const CREW_LIMIT = 3, PULL_LIMIT = 2;
   // Wider windows are for planning only. The approval limits stay unchanged.
-  const PULL_PREVIEW = 5, HARVEST_PREVIEW = 2;
+  const PULL_PREVIEW = 5;
   // Match the same cycle as tasks(), including a corrected flower date. Stages without a
   // recurring task have a reserved key, never a fabricated entry in the room's template.
   function crewCalendar(room, flip, done, today, cal) {
@@ -3410,7 +3413,7 @@ const CM = (() => {
     const live = V.C.state === 'flower' || V.C.state === 'upcoming';
     const calendar = flip => crewCalendar(room, flip, x.done, today, flip === V.C.flip ? cal : null);
     const harvest = live && calendar(V.C.flip).harvest;
-    let C = live && (harvest.moved || harvest.pinned) ? { ...V.C, harvestDate: harvest.date, daysLeft: diff(today, harvest.date) } : V.C;
+    const C = live && (harvest.moved || harvest.pinned) ? { ...V.C, harvestDate: harvest.date, daysLeft: diff(today, harvest.date) } : V.C;
     const nx = RN.next[0], prior = RN.cur || RN.past[RN.past.length - 1];
     const last = live ? (C.harvestDate < today ? today : C.harvestDate) : prior?.harvest?.last;
     const cleaning = prior?.flip && calendar(prior.flip.d).clean.date;
@@ -3449,25 +3452,8 @@ const CM = (() => {
         const d = hvTask.date < today ? today : hvTask.date;
         r.harvest = { ...r.harvest, planned: hvTask.date, d, last: d };
       }
-      // A harvest offset is relative to this run's flower dates. The next
-      // start has its own budget and must still clear turnover and cleaning.
-      const initial = r.harvest.last || r.harvest.d;
-      const closedStage = t => ['done','progress','skipped'].includes(t.status);
-      const eligible = ((current && live) || original === nx || r.forecast) && initial > today &&
-        (r.harvest.planned || initial) > today && r.harvest.src !== 'metrc' && !r.early?.length &&
-        !hvTask.moved && !hvTask.pinned && r.trim?.src !== 'sheet' &&
-        (!dates.clean.date || dates.clean.date > addDays(initial,1)) &&
-        (!dates.dry.date || dates.dry.date > addDays(initial,1)) &&
-        ![hvTask,dates.clean,dates.dry,dates.trim].some(closedStage);
-      const hKey = id + ':' + ri;
-      const extra = eligible ? Math.min(HARVEST_PREVIEW, Math.max(0, Math.round(timing.harvests?.[hKey]) || 0)) : 0;
-      const hv = extra ? addDays(initial,extra) : initial;
-      r.harvestFlex = eligible;
-      r.harvestDelay = extra;
-      if (extra) {
-        r.harvest = { ...r.harvest, d:hv, last:hv, planned:hv };
-        if (current) C = { ...C, harvestDate:hv, daysLeft:diff(today,hv) };
-      }
+      // Harvest follows the room's flower calendar or its recorded date.
+      const hv = r.harvest.last || r.harvest.d;
       const firstJob = jobs.length;
       r.dryStart = dates.dry.date || addDays(hv, 1);
       // One room cleaning follows the last harvest day, even if no trim is scheduled.
@@ -3498,11 +3484,6 @@ const CM = (() => {
       if (r.trim && !r.trim.done) book('Trim', r.trim.a, r.trim.z, move);
       // One drying room per facility. Reserve it at harvest until trim starts.
       if (r.cleaning && !r.trim?.done) book('Dry room', hv, addDays(r.trim?.a || addDays(hv, 10), -1), move);
-      if (eligible) for (let i = firstJob; i < jobs.length; i++) {
-        const j = jobs[i];
-        if (j.k === 'Harvest' || j.k === 'Dry room' || (j.k === 'Cleaning' && !dates.clean.date) ||
-            (j.k === 'Trim' && !dates.trim.pinned && !dates.trim.moved)) j.harvestFlex = true;
-      }
       if (r.forecast) for (let i=firstJob; i<jobs.length; i++) jobs[i].forecast = true;
       return r;
     }
@@ -3547,7 +3528,7 @@ const CM = (() => {
           const from = crewDate(old,ri,kind,key), to = crewDate(row,ri,kind,key);
           if (!from || !to || (row.through && from > row.through && to > row.through) || (from === to && end === oldEnd)) return;
           const direct = manual.find(e => e.room === row.id && e.ri === ri && e.kind === kind && e.key === key);
-          const suggested = kind === 'plan' && r.delay || kind === 'harvest' && r.harvestDelay ||
+          const suggested = kind === 'plan' && r.delay ||
             kind === 'leaf' && row.leaves.some(l => l.ri === ri && l.task === key && l.offset);
           out.push({ room:row.id, ri, kind, key, from, to, end, oldEnd, source:direct?.suggested || suggested ? 'Suggested' : direct ? 'Manual' : 'Linked' });
         }
@@ -3660,74 +3641,74 @@ const CM = (() => {
     const { fixed, options } = crewOptions(rooms, max);
     return delayMap(crewSuggest(fixed, options, protect));
   }
-  // A harvest can move without moving the flower start. Build full room
-  // alternatives so that pinned dates, dry-room occupancy and following
-  // starts use exactly the same calendar rules as the displayed preview.
-  function crewPlan(inputs, today, cap, protect, flex, harvest = 0, solve = crewOptimize) {
-    const limit = Math.min(HARVEST_PREVIEW, harvest);
-    const rooms = inputs.map(x => crewRoom(x, today, 0, {}, { flex }));
-    const options = rooms.map((row, index) => {
-      const variants = [], runs = row.RN.runs;
-      const cur = runs.indexOf(row.RN.cur), next = runs.indexOf(row.RN.next[0]);
-      const max = ri => runs[ri]?.harvestFlex ? limit : 0;
-      for (let start = 0; start <= (row.movable ? Math.min(CREW_LIMIT, cap) : 0); start++) {
-        for (let a = 0; a <= max(cur); a++) for (let b = 0; b <= max(next); b++) {
-          const harvests = {};
-          if (a) harvests[row.id + ':' + cur] = a;
-          if (b) harvests[row.id + ':' + next] = b;
-          const trial = start || a || b ? crewRoom(inputs[index], today, start, {}, { flex, harvests }) : row;
-          if (start || a || b) {
-            if (crewCheck(row,trial,inputs[index].forecastEdits || [],today)) continue;
-            if (a && row.movable && trial.RN.next[0].flip.d < addDays(trial.RN.cur.harvest.d,Math.max(2,row.RN.usual.turn))) continue;
-          }
-          variants.push({ id:row.id, delay:start, harvests, extra:a+b, jobs:trial.jobs });
-        }
+  // Only room loading can shift a harvest. Each alternative is a complete
+  // calendar, with the same flower duration and the same pinned dates.
+  function crewPlan(inputs, today, cap, protect, flex, solve = crewOptimize) {
+    const limit = Math.max(0,Math.min(CREW_LIMIT,cap));
+    const rooms = inputs.map(x => crewRoom(x,today,0,{}, {flex}));
+    function variant(row) {
+      const delays = {};
+      for (const r of row.RN.next) if (r.delay) delays[r.forecast ? r.key : row.id] = r.delay;
+      return { delays, delay:Object.values(delays).reduce((a,b)=>a+b,0), jobs:row.jobs };
+    }
+    function alternative(i, delays) {
+      const base = rooms[i], input = inputs[i];
+      const trial = crewRoom(input,today,delays[base.id],{}, {flex,delays});
+      if (crewCheck(base,trial,input.forecastEdits || [],today)) return null;
+      // Do not shorten or extend a cycle to work around a pinned harvest.
+      for (const [ri,r] of trial.RN.runs.entries()) {
+        const prior = base.RN.runs[ri];
+        if (!r.flip || !r.harvest || !prior?.flip || !prior.harvest) continue;
+        if (diff(prior.flip.d,r.flip.d) !== diff(prior.harvest.d,r.harvest.d)) return null;
       }
-      return variants;
+      return variant(trial);
+    }
+    const options = rooms.map((row,i) => {
+      const list = [variant(row)];
+      for (let d = 1; row.movable && d <= limit; d++) {
+        const v = alternative(i,{[row.id]:d});
+        if (v) list.push(v);
+      }
+      return list;
     });
-    const solvePass = lists => solve(lists, protect, TRIM_CAP);
-    const firstPlan = solvePass(options);
-    // Seed the next pass with the coordinated near-term plan. Give each
-    // room alternatives at every subsequent turnover without taking the
-    // Cartesian product of six or seven cycles. Always compare the full
-    // calendar, including the shifted work after the selected run.
-    function refine(plan) {
-      if (!(cap || limit) || !rooms.some(row => row.RN.next.some(r => r.forecast))) return plan;
+    // Start with the next load, then try a different hold at each future
+    // turnover. Retain earlier improvements so several loads per room can
+    // move independently. The first option always keeps the original dates
+    // for the no-new-overlaps check. Stop on convergence or after four passes.
+    function refine(plan, left) {
+      if (!limit || !left || !rooms.some(row => row.RN.next.some(r => r.forecast))) return plan;
       const next = rooms.map((row,i) => {
-        const start = plan.delays[row.id] || 0;
-        const seed = options[i].find(v => v.delay === start && row.RN.runs.every((r,ri) => {
-          const key = row.id + ':' + ri;
-          return v.harvests[key] === plan.harvests[key];
-        }));
-        const variants = [options[i][0], { ...seed, seed:true }];
-        const input = inputs[i];
-        const current = crewRoom(input,today,start,{}, {flex,harvests:seed.harvests});
+        const current = crewRoom(inputs[i],today,plan.delays[row.id],{}, {flex,delays:plan.delays});
+        const seed = variant(current);
+        const list = [options[i][0], { ...seed,seed:true }];
         for (const r of current.RN.next) {
-          if (!r.forecast) continue;
-          const maxDelay = r.movable ? Math.min(CREW_LIMIT,cap) : 0;
-          const maxHarvest = r.harvestFlex && r.harvest.d <= row.through ? limit : 0;
-          for (let wait = 0; wait <= maxDelay; wait++) for (let hold = 0; hold <= maxHarvest; hold++) {
-            if (!wait && !hold) continue;
-            const delays = wait ? { [r.key]:wait } : {};
-            const harvests = hold ? { ...seed.harvests,[r.key]:hold } : seed.harvests;
-            const trial = crewRoom(input,today,start,{}, {flex,delays,harvests});
-            const moved = trial.RN.next.find(t => t.key === r.key);
-            if (!moved || moved.harvestDelay !== hold || crewCheck(current,trial,input.forecastEdits || [],today)) continue;
-            variants.push({ id:row.id, delay:start, delays, wait, harvests, extra:seed.extra+hold, jobs:trial.jobs });
+          if (!(r.forecast ? r.movable : row.movable && r === current.RN.next[0])) continue;
+          const key = r.forecast ? r.key : row.id;
+          for (let wait = 0; wait <= limit; wait++) {
+            if (wait === r.delay) continue;
+            const delays = { ...seed.delays };
+            if (wait) delays[key] = wait; else delete delays[key];
+            if (!Object.keys(delays).length) continue;
+            const v = alternative(i,delays);
+            if (v && (!wait || v.delays[key] === wait)) list.push(v);
           }
         }
-        return variants;
+        return list;
       });
       if (!next.some(list=>list.length > 2)) return plan;
-      const result = solvePass(next);
-      // Preserve the bound calculated over all legal near-term choices.
-      return result.then ? result.then(x=>({ ...x,proof:plan.proof })) : result;
+      const again = result => {
+        // Only the first pass considered every legal near-term choice.
+        if (plan.proof) result.proof = plan.proof;
+        if (JSON.stringify(result.delays) === JSON.stringify(plan.delays)) return result;
+        return refine(result,left-1);
+      };
+      const result = solve(next,protect,TRIM_CAP);
+      return result.then ? result.then(again) : again(result);
     }
-    if (firstPlan.then) return firstPlan.then(refine);
-    const plan = refine(firstPlan);
-    if (!limit && solve === crewOptimize) return { delays:plan.delays, pulls:plan.pulls };
-    return plan;
+    const first = solve(options,protect,TRIM_CAP);
+    return first.then ? first.then(plan => refine(plan,4)) : refine(first,4);
   }
+
 
   // Use the same placement routine when only flat jobs are available.
   function crewPreview(rooms, cap, protect, flex) {
@@ -3739,7 +3720,6 @@ const CM = (() => {
     }
     for (const jobs of groups.values()) options.push([{ jobs, delay:0 }]);
     for (const list of options) for (const v of list) {
-      v.extra = 0;
       v.jobs = v.jobs.map(j => !j.pull ? j : { ...j, pull:{ ...j.pull,
         min:Math.max(-flex,j.pull.min), max:Math.min(flex,j.pull.max) } });
     }
@@ -3897,12 +3877,11 @@ const CM = (() => {
     function evaluate(picks, saved = false, trace = false) {
       crew.fill(0); short.fill(0); hard.fill(0); trims.fill(0); dry.fill(0);
       const one = [], two = [];
-      let drying = 0, newDry = 0, same = 0, harvest = 0, delay = 0;
+      let drying = 0, newDry = 0, same = 0, delay = 0;
       for (let i = 0; i < picks.length; i++) {
         const c = picks[i], busy = occupied[i];
         busy.fill(0);
-        delay += c.v.delay + (c.v.wait || 0);
-        harvest += c.v.extra;
+        delay += c.v.delay;
         for (const j of c.jobs) {
           const t = j.day;
           if (j.k === 'Dry room') {
@@ -3953,7 +3932,7 @@ const CM = (() => {
       if (!result) return null;
       const [more, stacked, combined, brief, movement] = result.rank;
       return { picks, pulls:result.pulls, rank:[same, drying, triple, extra + more, crowded + stacked,
-        paired, mixed + combined, shared + brief, harvest, delay, movement, doubles] };
+        paired, mixed + combined, shared + brief, delay, movement, doubles] };
     }
     function compare(a,b) {
       for (let i=0; i<a.rank.length; i++) if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
@@ -3961,9 +3940,7 @@ const CM = (() => {
     }
     let best = evaluate(base,true);
     const chosen = () => ({
-      delays:Object.assign(Object.fromEntries(best.picks.filter(c=>c.v.delay).map(c=>[c.v.id,c.v.delay])),
-        ...best.picks.map(c=>c.v.delays)),
-      harvests:Object.assign({},...best.picks.map(c=>c.v.harvests)),
+      delays:Object.assign({},...best.picks.map(({v}) => v.delays || (v.delay ? { [v.id]:v.delay } : {}))),
       pulls:best.pulls
     });
     if (!best.rank.slice(0,4).some(Boolean)) return chosen();
@@ -3998,7 +3975,9 @@ const CM = (() => {
             next.push(test);
           }
         }
-        if (next.length) beam = next.sort(compare).slice(0,refining ? 1 : 5);
+        // Explore more initial load combinations. Later passes also
+        // retain a runner-up so two rooms can move together.
+        if (next.length) beam = next.sort(compare).slice(0,refining ? 2 : 9);
       }
     }
     if (best !== originalPlan) best = evaluate(best.picks,false,true);
@@ -5532,7 +5511,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, HARVEST_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
 })();
@@ -10607,7 +10586,7 @@ const OT_ICON = {
   trim: '<svg class="ot-icon trim" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3.5"/><circle cx="6" cy="18" r="3.5"/><path d="M9 8.5 21 21M9 15.5 21 3"/></svg>'
 };
 // Session-only previews. Recalculate from source runs, including fixed work from earlier harvests.
-const sched = { search:null, proof:null, limits:null, cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, harvest: 0, protect: true, overlap: null, delays: {}, pulls: {}, harvests: {}, manual: [], undo: [], signature: '', message: '', drag: null, panels: new Set(), stages: [] };
+const sched = { search:null, proof:null, limits:null, cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, protect: true, overlap: null, delays: {}, pulls: {}, manual: [], undo: [], signature: '', message: '', drag: null, panels: new Set(), stages: [] };
 let scheduleTimer;
 function scheduleRollover() {
   if (!S.schedule || document.hidden) return;
@@ -10717,7 +10696,7 @@ function scheduleGroups(inputs, today, manual) {
   return inputs.map(g => ({ site: g.site, rooms: g.rooms.map(x => scheduleInput(x, today, manual)) }));
 }
 function scheduleRows(groups, today) {
-  const timing = { flex:CM.PULL_PREVIEW, harvests:sched.harvests, delays:sched.delays };
+  const timing = { flex:CM.PULL_PREVIEW, delays:sched.delays };
   return groups.map(g => ({ site: g.site, rooms: g.rooms.map(x => CM.crewRoom(x, today, sched.delays[x.room.id], sched.pulls, timing)) }));
 }
 // Keep a room's pending suggestions when its dates are edited by hand. Repeated edits
@@ -10737,7 +10716,6 @@ function scheduleEdits(x, field, to) {
   for (const l of x.leaves) if (l.offset) put('leaf',l.ri,l.task,l.cycle,l.target,l.d,true,Math.abs(l.offset) > CM.PULL_LIMIT);
   x.RN.runs.forEach((run,ri) => {
     if (run.forecast && run.delay) put('plan',ri,run.key,run.base,run.base,run.flip.d,true,true);
-    if (run.harvestDelay) put('harvest',ri,run.calendar.harvest.key,run.flip.d,CM.addDays(run.harvest.d,-run.harvestDelay),run.harvest.d,true,true);
   });
   put(field.kind,field.ri,field.key,field.cycle,field.from,to);
   return edits;
@@ -10833,7 +10811,7 @@ function scheduleCoverage(proof, extra, conflicts, byId) {
 }
 
 function scheduleTrial(rows) {
-  return !!sched.limits || sched.manual.some(e => e.trial || e.suggested) || rows.some(x => x.RN.runs.some(r => r.harvestDelay || (r.forecast && r.delay)) ||
+  return !!sched.limits || sched.manual.some(e => e.trial || e.suggested) || rows.some(x => x.RN.runs.some(r => r.forecast && r.delay) ||
     x.leaves.some(l => Math.abs(l.offset) > CM.PULL_LIMIT));
 }
 // Each button includes just the portion of its month inside the rolling window.
@@ -10858,9 +10836,9 @@ function renderSchedule() {
   scheduleLoad(false);
   const { inputs, baseline, pending, failed, ready, signature } = scheduleData(today);
   if (ready && sched.signature !== signature) {
-    sched.message = sched.signature && (sched.manual.length || Object.keys(sched.delays).length || Object.keys(sched.pulls).length || Object.keys(sched.harvests).length) ? 'Room dates changed. Preview reset.' : '';
+    sched.message = sched.signature && (sched.manual.length || Object.keys(sched.delays).length || Object.keys(sched.pulls).length) ? 'Room dates changed. Preview reset.' : '';
     sched.signature = signature; sched.limits = null; sched.proof = null; sched.search = null;
-    sched.delays = {}; sched.pulls = {}; sched.harvests = {}; sched.manual = []; sched.undo = [];
+    sched.delays = {}; sched.pulls = {}; sched.manual = []; sched.undo = [];
   }
   const prepared = scheduleGroups(inputs, today, sched.manual), groups = scheduleRows(prepared, today);
   const rows = groups.flatMap(g => g.rooms), byId = new Map(rows.map(x => [x.id, x]));
@@ -10869,19 +10847,16 @@ function renderSchedule() {
   const changed = starts.filter(({r}) => r.delay);
   const before = CM.crewConflicts(baseline.flatMap(x => x.jobs)), { conflicts: after, doubles, shared:shortDays, extra } = CM.crewBookings(jobs);
   const shiftsList = rows.flatMap(x => x.leaves.filter(l => l.offset).map(l => ({ ...l, room: x.room }))).sort((a,b) => a.d.localeCompare(b.d));
-  const later = rows.flatMap(x => x.RN.runs.filter(r => r.harvestDelay).map(r => ({ room:x.room, days:r.harvestDelay, to:r.harvest.d })));
-  const preview = changed.length + shiftsList.length + later.length + sched.manual.length;
+  const preview = changed.length + shiftsList.length + sched.manual.length;
   const trial = scheduleTrial(rows);
   const proof = sched.proof && sched.limits && Object.entries(sched.limits).every(([k,v]) => sched[k] === v) ? sched.proof : null;
   const diff = preview ? CM.crewDiff(baseline,rows,sched.manual) : [];
   const lastEdit = sched.manual.findLast(e => !e.suggested);
-  const canMove = j => (sched.cap && j.move) || (sched.flex && j.pull) || (sched.harvest && j.harvestFlex);
+  const canMove = j => (sched.cap && j.move) || (sched.flex && j.pull);
   const fixed = CM.crewConflicts(jobs.filter(j => !canMove(j))), dates = [...new Set([...before.keys(), ...after.keys()])].sort();
   const drying = [...after].filter(([, list]) => list.some(j => j.k === 'Dry room'));
   const cleared = dates.filter(d => !after.has(d)).length, added = dates.filter(d => !before.has(d)).length;
   const shared = [...fixed.keys()].filter(d => after.get(d).some(canMove));
-  const counts = [changed.length && `${changed.length} run start${changed.length === 1 ? '' : 's'}`,
-    later.length && `${later.length} harvest${later.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   const finish = CM.forecastThrough(today);
   const missing = rows.filter(x => !x.RN.next.some(r => r.flip));
   const any = jobs.some(canMove);
@@ -10914,7 +10889,7 @@ function renderSchedule() {
     <div class="sc-limits">
       ${scheduleLimit('Max run start delay','cap',CM.CREW_LIMIT,'+')}
       ${scheduleLimit('Leaf pull window','flex',CM.PULL_PREVIEW,'±')}
-      ${scheduleLimit('Max harvest delay','harvest',CM.HARVEST_PREVIEW,'+')}
+      <div class="sc-timing"><b>Harvest timing</b><span>Fixed to the flower cycle</span></div>
       <div class="sc-actions">
         <label class="sc-cap"><input type="checkbox" id="sc-protect"${sched.protect ? ' checked' : ''}>No new overlap days</label>
         <button class="btn primary" type="button" id="sc-suggest" title="Preview coordinated date changes across all rooms"${ready && !sched.search && (any || preview) ? '' : ' disabled'}>${sched.search ? 'Comparing rooms…' : 'Suggest delays'}</button>
@@ -10938,16 +10913,15 @@ function renderSchedule() {
     </div>
     <div class="sc-hits" aria-live="polite" hidden></div></div>
     ${ready && missing.length ? `<div class="sc-msg">No next start for ${missing.map(x => esc(x.room.name)).join(', ')}. Set a start to forecast later runs.</div>` : ''}
-    ${!trial ? '<div class="sc-msg">Suggestions are preview-only. Leaf pull and harvest limits apply after any run start delay.</div>' : ''}
+    ${!trial ? '<div class="sc-msg">Preview only. Delaying a room load shifts the entire run. Harvest dates stay fixed once flower starts.</div>' : ''}
     ${sched.message ? `<div role="status" class="sc-msg">${esc(sched.message)}</div>` : ''}
     ${preview ? `<div class="sc-changes"><b>Preview only · ${preview} unsaved</b>${trial ? '<strong class="sc-try">Forecast and suggested dates cannot be saved.</strong>' : scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>${sched.manual.length ? 'Review changes' : 'Apply suggested schedule'}</button>` : ''}
       <button type="button" class="sc-show" id="sc-show">What changed · ${diff.length} ${diff.length === 1 ? 'date' : 'dates'}</button>
       ${lastEdit ? `<span class="sc-latest">Last edit · ${esc(byId.get(lastEdit.room)?.room.name)} · ${SC_LABEL[lastEdit.kind]} ${CM.short(lastEdit.from)} → ${CM.short(lastEdit.to)}</span>` : ''}
       ${ready ? `<span>${cleared} cleared · ${added} new</span>${shared.length ? jump(shared[0], `Future work on ${shared.length} fixed conflict ${shared.length === 1 ? 'day' : 'days'}`) : after.size === fixed.size ? '<b>No conflicts for movable work</b>' : ''}` : ''}
       ${shiftsList.length ? `<button type="button" class="lnk" id="sc-see-pulls">${shiftsList.length} leaf pull changes ↓</button>` : ''}
-      ${counts ? `${panel('sc-delayed', 'Delayed · ' + counts)}<div class="sc-date-links">
+      ${changed.length ? `${panel('sc-delayed', 'Delayed · ' + changed.length + (changed.length === 1 ? ' run start' : ' run starts'))}<div class="sc-date-links">
         ${changed.map(({x,r}) => jump(r.flip.d, `${x.room.name} · ${runName(r)} · Start ${CM.short(r.forecast ? r.base : x.base)} → ${CM.short(r.flip.d)}`)).join('')}
-        ${later.map(x => jump(x.to, `${x.room.name} · Harvest +${x.days}d · ${CM.short(x.to)}`)).join('')}
       </div></div></div>` : ''}</div>` : ''}
     ${scheduleMonths(today,finish,ready ? after : null)}
     <div id="ov-tl" class="ovtl-all">${ovTlHTML(groups, today, ready ? after : new Map(), ready, finish)}</div>
@@ -10965,15 +10939,14 @@ function renderSchedule() {
     $('sc-show').onclick = () => scheduleDialog('What changed', 'Gold outlines mark changes. Linked dates follow another edit.',
       scheduleChangeList(diff,rows) || '<p>No change in the displayed dates.</p>');
   }
-  function change(next, message = '', pulls = {}, manual = sched.manual, harvests = sched.harvests, limits = sched.limits, proof = null) {
+  function change(next, message = '', pulls = {}, manual = sched.manual, limits = sched.limits, proof = null) {
     sched.search = null;
     sched.message = message;
-    if (JSON.stringify([sched.delays,sched.pulls,sched.manual,sched.harvests]) !== JSON.stringify([next,pulls,manual,harvests])) {
-      sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual, harvests: sched.harvests,
+    if (JSON.stringify([sched.delays,sched.pulls,sched.manual]) !== JSON.stringify([next,pulls,manual])) {
+      sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual,
         proof:sched.proof, limits: sched.limits, ...sched.limits });
       sched.delays = next;
       sched.pulls = pulls;
-      sched.harvests = harvests;
       sched.manual = manual;
       sched.overlap = null;
     }
@@ -10981,13 +10954,10 @@ function renderSchedule() {
     renderSchedule();
   }
   function shift(x, delay) {
-    if (!x.startKey && x.RN.cur?.harvestDelay && CM.addDays(x.base,delay) < CM.addDays(x.RN.cur.harvest.d, Math.max(2,x.RN.usual.turn))) {
-      sched.message = 'Leave time for cleaning after the delayed harvest.'; renderSchedule(); return;
-    }
     const next = { ...sched.delays }, key = x.startKey || x.id;
     if (delay) next[key] = delay; else delete next[key];
     const input = prepared.flatMap(g => g.rooms).find(y => y.room.id === x.id);
-    const trial = CM.crewRoom(input,today,next[x.id],sched.pulls,{ flex:CM.PULL_PREVIEW, harvests:sched.harvests, delays:next });
+    const trial = CM.crewRoom(input,today,next[x.id],sched.pulls,{ flex:CM.PULL_PREVIEW, delays:next });
     const error = CM.crewCheck(x,trial,sched.manual.filter(e => e.room === x.id),today);
     if (error || (x.startKey && !trial.RN.next.some(r => r.key === key))) {
       sched.message = error || 'Choose a date within the forecast.'; renderSchedule(); return;
@@ -10999,7 +10969,7 @@ function renderSchedule() {
     Object.assign(sched, sched.undo.pop());
     sched.overlap = null; sched.message = 'Last preview change undone.'; renderSchedule();
   };
-  $('sc-reset').onclick = () => change({}, 'Preview cleared. Showing saved dates.', {}, [], {}, null);
+  $('sc-reset').onclick = () => change({}, 'Preview cleared. Showing saved dates.', {}, [], null);
   if (ready && scheduleEditor()) for (const x of S.otCtx.values()) x.moveDate = (field, to) => {
     if (!scheduleEditor() || !S.schedule || S.otCtx.get(x.id) !== x) return 'Schedule changed. Reopen the task.';
     if (['flip','plan'].includes(field.kind) && to <= CM.todayLA()) return 'Choose tomorrow or later for a run start.';
@@ -11011,8 +10981,7 @@ function renderSchedule() {
     const delays = Object.fromEntries(Object.entries(sched.delays).filter(([k]) => k !== x.id && !k.startsWith(x.id + ':')));
     const pulls = Object.fromEntries(Object.entries(sched.pulls).filter(([k]) => !k.startsWith(x.id + ':')));
     closePop();
-    const harvests = Object.fromEntries(Object.entries(sched.harvests).filter(([k]) => !k.startsWith(x.id + ':')));
-    change(delays, '', pulls, edits, harvests);
+    change(delays, '', pulls, edits);
     const w = $('ov-tl').querySelector('.ovx-w'), grid = w.querySelector('.ot-g');
     const left = CM.diff(grid.dataset.w0, to) * OT_DW - w.scrollLeft;
     if (left < 0 || left + OT_DW > w.clientWidth - grid.querySelector('.ot-rh').offsetWidth) otToday(to);
@@ -11039,21 +11008,24 @@ function renderSchedule() {
   };
   $('sc-suggest').onclick = async () => {
     if (!ready || sched.search) return;
-    const limits = { cap:sched.cap, flex:sched.flex, harvest:sched.harvest, protect:sched.protect };
+    const limits = { cap:sched.cap, flex:sched.flex, protect:sched.protect };
     sched.search = limits;
     $('sc-suggest').disabled = true;
     $('sc-suggest').textContent = 'Comparing rooms…';
     try {
       const next = await CM.crewPlan(prepared.flatMap(g => g.rooms), today, limits.cap, limits.protect,
-        limits.flex, limits.harvest, scheduleSolve);
+        limits.flex, async (...args) => {
+          if (sched.search !== limits || !S.schedule) throw Error('Preview closed');
+          return scheduleSolve(...args);
+        });
       if (sched.search !== limits || !S.schedule) return;
       const fresh = scheduleData(CM.todayLA());
       if (!fresh.ready || fresh.signature !== signature) {
         sched.message = 'Room dates changed. Try Suggest delays again.';
         return;
       }
-      const moves = Object.keys(next.delays).length + Object.keys(next.pulls).length + Object.keys(next.harvests).length;
-      change(next.delays, moves ? '' : 'No suggested changes within these limits.', next.pulls, sched.manual, next.harvests,
+      const moves = Object.keys(next.delays).length + Object.keys(next.pulls).length;
+      change(next.delays, moves ? '' : 'No suggested changes within these limits.', next.pulls, sched.manual,
         moves ? limits : null, next.proof);
     } catch {
       if (sched.search === limits) sched.message = 'Could not compare rooms. Your dates are unchanged.';
@@ -11166,7 +11138,7 @@ function scheduleConfirm(view, label, rpc, args) {
       save.remove(); cancel.disabled = false; cancel.textContent = 'Close';
       return;
     }
-    sched.delays = {}; sched.pulls = {}; sched.harvests = {}; sched.manual = []; sched.undo = []; sched.limits = null; sched.proof = null; sched.search = null; sched.overlap = null;
+    sched.delays = {}; sched.pulls = {}; sched.manual = []; sched.undo = []; sched.limits = null; sched.proof = null; sched.search = null; sched.overlap = null;
     sched.message = rpc === 'cult_schedule_apply' ? 'Schedule saved. Use History & restore to undo saved dates.' : 'Previous dates restored.';
     S.alertK = null;
     try { sched.signature = (await scheduleRefresh(false)).signature; }
@@ -11790,7 +11762,7 @@ function scheduleField(x, key, today) {
     flip: 'Choose tomorrow or later. Open dates follow the new flower start.',
     plan: 'Choose tomorrow or later. This run moves with its projected work. Manual dates stay fixed.',
     leaf: item.z === item.d ? 'Only this pull moves. The recurring calendar stays the same.' : 'Both days of this pull move together.',
-    harvest: 'Cleaning, drying and trim follow harvest unless their dates were set manually.',
+    harvest: 'Use this for date corrections. To change a future harvest, move the room load. Cleaning, drying and trim follow unless set manually.',
     clean: 'Moves cleaning only. The room must be clean before its next run.',
     dry: 'To change when the dry room becomes available, move trim.',
     trim: 'Moves all three trim days. The dry room is free on the first trim day.'

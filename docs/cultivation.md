@@ -1514,12 +1514,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     and arrow keys. Fixed keeps starts in place. The default leaf pull window is two days either way relative
     to the run. Fixed keeps pulls on their target day. Keep both days of a two-day pull together.
     Leave saved, skipped, completed, already moved and in-progress tasks alone. Try nearby pulls together.
-  - **Preview limits** (2026-12-12). Show Max run start delay (default +3d), Leaf pull window (Fixed through
-    ±5d) and Max harvest delay (Fixed by default, +1d or +2d). Harvest delay is additional to any start shift.
-    Only try later unpinned harvests after today. Move linked cleaning, drying and trim, preserve pinned dates,
-    and require room for turnover within the selected start budget. Prefer less harvest movement at equal
-    conflict scores. Undo restores the previous suggestion and its limits. Any suggestion using an extra
-    harvest delay or a pull beyond ±2d is a what-if preview only. The manual editor and save limits are unchanged.
+  - **Preview limits** (updated 2026-12-13). Show Max run start delay (default +3d), Leaf pull window
+    (Fixed through ±5d, default ±2d) and fixed harvest timing. Undo restores the previous suggestion and
+    its limits. Wider leaf pull windows remain hypothetical. The manual editor and save limits are unchanged.
   - No new overlap days starts checked. Favor clearing dry room conflicts and penalize crowded dates.
     The bounded search can return a partial improvement. Show any remaining conflicts, including fixed dates
     with conflicting movable work. Suggestions, manual changes, undo and reset affect this tab only.
@@ -1528,7 +1525,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     preview-only, including results inside the usual limits. Keep the lock through further edits and Undo.
     Reset returns to the saved calendar. Independent manual edits and history remain available.
     Compare complete room calendars together in a local worker. Keep several candidate combinations of
-    starts and harvests, then place flexible one- and two-day pulls across rooms by date. Allow a pull on
+    room starts, then place flexible one- and two-day pulls across rooms by date. Allow a pull on
     an otherwise clear day to move to make space. Leave today's work and earlier work alone. Protect
     drying rooms, trim capacity and fixed work. Minimize extra traveling crew-days, avoid stacking work
     or pairing harvests and cleaning, then prefer less movement. Double trims remain a staffing tiebreaker.
@@ -1550,6 +1547,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     and place pulls across the year. The search is bounded. Use only guaranteed near-term work for the
     coverage lower bound. Keep generated runs, their date edits and all suggestions in preview. They
     never create room plans or task records. Independent edits to existing plans keep their normal review.
+  - **Fixed harvest timing** (2026-12-13). Suggest delays may hold each automatic future room load by
+    up to the selected limit after its own turnover. Never move an active harvest or shorten or extend
+    flower to clear a conflict. A later load moves its harvest by exactly the same number of days.
+    Keep linked cleaning, drying and trim together and respect pinned dates. Try holds at multiple
+    turnovers in the same room. Compare each candidate against the original calendar for new overlaps.
+    Keep manual date corrections available to room editors. Suggestions stay preview-only.
   - Apply suggested schedule (2026-12-12) opens a review for room setup editors. Refresh the inputs and show
     each start, its downstream dates, leaf pull changes and remaining conflicts. Only Confirm and save writes.
     Save the original run key with the new flower date and each adjusted pull's calendar key with the approved
