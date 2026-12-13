@@ -1685,6 +1685,28 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(CM.crewConflicts(four).get(0), four, 'all trims beyond two are flagged'); n++;
     const duplicate = CM.crewBookings([trim,{ ...trim }]);
     assert.deepEqual([duplicate.conflicts.size,duplicate.doubles.size], [1,0], 'two bookings in the same room remain a conflict'); n++;
+    {
+      const pulls = ['E1','E2','E3'].map(id => job(id,0,'Leaf pull'));
+      const dry = ['F1','F2','G1'].map(id => job(id,0,'Dry room'));
+      const later = [job('A1',2),job('B1',2),job('C1',2,'Cleaning'),job('D1',2,'Cleaning')];
+      const mixed = [...pulls,clean,harvest,...triple,...dry];
+      const {conflicts,byType} = CM.crewBookings([...later,...mixed]);
+      assert.deepEqual([...conflicts.keys()],[0,2],'the total counts a day with multiple types only once'); n++;
+      assert.deepEqual([...byType.get('Harvest + cleaning').keys()],[0,2],'multiple pairs count once and dates are sorted'); n++;
+      assert.deepEqual(byType.get('2+ leaf pulls').get(0),pulls,'three simultaneous pulls are a single day with three tasks'); n++;
+      assert.deepEqual(byType.get('Dry room').get(0),dry.slice(0,2),'only competing bookings at the same site appear in the dry room group'); n++;
+      assert.deepEqual(byType.get('3+ trims').get(0),triple,'the trim filter omits simultaneous drying and other crew conflicts'); n++;
+      assert.deepEqual(byType.get('2+ harvests').get(2),later.slice(0,2),'duplicate harvest days isolate harvests'); n++;
+      assert.deepEqual(byType.get('2+ cleanings').get(2),later.slice(2),'duplicate cleaning days isolate cleanings'); n++;
+      for (const [name,task] of [['Harvest + leaf pull',harvest],['Leaf pull + cleaning',clean]]) {
+        for (const order of [mixed,mixed.slice().reverse()]) {
+          const selected = CM.crewBookings(order).byType.get(name).get(0);
+          assert.deepEqual(new Set(selected),new Set([...pulls,task]),name + ' depends on the pair, independent of room order'); n++;
+        }
+      }
+      ok(duplicate.byType.get('Same room').has(0) && [...staffing.byType.values()].every(days => !days.size),
+        'a same-room exclusion is distinct from a double trim staffing notice');
+    }
     for (const k of ['Harvest','Cleaning','Leaf pull'])
       assert.equal(CM.crewConflicts([harvest,job('A2',0,k)]).size, 1, k + ' shares the harvest crew across rooms');
     n++;
@@ -1711,6 +1733,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         'only the small room harvest has the shared-day exception');
       assert.deepEqual([shared.extra,shared.conflicts.size,shared.shared.get(cut.d)],[0,0,[cut,pull]],
         'one other room can share the short harvest day with a staffing note'); n++;
+      ok(!shared.byType.get('Harvest + leaf pull').size,'a permitted shared day adds no conflict to the type counts');
       const crowded = CM.crewBookings([cut,pull,job('another',cut.d,'Cleaning')]);
       assert.deepEqual([crowded.extra,crowded.conflicts.size,crowded.shared.size],[1,1,0],
         'a third traveling job still needs extra staff'); n++;
@@ -2111,6 +2134,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-leaf\{[^}]*background:var\(--leaf\)/.test(html),
     'the timeline uses pink harvests, amber drying, purple trim and green leaf pulls');
   const scheduleUI = html.slice(html.indexOf('const OT_DW ='), html.indexOf('function roomCard(V, today)'));
+  ok(scheduleUI.includes('data-collision=') && scheduleUI.includes("byType.set('Fixed',fixed)") &&
+    scheduleUI.includes('data-step="-1"') && scheduleUI.includes('data-step="1"') && scheduleUI.includes('phCombo(picker, options.id)') &&
+    scheduleUI.includes('All on this day'), 'conflict types, fixed dates, day navigation and room search are available together');
   {
     const filters = new Function(scheduleUI.slice(scheduleUI.indexOf('function scheduleFilters('),
       scheduleUI.indexOf('function scheduleWire(')) + 'return scheduleFilters;')();

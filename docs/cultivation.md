@@ -1567,6 +1567,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Highlight the booked tasks and their rooms in red,
     including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.
     Press the dot again or the date in the corner to clear. The day number still opens all of that day's events.
+  - **Schedule conflict navigation** (2026-12-13). Days by type counts distinct dates per pair of harvest
+    crew tasks, dry room overlaps at a site, days with three or more trims, and same-room exclusions when
+    present. Fixed shows conflicts between tasks that cannot move under the selected limits. A day can
+    belong to several groups and counts once in the total. Keep double trims and permitted shared days
+    for the small room in their existing staffing notices. Choose a group to jump to the first match,
+    narrow the month counts and highlight only the affected jobs. Use the arrows, month buttons or
+    date and room search to move between matches. All on this day expands a selection to other conflicts
+    that day. Preview changes, undo and reset recalculate the counts. Navigation leaves dates unchanged.
   - The Schedule legend filters the timeline in this tab. Select a type to see it alone, select more to combine
     them, and choose All or remove the last selection to restore the full timeline. Keep the selection through
     preview changes. A red dot temporarily reveals all affected work, including hidden types. Day details,
