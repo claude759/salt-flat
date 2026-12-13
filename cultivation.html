@@ -1058,14 +1058,25 @@
   .sc-list li{display:grid;grid-template-columns:90px 70px 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--line);align-items:start}
   .sc-list li button{text-align:left}.sc-list .new,.sc-list .overlap{color:var(--gx-neg-t)}.sc-list .fixed{color:var(--muted)}
   .ovtl-all{margin:6px 0 0}.ovtl-all .ovx-f{margin-bottom:12px}
-  .ovtl .ovx-w{max-height:max(330px,calc(100dvh - 214px));isolation:isolate}
+  /* Fit the rows to the available height, never cap the timeline itself.
+     Short windows scroll with the page. Only dates scroll inside the grid. */
+  .ovtl .ovx-w{overflow-y:hidden;isolation:isolate}
   .ovtl .ot-rh{top:0;z-index:8;border-top-color:var(--sc)}
   .ovtl .ot-band,.ovtl .ot-days{position:sticky;z-index:6;top:0}
   .ovtl .ot-days{top:30px}
   .ovtl .ot-band span{position:static}
   .ovtl .ot-band .ot-week{display:none}
   @media(max-width:700px){.ovtl .ot-band .ot-week{display:block;position:absolute;font-size:11px}}
-  .ovtl .ot-g{grid-template-rows:30px 52px}
+  .ovtl .ot-g{
+    --ot-row:clamp(44px,(100dvh - 214px) / var(--ot-rows),54px);
+    --ot-pad:calc((var(--ot-row) - 40px) / 2);
+    --ot-step:calc(var(--ot-pad) + 17px);
+    grid-template-rows:30px 52px;grid-auto-rows:var(--ot-row)}
+  .ovtl :is(.ot-rm,.ot-fac){padding-block:min(6px,var(--ot-pad))}
+  .ovtl :is(.ot-b,.ot-leaf,.ot-clean,.ot-harvest){top:var(--ot-pad);height:min(20px,calc(var(--ot-step) - 2px))}
+  .ovtl :is(.ot-leaf,.ot-harvest) span{top:var(--ot-step)}
+  .ovtl :is(.ot-dry,.ot-m){top:calc(var(--ot-row) - 23px)}
+  .ovtl .ot-m::before{bottom:-3px}
   .ovtl .ot-days>div{top:3px;bottom:auto;width:var(--ot-dw);font-size:12px}
   .ovtl [data-otday]{display:block}
   .ovtl .ot-days .pointed b{background:var(--sc);color:var(--bg);font-weight:700}
@@ -1083,7 +1094,7 @@
   .ovtl .ot-ln .ot-hit span{color:var(--conflict)}
   /* Underline the full reservation, including harvest before the drying bar. */
   .ot-ln .ot-dry.ot-hit{overflow:visible}
-  .ot-ln .ot-dry.ot-hit:after{content:"";position:absolute;bottom:-5px;left:var(--reserve);right:-1px;height:2px;background:var(--conflict);pointer-events:none}
+  .ot-ln .ot-dry.ot-hit:after{content:"";position:absolute;bottom:-4px;left:var(--reserve);right:-1px;height:2px;background:var(--conflict);pointer-events:none}
   /* Filtering only changes visibility. A selected conflict always reveals its booked work. */
   .ot-g.hide-flower .ot-b:not(.pl),.ot-g.hide-future .ot-b.pl,
   .ot-g.hide-leaf .ot-leaf:not(.ot-hit),.ot-g.hide-harvest .ot-harvest:not(.ot-hit),
@@ -1100,7 +1111,7 @@
   .ot-b[data-drag]{cursor:grab;touch-action:pan-y;user-select:none}
   .ot-b[data-drag]:active{cursor:grabbing}
   .ot-ln[data-preview]:after{content:attr(data-preview);position:sticky;display:inline-block;left:calc(var(--ot-fw) + var(--ot-rw) + 3px);top:0;z-index:3;background:var(--sc);color:var(--bg);padding:3px 7px;border-radius:4px;font-weight:700}
-  @media(max-width:700px){.sc-head .grow,.sc-key .grow{display:none}.sc-head>div:first-child{display:block;width:100%}.sc-head .sub{margin:3px 0 0}.sc-key{gap:6px 10px}.sc-cap{gap:4px}.sc-cap .seg button{padding:5px 7px}.sc-cap input{margin:0}.ovtl .ovx-w{max-height:62dvh}.sc-list li{grid-template-columns:78px 58px 1fr}}
+  @media(max-width:700px){.sc-head .grow,.sc-key .grow{display:none}.sc-head>div:first-child{display:block;width:100%}.sc-head .sub{margin:3px 0 0}.sc-key{gap:6px 10px}.sc-cap{gap:4px}.sc-cap .seg button{padding:5px 7px}.sc-cap input{margin:0}.sc-list li{grid-template-columns:78px 58px 1fr}}
   .ot-g{--ot-fw:96px;--ot-rw:128px;display:grid;position:relative;grid-template-rows:30px 36px;grid-auto-rows:54px;font-size:12px;font-variant-numeric:tabular-nums}
   .ot-c{position:sticky;z-index:4;background:var(--bg);box-sizing:border-box;border-top:1px solid var(--line);padding:6px 8px;overflow:hidden;min-width:0;text-align:left}
   .ot-rh{grid-column:1 / span 2;grid-row:1 / span 2;left:0;z-index:5;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:0 8px 7px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--muted);border-top:3px solid transparent;border-bottom:1.5px solid var(--line)}
@@ -11346,14 +11357,15 @@ function scheduleWire(grid, shift, conflicts, byType) {
     }
   };
   function locate(d, lines) {
-    // Keep navigation above the lanes and bring even the lowest selected room into view.
-    const rect = hits.getBoundingClientRect();
-    const overflow = w.getBoundingClientRect().bottom - innerHeight;
-    const available = rect.top - $('top').offsetHeight - 8;
-    if (available < 0 || overflow > 0) window.scrollBy(0, Math.min(available, Math.max(0, overflow + 8)));
-    const head = grid.querySelector('.ot-rh').offsetHeight, space = w.clientHeight - head;
-    const top = lines[0].offsetTop, last = lines.at(-1), height = last.offsetTop + last.offsetHeight - top;
-    w.scrollTop = top - head - Math.max(0, (space - height) / 2);
+    // Show the whole timeline and conflict controls when they fit. On a
+    // short screen prioritize the selected rooms below the pinned dates.
+    const top = $('top').getBoundingClientRect().bottom + 8, bottom = innerHeight - 8;
+    const available = hits.getBoundingClientRect().top - top;
+    const overflow = w.getBoundingClientRect().bottom - bottom;
+    const first = lines[0].getBoundingClientRect().top - top - grid.querySelector('.ot-rh').offsetHeight;
+    const last = lines.at(-1).getBoundingClientRect().bottom - bottom;
+    const fit = Math.min(available, Math.max(0, overflow));
+    window.scrollBy(0, Math.min(first, Math.max(last, fit)));
     otToday(d);
   }
   function highlight(d, type = byType.get(sched.collision)?.has(d) ? sched.collision : null, jump = false) {
@@ -11445,6 +11457,7 @@ function scheduleWire(grid, shift, conflicts, byType) {
         node.classList.toggle('ot-hit', here.some(j => node.dataset.work === `${j.k} ${j.start}`));
     }
     if (jump && lines.length) locate(d, lines);
+    otPinHeader();
   }
   for (const b of kinds) b.onclick = () => {
     const type = b.dataset.collision;
@@ -11564,16 +11577,30 @@ function otFirst(groups, today) {
 // set after (otPlace); at first the Monday of last week at its left edge
 function otKeep() {
   const w = document.querySelector('#ov-tl .ovx-w'), g = w && w.querySelector('.ot-g');
-  if (g && w.clientWidth) S.otAt = { w0: g.dataset.w0, left: w.scrollLeft, top: w.scrollTop };
+  if (g && w.clientWidth) S.otAt = { w0: g.dataset.w0, left: w.scrollLeft };
 }
+// The horizontal scroller contains the date header, so native sticky positioning
+// alone cannot follow vertical page scrolling. Keep all three cells together.
+function otPinHeader() {
+  if (!S.schedule) return;
+  const g = document.querySelector('#ov-tl .ot-g');
+  if (!g) return;
+  const bounds = g.getBoundingClientRect(), corner = g.querySelector('.ot-rh');
+  const y = Math.max(0,Math.min($('top').getBoundingClientRect().bottom - bounds.top, bounds.height - corner.offsetHeight));
+  const transform = y ? `translateY(${y}px)` : '';
+  if (corner.style.transform !== transform)
+    for (const cell of g.querySelectorAll('.ot-rh,.ot-band,.ot-days')) cell.style.transform = transform;
+}
+window.addEventListener('scroll',otPinHeader,{passive:true});
+window.addEventListener('resize',otPinHeader);
 function otPlace(again) {
   const w = document.querySelector('#ov-tl .ovx-w'), g = w && w.querySelector('.ot-g');
   if (!g) return;
   if (!w.clientWidth) { if (!again && S.schedule) requestAnimationFrame(() => otPlace(true)); return; }   // not shown yet: once it is
   const P = S.otAt, today = CM.todayLA();
   const start = w.clientWidth < 560 ? CM.addDays(today, -2) : otStart(today);
-  if (P) w.scrollTop = P.top;
   w.scrollLeft = P && P.w0 ? P.left + CM.diff(g.dataset.w0, P.w0) * OT_DW : CM.diff(g.dataset.w0, start) * OT_DW;
+  otPinHeader();
 }
 // today in the middle of the lanes (Gianni, 2026-12-10: "a today button right here to center things"): the corner's Today
 // button scrolls there, smoothly unless the device asks for less motion
@@ -11719,7 +11746,7 @@ function ovTlHTML(groups, today, conflicts, ready, finish) {
   }
   const top = 82;
   return `<div class="ovx-f ovtl gx5">`
-    + `<div class="ovx-w"><div class="ot-g" data-w0="${W0}" data-today="${today}" style="--ot-dw:${OT_DW}px;width:calc(${LW} + ${W}px);grid-template-columns:var(--ot-fw) var(--ot-rw) ${W}px">`
+    + `<div class="ovx-w"><div class="ot-g" data-w0="${W0}" data-today="${today}" style="--ot-rows:${Math.max(1,S.otCtx.size)};--ot-dw:${OT_DW}px;width:calc(${LW} + ${W}px);grid-template-columns:var(--ot-fw) var(--ot-rw) ${W}px">`
     + `<div class="ot-bg" style="left:${LW};top:${top}px;width:${W}px">${bg}</div>`
     + `<div class="ot-now" style="left:calc(${LW} + ${x(today) + OT_DW / 2 - 1}px);top:${top}px" title="Today"></div>`
     + `<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today</button><span>Room</span><button type="button" class="ot-clear" title="Clear highlights" aria-live="polite" hidden></button></div><div class="ot-band">${mo}</div><div class="ot-days">${dd}</div><div class="ot-guide" hidden></div><div class="ot-stripe" hidden></div>${rows}</div></div></div>`;

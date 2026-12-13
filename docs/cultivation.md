@@ -1475,6 +1475,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **Schedule** (2026-12-11). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
   every day, a vertical guide on hover, a separate harvest bubble after each flower bar and leaf pulls on their dates.
   Room columns stay visible. Stage labels scroll with their dates. Overview keeps its readings, tasks and Next trims.
+  - Show every room without a separate vertical scrollbar in Schedule. Rows adjust from 44 to 54 pixels high.
+    The grid scrolls sideways through dates. On short screens the page scrolls vertically, the dates stay below
+    the navigation bar and conflict shortcuts bring the selected rooms into view.
   - Schedule alternates gray shading every day across week and month boundaries, with a thin line each Monday.
   - Schedule uses 24 pixels per day. Hovering over a task or its caption brackets the work with two vertical
     guides and highlights the start and end dates. One-day tasks show both edges. Drying ends where trim begins.

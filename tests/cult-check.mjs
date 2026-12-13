@@ -2303,6 +2303,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /otKeep\(\);\n  el\.innerHTML = h;\n  otPlace\(\);/.test(html)
     && /loadHistory\(room\.id, force\);/.test(html) && /loadRuns\(room, force\)\.then/.test(html) && /if \(S\.schedule\) scheduleSoon\(\);/.test(html),
     "the timeline reaches back to the rooms' earliest run on record (up to a year), opens on last week, keeps its place by its days, and reads each room's history while open");
+  ok(!/\.ovtl\s+\.ovx-w\s*\{[^}]*max-height/.test(html) && html.includes('grid-auto-rows:var(--ot-row)')
+    && scheduleUI.includes('--ot-rows:${Math.max(1,S.otCtx.size)}') && !scheduleUI.includes('w.scrollTop'),
+    'Schedule fits the visible rooms and leaves vertical scrolling to the page on desktop and mobile');
   // (2026-12-10, Gianni: "a today button right here to center things")
   ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span>Room<\/span><button type="button" class="ot-clear"/.test(html)
     && /const view = w\.clientWidth - \(c \? c\.getBoundingClientRect\(\)\.width : 0\), mid = CM\.diff\(g\.dataset\.w0, day\) \* OT_DW \+ OT_DW \/ 2;/.test(html)
