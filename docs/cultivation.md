@@ -1699,4 +1699,17 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Clone cut uses the next run, and Harvest and Trim use the room's current
   dates. Completed dates show a check. Veg and dry rows leave the four dates
   blank with dashes. Keep the full timeline and crew checks on Schedule.
+- **Room lights (2026-12-14).** Room setup editors can click the light count
+  on the Room map, Overview or Schedule. Type a total or use + and −, adjust
+  the suggested split by table, then Save lights. The suggestion follows the
+  existing proportions, falling back to table area. Zero is a valid count.
+  A saved count stays with the physical tables through zone changes. It feeds
+  the map, capacity warnings, new blank plans and upcoming estimates. Changed
+  tables use evenly spaced markers. Existing assignments, historical results,
+  original diagrams and the light schedule stay intact. History can restore a
+  previous split. Use automatic returns to the latest nonrepeat trim sheet,
+  then the diagram or typed table counts, then zone assignments.
+  Apply `supabase/cult-room-lights.sql` after `cultivation.sql` before publishing.
+  `cult_fixture_set` checks room scope, setup rights and the room version,
+  writes `cult_rooms.fixture_counts` and records changes in `cult_fixture_edits`.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

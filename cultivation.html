@@ -379,6 +379,47 @@
   .gl-lg i{display:inline-block;width:16px;height:0;border-top:2px solid var(--blue);vertical-align:middle;margin-right:5px}
   .notes{display:flex;flex-direction:column;gap:6px;margin:0 0 14px}
 
+  .panel[data-p="map"]>h3{flex-wrap:wrap;gap:7px}
+  .panel[data-p="map"] .ptog{min-width:110px}
+  .panel[data-p="map"] .po{white-space:normal;line-height:1.35}
+  .fixture-badge{display:inline-flex;gap:6px;align-items:center;white-space:nowrap;font-size:12px;font-weight:650}
+  .fixture-badge:before{content:'';width:7px;height:7px;border:2px solid var(--light);border-radius:50%}
+  .fixture-badge .edit{color:var(--accent)}
+  button.lt[data-fixtures]{background:none;padding:3px 0;border:0;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+  button.lt[data-fixtures]:is(:hover,:focus-visible){color:var(--accent);text-decoration-style:solid}
+  #fixture-dialog{width:min(426px,94vw);background:var(--panel)}
+  #fixture-dialog h2{margin:0}
+  #fixture-dialog .fx-top,#fixture-dialog .fx-row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+  #fixture-dialog .fx-top{font-weight:650}
+  #fixture-dialog .fx-step{display:flex;align-items:center;gap:7px}
+  #fixture-dialog input{text-align:center;font-size:16px;font-weight:650;width:66px;box-sizing:border-box;font-variant-numeric:tabular-nums}
+  #fixture-dialog .fx-step input{font-size:21px;width:76px}
+  #fixture-dialog .fx-step button{font-size:20px;padding:0;width:36px;height:38px}
+  #fixture-dialog input[aria-invalid=true]{border-color:var(--gx-neg-t)}
+  #fixture-dialog .fx-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:9px 6px;margin-top:10px}
+  #fixture-dialog .fx-grid:has(label:nth-child(6)){grid-template-columns:repeat(3,1fr)}
+  #fixture-dialog .fx-grid label{display:grid;justify-items:center;gap:4px;color:var(--muted);font-size:12px}
+  #fixture-dialog .fx-grid input{width:100%;padding:6px 2px}
+  #fixture-dialog .fx-grid input:focus{background:var(--panel2)}
+  #fixture-dialog .fx-grid .over{color:var(--amber)}
+  #fixture-dialog .fx-tools{margin-top:15px;border-top:1px solid var(--line);padding-top:12px}
+  #fixture-dialog .fx-row{font-size:13px;padding:6px 0}
+  #fixture-dialog [aria-controls]{color:var(--muted);padding:0}
+  #fixture-dialog .fx-reset{float:right;font-size:13px}
+  #fixture-dialog .fx-note{margin-top:9px;color:var(--amber);font-size:12px}
+  #fixture-dialog .fx-note:empty{display:none}
+  #fixture-dialog footer .btn{min-height:36px}
+  #fixture-dialog .fx-from{font-size:12px;color:var(--muted);margin-top:4px}
+  @media(max-width:700px){
+    .panel[data-p="map"] .ptog{flex-basis:100%;flex-wrap:nowrap}
+    .panel[data-p="map"] .po{display:block;flex:1}
+    .panel[data-p="map"].fold .po{display:none}
+    .panel[data-p="map"] .mapv{flex-basis:100%}
+    .panel[data-p="map"] #arrange{margin-left:auto}
+  }
+  @media(max-width:390px){
+    #fixture-dialog .fx-grid:has(label:nth-child(5)){grid-template-columns:repeat(3,1fr)}
+  }
   .map{position:relative;background:var(--panel2);border-radius:10px;border:1px solid var(--line);overflow:hidden}
   .map svg{display:block;width:100%;height:auto;max-height:68vh}
   .map .tbl{cursor:pointer}
@@ -1989,6 +2030,7 @@
 <div id="pop" hidden role="dialog" aria-label="Details"></div>
 <dialog id="score-dialog" class="sc" aria-labelledby="sc-title"></dialog>
 <dialog id="ev-dialog" class="ev" aria-labelledby="ev-title"></dialog>
+<dialog class="sc-review" id="fixture-dialog" aria-labelledby="fixture-title"></dialog>
 <dialog id="sc-review" class="sc-review" aria-labelledby="sc-review-title"></dialog>
 <div id="print" aria-hidden="true"></div>
 
@@ -2363,7 +2405,7 @@ const CM = (() => {
           }
         }
       }
-      if (Array.isArray(t.light_spots) && t.light_spots.length) {
+      if (Array.isArray(t.light_spots) && t.light_spots.length && (t.installed == null || t.installed === t.light_spots.length)) {
         t.light_spots.slice(0, 400).forEach((p, k) => {
           if (!Array.isArray(p) || !isFinite(p[0]) || !isFinite(p[1])) return;
           const [x, y] = R(+p[0], +p[1]);
@@ -2372,10 +2414,10 @@ const CM = (() => {
       } else {
         // each strain's lights over its own part of the table (half lights share the line between two strains)
         const tot = T.segs.reduce((a, g) => a + (g.lights > 0 ? g.lights : 0), 0);
-        const cnt = Math.min(400, Math.round(tot || (+t.lights > 0 ? +t.lights : 0)));
+        const cnt = Math.min(400, Math.round(t.installed ?? (tot || (+t.lights > 0 ? +t.lights : 0))));
         for (let k = 0; k < cnt; k++) {
           let u;
-          if (tot > 0) {
+          if (tot > 0 && t.installed == null) {
             let lp = (k + 0.5) * tot / cnt, pos = 0;
             u = Lt;
             for (const g of T.segs) {
@@ -2484,8 +2526,49 @@ const CM = (() => {
     }
     return out;
   }
-  // a table's lights: the fixtures traced on the lighting diagram, else the number typed for it in Arrange zones (null: unknown)
-  const tableLights = t => !t || typeof t !== 'object' ? null : Array.isArray(t.light_spots) && t.light_spots.length ? t.light_spots.length : (+t.lights > 0 ? +t.lights : null);
+  // Installed lights follow tables, even when their zone numbers change. Keep the traced layout untouched.
+  const fixtureTotal = counts => Array.isArray(counts) && counts.length ? counts.reduce((s, n) => s + n, 0) : null;
+  function fixtureLayout(room, layout = room.layout) {
+    const counts = room.fixture_counts, tables = layout?.tables;
+    if (!counts || !Array.isArray(tables) || counts.length !== tables.length) return layout;
+    return { ...layout, tables: tables.map((t, i) => ({ ...t, installed: counts[i] })) };
+  }
+  // Suggest whole fixtures proportional to the current split, or table area when counts are incomplete.
+  // Largest remainders keep every light. Rebalance if any table reaches its limit.
+  function fixtureSplit(total, tables, current) {
+    if (!Number.isInteger(total) || total < 0 || total > 200 * Math.max(tables.length, 1)) return null;
+    if (!tables.length) return [total];
+    const weights = current?.length === tables.length ? current : tables.map(tableLights);
+    const base = weights.every(n => n != null) && weights.some(n => n > 0) ? weights : tables.map(t => (+t?.w * +t?.h) || 1);
+    const counts = tables.map(() => 0);
+    let left = total, pending = tables.map((_, i) => i);
+    while (left && pending.length) {
+      const sum = pending.reduce((s, i) => s + base[i], 0);
+      const shares = pending.map(i => ({ i, n: sum ? left * base[i] / sum : left / pending.length }));
+      const full = shares.filter(s => s.n >= 200);
+      if (full.length) {
+        for (const s of full) { counts[s.i] = 200; left -= 200; }
+        pending = pending.filter(i => !counts[i]);
+        continue;
+      }
+      for (const s of shares) { counts[s.i] = Math.floor(s.n); left -= counts[s.i]; }
+      shares.sort((a, b) => (b.n % 1) - (a.n % 1) || a.i - b.i);
+      for (const s of shares.slice(0, left)) counts[s.i]++;
+      break;
+    }
+    return counts;
+  }
+  // New, blank plans start with the room's installed lights. Saved strain allocations never change.
+  function fixtureRows(room) {
+    if (!room.fixture_counts) return [];
+    return capacity(fixtureLayout(room), null).filter(t => t.zone && t.has > 0)
+      .sort((a, b) => a.zone - b.zone).flatMap(t => {
+        const row = lights => ({ zone: t.zone, strain: '', lights, plants: '' });
+        return t.has > 100 ? [row(100), row(t.has - 100)] : [row(t.has)];
+      });
+  }
+  // A saved value of zero means the table has no fixtures.
+  const tableLights = t => !t || typeof t !== 'object' ? null : t.installed ?? (Array.isArray(t.light_spots) && t.light_spots.length ? t.light_spots.length : (+t.lights > 0 ? +t.lights : null));
   // per table: its zone, the lights it has and the lights its zone's strains are given (over: more than it has)
   function capacity(layout, placed) {
     const out = [], usedZ = new Set();
@@ -2499,13 +2582,16 @@ const CM = (() => {
     });
     return out;
   }
+  // A saved count takes priority. Otherwise use the previous automatic order for
   // a room's lights, beside its name on the Overview and the timeline (Gianni, 2026-12-11: "Can we show the number of lights
   // to the right of each room button?"): the last trim sheet's count for the room (Gianni, same day, of 23rd Room 2's 60 on
   // the diagram and 54 on the sheets: "Use the trim sheets"), else its tables' lights (the diagram's fixtures, else typed
   // under Arrange zones) when every table has them, else the lights its zones give this run. tabs: CM.history's tabs (null
   // while the trim sheets are still being read: nothing then, so a count never changes under the reader); zl: the zones'
-  // lights. { n, src: sheet | diagram | typed | zones, day: the trim sheet's, plan: the tables' { n, src } } or null
-  function roomLights(layout, tabs, zl) {
+  // lights. { n, src: manual | sheet | diagram | typed | zones, day: the trim sheet's, plan: the tables' { n, src } } or null
+  function roomLights(layout, tabs, zl, counts) {
+    const installed = fixtureTotal(counts);
+    if (installed != null) return { n: installed, src: 'manual', day: null, plan: null };
     if (!Array.isArray(tabs)) return null;
     const tb = (layout && Array.isArray(layout.tables) ? layout.tables : []).filter(t => t && typeof t === 'object' && !t.floor);
     const has = tb.map(tableLights);
@@ -3423,13 +3509,13 @@ const CM = (() => {
     return { crops, tabs, harvests: hvs };
   }
   // the coming harvest: this room's average lb per light over its last 3 trimmed crops (a crop under 1.2 lb per light is
-  // a partial one and left out) x the lights those crops were counted on (the last one's trim sheet). The zones' lights
+  // a partial one and left out) x the room setting, or the last one's trim sheet by default. The zones' lights
   // are only shown beside it: a zone with no lights typed would count as none.
-  function estimate(crops, zoneLights) {
+  function estimate(crops, zoneLights, counts) {
     const done = (crops || []).filter(c => c.full && c.lbPerLight != null && c.lbPerLight >= PARTIAL).slice(-3);
     if (!done.length) return null;
     const rate = mean(done.map(c => c.lbPerLight));
-    const lights = done[done.length - 1].lights;
+    const lights = fixtureTotal(counts) ?? done[done.length - 1].lights;
     if (!(lights > 0)) return null;
     return { lb: rate * lights, rate, lights, n: done.length, zoneLights: zoneLights > 0 ? zoneLights : null };
   }
@@ -6165,7 +6251,7 @@ const CM = (() => {
     return hold('The current run needs review.');
   }
 
-  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
@@ -6220,7 +6306,7 @@ function setLook(v) {
 // Reads name their columns (egress). only: the tables a save changed (else everything). Metrc's rows are read again
 // only when the job changed them since the last read (cult_metrc_meta.changed_at), or on Refresh (force).
 const READS = {
-  rooms: () => sb.from('cult_rooms').select('id,site,name,license,metrc_location,harvest_day,turnover_days,flip_date,env,tasks,veg_tasks,lights,layout,layout_source,notes,active').order('sort'),
+  rooms: () => sb.from('cult_rooms').select('id,site,name,license,metrc_location,harvest_day,turnover_days,flip_date,env,tasks,veg_tasks,lights,layout,layout_source,notes,active,fixture_counts,updated_at').order('sort'),
   zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updated_at,updated_by'),
   codes: () => sb.from('cult_strain_codes').select('license,code,name,source'),
   meta: () => sb.from('cult_metrc_meta').select('license,synced_at,changed_at,note'),
@@ -6635,7 +6721,7 @@ function roomView(room, today) {
    ----- */
 const HIST_TTL = 60 * 60e3;
 // a form or card is open: a redraw would lose what is typed in it (the poll, a resize and a late answer wait)
-const formOpen = () => !!(S.editZones || S.arrange || roTyped() || S.editNotes || S.planEdit || $('ev-dialog').open || $('score-dialog').open || S.editEnv || S.editCal || S.vegEdit || S.vmEdit || !$('pop').hidden
+const formOpen = () => !!(S.editZones || S.arrange || roTyped() || S.editNotes || S.planEdit || $('fixture-dialog').open || $('ev-dialog').open || $('score-dialog').open || S.editEnv || S.editCal || S.vegEdit || S.vmEdit || !$('pop').hidden
   || (S.schedule && (sched.drag || $('sc-review').open || document.activeElement?.matches('[data-start]')))
   || (S.alerts && document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-q]'))
   || (S.check && (S.ck.edit || (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !!document.activeElement.closest('#view-room'))))
@@ -6676,9 +6762,11 @@ function paintHv(room, focusKey) {
   const today = CM.todayLA(), V = roomView(room, today), { R } = histOf(room, today);
   b.innerHTML = hvBody(V, today);
   const f = $('hv-fresh'); if (f) f.outerHTML = hvFresh(S.hist[room.id]);
-  const est = R && (V.C.state === 'flower' || V.C.state === 'upcoming') ? CM.estimate(R.crops, V.lights) : null;
+  const est = R && (V.C.state === 'flower' || V.C.state === 'upcoming') ? CM.estimate(R.crops, V.lights, V.room.fixture_counts) : null;
   const t = $('hv-est'); if (t) t.textContent = hvTile(V.C, est);
   paintSums(room);
+  const lights = $('room-fixtures');
+  if (lights) lights.innerHTML = roomLtHTML(room, V, today, true);
   paintRuns(room);   // the runs, and Needs attention with this history's trims (roomAttList)
   if (focusKey) { const r = [...b.querySelectorAll('button.hvr')].find(x => x.dataset.crop === focusKey); if (r) r.focus(); }
 }
@@ -6709,7 +6797,7 @@ function hvBody(V, today) {
   const { e, R } = histOf(room, today);
   if (!R) return e && e.err ? `<p class="pickmsg" style="margin:0" title="${esc(e.err)}">${/schema cache|does not exist|permission denied/i.test(e.err) ? "The harvest history isn't on the server yet. Ask Gianni." : "Couldn't read the harvests. Press Refresh to try again."}</p>` : '<p class="muted" style="margin:0">Reading the harvests...</p>';
   if (!R.crops.length) return '<p class="muted" style="margin:0">No harvests from this room in Metrc\'s copy yet.</p>';
-  const est = (C.state === 'flower' || C.state === 'upcoming') ? CM.estimate(R.crops, V.lights) : null;
+  const est = (C.state === 'flower' || C.state === 'upcoming') ? CM.estimate(R.crops, V.lights, V.room.fixture_counts) : null;
   const D = hvDates(today);
   const maxL = Math.max(est ? est.rate : 0, ...R.crops.map(c => c.lbPerLight || 0)) || 1;
   const bar = v => `<span class="yb" aria-hidden="true"><i style="width:${Math.max(4, Math.min(100, v / maxL * 100)).toFixed(0)}%"></i></span>`;
@@ -6734,7 +6822,7 @@ function hvBody(V, today) {
   h += '</div>';
   if (all.length > shown.length) h += `<button class="btn ghost" type="button" id="hv-more" style="margin-top:6px">Show ${all.length - shown.length} older</button>`;
   const notes = [];
-  if (est) notes.push(`Expected: ${est.rate.toFixed(2)} lb per light (this room's last ${est.n === 1 ? 'crop' : est.n + ' crops'}) x ${num(est.lights)} lights (its last trim sheet${est.zoneLights && est.zoneLights !== est.lights ? `; the zones add up to ${num(est.zoneLights)}` : ''}).`);
+  if (est) notes.push(`Expected: ${est.rate.toFixed(2)} lb per light (this room's last ${est.n === 1 ? 'crop' : est.n + ' crops'}) x ${num(est.lights)} lights (${V.room.fixture_counts ? 'room setting' : 'its last trim sheet'}${est.zoneLights && est.zoneLights !== est.lights ? `; the zones add up to ${num(est.zoneLights)}` : ''}).`);
   notes.push('Flower is bigs + littles on the trim sheets; plants are Metrc\'s. A crop opens its trim report.');
   return h + notes.map(n => `<p class="note">${esc(n)}</p>`).join('');
 }
@@ -6825,6 +6913,7 @@ function wireHv(room) {
 
 /* ----- routing: #room=S1 opens a room, nothing = all rooms ----- */
 function route() {
+  if ($('fixture-dialog').open) $('fixture-dialog').close();
   if (!S.me || !$('gate').hidden) return;
   if (S.me.evalOnly) { rvRoute(); return; }
   const m = location.hash.match(/room=([A-Z][A-Z0-9]{1,3})/);
@@ -7004,7 +7093,7 @@ function mapSVG(V, opts) {
 }
 function mapSVG0(V, opts) {
   const mini = !!(opts && opts.mini), arrange = !!(opts && opts.arrange);
-  const L = opts && opts.layout || V.room.layout;
+  const L = CM.fixtureLayout(V.room, opts && opts.layout || V.room.layout);
   const rotate = !(opts && opts.print) && !!L && (+L.h > +L.w * 1.25) && (mini || window.innerWidth > 700);
   const M = CM.mapModel(L, V.placed, V.col, { rotate, byPlants: !!(opts && opts.byPlants), dotPitch: opts && opts.dotPitch });
   if (!M) return mini ? '<svg viewBox="0 0 10 4"><text x="5" y="2.3" font-size=".7" text-anchor="middle" fill="currentColor" opacity=".45">No map yet</text></svg>' : '';
@@ -11119,19 +11208,162 @@ function ovxDay(C, today) {
   if (C.state === 'harvested') return `<td class="c gx1 gs"><b>Harvested</b><small>${C.lastHarvest ? esc(CM.short(C.lastHarvest.day)) : ''}</small></td>`;
   return '<td class="c gx1 gs dash">Empty</td>';
 }
-// a room's lights beside its name (CM.roomLights), with where the count comes from on a hover; nothing while its trim sheets
-// are still being read (a room this person can't open, or whose read failed, goes by its tables and zones)
-const RL_SRC = { diagram: 'on the lighting diagram', typed: 'typed under Arrange zones', zones: "given to this run's strains" };
-function roomLtHTML(room, V, today) {
-  if (S.me?.evalOnly) return '';
+// a room's lights beside its name (CM.roomLights) and on its map
+// The automatic count still follows the last trim sheet. The installed count, including zero,
+// belongs to the room, independently of the zones allocated to a crop and the light schedule.
+const RL_SRC = { manual: 'set for this room', diagram: 'on the lighting diagram', typed: 'from the table counts', zones: "given to this run's strains" };
+const fixtureWords = n => `${num(n)} light${n === 1 ? '' : 's'}`;
+function fixtureInfo(room, V, today, automatic = false) {
   const { e, R } = histOf(room, today), can = S.rooms.some(r => r.id === room.id);
-  const L = CM.roomLights(room.layout, R ? R.tabs : (e && e.err) || !can ? [] : null, V ? V.lights : 0);
-  if (!L) return '';
-  const w = n => `${num(n)} light${n === 1 ? '' : 's'}`;
-  const t = L.src !== 'sheet' ? `${w(L.n)} ${RL_SRC[L.src]}` : `${w(L.n)} on the ${CM.short(L.day)} trim sheet`
-    + (L.plan && L.plan.n !== L.n ? ` · ${L.plan.src === 'diagram' ? 'the lighting diagram' : 'Arrange zones'} has ${num(L.plan.n)}` : '');
-  return `<span class="lt" title="${esc(t)}">${esc(w(L.n))}</span>`;
+  const tabs = R ? R.tabs : (e && e.err) || !can ? [] : null;
+  const L = CM.roomLights(room.layout, tabs, V?.lights, automatic ? null : room.fixture_counts);
+  if (!L) return { label: tabs ? 'Set lights' : 'Lights', title: tabs ? 'No count yet' : 'Reading trim sheets' };
+  const label = fixtureWords(L.n);
+  const title = L.src !== 'sheet' ? `${label} ${RL_SRC[L.src]}` : `${label} on the ${CM.short(L.day)} trim sheet`
+    + (L.plan && L.plan.n !== L.n ? ` · ${L.plan.src === 'diagram' ? 'the lighting diagram' : 'the map'} has ${num(L.plan.n)}` : '');
+  return { n: L.n, label, title };
 }
+function roomLtHTML(room, V, today, map = false) {
+  if (S.me?.evalOnly) return '';
+  const { n, label, title } = fixtureInfo(room, V, today);
+  const edit = S.me?.edit && room.active !== false && !(map && S.arrange);
+  if (!edit && n == null) return '';
+  const cls = map ? 'fixture-badge' : 'lt';
+  if (!edit) return `<span class="${cls}" title="${esc(title)}">${esc(label)}</span>`;
+  return `<button type="button" class="${map ? 'btn ' : ''}${cls}" data-fixtures="${esc(room.id)}" aria-haspopup="dialog" aria-label="Edit lights for ${esc(room.name)}, ${esc(label)}" title="Edit lights · ${esc(title)}">${esc(label)}${map && n != null ? '<span class="edit">Edit</span>' : ''}</button>`;
+}
+
+function editFixtures(room) {
+  closePop();
+  if (formOpen()) { alert('Save or cancel the open form first.'); return; }
+  const dlg = $('fixture-dialog'), today = CM.todayLA(), V = roomView(room, today);
+  const automatic = fixtureInfo(room, V, today, true);
+  const tables = room.layout?.tables || [], cap = CM.capacity(room.layout, V.placed);
+  const original = room.fixture_counts ?? null, version = room.updated_at;
+  const max = Math.max(1, tables.length) * 200;
+  const number = (label, limit) => `<input type="text" inputmode="numeric" pattern="[0-9]+" maxlength="6" autocomplete="off" aria-label="${label}" placeholder="0–${limit}">`;
+  dlg.innerHTML = `<header><h2 id="fixture-title">${esc(siteName(room.site))} · ${esc(room.name)} · Lights</h2>
+    <div class="fx-from">${esc(original ? 'Saved for this room' : automatic.title)}</div></header>
+    <section><div class="fx-top"><label for="fx-total">Total lights</label>
+    <div class="fx-step"><button type="button" class="btn" data-step="-1" aria-label="One fewer light">−</button>${number('Total lights', max)}<button type="button" class="btn" data-step="1" aria-label="One more light">+</button></div></div>
+    ${tables.length > 1 ? `<h3>Lights per table</h3><small>Changing the total suggests a split. Adjust any table below.</small>
+    <div class="fx-grid">${cap.map(c => {
+      const name = c.zone ? 'Zone ' + c.zone : 'Table ' + c.letter;
+      return `<label title="Table ${c.letter}">${name}${number('Lights on ' + name, 200)}</label>`;
+    }).join('')}</div>` : ''}
+    <div class="fx-note" aria-live="polite"></div>
+    <div class="fx-tools">${original ? '<button class="lnk2 fx-reset" type="button">Use automatic</button>' : ''}
+    <button type="button" aria-expanded="false" aria-controls="fx-history">History</button>
+    <div id="fx-history" hidden></div></div></section>
+    <footer><div role="status"></div><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn primary" data-save>Save lights</button></footer>`;
+  const find = s => dlg.querySelector(s), total = find('.fx-step input'), cells = [...dlg.querySelectorAll('.fx-grid input')];
+  total.id = 'fx-total';
+  const save = find('[data-save]'), msg = find('[role=status]'), note = find('.fx-note');
+  let draft = original, busy = false, baseline = original;
+  const valid = (el, limit) => /^\d+$/.test(el.value.trim()) && +el.value <= limit;
+  const show = (counts, source = '') => {
+    draft = counts;
+    save.disabled = JSON.stringify(counts) === JSON.stringify(original);
+    const over = cap.filter((c,i) => {
+      const bad = !!counts && c.used > counts[i];
+      cells[i]?.parentElement.classList.toggle('over', bad);
+      return bad;
+    });
+    note.textContent = [source, ...over.map(t => `Zone ${t.zone} has ${fixtureWords(t.used)} assigned.`)].filter(Boolean).join(' ');
+    msg.textContent = '';
+    for (const input of [total,...cells]) input.removeAttribute('aria-invalid');
+    for (const b of dlg.querySelectorAll('[data-step]')) b.disabled = +b.dataset.step < 0 ? !+total.value : +total.value >= max;
+  };
+  const set = (counts, source = '') => {
+    const n = CM.fixtureTotal(counts) ?? automatic.n;
+    const values = counts || CM.fixtureSplit(n, tables);
+    total.value = n ?? '';
+    cells.forEach((el,i) => el.value = values?.[i] ?? '');
+    baseline = counts;
+    show(counts, source);
+  };
+  const invalid = (input, limit) => {
+    input.setAttribute('aria-invalid', 'true');
+    msg.textContent = `Enter a whole number from 0 to ${limit}.`;
+    save.disabled = true;
+  };
+  const distribute = () => {
+    if (!valid(total, max)) return invalid(total, max);
+    const counts = CM.fixtureSplit(+total.value, tables, baseline);
+    cells.forEach((el, i) => el.value = counts[i]);
+    show(counts);
+  };
+  total.oninput = distribute;
+  for (const b of dlg.querySelectorAll('[data-step]')) b.onclick = () => {
+    total.value = Math.max(0, Math.min(max, (+total.value || 0) + +b.dataset.step));
+    distribute();
+  };
+  for (const input of cells) input.oninput = () => {
+    const bad = cells.find(el => !valid(el, 200));
+    if (bad) return invalid(bad, 200);
+    baseline = cells.map(el => +el.value);
+    total.value = CM.fixtureTotal(baseline);
+    show(baseline);
+  };
+  const reset = find('.fx-reset');
+  if (reset) reset.onclick = () => set(null, 'Automatic count · ' + automatic.title);
+  const history = find('#fx-history'), toggle = find('[aria-controls]');
+  toggle.onclick = async () => {
+    history.hidden = !history.hidden;
+    toggle.setAttribute('aria-expanded', String(!history.hidden));
+    if (history.hidden || history.childElementCount) return;
+    history.textContent = 'Loading…';
+    try {
+      const { data, error } = await sb.from('cult_fixture_edits').select('id,edited_by,edited_at,after_counts').eq('room_id', room.id).order('id', { ascending: false });
+      if (error) throw error;
+      history.innerHTML = data.length ? data.map((h,i) => {
+        const n = CM.fixtureTotal(h.after_counts);
+        return `<div class="fx-row"><span>${n == null ? 'Automatic' : fixtureWords(n)}${i === 0 ? ' · Current' : ''}
+          ${h.after_counts?.length > 1 ? `<small>By table · ${esc(h.after_counts.join(' / '))}</small>` : ''}
+          <small>${esc(whoName(h.edited_by))} · ${esc(whenSaid(h.edited_at))}</small></span>
+          ${i ? `<button class="btn" type="button" data-back="${i}">Restore</button>` : ''}</div>`;
+      }).join('') : '<small>No changes yet.</small>';
+      for (const b of history.querySelectorAll('[data-back]')) b.onclick = () => {
+        if (busy) return;
+        const counts = data[+b.dataset.back].after_counts;
+        if (counts && counts.length !== Math.max(1, tables.length)) { msg.textContent = 'The table layout has changed. Enter the new total above.'; return; }
+        set(counts, 'Previous setup selected. Save lights to restore it.');
+        toggle.click();
+      };
+    } catch { history.textContent = "Couldn't read history. Reopen to retry."; }
+  };
+  find('[data-cancel]').onclick = () => dlg.close();
+  dlg.oncancel = e => { if (busy) e.preventDefault(); };
+  dlg.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); save.click(); } };
+  save.onclick = async () => {
+    if (busy || save.disabled) return;
+    busy = true;
+    const controls = [...dlg.querySelectorAll('button:not(:disabled),input')];
+    controls.forEach(b => b.disabled = true);
+    msg.textContent = 'Saving…';
+    try {
+      const {data,error} = await sb.rpc('cult_fixture_set', {p_room:room.id, p_version:version, p_counts:draft});
+      if (error || !data) throw error || Error('No response');
+      for (const r of S.allRooms) if (r.id === room.id) Object.assign(r, data);
+    } catch (err) {
+      busy = false;
+      controls.forEach(b => b.disabled = false);
+      msg.textContent = "Couldn't save. " + err.message;
+      return;
+    }
+    dlg.close();
+    render();
+  };
+  set(original);
+  dlg.showModal();
+  total.focus(); total.select();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-fixtures]');
+  if (!b || !S.me?.edit || S.me.evalOnly) return;
+  const room = S.rooms.find(r => r.id === b.dataset.fixtures);
+  if (room) { e.stopPropagation(); editFixtures(room); }
+}, true);
 // the pill under a room's name: its week, plants and strains in flower (amber within 3 days of harvest); after a harvest its
 // run's state and the next flip; else when it flips, or Empty
 function ovxRoomPill(V, RN) {
@@ -12950,7 +13182,7 @@ function runsOf(V, today, plans) {
   const { room, C, P, T } = V;
   const { R } = histOf(room, today);
   const e = S.runsBy[room.id] || {};
-  const est = R && (C.state === 'flower' || C.state === 'upcoming') ? CM.estimate(R.crops, V.lights) : null;
+  const est = R && (C.state === 'flower' || C.state === 'upcoming') ? CM.estimate(R.crops, V.lights, V.room.fixture_counts) : null;
   return CM.runs({ room, C, crops: R ? R.crops : [], cropsKnown: !!R, batches: e.batches || [], plans: plans || e.plans || [], T, today, plantsNow: P.total, est });
 }
 // plants per light for a plan: the plan's own, else this room's last 3 full crops (Metrc's plants over the trim sheet's lights)
@@ -13104,7 +13336,7 @@ function zonesHTML(rows) {   // rows: [{zone, has, strains: [{name, lights, colo
 function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
   const { room, C, P, placed, col } = V;
   const e = S.runsBy[room.id] || {}, planRead = !!e.at, planErr = !!e.err;
-  const H = RN.usual.H, cap = CM.capacity(room.layout, placed);
+  const H = RN.usual.H, cap = CM.capacity(CM.fixtureLayout(room), placed);
   const hasOf = zn => { const c = cap.find(x => x.zone === zn); return c && c.has != null ? c.has : null; };
   let k;
   if (r.kind === 'cur') k = r.state === 'flowering' ? `${i} · Flowering · day ${C.day} of ${C.H} · harvest ${mon(r.harvest.d)}`
@@ -13206,7 +13438,7 @@ function planFormHTML(V, RN, r, today) {
     flip: $('ped-flip').value, cut: $('ped-cut').value, tr: $('ped-tr').value, ppl: $('ped-ppl').value, note: $('ped-note').value } : null;
   const seed = S.planSeed && S.planSeed.key === (r.key || NOKEY) ? S.planSeed.rows : null;
   const own = !seed;   // the plan's own rows carry the day each was sent to Art, and the strain and plants sent then
-  const rows = draft ? draft.rows : (seed || (Array.isArray(plan.zones) && plan.zones.length ? plan.zones : [{ zone: 1, strain: '', lights: null }]))
+  const rows = draft ? draft.rows : (seed || (Array.isArray(plan.zones) && plan.zones.length ? plan.zones : V.room.fixture_counts ? lastZoneRows(V) : [{ zone: 1, strain: '', lights: null }]))
     .map(z => ({ zone: z.zone, strain: z.strain || '', ok: z.ok != null ? z.ok : z.strain || '', orig: z.orig != null ? z.orig : z.strain || '', lights: z.lights == null ? '' : z.lights, plants: z.plants == null ? '' : z.plants,
       sent: own && z.sent ? z.sent : '', ss: own && z.sent ? z.strain || '' : '', sp: own && z.sent && z.plants != null ? String(z.plants) : '' }));
   const list = strainChoices(V), ppl = roomPpl(V.room, today);
@@ -13241,6 +13473,10 @@ function nxPlanned(r) {
 }
 // the last run's zones and their lights, strains blank: where a new run's plan starts after a harvest
 function lastZoneRows(V) {
+  if (V.room.fixture_counts) {
+    const rows = CM.fixtureRows(V.room);
+    return rows.length ? rows : [{ zone: 1, strain: '', lights: '', plants: '' }];
+  }
   const L = (V.zonesLast ? V.zonesLast.rows : V.placed.slots).filter(z => z.lights != null || z.strain || z.name).slice().sort((a, b) => a.zone - b.zone || (a.slot || 1) - (b.slot || 1));
   return L.length ? L.map(z => ({ zone: z.zone, strain: '', lights: z.lights == null ? '' : z.lights, plants: '' })) : [{ zone: 1, strain: '', lights: '', plants: '' }];
 }
@@ -13447,7 +13683,7 @@ function paintRuns(room) {
   const today = CM.todayLA(), V = roomView(room, today), RN = runsOf(V, today);
   const canEdit = !!(S.me && S.me.edit), canWork = !!(S.me && (S.me.work || S.me.edit));
   const tf = $('tl-facts');
-  if (tf) { const { R } = histOf(room, today); const est = R && (V.C.state === 'flower' || V.C.state === 'upcoming') ? CM.estimate(R.crops, V.lights) : null; tf.innerHTML = runLineHTML(V, RN, est, canEdit); const fe = $('flip-edit'); if (fe) fe.addEventListener('click', e => { e.stopPropagation(); flipPop(V, fe); }); }
+  if (tf) { const { R } = histOf(room, today); const est = R && (V.C.state === 'flower' || V.C.state === 'upcoming') ? CM.estimate(R.crops, V.lights, V.room.fixture_counts) : null; tf.innerHTML = runLineHTML(V, RN, est, canEdit); const fe = $('flip-edit'); if (fe) fe.addEventListener('click', e => { e.stopPropagation(); flipPop(V, fe); }); }
   $('now-next').innerHTML = nowNextHTML(V, RN, today);
   const sc = document.querySelector('#tl-body .tl-scroll'), left = sc ? sc.scrollLeft : null;
   const tl = $('tl-body'); if (tl) tl.innerHTML = timelineHTML(V, RN, today);
@@ -13473,7 +13709,7 @@ function renderRoom(room) {
   const canEdit = !!(S.me && S.me.edit), canWork = !!(S.me && (S.me.work || S.me.edit));
   const site = SITES.find(s => s.id === room.site) || { name: '', sub: '' };
   const HV = histOf(room, today);
-  const est = HV.R && (C.state === 'flower' || C.state === 'upcoming') ? CM.estimate(HV.R.crops, V.lights) : null;
+  const est = HV.R && (C.state === 'flower' || C.state === 'upcoming') ? CM.estimate(HV.R.crops, V.lights, V.room.fixture_counts) : null;
   const RN = runsOf(V, today);
   let h = `<div class="rhead"><div><h1>${esc(room.name)}</h1><div class="sub">${esc(site.name)} · ${esc(site.sub)} · Metrc ${esc(room.metrc_location || '-')} (${esc(room.license)})</div></div>
     <span class="grow"></span><button class="btn" type="button" id="print-btn">Print door sheet</button></div>`;
@@ -13493,7 +13729,7 @@ function renderRoom(room) {
   if (S.planEdit && !RN.next.some((r, i) => (r.key || (i ? null : NOKEY)) === S.planEdit)
     && !(RN.cur && RN.cur.plan && RN.cur.plan.run_key === S.planEdit && V.zonesPlan === S.planEdit)) { S.planEdit = null; S.planSeed = null; }   // its run moved (a new flip day): the form closes
   V.nx = nx || null;
-  const cap = CM.capacity(room.layout, placed);
+  const cap = CM.capacity(CM.fixtureLayout(room), placed);
   const att = roomAttList(V, RN, today);
   S.attBase = att;
   const attAll = att.concat(glAttMine(GV, C.flip || null));
@@ -13516,9 +13752,9 @@ function renderRoom(room) {
   const PV = S.mapRun === 'plan' ? pv : null;
   const mapv = pv && !S.arrange ? `<span class="seg mapv" role="group" aria-label="Which run"><button type="button" data-mapv="now" aria-pressed="${!PV}">${esc(RN.cur ? runName(RN.cur) + ' now' : 'Now')}</button><button type="button" data-mapv="plan" aria-pressed="${!!PV}">${esc(runName(pv.r) + ' plan')}</button></span>` : '';
   const zonesN = new Set(placed.slots.filter(z => z.name).map(z => z.zone)).size;
-  const inMetrc = esc(`In Metrc now: ${num(P.total)} plants · ${P.strains.length} strain${P.strains.length === 1 ? '' : 's'} · ${V.lights ? num(V.lights) : 0} lights on ${zonesN} zone${zonesN === 1 ? '' : 's'}`);
+  const inMetrc = esc(`In Metrc now: ${num(P.total)} plants · ${P.strains.length} strain${P.strains.length === 1 ? '' : 's'}` + (zonesN ? ` · ${fixtureWords(V.lights)} assigned to ${zonesN} zone${zonesN === 1 ? '' : 's'}` : ''));
   h += '<div class="pair">';
-  h += fpanel('map', 'Room map', mapSum(V), inMetrc, mapv + (canEdit && room.layout && !S.arrange && !PV ? '<button class="btn" type="button" id="arrange">Arrange zones</button>' : ''),
+  h += fpanel('map', 'Room map', mapSum(V), inMetrc, mapv + `<span id="room-fixtures">${roomLtHTML(room, V, today, true)}</span>` + (canEdit && room.layout && !S.arrange && !PV ? '<button class="btn" type="button" id="arrange">Arrange zones</button>' : ''),
     PV ? mapBody(PV.V, { plan: { r: PV.r, ppl: PV.r.plan && +PV.r.plan.plants_per_light > 0 ? +PV.r.plan.plants_per_light : roomPpl(room, today).v } }) : mapBody(V));
   h += fpanel('zones', 'Strains', strainsSum(V, cap), '', canEdit && !S.editZones && !V.zonesLast ? '<button class="btn" type="button" id="zones-edit">Edit zones</button>' : '', strainsBody(V, cap, '', canEdit));
   h += '</div>';
@@ -14770,7 +15006,7 @@ function doPrint(V, o) {
 function buildPrint(V, o, today) {
   const { room, C, T, placed } = V;
   const site = SITES.find(x => x.id === room.site) || { name: '', sub: '' };
-  const cap = CM.capacity(room.layout, placed);
+  const cap = CM.capacity(CM.fixtureLayout(room), placed);
   const onMap = [...CM.tableNs(room.layout)].sort((a, b) => a - b);
   const zones = onMap.length ? onMap : [...new Set(placed.slots.map(z => z.zone))].sort((a, b) => a - b);
   const head = t => `<div class="ph"><div><b>${esc(room.name)}</b> · ${esc(site.name)} · ${esc(site.sub)} · Metrc ${esc(room.metrc_location || '-')}</div><div><b>${esc(t)}</b></div><div>Printed ${esc(CM.wday(today))}</div></div>`;
@@ -14821,14 +15057,14 @@ function arrangeForm(V) {
   const max = Math.max(tables.length, ...zs, 1);
   const choices = Array.from({ length: max }, (v, k) => String(k + 1));
   const ft = v => { const n = Math.round(+v * 12), f = Math.floor(n / 12), i = n % 12; return i ? `${f}'${i}"` : `${f}'`; };
-  let h = `<div class="arr" id="arr"><p class="note" style="margin-top:12px">Set which zone each table holds (the letters are on the map), and how many lights a table has where the lighting diagram doesn't show them. A zone sits on one table: picking a zone another table has swaps the two. "none" leaves a table without a zone.</p>
+  let h = `<div class="arr" id="arr"><p class="note" style="margin-top:12px">Set which zone each table holds. The letters are on the map. A zone sits on one table: picking a zone another table has swaps the two. "none" leaves a table without a zone.</p>
     <datalist id="zone-list">${choices.map(c => `<option value="${c}"></option>`).join('')}<option value="none"></option></datalist><div class="arows">`;
   for (const { t, i } of tables) {
     const z = CM.tableZone(t, i), v = z > 0 ? String(z) : 'none';
-    const fx = Array.isArray(t.light_spots) && t.light_spots.length;
+    const fx = V.room.fixture_counts?.[i] ?? (t.light_spots?.length || null);
     h += `<div class="arow"><b>${esc(CM.letter(i))}</b><span class="muted">${esc(ft(Math.max(+t.w, +t.h)))} x ${esc(ft(Math.min(+t.w, +t.h)))}</span>
       <input type="text" list="zone-list" value="${v}" data-ok="${v}" data-t="${i}" aria-label="Zone on table ${esc(CM.letter(i))}" autocomplete="off">
-      ${fx ? `<span class="muted al">${fx} fixtures</span>` : `<input class="al" type="number" min="0" max="200" step="0.5" value="${+t.lights > 0 ? esc(+t.lights) : ''}" data-l="${i}" aria-label="Lights on table ${esc(CM.letter(i))}" placeholder="lights">`}</div>`;
+      ${fx != null ? `<span class="muted al">${fx} fixtures</span>` : `<input class="al" type="number" min="0" max="200" step="0.5" value="${+t.lights > 0 ? esc(+t.lights) : ''}" data-l="${i}" aria-label="Lights on table ${esc(CM.letter(i))}" placeholder="lights">`}</div>`;
   }
   h += `</div><div class="pickmsg" id="arr-msg"></div><div class="ed act"><span class="grow"></span><button class="btn ghost" type="button" id="arr-cancel">Cancel</button><button class="btn primary" type="button" id="arr-save">Save</button></div></div>`;
   return h;
@@ -14954,6 +15190,7 @@ function wireRoom(V, canEdit) {
     // A strain number with no name yet goes in In Metrc as, for the strain to be typed
     if (k === 'metrc') rows = V.P.strains.filter(x => x.plants > 0).map(x => ({ zone: null, slot: 1, name: x.named ? x.name : '', strain: null, lights: null, pp: x.plants, pack: '', metrcAs: x.named ? '' : x.name }));
     else if (k === 'last') rows = L.map(z => ({ zone: z.zone, slot: z.slot, name: z.strain || '', strain: z.strain || null, lights: z.lights, pp: z.plan_plants ?? null, pack: z.pack || '' }));   // not In Metrc as: that was the last crop's
+    else if (room.fixture_counts) rows = CM.fixtureRows(room).map(z => ({ ...z, slot: 1, name: '', strain: null, pack: '' }));
     else { const by = new Map(); for (const z of L) by.set(z.zone, (by.get(z.zone) || 0) + (+z.lights || 0)); rows = [...by].map(([zone, l]) => ({ zone, slot: 1, name: '', strain: null, lights: l || null, pack: '' })); }
     S.zedSeed = { room: room.id, rows: rows.length ? rows : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }] };
     S.editZones = true; S.peek.zones = 1; renderRoom(room);
@@ -18022,7 +18259,7 @@ function roomAttn(V, RN, today, warns) {
   // a next run planned with its own flip day: the room's next flip is set, whatever the typed flip says
   const planned = nx && nx.flip && nx.flip.src !== 'lined' && nx.flip.d >= today;
   const W = warns || roomWarns(V, RN), wsk = new Map(W.map(w => [w[0], w[2]]));
-  return CM.attention(V.C, V.T, today, CM.capacity(V.room.layout, V.placed), W.map(w => w[0]))
+  return CM.attention(V.C, V.T, today, CM.capacity(CM.fixtureLayout(V.room), V.placed), W.map(w => w[0]))
     .filter(x => !(planned && x.k === 'empty'))
     .map(x => (x.k === 'warn' ? { ...x, sk: 'warn:' + (wsk.get(x.text) || CM.hkey(x.text)) } : x))
     .concat(HV.R ? CM.trimWait(HV.R.crops, today) : [], roMissed(V, today));
@@ -18065,12 +18302,12 @@ function zonePop(V, n, ti, anchor) {
   const slots = n > 0 ? V.placed.slots.filter(z => z.zone === n) : [];
   const t = ((V.room.layout || {}).tables || [])[ti] || {};
   const size = t.w && t.h ? `${num(Math.max(t.w, t.h))} x ${num(Math.min(t.w, t.h))} ft` : '';
-  const lightsDrawn = Array.isArray(t.light_spots) ? t.light_spots.length : 0;
+  const lightsDrawn = V.room.fixture_counts?.[ti] ?? CM.tableLights(t);
   let h = `<h4><span>${n > 0 ? `Zone ${n}` : 'No zone'}</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4><div class="rows">`;
   if (size) h += `<span>Table</span><b>${esc(CM.letter(ti))} · ${esc(size)}</b>`;
   if (!slots.length) h += '<span>Strain</span><b class="muted">none set</b>';
   for (const z of slots) h += `<span>${z.slot > 1 ? '' : 'Strain'}</span><b>${esc(z.name || '-')}${z.metrc ? ` · ${num(z.plants)} plants` : z.strain ? ' · not in Metrc' : ''}${z.lights != null ? ` · ${num(z.lights)} lights` : ''}${z.pack ? ` · ${esc(z.pack)}` : ''}</b>`;
-  if (lightsDrawn) h += `<span>Fixtures</span><b>${lightsDrawn} on the lighting diagram</b>`;
+  if (lightsDrawn != null) h += `<span>Fixtures</span><b>${num(lightsDrawn)}</b>`;
   h += '</div>';
   if (slots.some(z => z.metrc && z.metrc.code)) h += `<p class="note">Metrc ${slots.filter(z => z.metrc && z.metrc.code).map(z => esc(z.metrc.code)).join(', ')}</p>`;
   showPop(h, anchor);
@@ -18311,7 +18548,7 @@ $('gate-out').addEventListener('click', signOut);
 // local preview only: on localhost, ?demo=<file>.json reads the rooms from that file beside the page, with no sign-in and no
 // database (saves change the copy in memory). Ignored anywhere else.
 function demoClient(D) {
-  const T = { cult_rooms: D.rooms || [], cult_zones: D.zones || [], cult_strain_codes: D.codes || [], cult_metrc_plants: D.plants || [],
+  const T = { cult_rooms: D.rooms || [], cult_fixture_edits: [], cult_zones: D.zones || [], cult_strain_codes: D.codes || [], cult_metrc_plants: D.plants || [],
     cult_metrc_meta: D.meta || [], cult_task_done: D.done || [], cult_room_tasks: D.oneoffs || [], cult_runoff: D.runoff || [],
     cult_growlink_now: D.gl_now || [], cult_growlink_log: D.gl_log || [], cult_growlink_meta: D.gl_meta || [], cult_growlink_hourly: D.gl_hourly || [], cult_places: D.places || [], cult_veg_maps: D.veg_maps || [], cult_veg_map_edits: D.veg_map_edits || [], cult_substrate_now: D.sub_now || [], cult_substrate_log: D.sub_log || [], cult_substrate_meta: D.sub_meta || [], cult_runs: D.runs || [], cult_metrc_batches: D.batches || [], cult_metrc_veg: D.veg || [], cult_metrc_veg_meta: D.veg_meta || [], cult_questions: D.questions || [], cult_checklist_templates: D.ck_templates || [], cult_checklists: D.ck_lists || [], cult_checklist_ticks: D.ck_ticks || [], cult_checklist_changes: D.ck_changes || [],
     cult_notes_tasks: D.nt_tasks || [], cult_notes_daily: D.nt_daily || [], cult_notes_meetings: D.nt_meetings || [], cult_notes_people: D.nt_people || [], cult_notes_sends: D.nt_sends || [],
@@ -18568,6 +18805,14 @@ function demoClient(D) {
     cult_task_mark: a => { T.cult_task_done = T.cult_task_done.filter(d => !(d.room_id === a.p_room && d.cycle === a.p_cycle && d.task_key === a.p_task));
       if (a.p_done) T.cult_task_done.push({ room_id: a.p_room, cycle: a.p_cycle, task_key: a.p_task, done_at: new Date().toISOString(), done_by: 'preview' }); return { ok: true }; },
     cult_zones_set: a => { T.cult_zones = T.cult_zones.filter(z => z.room_id !== a.p_room).concat(a.p_zones.map(({ metrc, ...z }) => ({ room_id: a.p_room, ...z, metrc_strain: metrc || null }))); return { ok: true }; },
+    cult_fixture_set: a => {
+      const r = T.cult_rooms.find(x => x.id === a.p_room);
+      if (!S.me.edit || !r || r.updated_at !== a.p_version) throw Error('Room changed. Refresh and review the lights again.');
+      const at = new Date().toISOString();
+      T.cult_fixture_edits.push({ id: seq++, room_id:r.id, before_counts:r.fixture_counts ?? null,
+        after_counts:a.p_counts, edited_at:at, edited_by:PV });
+      return Object.assign(r, { fixture_counts:a.p_counts, updated_at:at });
+    },
     cult_room_set: a => { const r = T.cult_rooms.find(x => x.id === a.p_room); Object.assign(r, a.p_set); return r; },
     cult_checklist_open: a => { let l = T.cult_checklists.find(x => x.site === a.p_site && x.day === a.p_day && x.kind === a.p_kind);
       if (!l) { const t = T.cult_checklist_templates.find(x => x.kind === a.p_kind); T.cult_checklists.push(l = { id: ++seq, site: a.p_site, day: a.p_day, kind: a.p_kind, title: t.title, items: t.items, status: 'open', created_by: PV }); }

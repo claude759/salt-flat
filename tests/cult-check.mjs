@@ -789,7 +789,51 @@ assert.deepEqual(cap.map(c => [c.letter, c.zone, c.has, c.used, c.over]), [['A',
   ok(/<div class="ot-c ot-rm\$\{f\}"><div class="rl">\$\{btn\}\$\{roomLtHTML\(room, V, today\)\}<\/div>/.test(html), 'and so does the timeline');
   ok(/if \(S\.rooms\.some\(r => r\.id === x\.room\.id\) && !\(S\.hist\[x\.room\.id\] && S\.hist\[x\.room\.id\]\.data\)\) loadHistory\(x\.room\.id\);\n/.test(html), 'the Overview reads every room it can open, for its last trim sheet');
   ok(/\(e && e\.err\) \|\| !can \? \[\] : null/.test(html), 'a room it cannot open, or whose read failed, goes by its tables and zones');
-  ok(/has \$\{num\(L\.plan\.n\)\}/.test(html) && /class="lt" title="\$\{esc\(t\)\}"/.test(html), 'the hover says where the count comes from, and the diagram\'s when it differs');
+  ok(/has \$\{num\(L\.plan\.n\)\}/.test(html) && html.includes('title="${esc(title)}"') &&
+    html.includes('title="Edit lights · ${esc(title)}"'), 'the hover shows the count source and any difference for viewers and editors');
+  assert.equal(CM.roomLights(tr, tabsRL, 40, [0, 2]).n, 2, 'room setting wins over a previous trim and assigned lights'); n++;
+  assert.equal(CM.roomLights(tr, null, 40, [0, 0]).n, 0, 'an empty room can explicitly have zero fixtures'); n++;
+  assert.equal(CM.roomLights(tr, tabsRL, 40, null).n, 54, 'reset returns to the automatic count'); n++;
+}
+{ // Physical lights follow the tables. Past runs, zone allocations and the original diagram stay intact.
+  const layout = { w: 14, h: 34, tables: [{ ...capL.tables[0], light_kinds: ['D','V','V'] }, { ...capL.tables[1], zone: 2 }] };
+  const saved = JSON.stringify({layout,capZ});
+  const room = { layout, fixture_counts:[3, 0] };
+  const rendered = CM.fixtureLayout(room);
+  assert.deepEqual(CM.capacity(rendered,capZ).map(t => [t.has,t.used,t.over]), [[3,9,true],[0,2,true]]); n++;
+  for (const rotate of [true,false]) {
+    const model = L => CM.mapModel(L,capZ,CM.colors(capZ),{rotate});
+    assert.deepEqual(model(rendered).tables[0].lights, model(layout).tables[0].lights, 'keep original positions and types on unchanged tables'); n++;
+    assert.deepEqual(model(rendered).tables.map(t=>t.lights.length), [3,0], 'zero suppresses any allocated lights on that table'); n++;
+    const edited = CM.fixtureLayout({...room,fixture_counts:[7,4]});
+    assert.deepEqual(model(edited).tables.map(t=>t.lights.length), [7,4], 'redraw edited tables even with traced fixtures or a different assignment'); n++;
+  }
+  assert.equal(JSON.stringify({layout,capZ}),saved); n++;
+  assert.equal(CM.fixtureLayout({layout}),layout); n++;
+  assert.deepEqual(CM.fixtureRows(room).map(z=>[z.zone,z.lights]), [[1,3]], 'blank plan uses the new count and skips unlit tables'); n++;
+  const swapped = { tables: layout.tables.map((t,i)=>({...t,zone:2-i})) };
+  assert.deepEqual(CM.fixtureRows({...room,layout:swapped,fixture_counts:[5,105]}).map(z=>[z.zone,z.lights]), [[1,100],[1,5],[2,5]], 'a zone swap keeps physical counts and slot limits'); n++;
+  assert.deepEqual(CM.fixtureSplit(22, layout.tables), [6,16], 'split by the original fixture counts'); n++;
+  assert.deepEqual(CM.fixtureSplit(20, layout.tables, [3,1]), [15,5], 'respect a custom split'); n++;
+  assert.deepEqual(CM.fixtureSplit(11, [{w:4,h:1},{w:6,h:1}]), [4,7], 'use area and keep every fixture when there are no counts'); n++;
+  assert.deepEqual(CM.fixtureSplit(0, layout.tables), [0,0]); n++;
+  assert.deepEqual(CM.fixtureSplit(9, []), [9], 'a room with no map can have a total'); n++;
+  ok([-1,2.5,401,NaN].every(x=>CM.fixtureSplit(x, layout.tables)===null), 'reject invalid counts');
+  for (let total=0;total<=400;total++) {
+    const split = CM.fixtureSplit(total, layout.tables, [199,1]);
+    assert.ok(split.every(x=>Number.isInteger(x) && x>=0 && x<=200) && CM.fixtureTotal(split)===total);
+  }
+  n++;
+  const history = [{full:true,lights:8,lbPerLight:2}];
+  assert.equal(CM.estimate(history, 11, [3,2]).lb,10); n++;
+  assert.equal(CM.estimate(history, 11, [0,0]),null); n++;
+  assert.equal(CM.estimate(history, 11).lb,16, 'past rates and counts are unaffected'); n++;
+  const sql = readFileSync(new URL('../supabase/cult-room-lights.sql', import.meta.url), 'utf8');
+  ok(html.includes("sb.rpc('cult_fixture_set'") && html.includes('p_version:version') && html.includes('id="room-fixtures"') &&
+    html.includes('S.me?.edit && room.active !== false') && html.includes('data-back=') && html.includes('Use automatic'), 'setup editors can save and restore from the map');
+  ok(sql.includes('public.cult_can_edit() is not true') && sql.includes('active and id=any(public.cult_my_rooms()) for update') &&
+    sql.includes('r.updated_at is distinct from p_version') && sql.includes('insert into public.cult_fixture_edits') &&
+    sql.includes('enable row level security') && sql.includes('grant select on public.cult_fixture_edits to authenticated'), 'scoped saves check versions and log each change');
 }
 const Cn = CM.cycle(room, P, today), Tn = CM.tasks(room, Cn, [], today);
 assert.deepEqual(CM.comingUp(Cn, Tn, today, 30).map(x => [x.date, x.text]), [['2026-11-24', 'FINAL LEAF PULL'], ['2026-12-08', 'HARVEST'], ['2026-12-18', 'TRIM']].filter(x => x[0] <= CM.addDays(today, 30))); n++;
@@ -1031,7 +1075,7 @@ ok(!/access-btn|accessPop|cult_crew_/.test(html), 'no Access list or crew on the
   ok(!/dollar|price|cost|went|buyer|package_count/i.test(fn.replace(/^--.*$/gm, '')), 'pounds only: no money, buyers or packages');
   // the page side
   ok(html.includes("sb.rpc('cult_room_history', { p_room: id })") && html.includes("{ id: 'hv-panel', bodyId: 'hv-body' }"), 'the room page reads and shows its harvests');
-  ok(/CM\.trimWait\(HV\.R\.crops, today\)/.test(html) && /CM\.estimate\(HV\.R\.crops, V\.lights\)/.test(html) && /id="hv-est"/.test(html), 'the wait goes to Needs attention, the estimate to the Harvest tile');
+  ok(/CM\.trimWait\(HV\.R\.crops, today\)/.test(html) && /CM\.estimate\(HV\.R\.crops, V\.lights, V\.room\.fixture_counts\)/.test(html) && /id="hv-est"/.test(html), 'the wait goes to Needs attention, the estimate with any room setting to the Harvest tile');
   ok(/loadHistory\(S\.room, true\)/.test(html) && /HIST_TTL = 60 \* 60e3/.test(html) && /e\.busy/.test(html), 'read on open, after an hour, and on Refresh; one read at a time');
   const lh = (html.match(/async function loadHistory[\s\S]*?\n\}/) || [''])[0];
   ok(/if \(room\) paintHv\(room\);/.test(lh) && !/renderRoom/.test(lh), 'a late answer repaints only the parts it feeds, never the whole page');
@@ -2583,7 +2627,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'questions are read by whoever can open the page and answered only through cult_question_answer; light hours are two times');
     ok(/S\.alerts = !S\.room && !S\.veg && !S\.trims && \/\(\?:\^#\|&\)alerts\\b\/\.test\(location\.hash\)/.test(html) && /else if \(alerts\) renderAlerts\(\)/.test(html) && /data-pg="alerts">Alerts<b class="anum" id="anum" hidden><\/b><\/button>/.test(html),
       'Alerts has its own address (#alerts) and a button with a count in the top bar');
-    ok(/const cap = CM\.capacity\(room\.layout, placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed' \|\| a\.flush\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\);/.test(html),
+    ok(/const cap = CM\.capacity\(CM\.fixtureLayout\(room\), placed\);\n  const att = roomAttList\(V, RN, today\);/.test(html) && /function roomAttList\(V, RN, today\) \{\n  const warns = roomWarns\(V, RN\), canEdit = !!\(S\.me && S\.me\.edit\), use = tasksInUse\(V\.room\.site\);[\s\S]{0,120}const att = roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed' \|\| a\.flush\) && appliesTo\(a, canEdit\)\);/.test(html) && /const out = roomAttn\(x\.V, x\.RN, today\)\.filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\);/.test(html),
       "the room page and the Alerts page list a room's Needs attention from the same code");
     ok(/now: glRow\(S\.rooms\.find\(r => r\.id === roomId\), \(res\[0\]\.data \|\| \[\]\)\[0\] \|\| null\)/.test(html) && /if \(row\) out\[id\] = glRow\(all\.find\(x => x\.id === id\), row\);/.test(html) && /return U \? glRow\(room, CM\.subMerge\(S\.gl\.now, U\)\) : S\.gl\.now;/.test(html) && /const rows = histLit\(H\)\.filter/.test(html),
       "a room's typed light hours stand in for Growlink's schedule, live and in the hourly history");
