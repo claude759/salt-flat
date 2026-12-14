@@ -2192,6 +2192,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       scheduleUI.indexOf('function scheduleWire(')) + 'return scheduleFilters;')();
     const keys = [...scheduleUI.matchAll(/<button type="button" data-stage="(\w+)"/g)].map(m => m[1]);
     ok(keys.join() === 'all,flower,future,leaf,harvest,clean,dry,trim', 'Schedule has a button for each stage and All');
+    ok(/data-stage="trim"[^<]*<\/button>\s*<\/div>\s*<div id="ov-tl"/.test(scheduleUI),
+      'the task filters sit directly above the timeline');
     const buttons = keys.map(stage => ({ dataset: { stage }, setAttribute(k, v) { this[k] = v; } }));
     const stages = [], hidden = {};
     const redraw = () => filters({ classList: { toggle(k, v) { hidden[k] = v; } } }, buttons, stages);
