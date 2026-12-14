@@ -3132,6 +3132,39 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     CM.evalCheck(ctx, ready, today, [ready]).payload,
     'a batch reviews one number per hunt only once, even across runs, without blocking other crosses or the row itself');
 }
+// Limited reviewers must not inherit the general room, staffing or planning surfaces.
+{
+  const access=readFileSync(new URL('../supabase/cult-evaluations.sql',import.meta.url),'utf8');
+  const schedule=readFileSync(new URL('../supabase/cult-evaluation-schedule.sql',import.meta.url),'utf8');
+  const ui=html.slice(html.indexOf('async function rvRoute('),html.indexOf('// Evaluation photos stay'));
+  const boot=html.slice(html.indexOf('async function startApp()'),html.indexOf('try { await loadAll(false);',html.indexOf('async function startApp()')));
+  ok(/if \(S\.me\?\.evalOnly\)[\s\S]*?rvRoute\(\);\s+return;/.test(boot) && /if \(S\.me\.evalOnly\) \{ rvRoute\(\); return; \}/.test(html)
+    && /rvScope\(scope\)!==rvScope\(S\.me\.evalScope\)/.test(html),'reviewer access is checked at sign-in, on navigation and when access changes');
+  ok(/scope.schedule === true && location.hash === '#schedule'/.test(ui) && /ovTlHTML\(groups,today,new Map\(\),false,finish\)/.test(ui)
+    && !/loadAll\(|scheduleLoad\(|scheduleWire\(|tsLoad\(|topNav\(|cult_schedule_apply|cult_room_set|cult_task_mark|cult_notify/.test(ui),
+    'only schedule readers get a timeline, with the full planning and staff paths excluded');
+  ok(/can_schedule boolean not null default false/.test(access) && /cult_eval_scope\(\)/.test(schedule) &&
+    /scope->'schedule' is distinct from 'true'::jsonb/.test(schedule) && /r.active and \(scope->'sites'\) \? r.site/.test(schedule),
+    'schedule reads use an explicit opt-in and server-side site filter');
+  const result=schedule.slice(schedule.indexOf("select jsonb_build_object('rooms'"));
+  ok(result.includes("'harvested'") && result.includes("'mainTab'") && !/'(?:license|strain|code|note|done_by|zones|wet_g|dry_g|layout|staff|file|email|tab)'/.test(result),
+    'reviewer room dates omit notes, identities, yields and sheet references');
+  ok(/'dry_g', case when public.cult_can_work\(\) then r.dry_g end/.test(access) &&
+    /apply_weight' = 'true'::jsonb and public.cult_can_work\(\) is not true/.test(access),
+    'reviewers cannot read or replace dry weights through the RPCs');
+  const call=access.slice(access.indexOf('create or replace function public.cult_eval_call('));
+  ok(call.includes('public.cult_eval_scope() is null') && call.includes("p->'confirmed' is distinct from 'true'::jsonb")
+    && call.includes('x.hunt_id=h.id and x.site=h.site') && call.includes('ph.strain_id is not null') && call.includes("p->>'pheno_version'")
+    && call.includes('insert into public.cult_strain_edits') && !/update public\.cult_(?:rooms|hunts|pheno_runs)|insert into public\.cult_phenos/.test(call),
+    'confirmed calls guard site, version and linked keepers, preserve scores and have history');
+  for (const fn of ['cult_eval_scope()','cult_eval_schedule()','cult_eval_people()','cult_eval_call(jsonb)']) {
+    const body=fn==='cult_eval_schedule()'?schedule:access;
+    ok(body.includes(`revoke all on function public.${fn} from public, anon;`) &&
+      body.includes(`grant execute on function public.${fn} to authenticated;`),`${fn} requires sign-in`);
+  }
+  ok(/if public.cult_is_admin\(\) is not true then raise exception 'Admin access required'/.test(access)
+    && /cult_eval_people/.test(html) && /Schedule · view only/.test(html),'only admins can list reviewer assignments');
+}
 // One unsent request, scoped to the facility, hunt and relevant run. Use invented records throughout.
 {
   const h = { id: 71, name: 'A x B', site: 'F', status: 'active' };

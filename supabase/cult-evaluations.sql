@@ -1,5 +1,5 @@
 -- Evaluation sheets. Reads and saves use the caller's identity. A private reviewer
--- assignment grants only the three entry points below, never general app access.
+-- assignment grants calls and optionally a read-only schedule, never general room access.
 -- Apply after cult-strains.sql and cult-hunt-trace.sql.
 -- Verify the transaction-local flag is supported before replacing either trigger.
 do $$ begin perform set_config('cult.eval_site','',true); end $$;
@@ -7,6 +7,7 @@ create table if not exists public.cult_eval_reviewers (
   user_id uuid primary key references auth.users(id) on delete cascade,
   sites text[] not null check (cardinality(sites) > 0 and sites <@ array['F','I','O','S']::text[])
 );
+alter table public.cult_eval_reviewers add column if not exists can_schedule boolean not null default false;
 alter table public.cult_eval_reviewers enable row level security;
 revoke all on public.cult_eval_reviewers from public, anon, authenticated;
 
@@ -14,15 +15,17 @@ create or replace function public.cult_eval_sites() returns text[]
 language plpgsql stable security definer set search_path = '' as $$
 declare
   caller uuid := auth.uid();
-  allowed text[] := '{}';
 begin
   if caller is null or public.is_staff() is not true or public.cult_session_live() is not true
       or public.cult_preview_site() is not null
       or exists (select 1 from public.cult_removed r where r.user_id = caller)
       or exists (select 1 from public.profiles p where p.id = caller and p.must_change_password)
       then return '{}'; end if;
-  if public.cult_can_work() then allowed := public.cult_my_sites(); end if;
-  return allowed || coalesce((select x.sites from public.cult_eval_reviewers x where x.user_id = caller), '{}');
+  if public.cult_can_work() then return public.cult_my_sites(); end if;
+  if public.cult_can_view() then return '{}'; end if;
+  return coalesce((select x.sites from public.cult_eval_reviewers x
+    join public.profiles p on p.id=x.user_id join auth.users u on u.id=x.user_id
+    where x.user_id=caller and p.active is not false and coalesce(u.banned_until<=now(),true)), '{}');
 end $$;
 revoke all on function public.cult_eval_sites() from public, anon, authenticated;
 
@@ -32,6 +35,36 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.cult_eval_allowed() from public, anon;
 grant execute on function public.cult_eval_allowed() to authenticated;
+
+-- Limited accounts use a separate gate. A grant of ordinary Cultivation access
+-- replaces this path, so changing a person's regular sites cannot silently add sites.
+create or replace function public.cult_eval_scope() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('sites',e.sites,'schedule',e.can_schedule)
+    from public.cult_eval_reviewers e where e.user_id = auth.uid()
+      and public.cult_can_view() is false and cardinality(public.cult_eval_sites()) > 0;
+$$;
+revoke all on function public.cult_eval_scope() from public, anon;
+grant execute on function public.cult_eval_scope() to authenticated;
+
+-- Show the grant on People even before the first visit. Return only the fields
+-- needed to label existing logins. Only admins have access to this list.
+create or replace function public.cult_eval_people() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if public.cult_is_admin() is not true then raise exception 'Admin access required'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object(
+    'id',e.user_id,'name',coalesce(p.full_name,u.email),'email',u.email,
+    'sites',e.sites,'schedule',e.can_schedule,'removed',r.user_id is not null,
+    'inactive',coalesce(u.banned_until>now(),false) or p.active is false))
+    from public.cult_eval_reviewers e join auth.users u on u.id=e.user_id
+    join public.profiles p on p.id=e.user_id
+    left join public.cult_removed r on r.user_id=e.user_id
+    where not public.cult_admin_of(e.user_id)
+      and not exists (select 1 from public.cult_access a where a.email=lower(u.email))), '[]'::jsonb);
+end $$;
+revoke all on function public.cult_eval_people() from public, anon;
+grant execute on function public.cult_eval_people() to authenticated;
 
 -- Keep the normal facility guard on both tables. The extra case is only for
 -- reviewed scores and calls at the evaluator's assigned site, never removals
@@ -94,7 +127,7 @@ begin
         order by x.hunt_id, x.num) from phenos x), '[]'),
       'runs', coalesce((select jsonb_agg(jsonb_build_object(
         'id', r.id, 'hunt_id', r.hunt_id, 'pheno_id', r.pheno_id, 'run', r.run,
-        'room', r.room, 'flowered', r.flowered, 'harvested', r.harvested, 'dry_g', r.dry_g,
+        'room', r.room, 'flowered', r.flowered, 'harvested', r.harvested, 'dry_g', case when public.cult_can_work() then r.dry_g end,
         'nose', r.nose, 'grind', r.grind, 'taste', r.taste, 'smooth', r.smooth, 'uniq', r.uniq,
         'look', r.look, 'terp_notes', r.terp_notes, 'traits', r.traits, 'starred', r.starred,
         'version', md5(to_jsonb(r)::text)) order by r.pheno_id, r.run) from runs r), '[]')
@@ -149,6 +182,8 @@ begin
     if j->>'grams' is not null and (jsonb_typeof(j->'grams') <> 'number'
        or (j->>'grams')::numeric not between 0 and 1000000 or mod((j->>'grams')::numeric, 0.1) <> 0)
       then raise exception 'Enter the weight in grams, up to one decimal'; end if;
+    if j->'apply_weight' = 'true'::jsonb and public.cult_can_work() is not true
+      then raise exception 'A reviewer can record paper weights in notes only'; end if;
     if j->'apply_weight' = 'true'::jsonb and j->>'grams' is null then raise exception 'Dry flower needs a weight'; end if;
     foreach k in array array['look','aroma','flavor'] loop
       if j->>k is not null and jsonb_typeof(j->k) <> 'string' then raise exception 'Check the written notes'; end if;
@@ -227,4 +262,45 @@ begin
 end $$;
 revoke all on function public.cult_eval_confirm(jsonb) from public, anon;
 grant execute on function public.cult_eval_confirm(jsonb) to authenticated;
+-- A direct call changes only an existing number's decision. It cannot add a
+-- run, change the score, edit a keeper's catalog link or alter any room data.
+create or replace function public.cult_eval_call(p jsonb) returns jsonb
+language plpgsql security definer set search_path = '' set timezone = 'UTC' as $$
+declare
+  h public.cult_hunts; ph public.cult_phenos; before_ jsonb;
+  who text := public.cult_jwt_email();
+  today date := (now() at time zone 'America/Los_Angeles')::date;
+  d date; decision text := p->>'stage';
+begin
+  if public.cult_eval_scope() is null or coalesce(who,'')='' then raise exception 'Reviewer access required'; end if;
+  if p->'confirmed' is distinct from 'true'::jsonb
+     or coalesce(p->>'hunt_id','') !~ '^[1-9][0-9]{0,17}$'
+     or coalesce(p->>'pheno_id','') !~ '^[1-9][0-9]{0,17}$'
+     or coalesce(p->>'date','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     or coalesce(decision,'') not in ('keeper','kill','rerun','fast')
+     then raise exception 'Review the call, sample and date before confirming'; end if;
+  d := (p->>'date')::date;
+  select * into h from public.cult_hunts x where x.id=(p->>'hunt_id')::bigint
+    and x.site=any(public.cult_eval_sites()) and x.deleted_at is null and x.status='active' for update;
+  if h.id is null or md5(to_jsonb(h)::text) is distinct from p->>'hunt_version'
+    then raise exception 'Hunt unavailable or changed. Refresh and review again.'; end if;
+  select * into ph from public.cult_phenos x where x.id=(p->>'pheno_id')::bigint
+    and x.hunt_id=h.id and x.site=h.site and x.deleted_at is null for update;
+  if ph.id is null or md5(to_jsonb(ph)::text) is distinct from p->>'pheno_version'
+    then raise exception 'Sample unavailable or changed. Refresh and review again.'; end if;
+  if ph.strain_id is not null then raise exception 'This keeper is linked to the catalog'; end if;
+  if d>today or d<today-3650 or d<h.popped or d<ph.called then raise exception 'Check the call date'; end if;
+  if ph.stage=decision and ph.called is not null then raise exception 'This call is already recorded'; end if;
+  before_ := public.cult_strain_snap(to_jsonb(ph));
+  perform set_config('cult.eval_site',h.site,true);
+  update public.cult_phenos set stage=decision,called=d,updated_by=who,updated_at=now()
+    where id=ph.id returning * into ph;
+  perform set_config('cult.eval_site','',true);
+  insert into public.cult_strain_edits(kind,row_id,before,after,edited_by)
+    values ('pheno',ph.id,before_,public.cult_strain_snap(to_jsonb(ph)),who);
+  return jsonb_build_object('saved',1);
+end $$;
+revoke all on function public.cult_eval_call(jsonb) from public, anon;
+grant execute on function public.cult_eval_call(jsonb) to authenticated;
+
 notify pgrst, 'reload schema';

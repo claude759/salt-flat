@@ -1639,4 +1639,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     No assignment is seeded here. Keep accounts, photos and transcriptions out of this public repo.
     `cult_eval_context` returns active hunt details for comparison. `cult_eval_confirm` checks permissions and versions,
     records changes in hunt history and saves the approved rows together. A conflict aborts the whole batch for review.
+- **Limited Pheno calls access** (2026-12-14). A reviewer with no general Cultivation access lands on
+  Pheno calls, with numbered samples in active hunts at their assigned sites. They can upload evaluations,
+  enter scores, or confirm a dated decision on an existing number. Direct calls preserve the whole run and
+  all scores. Keep linked keeper calls locked. The standard evaluation checks apply to uploaded samples.
+  Reviewer weights stay in evaluation notes. The server hides the actual dry weight and rejects weight changes.
+  - Apply `supabase/cult-evaluations.sql` then `supabase/cult-evaluation-schedule.sql`. The optional
+    `can_schedule` flag defaults to false. When enabled, the same reviewer sites get a read-only
+    12-month Schedule with room names, dates, stage status and moved tasks. Older starts can be estimated.
+    Keep staff, hours, full plant and harvest records, yields, notes, edit controls and room links out.
+  - Set the limited assignment by user ID in private SQL. Leave `cult_access` empty for this person.
+    People shows the assignment to admins. An ordinary Cultivation grant supersedes the limited path.
+    The session check detects revoked access and changes to sites or Schedule visibility. No notifications.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

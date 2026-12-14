@@ -1591,6 +1591,30 @@
   }
   @media(pointer:coarse){.gn-board .gn-next,.gn-tools .btn,.gn-follow button,.gn-prompt .gn-next{min-height:44px}}
   /* Photographed evaluation sheets */
+  .rv-tools,.rv-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .rv-tools{margin:12px 0 14px;justify-content:space-between}
+  .rv-tools input{background:var(--panel);color:var(--text);padding:8px;border-radius:7px;border:1px solid var(--line2);max-width:100%;font:inherit}
+  #rv-search{width:min(420px,100%)}
+  #pop .rv-tools .ev-choices{width:100%}
+  #pop .rv-tools .ev-choices button{min-height:40px}
+  .rv-tools label,.rv-hunt small{color:var(--muted);font-size:13px;font-weight:500}
+  .rv-result:not(:empty){margin:12px 0;color:var(--gn-purple)}
+  .rv-hunt{margin:0 0 16px;border-top:2px solid var(--gn-purple)}
+  .rv-hunt h2{display:flex;align-items:baseline;gap:12px;font-size:15px;margin:0;padding:10px 12px;background:color-mix(in srgb,var(--gn-purple) 10%,var(--panel))}
+  .rv-sample{display:grid;grid-template-columns:60px 100px minmax(90px,1fr) minmax(100px,2fr) auto;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
+  .rv-call{font-weight:650;color:var(--muted)}
+  .rv-call.kill{color:var(--gx-neg)} .rv-call.keeper{color:var(--accent)} .rv-call.rerun,.rv-call.fast{color:var(--gn-purple)}
+  .rv-actions{justify-content:flex-end}
+  .rv-actions .btn{min-width:108px}
+  #rv-nav button[aria-pressed=true]{background:color-mix(in srgb,var(--gn-purple) 18%,var(--panel));color:var(--gn-purple)}
+  .ev .rv-direct{max-width:650px;margin:0 auto}
+  @media(max-width:660px){
+    .rv-sample{grid-template-columns:48px 1fr auto;gap:6px;padding:10px 6px}
+    .rv-sample span:nth-child(4){grid-column:1/-1;color:var(--muted)}
+    .rv-actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}
+    .rv-actions .btn{min-height:40px}
+    .rv-tools input{font-size:16px}
+  }
   .ev-open,.ev .ev-primary{background:var(--gn-purple);border-color:var(--gn-purple);color:var(--gn-ink);font-weight:650}
   .ev{color:var(--text);background:var(--bg);width:min(1180px,96vw);max-width:none;height:min(865px,94dvh);max-height:none;border:1px solid var(--line2);border-radius:14px;padding:0;overflow:hidden}
   .ev::backdrop{background:rgba(3,6,8,.7)}
@@ -1686,6 +1710,7 @@
       <span class="wt-logo" role="img" aria-label="Wizard Trees"></span>
       <div><b>Cultivation</b><span>Wizard Trees grows</span></div>
     </div>
+    <span class="seg topnav" id="rv-nav" role="group" aria-label="Reviewer pages" hidden><button type="button" data-rv="calls">Pheno calls</button><button type="button" data-rv="schedule">Schedule</button></span>
     <span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview</button><button type="button" data-pg="schedule">Schedule</button><button type="button" data-pg="notes">Notes</button><button type="button" data-pg="photos">Photos</button><button type="button" data-pg="strains">Strains</button><button type="button" data-pg="trims">Trim Yields</button><button type="button" data-pg="alerts">Alerts<b class="anum" id="anum" hidden></b></button><button type="button" data-pg="timesheets" hidden>Timesheets</button><button type="button" data-pg="people" hidden>People</button></span>
     <div class="grow"></div>
     <span class="seg gview" id="gview" role="group" aria-label="Grower view" hidden></span>
@@ -6460,7 +6485,7 @@ function wireHv(room) {
 /* ----- routing: #room=S1 opens a room, nothing = all rooms ----- */
 function route() {
   if (!S.me || !$('gate').hidden) return;
-  if (S.me.evalOnly) { history.replaceState(null, '', '#strains&hunts&upload'); return; }
+  if (S.me.evalOnly) { rvRoute(); return; }
   const m = location.hash.match(/room=([A-Z][A-Z0-9]{1,3})/);
   const id = m ? m[1] : null;
   S.room = id && S.rooms.some(r => r.id === id) ? id : null;
@@ -6605,6 +6630,7 @@ function tsShow(on) {
 function tsFit() { const w = $('ts-wrap'), t = $('top'); if (w && !w.hidden) w.style.top = Math.max(0, Math.round(t ? t.getBoundingClientRect().bottom : 0)) + 'px'; }
 window.addEventListener('resize', tsFit);
 function render() {
+  if (S.me?.evalOnly) return rvRoute();
   const one = S.room && S.rooms.find(r => r.id === S.room);
   const vsite = !one && S.veg ? SITES.find(x => x.id === S.veg) : null, trims = !one && !vsite && !!S.trims, alerts = !one && !vsite && !trims && !!S.alerts;
   const check = !one && !vsite && !trims && !alerts && !!S.check, people = !one && !vsite && !trims && !alerts && !check && !!S.people;
@@ -9176,7 +9202,10 @@ async function ppLoad() {
   if (!sb || P.busy) return;
   P.busy = true;
   // with it, whether you're the owner (cult_pw_owner): Reset password on admin rows too (Gianni, 2026-12-10); a failed read says no
+  const reviewers = sb.rpc('cult_eval_people');
   const [r, o] = await Promise.all([sb.rpc('cult_people_list'), sb.rpc('cult_pw_owner')]);
+  const grants = await reviewers;
+  P.reviewers = grants?.error || !Array.isArray(grants?.data) ? [] : grants.data;
   P.busy = false;
   P.owner = !o.error && o.data === true;
   if (r.error) P.err = r.error.message; else { P.err = null; P.rows = r.data || []; }
@@ -9276,16 +9305,21 @@ function renderPeople() {
     + `<div class="pp-add" style="margin-top:12px"><button class="btn primary" type="button" id="pp-add">Add and email them</button></div><div class="pickmsg" id="pp-msg"></div>`
     + (P.res ? `<div class="pp-res">${P.res}</div>` : '') + '</div></div>';
   h += '<div class="panel"><h3>Added or signed in</h3><div class="pbody">' + (P.note ? `<div class="pp-res pp-note">${esc(P.note)}</div>` : '');
+  const reviewerTags = v => `<span class="pp-tag">Pheno calls</span>${v.schedule?'<span class="pp-tag">Schedule · view only</span>':''}${v.sites.map(s=>`<span class="pp-tag">${esc(facShort(s))}</span>`).join('')}`;
+  for (const v of P.reviewers || []) if (!P.rows?.some(x=>x.id===v.id)) {
+    h += `<p><b>${esc(v.name)}</b> · ${esc(v.email)} ${v.removed||v.inactive?'Access inactive':reviewerTags(v)}</p>`;
+  }
   if (P.err) h += `<p class="warn">${esc("Couldn't read the list: " + P.err)}</p>`;
   else if (!P.rows) h += '<p class="muted" style="margin:0">Reading the list…</p>';
   else if (!P.rows.length) h += '<p class="muted" style="margin:0">Nobody yet.</p>';
   else {
     h += '<div class="wrapx"><table class="t pp-t"><thead><tr><th>Name</th><th>Status</th><th></th></tr></thead><tbody>';
     for (const r of P.rows) {
+      const reviewer = P.reviewers?.find(x=>x.id===r.id);
       const id = r.id || '', gone = !!(r.banned || r.deleted_at), ac = r.access, tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
         + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '')
         + (r.admin || gone || r.removed_at ? '' : ac ? (ac.sites || []).map(x => `<span class="pp-tag">${esc(facShort(x))}</span>`).join('') + PP_CAN.filter(([k]) => ac[k]).map(([k]) => `<span class="pp-tag">${esc(PP_CHIP[k])}</span>`).join('') + (ac.veg_alerts ? '<span class="pp-tag">Veg alerts only</span>' : '')
-          : '<span class="pp-tag w">No access</span>');
+          : reviewer ? (reviewer.inactive?'<span class="pp-tag w">Access inactive</span>':reviewerTags(reviewer)) : '<span class="pp-tag w">No access</span>');
       // one line about this app (Gianni, 2026-12-02: "this looks weird", of a past sign-in to another app beside "still on a
       // temporary password" and "Not signed in anywhere"): opened it, else invited and not opened yet; then the open
       // sign-ins, and the newest sign-out or restore (who, when). Admin changes show only as the Admin tag.
@@ -10703,6 +10737,7 @@ const ovxDays = n => `${n} day${n === 1 ? '' : 's'}`;
 // are still being read (a room this person can't open, or whose read failed, goes by its tables and zones)
 const RL_SRC = { diagram: 'on the lighting diagram', typed: 'typed under Arrange zones', zones: "given to this run's strains" };
 function roomLtHTML(room, V, today) {
+  if (S.me?.evalOnly) return '';
   const { e, R } = histOf(room, today), can = S.rooms.some(r => r.id === room.id);
   const L = CM.roomLights(room.layout, R ? R.tabs : (e && e.err) || !can ? [] : null, V ? V.lights : 0);
   if (!L) return '';
@@ -11132,6 +11167,7 @@ function scheduleMonths(today,finish,conflicts,category) {
   return `<nav class="sc-months" aria-label="Jump to month"><span>${category || 'Conflict days'}</span>${buttons}</nav>`;
 }
 function renderSchedule() {
+  if (S.me?.evalOnly) return rvRoute();
   const today = CM.todayLA(), el = $('view-rooms');
   if (!S.rooms.length) { el.innerHTML = '<div class="empty">No rooms are switched on yet.</div>'; return; }
   scheduleLoad(false);
@@ -15140,6 +15176,190 @@ const genUndoHTML = kind => {
 // a folding section of its own (open for this visit only)
 const genFold = (k, title, sum, body) => `<div class="panel${S.gen.show[k] ? '' : ' fold'}"><h3><button type="button" class="ptog" data-gfold="${k}" aria-expanded="${!!S.gen.show[k]}"><span class="chev" aria-hidden="true"></span><span class="ptt">${esc(title)}</span><span class="ps">${esc(sum)}</span></button></h3><div class="pbody">${body}</div></div>`;
 
+// A reviewer uses the two scoped reads. No normal room bootstrap or general Schedule editor is mounted.
+let rvRevision = 0;
+const rvStages = [];
+const rvScope = scope => scope?.sites?.length ? [scope.schedule === true, ...scope.sites.slice().sort()].join('|') : '';
+const rvSites = () => S.me.evalScope.sites.map(facShort).join(' · ');
+async function rvRoute(message = '') {
+  if (!S.me?.evalOnly || S.leaving) return;
+  const rev = ++rvRevision, scope = S.me.evalScope;
+  const timeline = scope.schedule === true && location.hash === '#schedule';
+  const upload = location.hash === '#strains&hunts&upload';
+  if (S.schedule) otKeep();
+  closePop();
+  S.schedule = timeline;
+  document.body.classList.toggle('pg-schedule',timeline);
+  document.title = `${timeline ? 'Schedule' : 'Pheno calls'} · Cultivation`;
+  $('home').title = 'Pheno calls';
+  $('view-rooms').hidden = !timeline;
+  $('view-room').hidden = timeline;
+  const nav = $('rv-nav');
+  nav.hidden = false;
+  nav.querySelector('[data-rv="schedule"]').hidden = !scope.schedule;
+  for (const b of nav.querySelectorAll('[data-rv]')) {
+    b.setAttribute('aria-pressed',String(timeline === (b.dataset.rv==='schedule')));
+    b.onclick = () => { location.hash=b.dataset.rv==='schedule'?'schedule':'strains&hunts'; };
+  }
+  history.replaceState(null,'',timeline?'#schedule':'#strains&hunts');
+  const el = $(timeline?'view-rooms':'view-room');
+  $(timeline?'view-room':'view-rooms').replaceChildren();
+  el.innerHTML = `<div class="rhead"><div><h1>${timeline?'Schedule':'Pheno calls'}</h1>
+    <div class="sub">${esc(rvSites())} · ${timeline?'View only · Rolling 12-month forecast':'Active hunts · Scores and decisions'}</div></div>
+    <div class="grow"></div><button class="btn" type="button" id="rv-refresh">Refresh</button>
+    ${timeline?'':'<button id="ev-start" type="button" class="btn ev-open">Upload evaluations</button>'}</div>
+    <div id="rv-body" aria-live="polite">Loading…</div>`;
+  $('rv-refresh').onclick = () => rvRoute();
+  if (!timeline) $('ev-start').onclick = () => evOpen();
+  if (upload && !evBox.open) evOpen();
+  const box = $('rv-body');
+  try {
+    const {data,error} = await sb.rpc(timeline?'cult_eval_schedule':'cult_eval_context');
+    if (rev !== rvRevision || S.leaving) return;
+    if (error || !data) throw Error();
+    if (timeline) rvTimeline(box,data.rooms);
+    else rvCalls(box,data,message);
+  } catch {
+    if (rev===rvRevision && !S.leaving) box.textContent='Could not load this page. Check your connection and access, then refresh.';
+  }
+}
+function rvCalls(box,ctx,message) {
+  const sites=S.me.evalScope.sites;
+  const hunts=ctx.hunts.filter(h=>sites.includes(h.site));
+  const list=ctx.phenos.map(p=>{
+    const h=hunts.find(x=>x.id===p.hunt_id);
+    if (!h) return null;
+    const runs=ctx.runs.filter(r=>r.pheno_id===p.id && r.hunt_id===p.hunt_id).sort((a,b)=>b.run-a.run);
+    return {h,p,runs};
+  }).filter(Boolean);
+  box.innerHTML=`<div class="rv-tools"><input id="rv-search" type="search" placeholder="Find a cross or # number" aria-label="Search calls">
+    <span class="seg" role="group" aria-label="Facility">${['',...sites].map(s=>`<button type="button" data-rvsite="${esc(s)}" aria-pressed="${!s}">${s?esc(facShort(s)):'All sites'}</button>`).join('')}</span>
+    <span class="ev-dim" id="rv-count"></span></div>
+    <div role="status" class="rv-result">${esc(message)}</div>
+    <div id="rv-list"></div>`;
+  let site='';
+  const draw=()=>{
+    const query=$('rv-search').value.trim().toLowerCase();
+    const hit=list.filter(({h,p})=>(!site||site===h.site) && (query.startsWith('#')?
+      String(p.num).startsWith(query.slice(1)):[h.name,...(h.metrc||[])].some(t=>`${t} #${p.num}`.toLowerCase().includes(query))));
+    $('rv-count').textContent=`${hit.length} numbered samples`;
+    $('rv-list').innerHTML=hunts.map(h=>{
+      const group=hit.filter(x=>x.h===h);
+      if (!group.length) return '';
+      return `<section class="rv-hunt"><h2>${esc(h.name)}<small>${esc(facShort(h.site))}</small></h2>
+        ${group.map(({p,runs})=>{
+          const score=runs.filter(r=>CM.scoreTotal(r)!=null).map(r=>`Run ${+r.run} · ${CM.scoreNum(CM.scoreTotal(r))}/25${r.starred?' ★':''}`).join(' · ');
+          return `<div class="rv-sample"><b>#${+p.num}</b><span class="rv-call ${esc(p.stage)}">${esc(GEN_SG.get(p.stage))}</span>
+            <span class="ev-dim">${p.called?esc(CM.wday(p.called)):'No call date'}</span>
+            <span>${esc(score||'Unscored')}</span><div class="rv-actions">
+            <button type="button" class="btn" data-rvscore="${+p.id}">${score?'Review scores':'Score'}</button>
+            ${p.linked?'<span class="ev-dim">Linked keeper</span>':`<button type="button" class="btn ev-open" data-rvcall="${+p.id}">${p.called?'Change call':'Make call'}</button>`}</div></div>`;
+        }).join('')}</section>`;
+    }).join('')||'<p>No matching numbers. Upload a sheet to review new samples.</p>';
+  };
+  draw();
+  $('rv-search').oninput=draw;
+  box.onclick=e=>{
+    const b=e.target.closest('button');
+    if (!b) return;
+    if (b.hasAttribute('data-rvsite')) {
+      site=b.dataset.rvsite;
+      for (const x of box.querySelectorAll('[data-rvsite]')) x.setAttribute('aria-pressed',String(x===b));
+      draw();return;
+    }
+    const found=list.find(({p})=>p.id===+(b.dataset.rvcall||b.dataset.rvscore));
+    if (!found) return;
+    e.stopPropagation();
+    if (b.dataset.rvscore) evOpen(found.p.id);
+    else rvCall(found,b);
+  };
+}
+function rvCall({h,p},anchor) {
+  const rev=rvRevision;
+  const calls=CM.GEN_STAGE.filter(([v])=>v!=='growing' && (v!==p.stage||!p.called));
+  const old=GEN_SG.get(p.stage);
+  const title=`${h.name} #${p.num}`;
+  genShow(`<h4>${esc(title)}<button type="button" class="btn ghost" data-close aria-label="Close">×</button></h4>
+    <p>${esc(facShort(h.site))} · On file · ${esc(old)}${p.called?' · '+esc(p.called):''}</p>
+    <div class="rv-tools">${evChoices('call','Choose a call',calls,'')}
+    <label>Call date <input type="date" id="rv-date" value="${CM.todayLA()}" max="${CM.todayLA()}" min="${esc(p.called||h.popped||'')}"></label></div>
+    <p id="rv-result" role="status">Scores and run details stay unchanged.</p>
+    <button class="btn ev-open" type="button" id="rv-confirm" disabled>Confirm call</button>`,anchor,{wide:true});
+  const date=$('rv-date'), btn=$('rv-confirm'), result=$('rv-result'), buttons=$('pop').querySelectorAll('[data-choice=call]');
+  let stage='';
+  function review() {
+    for (const b of buttons) b.setAttribute('aria-pressed',String(b.dataset.value===stage));
+    btn.disabled=!stage||!date.value||!date.checkValidity();
+    result.textContent=btn.disabled?'Check the call and date.':`${title} · ${old} → ${GEN_SG.get(stage)} · ${date.value}`;
+  }
+  for (const b of buttons) b.onclick=()=>{stage=b.dataset.value;review();};
+  date.oninput=review;
+  btn.onclick=async()=>{
+    if (btn.disabled || S.leaving || rev!==rvRevision || !S.me?.evalOnly) return;
+    for (const b of [...buttons,btn,date]) b.disabled=true;
+    const data={confirmed:true,hunt_id:h.id,hunt_version:h.version,pheno_id:p.id,pheno_version:p.version,date:date.value,stage};
+    try {
+      const res=await sb.rpc('cult_eval_call',{p:data});
+      if (res.error||res.data?.saved!==1) throw Error();
+      if (rev===rvRevision&&!S.leaving) rvRoute(`Saved ${title} · ${GEN_SG.get(stage)} · ${data.date}`);
+    } catch {
+      if (rev===rvRevision&&!S.leaving) rvRoute('Call not confirmed. Check the latest record before trying again.');
+    }
+  };
+}
+
+// The same calendar and timeline use only room dates, public stage labels and saved moves.
+// Day and facility cards contain those dates only. Never load a normal room card from here.
+function rvTimeline(box,rooms) {
+  const today=CM.todayLA(), finish=CM.forecastThrough(today);
+  const groups=SITES.filter(site=>S.me.evalScope.sites.includes(site.id)).map(site=>({
+    site, rooms:rooms.filter(x=>x.room.site===site.id).map(({room,plants,plans,crops,done})=>{
+      const C=CM.cycle(room,plants,today), T=CM.tasks(room,C,done,today);
+      const RN=CM.runs({room,C,T,today,plans,crops,cropsKnown:true,plantsNow:plants.total});
+      return CM.crewRoom({room,V:{C,T},RN,done,through:finish},today);
+    })
+  })).filter(g=>g.rooms.length);
+  if (!groups.length) {box.textContent='No active rooms in your schedule.';return;}
+  const stages=[['all','All'],['flower','Flower'],['future','Future run'],['leaf','Leaf pull'],['harvest','Harvest'],['clean','Room cleaning'],['dry','Drying'],['trim','Trim']];
+  box.innerHTML=`<div class="rv-tools"><div class="sc-filters" role="group" aria-label="Filter schedule">${stages.map(([k,v])=>`<button type="button" data-stage="${k}">${v}</button>`).join('')}</div>
+    <label>Go to date <input type="date" id="rv-jump" value="${today}" max="${finish}"></label></div>
+    <div id="ov-tl" class="ovtl-all">${ovTlHTML(groups,today,new Map(),false,finish)}</div>
+    <p class="ev-dim">Select a room’s timeline for dates. Dashed bars show future runs. Older flower starts may be estimated.</p>`;
+  const grid=box.querySelector('.ot-g');
+  $('rv-jump').min=grid.dataset.w0;
+  $('rv-jump').onchange=e=>{if(e.target.value && e.target.checkValidity()) otToday(e.target.value);};
+  scheduleFilters(grid,box.querySelectorAll('.sc-filters button'),rvStages);
+  grid.addEventListener('click',e=>{
+    if (e.target.closest('[data-ottoday]')) { $('rv-jump').value=today; otToday();return; }
+    const t=e.target.closest('[data-otk],[data-otday],[data-otfac]');
+    if (t) {e.stopPropagation();rvDates(t,today);}
+  });
+  grid.addEventListener('keydown',e=>{
+    if ((e.key==='Enter'||e.key===' ') && e.target.matches('[role="button"]')) {
+      e.preventDefault();e.stopPropagation();rvDates(e.target,today);
+    }
+  });
+  otPlace();
+}
+function rvDates(t,today) {
+  if (t.dataset.otday) return otDayPop(t.dataset.otday,today,t);
+  if (t.dataset.otfac) return otFacPop(t.dataset.otfac,today,t);
+  const x=S.otCtx.get(t.closest('[data-otr]')?.dataset.otr);
+  if (!x) return;
+  const k=t.dataset.otk, i=+k.slice(1);
+  const mark=({c:x.L.cleanings,l:x.L.leaves,m:x.L.marks,d:x.L.dry,b:x.L.bars,h:x.L.bars})[k[0]]?.[i];
+  const r=x.RN.runs[mark?.ri];
+  const date=d=>CM.isDay(d)?scheduleDay(d):'';
+  const facts=r?[
+    ['Flower start',date(r.flip?.d)+(r.flip?.src==='est'?' · Estimate':''),'c-fl'],
+    ['Harvest',date(r.harvest?.last || r.harvest?.d),'c-hv'],
+    ['Room cleaning',date(r.cleaning),'c-clean'],
+    ['Trim',r.trim ? [date(r.trim.a),r.trim.z!==r.trim.a?date(r.trim.z):''].filter(Boolean).join(' – '):'','c-trim']
+  ].filter(a=>a[1]):[];
+  showPop(otCard({room:x.room,k:'day',tag:r?runName(r):'Schedule',day:t.title,facts,
+    note:r?.forecast?'Forecast · View only':'View only'}),t,{card:true});
+}
+
 // Evaluation photos stay in the review dialog. The reader only returns suggestions.
 // The single write at the end includes the versions that were displayed during review.
 const evBox = $('ev-dialog');
@@ -15159,7 +15379,7 @@ const evLive = e => EV === e && evBox.open && !S.leaving && S.me && !S.me.previe
 const evCheck = r => CM.evalCheck(EV.ctx,r,CM.todayLA(),evRows());
 function evDiscard() {
   if (!EV) return;
-  for (const p of EV.pages) URL.revokeObjectURL(p.url);
+  for (const p of EV.pages) if (p.url) URL.revokeObjectURL(p.url);
   EV = null;
   if (evBox.open) evBox.close();
   evBox.replaceChildren();
@@ -15167,18 +15387,22 @@ function evDiscard() {
 function evClose() {
   if (!EV || EV.busy) return;
   if (EV.pages.some(p=>!p.rows.length || p.rows.some(r=>r.status!=='saved')) && !confirm('Discard unsaved sheets and edits? Confirmed evaluations stay saved.')) return;
+  const saved=evRows().some(r=>r.status==='saved');
   evDiscard();
-  if (S.me.evalOnly) $('ev-start').focus();
+  if (S.me.evalOnly) {
+    if (saved && !S.schedule) rvRoute('Evaluations saved.');
+    else $('ev-start')?.focus();
+  }
   else if (S.strainsPg) genPatch();
 }
 evBox.addEventListener('cancel', e=>{e.preventDefault();evClose();});
 window.addEventListener('beforeunload', e=>{
   if (EV && !S.leaving && EV.pages.some(p=>!p.rows.length || p.rows.some(r=>r.status!=='saved'))) { e.preventDefault(); e.returnValue=''; }
 });
-function evOpen() {
+function evOpen(direct=null) {
   if (evBox.open || S.leaving || !(genWork() || S.me?.evalOnly) || S.me.preview) return;
   closePop();
-  EV = {email:S.me.email,pages:[],view:'upload',ctx:null,row:null,busy:'',error:'',zoom:1};
+  EV = {direct,email:S.me.email,pages:[],view:'upload',ctx:null,row:null,busy:'',error:'',zoom:1};
   evRender();
   evBox.showModal();
   evLoad();
@@ -15191,12 +15415,23 @@ async function evLoad() {
     if (!evLive(e)) return;
     if (error || !data?.hunts?.length || !Array.isArray(data.phenos) || !Array.isArray(data.runs)) throw Error();
     e.ctx=data;
+    if (e.direct) {
+      const sample=data.phenos.find(x=>x.id===e.direct);
+      const hunt=sample && data.hunts.find(x=>x.id===sample.hunt_id);
+      if (!hunt) throw Error();
+      if (!e.row) {
+        e.row=CM.evalRow(data,{cross:hunt.name,num:sample.num,blic:'----'},CM.todayLA());
+        e.row.hunt_id=hunt.id; e.row.stage='same';
+        e.pages=[{rows:[e.row]}];
+      }
+      e.view='review';
+    }
     for (const r of evRows()) if (r.status!=='saved') {
       if (r.status==='ready') r.status='open';
       r.create_number=r.replace_score=r.change_call=r.apply_weight=false;
     }
   } catch {
-    e.ctx=null;
+    e.ctx=null; e.view='upload';
     e.error='Could not load active hunts for this account. Check your access and connection, then retry.';
   } finally {
     if (evLive(e)) { e.busy=''; evRender(); }
@@ -15268,7 +15503,9 @@ async function evRead() {
   else evRender();
 }
 function evIntake() {
-  const e=EV, files=e.pages.map((p,i)=>`<div class="ev-file"><img src="${p.url}" alt="Sheet ${i+1}"><div class="ev-grow"><b>Sheet ${i+1}</b> · ${esc(p.name)}
+  const e=EV;
+  if (e.direct) return [e.error?'':'<p class="ev-dim">Checking sample…</p>',e.error?evBtn('load','Retry'):''];
+  const files=e.pages.map((p,i)=>`<div class="ev-file"><img src="${p.url}" alt="Sheet ${i+1}"><div class="ev-grow"><b>Sheet ${i+1}</b> · ${esc(p.name)}
     <div class="${p.warning?'ev-error':'ev-dim'}">${esc(p.warning || (p.rows.length ? `${p.rows.length} samples · ${p.date || 'Check date'}`:'Ready to read'))}</div></div>
     ${!p.rows.length ? evBtn('turn:'+i,'Rotate')+evBtn('manual:'+i,'Enter by hand',false,!e.ctx):evBtn('sheet:'+i,'Review',false,!e.ctx)}
     ${p.rows.some(r=>r.status==='saved')?'':evBtn('remove:'+i,'Remove')}</div>`).join('');
@@ -15296,13 +15533,13 @@ function evReview(){
     <div class="ev-queue">${rows.map((x,i)=>`<button type="button" data-ev="row:${i}" class="ev-pick" aria-current="${x===r}">
       <b>${esc(e.ctx.hunts.find(h=>h.id===+x.hunt_id)?.name || x.label || 'Check cross')} #${esc(x.num || '?')}</b>
       <span>${esc(evStages[x.stage] || 'Check verdict')}</span><span class="ev-tag ${x.status==='ready'||x.status==='saved'?'ev-ready':''}">${({ready:'Reviewed',held:'On hold',open:'Review',saved:'Saved'})[x.status]}</span></button>`).join('')}</div></div>`;
-  const header=`<div class="ev-flex"><b class="ev-brand ev-grow">Sample ${index+1} of ${rows.length}</b><small>${esc(p.who || '')}</small></div>
+  const header=e.direct?`<h2>${esc(chosen?.name)} #${esc(r.num)}</h2>`:`<div class="ev-flex"><b class="ev-brand ev-grow">Sample ${index+1} of ${rows.length}</b><small>${esc(p.who || '')}</small></div>
     <div class="ev-context"><b>${esc(r.label || 'New row')} #${esc(r.num||'?')}</b> · Paper marks · ${esc(r.marks.map(c=>evStages[c]).join(' + ') || 'None')}
     ${r.warning || r.marks.length>1 ? `<div class="ev-error">${esc(r.marks.length>1?'Multiple boxes checked. Choose one verdict or Score only. ': '')}${esc(r.warning)}</div>`:''}</div>`;
   const form=`<div class="ev-form">${header}
-    <div id="ev-issues" class="ev-error" role="status"></div><label>Hunt and facility<input data-field="hunt_id" list="ev-hunts" placeholder="Find a hunt" autocomplete="off" value="${esc(chosen?evHuntName(chosen):'')}"></label>
+    <div id="ev-issues" class="ev-error" role="status"></div><label>Hunt and facility<input data-field="hunt_id" ${e.direct?'readonly':''} list="ev-hunts" placeholder="Find a hunt" autocomplete="off" value="${esc(chosen?evHuntName(chosen):'')}"></label>
     <datalist id="ev-hunts">${hunts.map(h=>`<option value="${esc(evHuntName(h))}"></option>`).join('')}</datalist>
-    <div class="ev-grid ev-identity"><label>Sample #<input type="number" min="1" max="999" inputmode="numeric" data-field="num" value="${esc(r.num)}"></label>
+    <div class="ev-grid ev-identity"><label>Sample #<input type="number" min="1" max="999" inputmode="numeric" data-field="num" ${e.direct?'readonly':''} value="${esc(r.num)}"></label>
     <label>Evaluation date<input type="date" data-field="date" max="${CM.todayLA()}" value="${esc(r.date)}"></label>
     <label>Run<input type="number" inputmode="numeric" min="1" max="50" placeholder="Run #" data-field="run" list="ev-run-list" value="${esc(r.run)}" id="ev-run"></label></div>
     <datalist id="ev-run-list"></datalist><div id="ev-run-options" class="ev-choices"></div>
@@ -15317,6 +15554,7 @@ function evReview(){
       <div class="ev-grid">${notes('look','Look',500)}${notes('aroma','Aroma',500)}<div class="ev-span">${notes('flavor','Flavor and traits',420)}</div>
       <div class="ev-span ev-scores ev-blic">${['Balance','Length','Intensity','Complexity'].map((label,i)=>evChoices('blic'+i,label,[['Y','✓'],['N','×'],['-','Blank']],r.blic[i])).join('')}</div></div></div>
     </div>`;
+  if (e.direct) return [`<div class="rv-direct">${form}</div>`,evBtn('approve','Review score',true)];
   const actions=evBtn('hold','Hold & next')+evBtn('approve','Reviewed & next',true);
   const finish=evBtn('finish',`Review batch · ${evReady().length}`,r.status==='saved',!evReady().length);
   return [`<div class="ev-split">${photo}${r.status==='saved'?`<div class="ev-form">${header}<div class="ev-context">Saved · ${evTotal(r)}</div></div>`:form}</div>`,
@@ -15346,8 +15584,8 @@ function evFields() {
   $('ev-current').innerHTML=current
     +(h && Number.isInteger(+r.num) && +r.num>0 && !p ? evTick('create_number',`Create #${r.num} in ${h.name} at ${facShort(h.site)}`):'')
     +(changed && !p.linked && !(p.called>r.date) ? evTick('change_call',`Change ${call} to ${evStages[r.stage]} on #${r.num}`):'')
-    +(scored?`<div class="ev-context">Existing · ${evTotal(run)}${run.starred?' · Starred':''}<br>${esc([run.look,run.terp_notes,run.traits].filter(Boolean).join(' · '))}</div>`+evTick('replace_score','Replace the existing evaluation for this run'):'');
-  $('ev-dry').innerHTML=r.grams!=='' ? evTick('apply_weight',`Use ${r.grams} g as dry flower${run?.dry_g!=null?' instead of '+run.dry_g+' g':' for this run'} (otherwise notes only)`):'';
+    +(scored?`<div class="ev-context">Existing · ${evTotal(run)}${run.starred?' · Starred':''}<br>${esc(CM.SCORE_CATS.map(([key,label])=>label+' '+(run[key]??'–')).join(' · '))}<br>${esc([run.look,run.terp_notes,run.traits].filter(Boolean).join(' · '))}</div>`+evTick('replace_score','Replace the existing evaluation for this run'):'');
+  $('ev-dry').innerHTML=S.me?.evalOnly ? '<small>Paper weights are saved in the evaluation notes only.</small>' : r.grams!=='' ? evTick('apply_weight',`Use ${r.grams} g as dry flower${run?.dry_g!=null?' instead of '+run.dry_g+' g':' for this run'} (otherwise notes only)`):'';
   $('ev-total').textContent=evTotal(r);
 }
 function evConfirmView() {
@@ -15370,7 +15608,7 @@ function evRender() {
       <p>${pending?pending+' samples still in review. ':''}No messages sent.</p>${pending?evBtn('continue','Continue reviewing',true):''}</div></div>`,evBtn('close','Done',true)];
   const steps=[['upload','1  Photos'],['review','2  Review'],['confirm','3  Confirm']].map(([v,t])=>v===e.view?`<b>${t}</b>`:`<span>${t}</span>`).join('');
   const status=e.busy||e.error||(!rows.length?'No changes yet':`${ready.length} reviewed · ${saved} saved`);
-  evBox.innerHTML=`<div class="ev-head"><strong class="ev-grow" id="ev-title">Pheno evaluations</strong><div class="ev-steps">${steps}</div>${e.view==='review'?evBtn('upload','Sheets'):''}${evBtn('close','Close')}</div>
+  evBox.innerHTML=`<div class="ev-head"><strong class="ev-grow" id="ev-title">Pheno evaluations</strong><div class="ev-steps">${e.direct?'':steps}</div>${!e.direct&&e.view==='review'?evBtn('upload','Sheets'):''}${evBtn('close','Close')}</div>
     <div class="ev-main">${body}</div><div class="ev-foot"><div class="ev-grow ${e.error?'ev-error':'ev-dim'}" id="ev-status" role="status">${esc(status)}</div>${e.stale?evBtn('load','Refresh records'):''}${foot}</div>`;
   if (e.view==='review') {
     evFields();
@@ -15414,7 +15652,8 @@ function evEdit(t) {
   if (k==='grams') r.apply_weight=false;
   const changed=r.status!=='open';
   r.status='open';
-  if (changed) {
+  if (changed && EV.direct) $('ev-status').textContent='Edits need review';
+  if (changed && !EV.direct) {
     evBox.querySelector('.ev-left small').textContent=evReady().length+' reviewed';
     const b=evBox.querySelector('.ev-pick[aria-current=true] .ev-tag');
     b.textContent='Review'; b.classList.remove('ev-ready');
@@ -15422,11 +15661,11 @@ function evEdit(t) {
     finish.textContent='Review batch · '+evReady().length; finish.disabled=!evReady().length;
     $('ev-status').textContent=`${evReady().length} reviewed · edits need review`;
   }
-  if (k==='num'||k==='hunt_id') {
+  if (!EV.direct && (k==='num'||k==='hunt_id')) {
     const h=EV.ctx.hunts.find(x=>x.id===+r.hunt_id);
     evBox.querySelector('.ev-pick[aria-current=true] b').textContent=(h?.name || r.label || 'Check cross')+' #'+(r.num||'?');
   }
-  if (k==='stage') evBox.querySelector('.ev-pick[aria-current=true] span').textContent=evStages[r.stage] || 'Check verdict';
+  if (!EV.direct && k==='stage') evBox.querySelector('.ev-pick[aria-current=true] span').textContent=evStages[r.stage] || 'Check verdict';
   if (['num','hunt_id','stage','run','grams','date'].includes(k)) evFields();
   if (CM.evalScores.includes(k)) $('ev-total').textContent=evTotal(r);
   $('ev-issues').textContent='';
@@ -17159,13 +17398,9 @@ async function startApp() {
   $('signout').hidden = false;
   if (S.me?.evalOnly) {
     $('refresh').hidden = $('topnav').hidden = true;
-    $('view-room').hidden = false;
-    $('view-room').innerHTML = '<h1>Pheno hunts</h1><p>Review your photographed evaluation sheets and confirm the samples to save.</p><button id="ev-start" type="button" class="btn ev-open">Upload evaluations</button>';
-    $('ev-start').addEventListener('click', evOpen);
     clearInterval(sessTimer);
     sessTimer = setInterval(sessCheck, 60e3);
-    history.replaceState(null, '', '#strains&hunts&upload');
-    evOpen();
+    rvRoute();
     return;
   }
   $('refresh').hidden = false;
@@ -17271,8 +17506,9 @@ async function openApp() {
   if (error) { gateShow(null); gateErr(/function|does not exist|schema cache/i.test(error.message) ? "The cultivation app isn't set up on the server yet. Ask Gianni." : "Couldn't reach the database. Check your connection and refresh."); return; }
   if (data && data.live === false) { sessGone(); return; }   // this sign-in was ended (an admin signed it out): sign in again
   if (data && !data.view && !data.removed && !data.preview) {
-    const access = await sb.rpc('cult_eval_allowed');
-    data.evalOnly = !access.error && access.data === true;
+    const access = await sb.rpc('cult_eval_scope');
+    data.evalOnly = !access.error && !!rvScope(access.data);
+    if (data.evalOnly) data.evalScope=access.data;
   }
   if (!data || (!data.view && !data.evalOnly)) {
     const { data: { user } } = await sb.auth.getUser();
@@ -17338,8 +17574,8 @@ async function sessCheck() {
   if (!d || S.leaving) return;   // offline, or no answer: asked again in a minute
   if (d.live === false) sessGone();
   else if (S.me?.evalOnly) {
-    const {data:allowed,error} = await sb.rpc('cult_eval_allowed');
-    if (d.removed || d.view || (!error && allowed !== true)) { S.leaving = true; evDiscard(); location.reload(); }
+    const {data:scope,error} = await sb.rpc('cult_eval_scope');
+    if (d.removed || d.view || (!error && rvScope(scope)!==rvScope(S.me.evalScope))) { S.leaving = true; evDiscard(); location.reload(); }
   }
   else if (d.removed || d.view === false) { S.leaving = true; location.reload(); }   // the gate then says why
   else if (d.acc && S.me && S.me.acc && d.acc !== S.me.acc) { S.leaving = true; location.reload(); }   // an admin changed their facilities or permissions
