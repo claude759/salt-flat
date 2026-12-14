@@ -2024,7 +2024,15 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/data-done="1" \$\{data\}>Mark complete<\/button>/.test(html) && /'Completed' : 'Skipped'\}\$\{t\.doneBy \? ` by \$\{esc\(whoName\(t\.doneBy\)\)\}`/.test(html) && /whenSaid\(t\.doneAt\)/.test(html), 'Mark complete, then who completed it and when');
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
-  ok(/<h1>Overview<\/h1>/.test(html) && !html.slice(html.indexOf('function renderRooms()'), html.indexOf('const ovSoon =')).includes('id="ov-tl"') && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'the Overview retains tasks and next trims without the timeline');
+  ok(/<h1>Overview<\/h1>/.test(html) && !html.slice(html.indexOf('function renderRooms()'), html.indexOf('const ovSoon =')).includes('id="ov-tl"') && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'Overview retains tasks and next trims and keeps the Schedule editor separate');
+  const nd = html.slice(html.indexOf('const overviewDates ='), html.indexOf('function renderRooms()'));
+  const ndPage = html.slice(html.indexOf('function renderRooms()'), html.indexOf('const ovSoon ='));
+  ok(/if \(veg\)[^\n]+return; \}\s+h \+= overviewDates\.html\(groups, today\);\s+h \+= `<div id="ov-gl"/.test(ndPage)
+    && nd.includes('ids.has(x.room.id)') && ndPage.includes('overviewDates.wire(el)'), 'Next dates follows the Overview filter above readings, except on Veg Only');
+  ok(nd.includes("localStorage.getItem('cult.ovNextOpen') !== '1'") && nd.includes("shut ? '' : grid(groups, today)")
+    && nd.includes('aria-controls="ov-next-grid"') && nd.includes('data-ndtoday') && ndPage.includes('overviewDates.keep()'), 'Next dates starts folded and keeps its viewport apart from Schedule');
+  ok(nd.includes('CM.ovLane({ runs: RN.runs, cur: RN.cur, C: V.C, trim, today, W0, W1 })') && nd.includes('class="nd-m cut')
+    && nd.includes('Next clone cut') && !/scheduleRunForm|scheduleField|\.rpc\(|S\.otCtx/.test(nd), 'Overview shows clone cuts with read-only details from room runs');
   // between the opening and closing lists, a day's tasks are grouped by facility (2026-12-04), a line where it changes
   ok(/\|\| ntSiteN\(siteOf\(a\)\) - ntSiteN\(siteOf\(b\)\) \|\| \(a\.t\.nt \? 1 : 0\) - \(b\.t\.nt \? 1 : 0\)/.test(html)
     && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid/.test(html),

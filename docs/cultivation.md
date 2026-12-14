@@ -1694,4 +1694,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   is no trim date. Use the run carrying the decisions at that facility, even if a rerun has begun.
   Keep uncertain or future estimates undated. These provisional dates never change saved calls, scores,
   activity order, counts, drafts or reminders.
+- **Overview / Next dates.** A compact cyan timeline above the room readings
+  shows active rooms in the selected facility, except on Veg Only. It starts
+  folded and remembers Show or Hide per device. Today recenters the dates.
+  Room runs and tasks supply the dates, including clone cuts. Detail cards
+  are read-only. Schedule keeps its separate forecast, controls, and crew
+  checks. Overlapping cuts do not create a scheduling conflict.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
