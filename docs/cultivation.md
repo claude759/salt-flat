@@ -1602,6 +1602,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Room setup editors can change eligible dates together in one preview and undo it in one step. Moving
     the last trim day shifts the entire trim block and preserves its duration. Keep linked dates automatic.
     Explicit corrections belong to the new flower cycle when the start changes in the same preview.
+  - **Harvest past target** (2026-12-14). While a room is still in flower, compare today in Los Angeles
+    with its calendar harvest target, including manual corrections. Show the target and flower day, task
+    checkoff and latest Metrc plant count and sync time together. A checked task with an open flower
+    cycle says Check Metrc. Today's projected date is for scheduling later work. Timesheet visibility
+    and hours play no part in this flag. Leave the task, cycle and crew bookings unchanged.
   - **Manual dates** (2026-12-12). Room setup editors can preview a date from each Schedule card, including
     a previously saved date. Upcoming flower and future run
     starts must remain after today in Los Angeles, including when restoring. Keep recorded harvests, started

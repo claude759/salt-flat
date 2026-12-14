@@ -2252,11 +2252,12 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     scheduleUI.includes('CM.crewCheck(x, next') && scheduleUI.includes('scheduleMark(el.querySelector') && scheduleUI.includes('What changed'),
     'card date changes go through the preview, validation and the change list');
   {
-    const { dates, form, edits } = new Function('CM','SC_LABEL','sched','OT_ICON','esc','ovxDays',
+    const { dates, form, edits, flag } = new Function('CM','SC_LABEL','sched','OT_ICON','esc','ovxDays','S','otPl','whenSaid',
       scheduleUI.slice(scheduleUI.indexOf('function scheduleEdits('), scheduleUI.indexOf('function scheduleDates(')) +
       scheduleUI.slice(scheduleUI.indexOf('function scheduleField('), scheduleUI.indexOf('function scheduleRunWire(')) +
-      'return {dates:scheduleRunDates,form:scheduleRunForm,edits:scheduleEdits};'
-    )(CM, {}, {manual:[]}, {trim:'scissors'}, String, n => n + ' days');
+      'return {dates:scheduleRunDates,form:scheduleRunForm,edits:scheduleEdits,flag:scheduleHarvestFlag};'
+    )(CM, {}, {manual:[]}, {trim:'scissors'}, String, n => n + ' days',
+      {meta:[{license:'sample',synced_at:'2026-12-14T01:00:00Z'}]}, n => n+' plants', String);
     const today = '2026-12-14', a = '2026-12-11', z = '2027-02-04';
     const r = { kind:'cur', flip:{d:a,src:'metrc'}, harvest:{d:z,last:z,src:'plan'}, dryStart:'2027-02-05',
       trim:{a:'2027-02-14',z:'2027-02-16'}, calendar:{harvest:{key:'56|HARVEST'},trim:{key:'66|TRIM'}} };
@@ -2280,6 +2281,25 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ok(edits(x,future.start,newStart).length === 1, 'changing just the start keeps downstream tasks linked');
     r.kind = 'past'; r.harvest.src = 'metrc'; x.L.bars[0].k = 'hd';
     ok(!form(dates(x,0,today)).includes('<input'), 'recorded runs keep all three dates read-only');
+    const task = {status:'done',doneAt:'2026-12-14T03:00:00Z'};
+    const cur = {kind:'cur',flip:{d:'2026-10-12'},harvest:{planned:'2026-12-13',d:today,last:today},calendar:{harvest:task}};
+    const row = {room:{license:'sample'},V:{C:{state:'flower',harvestDate:'2026-12-13'},P:{total:54}},
+      RN:{cur,runs:[cur]},L:{bars:[{ri:0,k:'late'}],marks:[]}};
+    row.L.harvestFlag = flag(row,today);
+    const late = form(dates(row,0,today));
+    ok(row.L.harvestFlag.label === 'Check Metrc' && late.includes('Due Sun 12/13 · Day 63') && late.includes('Checked off 12/13') &&
+      late.includes('54 plants in flower') && late.includes('Before checkoff') && late.includes('uses 12/14 only to project'),
+      'a checked harvest separates the LA target and task log from Metrc and the rolled-forward projection');
+    ok(!flag(row,'2026-12-13'), 'a harvest due today is not past target');
+    row.V.C.harvestDate = '2026-12-12';
+    task.status = 'open';
+    ok(flag(row,today).due.includes('12/12 · Day 62') && flag(row,today).label === 'Harvest overdue' &&
+      flag(row,today).status === 'No checkoff', 'an open harvest follows a manual target and ignores an old checkoff timestamp');
+    row.V.P.total = 0; task.status = 'progress';
+    ok(flag(row,today).status === 'In progress' && !flag(row,today).reason.includes('plants in flower'),
+      'missing flowering counts do not imply plants remain in the room');
+    row.V.C.state = 'harvested';
+    ok(!flag(row,today), 'a confirmed harvest clears the target warning');
   }
   ok(scheduleUI.includes('sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual,') &&
     scheduleUI.includes('Object.assign(sched, sched.undo.pop())') && scheduleUI.includes('Preview cleared. Showing saved dates.') &&

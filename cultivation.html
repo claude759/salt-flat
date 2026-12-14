@@ -1224,6 +1224,11 @@
   #pop.otp:has(.sc-run){width:min(380px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);overflow:auto}
   #pop.otp:has(.sc-run) .otc-d{flex-wrap:wrap;gap:3px 8px}
   .sc-run{padding:10px 12px;border-bottom:1px solid var(--line);font-size:12px;container-type:inline-size}
+  .sc-past-target{margin:-10px -12px 10px;padding:9px 12px;background:color-mix(in srgb,var(--gx-root) 8%,var(--panel));border-bottom:1px solid var(--line);line-height:1.45}
+  .sc-past-target div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;margin-bottom:4px}
+  .sc-past-target strong{color:var(--gx-root-t)}
+  .sc-past-target .checked{color:var(--gx-cyc-t)}
+  .sc-past-target small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
   .sc-bounds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .sc-bound{display:grid;align-content:start;gap:4px;min-width:0;--date-ink:var(--gx-tl-t)}
   .sc-bound.end{--date-ink:var(--gx-hv-t)}
@@ -10953,7 +10958,8 @@ function scheduleTimeCard(x, key, index, today) {
   const c = CM.crewChecks([x],scTime.period).find(t => t.ri === item.ri &&
     (leaf ? t.kind === 'Leaf pull' && t.task === item.task : t.kind === 'Harvest'));
   if (!c) return '';
-  return `<div class="sc-clock"><b>${esc(c.record)}</b><div>Deleaf/Harvest · site activity only</div>${scheduleTimeRows(c)}${scTime.period.sheets ? '' : '<div>Crew sheets outside this view</div>'}</div>`;
+  const heading = !leaf && item.k === 'late' ? 'Timesheets do not affect this flag' : c.record;
+  return `<div class="sc-clock"><b>${esc(heading)}</b><div>Deleaf/Harvest · site activity only</div>${scheduleTimeRows(c)}${scTime.period.sheets ? '' : '<div>Crew sheets outside this view</div>'}</div>`;
 }
 function scheduleLoad(force) {
   scheduleTimeLoad(force);
@@ -11843,8 +11849,9 @@ function otTw(t, bold) {
 }
 // a room's state under its name: its week in flower (amber within 3 days of harvest), its run's state after a harvest,
 // when it flips, or Empty
-function otState(V, RN) {
+function otState(V, RN, flag) {
   const C = V.C;
+  if (flag) return [flag.label, 'due'];
   if (C.state === 'flower') return C.daysLeft != null && C.daysLeft <= 3 ? [C.daysLeft < 0 ? 'Harvest overdue' : C.daysLeft === 0 ? 'Harvest today' : `Harvest in ${ovxDays(C.daysLeft)}`, 'due'] : [`Week ${C.week}`, ''];
   if (C.state === 'harvested') return [RN.cur && RUN_STATE[RN.cur.state] || 'Harvested', ''];
   if (C.state === 'upcoming') return [`Flips ${CM.short(C.flip)}`, ''];
@@ -11858,7 +11865,8 @@ function otLaneHTML(L, W0, N, today) {
   const harvests = [];
   L.bars.forEach((b, i) => {
     const a = x(b.a), w = x(b.harvest || b.z) - a - 2, drag = L.drags.has(b.ri);
-    const tip = b.txt.length ? b.txt[0].filter(Boolean).join(' · ') : 'Past its harvest day';
+    const tip = (b.late || b.k === 'late') && L.harvestFlag ? L.harvestFlag.title
+      : b.txt.length ? b.txt[0].filter(Boolean).join(' · ') : 'Past its harvest day';
     if (w > 0) {
       const label = b.txt.find(([l]) => otTw(l) <= w - 16)?.[0] || '';
       const cleaning = L.cleanings.some(c => c.d === b.a);
@@ -11891,11 +11899,11 @@ function otLaneHTML(L, W0, N, today) {
   // One button per harvest. Its caption sits below it, outside the flower bar and clear of other stages.
   for (const { b, i, left } of harvests) {
     const done = b.k === 'hd', late = b.k === 'late', d = b.harvest;
-    const label = done ? b.txt[0][1] : late ? 'Harvest overdue' : `Harvest ${CM.short(d)}`;
+    const label = done ? b.txt[0][1] : late ? L.harvestFlag?.label || 'Harvest overdue' : `Harvest ${CM.short(d)}`;
     const right = left + OT_DW - 4, width = otTw(label, true) + 2;
     const caption = free(right - width, right);
     if (caption) taken.push([right - width, right]);
-    const title = done ? label : `${late ? 'Overdue harvest' : 'Harvest'} · ${CM.wday(d)}`;
+    const title = done ? label : late ? L.harvestFlag?.title || label : `Harvest · ${CM.wday(d)}`;
     h += `<button type="button" class="ot-harvest${done ? ' dn' : late ? ' late' : ''}" data-otk="h${i}" data-work="Harvest ${d}" style="left:${left + 1}px" title="${esc(title)}" aria-label="${esc(title)}">${OT_ICON.harvest}${caption ? `<span>${esc(label)}</span>` : ''}</button>`;
   }
   L.leaves.forEach((l, i) => {
@@ -11956,10 +11964,11 @@ function ovTlHTML(groups, today, conflicts, ready, finish) {
     g.rooms.forEach((row, i) => {
       const { room, V, RN, trim, leaves } = row;
       const L = CM.ovLane({ runs: RN.runs, cur: RN.cur, C: V.C, trim, today, W0, W1, schedule: true });
+      L.harvestFlag = scheduleHarvestFlag(row, today);
       L.leaves = leaves;
       L.drags = new Set(ready ? RN.next.filter(r => r.forecast ? r.movable : r === RN.next[0] && row.movable).map(r => RN.runs.indexOf(r)) : []);
       S.otCtx.set(room.id, { ...row, L });
-      const [st, stK] = otState(V, RN), nm = ovxShort(room), f = i ? '' : ' f';
+      const [st, stK] = otState(V, RN, L.harvestFlag), nm = ovxShort(room), f = i ? '' : ' f';
       if (!i) rows += `<div class="ot-c ot-fac" style="grid-row:span ${g.rooms.length}" data-otfac="${esc(g.site.id)}" role="button" tabindex="0" aria-expanded="false"><span class="fn">${esc(g.site.short || g.site.name)}</span><small>${esc(g.site.sub || '')}</small></div>`;
       const btn = S.rooms.some(r => r.id === room.id) ? `<button class="nm" type="button" data-room="${esc(room.id)}">${esc(nm)}</button>` : `<span class="nm plain">${esc(nm)}</span>`;
       rows += `<div class="ot-c ot-rm${f}"><div class="rl">${btn}${roomLtHTML(room, V, today)}</div><small${stK ? ` class="${stK}"` : ''} title="${esc(st)}">${esc(st)}</small><small class="ot-work"></small></div><div class="ot-ln${f}" data-otr="${esc(room.id)}">${otLaneHTML(L, W0, N, today)}</div>`;
@@ -12053,8 +12062,8 @@ function otProj(X, r, today) {
 function otFlowerHTML(X, b, today, dates) {
   const { room, V, RN } = X, C = V.C, r = RN.runs[b.ri], plan = CM.addDays(b.z, -1), n = CM.diff(today, plan);
   return otCard({ room, dates, k: 'fl', tag: `In flower · ${runName(r)}`, day: `Day ${C.day} of ${CM.diff(C.flip,plan)+1} · week ${C.week}`,
-    when: [n < 0 ? `harvest ${ovxDays(-n)} overdue` : `harvest ${otWhen(plan, today)}`, n < 0 ? 'late' : ''], rows: otNow(V, otSw(V)), empty: otMetrcNone(),
-    facts: [V.P && V.P.total ? ['Plants', `${num(V.P.total)} in flower (Metrc)`] : null] });
+    when: [n < 0 ? `${ovxDays(-n)} past target` : `harvest ${otWhen(plan, today)}`, n < 0 ? 'late' : ''], rows: otNow(V, otSw(V)), empty: otMetrcNone(),
+    facts: [!dates.flag && V.P?.total ? ['Plants', `${num(V.P.total)} in flower (Metrc)`] : null] });
 }
 // a harvest on its own date, with the original target for an overdue run
 function otHvHTML(X, b, today, dates) {
@@ -12065,9 +12074,9 @@ function otHvHTML(X, b, today, dates) {
     return otCard({ room, dates, k: 'hv', tag: `Harvest · ${r.forecast ? 'Forecast' : 'Planned'} · ${runName(r)}`, day: 'Harvest crew', when: [otWhen(d, today), ''], rows: otPlanRows(r, sw), empty: otNone(r) });
   }
   const plan = C.harvestDate || (r.harvest && (r.harvest.planned || r.harvest.d)), n = CM.diff(today, plan);
-  return otCard({ room, dates, k: n < 0 ? 'late' : 'hv', tag: `Harvest · ${runName(r)}`, day: 'Harvest crew', when: [n < 0 ? `${ovxDays(-n)} overdue` : otWhen(plan, today), n < 0 ? 'late' : ''],
+  return otCard({ room, dates, k: n < 0 ? 'late' : 'hv', tag: `Harvest · ${runName(r)}`, day: dates.flag?.label || 'Harvest crew', when: [n < 0 ? `${ovxDays(-n)} past target` : otWhen(plan, today), n < 0 ? 'late' : ''],
     rows: otNow(V, sw), empty: otMetrcNone(),
-    facts: [V.P && V.P.total ? ['Metrc', `${num(V.P.total)} plants ${n < 0 ? 'still ' : ''}in flower`] : null] });
+    facts: [!dates.flag && V.P?.total ? ['Metrc', `${otPl(V.P.total)} in flower`] : null] });
 }
 // a run harvested: its strains, plants and pounds as Metrc and the trim sheets have them
 function otDoneHTML(X, b, dates) {
@@ -12138,6 +12147,7 @@ function otEvents(X) {
     if (b.k === 'pl') out.push({ d: b.a, w: `${N} flips`, c: 'c-fl', k: 'flip' });
     if (!b.harvest) continue;
     if (b.k === 'hd') out.push({ d: b.harvest, w: `${N} harvested`, c: 'dn' });
+    else if (b.k === 'late' && L.harvestFlag?.checked) out.push({ d:b.harvest, w:'Harvest · Check Metrc', c:'late', k:'check' });
     else {
       const late = b.k === 'late';
       out.push({ d: b.harvest, w: late ? 'harvest (overdue)' : b.k === 'pl' ? `${N} harvest` : 'harvest', c: late ? 'late' : 'c-hv', k: 'hv' });
@@ -12163,10 +12173,12 @@ function otFacPop(id, today, anchor) {
   if (!F) return;
   const Xs = F.ids.map(k => S.otCtx.get(k)).filter(Boolean), ev = Xs.flatMap(X => otEvents(X).map(e => ({ ...e, X })));
   const next = k => ev.filter(e => e.k === k && e.d >= today && e.c !== 'dn' && e.c !== 'late').sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0))[0];
-  const nm = e => `${ovxShort(e.X.room)} · ${CM.wday(e.d)}`, late = ev.filter(e => e.c === 'late');
+  const nm = e => `${ovxShort(e.X.room)} · ${CM.wday(e.d)}`, late = ev.filter(e => e.c === 'late' && e.k !== 'check');
+  const checked = ev.filter(e => e.k === 'check');
   const [hv, clean, tr, flip] = ['hv', 'clean', 'trim', 'flip'].map(next);
   showPop(otCard({ title: F.site.short || F.site.name, k: 'fac', tag: F.site.sub || '', facts: [
     ['Rooms', `${Xs.length} · ${Xs.filter(X => X.V.C.state === 'flower').length} in flower`],
+    checked.length ? ['Check Metrc', checked.map(e => ovxShort(e.X.room)).join(', '), 'late'] : null,
     late.length ? ['Overdue', late.map(e => `${ovxShort(e.X.room)} ${e.w.replace(' (overdue)', '')}`).join(', '), 'late'] : null,
     hv ? ['Next harvest', nm(hv), 'c-hv'] : null, clean ? ['Next cleaning', nm(clean), 'c-clean'] : null, tr ? ['Next trim', nm(tr), 'c-trim'] : null,
     flip ? ['Next flip', nm(flip), 'c-fl'] : null] }), anchor, { card: true });
@@ -12227,8 +12239,25 @@ function scheduleDateForm(f) {
     <button class="btn primary" type="submit" disabled>Preview move</button></div>
     <p>${esc(f.note)}</p><div role="alert"></div></form>`;
 }
-// A flower bar and its harvest open the same run dates. The working
-// harvest can be today for overdue work, so keep the original target visible.
+// The room can still be in flower after the crew has checked off its task.
+// Use the calendar target, never the date rolled forward for planning.
+function scheduleHarvestFlag({ room, V, RN }, today) {
+  const r = RN.cur, target = V.C.harvestDate || r?.harvest?.planned || r?.harvest?.d;
+  if (V.C.state !== 'flower' || !r?.flip || r.harvest?.src === 'metrc' || !target || target >= today) return null;
+  const task = r.calendar?.harvest, checked = task?.status === 'done';
+  const tick = Date.parse(task?.doneAt);
+  const status = checked ? '✓ Checked off' + (Number.isFinite(tick) ? ' ' + CM.short(CM.todayLA(new Date(tick))) : '')
+    : task?.status === 'progress' ? 'In progress' : task?.status === 'skipped' ? 'Skipped' : 'No checkoff';
+  const label = checked ? 'Check Metrc' : ['progress','skipped'].includes(task?.status) ? 'Past target' : 'Harvest overdue';
+  const due = `Due ${CM.wday(target)} · Day ${CM.diff(r.flip.d,target)+1}`;
+  const count = V.P?.total;
+  const reason = count ? `Metrc still lists ${otPl(count)} in flower.` : 'The latest Metrc data does not confirm a completed harvest for this run.';
+  const sync = Date.parse(S.meta.find(m => m.license === room.license)?.synced_at);
+  const stamp = Number.isFinite(sync) ? 'Metrc sync · ' + whenSaid(sync) + ' PT' +
+    (checked && sync < tick ? ' · Before checkoff' : '') : '';
+  return { label, due, checked, status, reason, stamp, title:`Harvest · ${due} · ${status} · ${reason}` };
+}
+// A flower bar and its harvest open the same run dates.
 function scheduleRunDates(x, i, today) {
   const b = x.L.bars[i], r = x.RN.runs[b.ri], a = r.flip.d, z = r.harvest.last || r.harvest.d;
   const recorded = b.k === 'hd' || r.kind === 'past' || r.harvest.src === 'metrc';
@@ -12242,8 +12271,9 @@ function scheduleRunDates(x, i, today) {
   const span = r.trim ? CM.diff(r.trim.a,r.trim.z) : 0;
   const manual = t => t?.pinned || t?.moved;
   const source = { metrc:'Metrc', typed:'Entered', est:'Estimated', plan:'Planned', forecast:'Forecast' };
-  return { a, z, r, start, end, trim, span, today, overdue: !recorded && r.harvest.planned < today ? r.harvest.planned : null,
-    left:source[r.flip.src] || 'Projected', right:recorded ? 'Recorded' : manual(r.calendar?.harvest) ? 'Manual' : 'Projected',
+  const flag = r === x.RN.cur && x.L.harvestFlag;
+  return { a, z, r, start, end, trim, span, today, flag,
+    left:source[r.flip.src] || 'Projected', right:recorded ? 'Recorded' : !flag && manual(r.calendar?.harvest) ? 'Manual' : 'Projected',
     finish:r.trim?.src === 'sheet' || r.trim?.done ? 'Recorded' : manual(r.calendar?.trim) ? 'Manual' : 'Projected',
     reason:last?.note && !last.kind ? last.note : '' };
 }
@@ -12251,23 +12281,26 @@ const scheduleDay = d => new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{we
 const scheduleNumeric = d => d.slice(5,7)+'/'+d.slice(8)+'/'+d.slice(0,4);
 const scheduleWeekday = (d, source) => CM.wday(d).split(' ')[0] + ' · ' + source;
 function scheduleRunForm(dates) {
-  const { a, z, start, end, trim, span, r, left, right, finish, reason, overdue } = dates;
+  const { a, z, start, end, trim, span, r, left, right, finish, reason, flag } = dates;
   const editable = start || end || trim;
   function bound(id, name, d, f, source) {
     const value = f ? `<input id="sc-${id}" aria-label="${name}" aria-describedby="sc-${id}-info" type="date" value="${d}" min="${f.min}" max="${f.max}" required>`
       : `<time datetime="${d}" aria-label="${name}, ${scheduleDay(d)}, locked"><span>${scheduleNumeric(d)}</span><svg class="ot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></time>`;
     return `<label class="sc-bound ${id}">${id === 'finish' ? '' : `<strong>${name}</strong>`}${value}<small id="sc-${id}-info">${esc(scheduleWeekday(d,source))}${f ? '' : ' · Locked'}</small></label>`;
   }
-  const hint = start ? 'Move the start to shift the run. Manual dates stay fixed.' :
+  const hint = flag && !end ? `Schedule uses ${CM.short(z)} only to project the work after harvest.` :
+    start ? 'Move the start to shift the run. Manual dates stay fixed.' :
     end ? 'A harvest correction shifts cleaning, drying and trim unless set manually.' : reason;
   const trimEnd = trim && { min:CM.addDays(trim.min,span), max:CM.addDays(trim.max,span) };
   return `<form class="sc-run" aria-label="Run dates" novalidate>
-    <div class="sc-bounds">${bound('start','Flower start',a,start,left)}${bound('end','Harvest (flower end)',z,end,right)}
+    ${flag ? `<div class="sc-past-target"><div><strong>${esc(flag.due)}</strong><b class="${flag.checked ? 'checked' : ''}">${esc(flag.status)}</b></div>
+      ${esc(flag.reason)} ${flag.checked ? 'The crew task is complete. The flag clears when Metrc confirms the harvest.' : ''}
+      ${flag.stamp ? `<small>${esc(flag.stamp)}</small>` : ''}</div>` : ''}
+    <div class="sc-bounds">${bound('start','Flower start',a,start,left)}${bound('end',flag ? 'Harvest estimate' : 'Harvest (flower end)',z,end,right)}
       ${r.trim ? `<div class="sc-run-meta"><div class="sc-bound"><strong>${OT_ICON.trim} Run end (last trim day)</strong>
         <small data-trim-span>${ovxDays(span+1)} · starts ${CM.short(r.trim.a)}</small></div>
         ${bound('finish','Run end (last trim day)',r.trim.z,trimEnd,finish)}</div>` : ''}
     </div>
-    ${overdue ? `<p>Original harvest target · ${scheduleDay(overdue)}</p>` : ''}
     ${hint ? `<p>${r.forecast ? 'Preview only. ' : ''}${esc(hint)}</p>` : ''}
     ${editable ? `<div role="alert"></div><div class="sc-run-actions"><span role="status"></span>
       <button class="btn ghost" type="button" data-revert hidden>Reset dates</button>
@@ -12353,8 +12386,11 @@ function scheduleRunWire(form, x, dates) {
     const next = result.run;
     if (next?.flip?.d !== d || next.harvest?.last !== h || (final && next.trim?.z !== final.value))
       return fail('These dates would change a fixed task. Check the room plan first.');
-    title.textContent = ovxDays(CM.diff(d,h)+1)+' in flower';
-    when.textContent = 'harvest '+otWhen(h,today);
+    // A trim-only edit must not turn the planning date into a new harvest target.
+    if (!dates.flag || h !== z) {
+      title.textContent = ovxDays(CM.diff(d,h)+1)+' in flower';
+      when.textContent = 'harvest '+otWhen(h,today);
+    }
     find('[role=status]').textContent = 'Not saved';
     submit.disabled = false;
     return args;
