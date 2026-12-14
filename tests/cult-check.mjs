@@ -2251,6 +2251,36 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(scheduleUI.includes('function scheduleDateForm(') && scheduleUI.includes('X.moveDate(field,input.value)') &&
     scheduleUI.includes('CM.crewCheck(x, next') && scheduleUI.includes('scheduleMark(el.querySelector') && scheduleUI.includes('What changed'),
     'card date changes go through the preview, validation and the change list');
+  {
+    const { dates, form, edits } = new Function('CM','SC_LABEL','sched','OT_ICON','esc','ovxDays',
+      scheduleUI.slice(scheduleUI.indexOf('function scheduleEdits('), scheduleUI.indexOf('function scheduleDates(')) +
+      scheduleUI.slice(scheduleUI.indexOf('function scheduleField('), scheduleUI.indexOf('function scheduleRunWire(')) +
+      'return {dates:scheduleRunDates,form:scheduleRunForm,edits:scheduleEdits};'
+    )(CM, {}, {manual:[]}, {trim:'scissors'}, String, n => n + ' days');
+    const today = '2026-12-14', a = '2026-12-11', z = '2027-02-04';
+    const r = { kind:'cur', flip:{d:a,src:'metrc'}, harvest:{d:z,last:z,src:'plan'}, dryStart:'2027-02-05',
+      trim:{a:'2027-02-14',z:'2027-02-16'}, calendar:{harvest:{key:'56|HARVEST'},trim:{key:'66|TRIM'}} };
+    const x = { id:'test', V:{C:{}}, RN:{runs:[r],next:[],usual:{trimDays:3}}, leaves:[],
+      L:{bars:[{ri:0,k:'fl'}],marks:[{ri:0,k:'trim'}]}, moveDate(){} };
+    const active = dates(x,0,today), card = form(active);
+    ok(!active.start && active.end.kind === 'harvest' && active.trim.kind === 'trim' && active.span === 2 &&
+      !card.includes('id="sc-start"') && card.includes('Metrc · Locked') && card.includes('value="2027-02-16"'),
+      'an active run locks its recorded start and shows the last day of a three-day trim');
+    ok(!form(dates({...x,moveDate:null},0,today)).includes('<input'), 'read-only users see dates without editors');
+    r.trim.src = 'sheet';
+    ok(!dates(x,0,today).trim, 'trim sheet dates cannot be edited from the run card');
+    r.trim.src = 'est';
+    r.kind = 'next'; r.key = 'f20261211'; x.RN.next = [r]; x.L.bars[0].k = 'pl';
+    ok(!dates(x,0,a).start && !dates(x,0,today).start, 'today and earlier starts stay locked on the paired card');
+    const future = dates(x,0,'2026-12-01'), newStart = '2026-12-13';
+    const batch = edits(x,future.start,newStart,[{...future.end,to:'2027-02-07'},{...future.trim,to:'2027-02-18'}]);
+    assert.deepEqual(batch.map(e => [e.kind,e.cycle,e.to]), [
+      ['plan',a,newStart],['harvest',newStart,'2027-02-07'],['trim',newStart,'2027-02-18']
+    ], 'one date preview uses the moved cycle for both explicit corrections'); n++;
+    ok(edits(x,future.start,newStart).length === 1, 'changing just the start keeps downstream tasks linked');
+    r.kind = 'past'; r.harvest.src = 'metrc'; x.L.bars[0].k = 'hd';
+    ok(!form(dates(x,0,today)).includes('<input'), 'recorded runs keep all three dates read-only');
+  }
   ok(scheduleUI.includes('sched.undo.push({ delays: sched.delays, pulls: sched.pulls, manual: sched.manual,') &&
     scheduleUI.includes('Object.assign(sched, sched.undo.pop())') && scheduleUI.includes('Preview cleared. Showing saved dates.') &&
     scheduleUI.includes('History &amp; restore'), 'undo and reset include manual dates and saved changes have a separate restore');
@@ -2266,7 +2296,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && approval.includes('perform public.cult_task_set') && approval.includes('updated_at=batch.applied_at') && approval.includes('done_at=batch.applied_at'),
     'the server enforces both limits, uses the regular writers and protects later edits on restore');
   ok(!/clone cut|clones cut|ot-m cut/i.test(scheduleUI) && ['leaf','harvest','clean','trim'].every(k =>
-    scheduleUI.split('${OT_ICON.' + k + '}').length === 3), 'the timeline and legend share task symbols and leave clone cuts off Schedule');
+    scheduleUI.split('${OT_ICON.' + k + '}').length === (k === 'trim' ? 4 : 3)), 'the timeline, legend and run end share task symbols and leave clone cuts off Schedule');
   ok(/trim: '<svg[^\n]+<circle[^\n]+<circle/.test(scheduleUI) && /class="ot-leaf[^\n]+OT_ICON\.leaf/.test(scheduleUI)
     && /class="ot-harvest[^\n]+OT_ICON\.harvest/.test(scheduleUI) && /class="ot-m trim[^\n]+OT_ICON\.trim/.test(scheduleUI),
     'scissors identify trim, with separate leaf and harvest icons on the corresponding tasks');

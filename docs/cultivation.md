@@ -1597,8 +1597,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     them, and choose All or remove the last selection to restore the full timeline. Keep the selection through
     preview changes. A red dot temporarily reveals all affected work, including hidden types. Day details,
     conflict counts, delay suggestions and approval reviews always use the full schedule.
+  - **Run dates** (2026-12-14). Flower and harvest cards show flower start, harvest (flower end) and the
+    last trim day (run end) above the strain list. Show the source and weekday, with locks on recorded dates.
+    Room setup editors can change eligible dates together in one preview and undo it in one step. Moving
+    the last trim day shifts the entire trim block and preserves its duration. Keep linked dates automatic.
+    Explicit corrections belong to the new flower cycle when the start changes in the same preview.
   - **Manual dates** (2026-12-12). Room setup editors can preview a date from each Schedule card, including
-    a previously saved date. An active flower bar edits its end at harvest. Upcoming flower and future run
+    a previously saved date. Upcoming flower and future run
     starts must remain after today in Los Angeles, including when restoring. Keep recorded harvests, started
     work and trim sheets intact. The suggestion limits of three days for starts and two days for pulls do
     not apply to explicit editor dates. The start table also supports manual edits.

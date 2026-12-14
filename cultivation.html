@@ -1221,6 +1221,34 @@
   .sc-date p{margin:6px 0 0;color:var(--muted)}
   .sc-date [role=alert]:not(:empty){color:var(--gx-neg-t);margin-top:5px;font-weight:600}
   @media(pointer:coarse){.sc-date input{font-size:16px}.sc-date .btn{min-height:38px}}
+  #pop.otp:has(.sc-run){width:min(380px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);overflow:auto}
+  #pop.otp:has(.sc-run) .otc-d{flex-wrap:wrap;gap:3px 8px}
+  .sc-run{padding:10px 12px;border-bottom:1px solid var(--line);font-size:12px;container-type:inline-size}
+  .sc-bounds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .sc-bound{display:grid;align-content:start;gap:4px;min-width:0;--date-ink:var(--gx-tl-t)}
+  .sc-bound.end{--date-ink:var(--gx-hv-t)}
+  .sc-bound strong{font-size:12px;display:flex;align-items:center;gap:6px}
+  .sc-bound strong:before{content:"";width:8px;height:8px;flex:none;border-radius:3px;background:var(--flower)}
+  .sc-bound.end strong:before{background:var(--gx-hv)}
+  .sc-bound input,.sc-bound time{display:flex;align-items:center;justify-content:space-between;
+    width:100%;min-width:0;height:38px;padding:5px 8px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;
+    background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:7px}
+  .sc-bound input{border-color:color-mix(in srgb,var(--date-ink) 48%,var(--line2))}
+  .sc-bound input:hover{border-color:var(--date-ink)}
+  .sc-bound input::-webkit-calendar-picker-indicator{cursor:pointer;margin:0 0 0 auto}
+  .sc-bound input.changed{border-color:var(--gx-root);box-shadow:0 0 0 1px var(--gx-root)}
+  .sc-bound time{color:var(--muted);background:var(--panel2);border-color:transparent}
+  .sc-bound small{color:var(--muted);font-size:11.5px}
+  .sc-run-meta{grid-column:1/-1;display:grid;align-items:center;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line);padding-top:9px}
+  .sc-run-meta strong .ot-icon{color:var(--gx-lit-t);width:14px;height:14px}
+  .sc-run-meta strong:before{display:none}
+  .sc-run-meta .sc-bound{--date-ink:var(--gx-lit-t)}
+  .sc-run-actions{display:flex;align-items:center;gap:6px;margin-top:9px;flex-wrap:wrap;justify-content:flex-end}
+  .sc-run p{color:var(--muted);margin:7px 0 0}
+  .sc-run [role=alert]:not(:empty){color:var(--gx-neg-t);font-weight:600;margin-top:7px}
+  .sc-run [role=status]{flex:1;color:var(--gx-root-t);font-size:11.5px}
+  @media(pointer:coarse){.sc-bound input,.sc-bound time{font-size:16px;height:42px}.sc-run .btn{min-height:38px}}
+  @container(max-width:310px){.sc-bounds,.sc-run-meta{grid-template-columns:1fr}.sc-run-meta{gap:4px}}
   @media (max-width:640px){#pop.otp{width:auto}}
   #pop .rows b.c-fl{color:var(--gx-tl-t)} #pop .rows b.c-hv{color:var(--gx-hv-t)} #pop .rows b.c-dry{color:var(--gx-root-t)} #pop .rows b.c-trim{color:var(--gx-lit-t)}
   #pop .rows b.late{color:var(--gx-neg-t)} #pop .rows b.dn{color:var(--muted)}
@@ -10966,7 +10994,7 @@ function scheduleRows(groups, today) {
 }
 // Keep a room's pending suggestions when its dates are edited by hand. Repeated edits
 // replace the same change, always comparing against the original saved date.
-function scheduleEdits(x, field, to) {
+function scheduleEdits(x, field, to, linked = []) {
   const edits = sched.manual.slice();
   function put(kind, ri, key, cycle, from, date, suggested = false, trial = false) {
     const at = edits.findIndex(e => e.room === x.id && e.ri === ri && e.kind === kind && e.key === key);
@@ -10983,6 +11011,9 @@ function scheduleEdits(x, field, to) {
     if (run.forecast && run.delay) put('plan',ri,run.key,run.base,run.base,run.flip.d,true,true);
   });
   put(field.kind,field.ri,field.key,field.cycle,field.from,to);
+  // Save only explicit corrections, anchored to the new cycle if its start also changed.
+  const cycle = ['plan','flip'].includes(field.kind) ? to : field.cycle;
+  for (const e of linked) put(e.kind,field.ri,e.key,cycle,e.from,e.to);
   return edits;
 }
 function scheduleDates(row, ri) {
@@ -11259,22 +11290,30 @@ function renderSchedule() {
     sched.overlap = null; sched.message = 'Last preview change undone.'; renderSchedule();
   };
   $('sc-reset').onclick = () => change({}, 'Preview cleared. Showing saved dates.', {}, [], null);
-  if (ready && scheduleEditor()) for (const x of S.otCtx.values()) x.moveDate = (field, to) => {
-    if (!scheduleEditor() || !S.schedule || S.otCtx.get(x.id) !== x) return 'Schedule changed. Reopen the task.';
-    if (['flip','plan'].includes(field.kind) && to <= CM.todayLA()) return 'Choose tomorrow or later for a run start.';
-    const edits = scheduleEdits(x, field, to);
+  // The open run card and the timeline preview use the same date calculation and checks.
+  function tryDate(x, field, to, linked) {
+    if (!scheduleEditor() || !S.schedule || S.otCtx.get(x.id) !== x || today !== CM.todayLA()) return { error:'Schedule changed. Reopen the task.' };
+    if (['flip','plan'].includes(field.kind) && to <= today) return { error:'Choose tomorrow or later for a run start.' };
+    const edits = scheduleEdits(x, field, to, linked);
     const input = inputs.flatMap(g => g.rooms).find(y => y.room.id === x.id);
     const next = CM.crewRoom(scheduleInput(input, today, edits), today);
     const error = CM.crewCheck(x, next, edits.filter(e => e.room === x.id), today);
-    if (error) return error;
-    const delays = Object.fromEntries(Object.entries(sched.delays).filter(([k]) => k !== x.id && !k.startsWith(x.id + ':')));
-    const pulls = Object.fromEntries(Object.entries(sched.pulls).filter(([k]) => !k.startsWith(x.id + ':')));
-    closePop();
-    change(delays, '', pulls, edits);
-    const w = $('ov-tl').querySelector('.ovx-w'), grid = w.querySelector('.ot-g');
-    const left = CM.diff(grid.dataset.w0, to) * OT_DW - w.scrollLeft;
-    if (left < 0 || left + OT_DW > w.clientWidth - grid.querySelector('.ot-rh').offsetWidth) otToday(to);
-  };
+    return { error, edits, run:next.RN.runs[field.ri] };
+  }
+  if (ready && scheduleEditor()) for (const x of S.otCtx.values()) {
+    x.tryDate = (field, to, linked) => tryDate(x,field,to,linked);
+    x.moveDate = (field, to, linked) => {
+      const { error, edits } = x.tryDate(field,to,linked);
+      if (error) return error;
+      const delays = Object.fromEntries(Object.entries(sched.delays).filter(([k]) => k !== x.id && !k.startsWith(x.id + ':')));
+      const pulls = Object.fromEntries(Object.entries(sched.pulls).filter(([k]) => !k.startsWith(x.id + ':')));
+      closePop();
+      change(delays, '', pulls, edits);
+      const w = $('ov-tl').querySelector('.ovx-w'), grid = w.querySelector('.ot-g');
+      const left = CM.diff(grid.dataset.w0, to) * OT_DW - w.scrollLeft;
+      if (left < 0 || left + OT_DW > w.clientWidth - grid.querySelector('.ot-rh').offsetWidth) otToday(to);
+    };
+  }
   const staffing = ready && doubles.size ? scheduleStaffing(doubles, byId) : '';
   if ($('sc-timesheets')) $('sc-timesheets').onclick = () => scheduleTimeList(baseline);
   if ($('sc-coverage')) $('sc-coverage').onclick = () => scheduleCoverage(proof,extra,after,byId);
@@ -11949,6 +11988,7 @@ function otCard(o) {
     : on ? `<button class="nm" type="button" data-otgo="${esc(o.room.id)}" title="${esc(`Open ${o.room.name}`)}">${esc(o.room.name)}</button>` : `<span class="nm plain">${esc(o.room.name)}</span>`;
   let h = `<div class="otc k-${o.k}"><div class="otc-h">${nm}${o.tag ? `<span class="tag">${esc(o.tag)}</span>` : '<span class="grow"></span>'}<button class="x" type="button" data-close aria-label="Close">×</button></div>`;
   if (o.day) h += `<div class="otc-d"><b>${esc(o.day)}</b>${o.when && o.when[0] ? `<span${o.when[1] ? ` class="${o.when[1]}"` : ''}>${esc(o.when[0])}</span>` : ''}</div>`;
+  if (o.dates) h += scheduleRunForm(o.dates);
   if (o.rows) h += o.rows.length ? o.rows.map(s => `<div class="otc-s"><i class="sw" style="background:${s.sw || 'var(--faint)'}"></i><em>${esc(s.name)}</em><span${s.rc ? ` class="${s.rc}"` : ''}>${esc(s.right || '')}</span></div>`).join('')
     : `<div class="otc-s faint">${esc(o.empty || '')}</div>`;
   if (o.total) h += `<div class="otc-s tot"><em>${esc(o.total[0])}</em><span>${esc(o.total[1])}</span></div>`;
@@ -12010,52 +12050,47 @@ function otProj(X, r, today) {
   return T.next.find(e => e.harvest && (e.harvest === r.harvest.d || e.harvest === r.harvest.last)) || null;
 }
 // the run in flower
-function otFlowerHTML(X, b, today) {
+function otFlowerHTML(X, b, today, dates) {
   const { room, V, RN } = X, C = V.C, r = RN.runs[b.ri], plan = CM.addDays(b.z, -1), n = CM.diff(today, plan);
-  return otCard({ room, k: 'fl', tag: `In flower · ${runName(r)}`, day: `Day ${C.day} of ${C.H} · week ${C.week}`,
+  return otCard({ room, dates, k: 'fl', tag: `In flower · ${runName(r)}`, day: `Day ${C.day} of ${CM.diff(C.flip,plan)+1} · week ${C.week}`,
     when: [n < 0 ? `harvest ${ovxDays(-n)} overdue` : `harvest ${otWhen(plan, today)}`, n < 0 ? 'late' : ''], rows: otNow(V, otSw(V)), empty: otMetrcNone(),
-    facts: [C.flip ? ['Flip', `${CM.wday(C.flip)}${C.source === 'typed' ? ' (as typed)' : " (Metrc's)"}`, 'c-fl'] : null,
-      ['Harvest', CM.wday(plan), n < 0 ? 'late' : 'c-hv'], V.P && V.P.total ? ['Plants', `${num(V.P.total)} in flower (Metrc)`] : null] });
+    facts: [V.P && V.P.total ? ['Plants', `${num(V.P.total)} in flower (Metrc)`] : null] });
 }
 // a harvest on its own date, with the original target for an overdue run
-function otHvHTML(X, b, today) {
+function otHvHTML(X, b, today, dates) {
   const { room, V, RN } = X, C = V.C, r = RN.runs[b.ri], sw = otSw(V);
   if (!r) return '';
   if (b.k === 'pl') {
     const d = CM.addDays(b.z, -1);
-    return otCard({ room, k: 'hv', tag: `Harvest · ${r.forecast ? 'Forecast' : 'Planned'} · ${runName(r)}`, day: CM.wday(d), when: [otWhen(d, today), ''], rows: otPlanRows(r, sw), empty: otNone(r),
-      facts: [['Crew', 'Harvest crew'], r.flip ? ['Flip', CM.wday(r.flip.d), 'c-fl'] : null, ['Cycle', `${weeksOf(RN.usual.H)} flower`]] });
+    return otCard({ room, dates, k: 'hv', tag: `Harvest · ${r.forecast ? 'Forecast' : 'Planned'} · ${runName(r)}`, day: 'Harvest crew', when: [otWhen(d, today), ''], rows: otPlanRows(r, sw), empty: otNone(r) });
   }
   const plan = C.harvestDate || (r.harvest && (r.harvest.planned || r.harvest.d)), n = CM.diff(today, plan);
-  return otCard({ room, k: n < 0 ? 'late' : 'hv', tag: `Harvest · ${runName(r)}`, day: CM.wday(plan), when: [n < 0 ? `${ovxDays(-n)} overdue` : otWhen(plan, today), n < 0 ? 'late' : ''],
+  return otCard({ room, dates, k: n < 0 ? 'late' : 'hv', tag: `Harvest · ${runName(r)}`, day: 'Harvest crew', when: [n < 0 ? `${ovxDays(-n)} overdue` : otWhen(plan, today), n < 0 ? 'late' : ''],
     rows: otNow(V, sw), empty: otMetrcNone(),
-    facts: [['Crew', 'Harvest crew'], ['Day', `${C.H} of flower`], C.flip ? ['Flip', CM.wday(C.flip), 'c-fl'] : null,
-      V.P && V.P.total ? ['Metrc', `${num(V.P.total)} plants ${n < 0 ? 'still ' : ''}in flower`] : null, ['Cycle', `${weeksOf(C.H)} flower`]] });
+    facts: [V.P && V.P.total ? ['Metrc', `${num(V.P.total)} plants ${n < 0 ? 'still ' : ''}in flower`] : null] });
 }
 // a run harvested: its strains, plants and pounds as Metrc and the trim sheets have them
-function otDoneHTML(X, b) {
+function otDoneHTML(X, b, dates) {
   const { room, V, RN } = X, r = RN.runs[b.ri];
   if (!r) return '';
   const hv = r.harvest || {}, last = r === RN.cur && V.C.lastHarvest ? V.C.lastHarvest.day : hv.last || hv.d, c = r.crop, sw = otSw(V);
   const full = !!(c && c.full && c.flower > 0), t = r.trim && r.trim.src === 'sheet' ? r.trim : null;
-  return otCard({ room, k: 'hd', tag: `Harvested · ${runName(r)}`, day: `${CM.wday(hv.d)}${last && last !== hv.d ? ` to ${CM.wday(last)}` : ''}`, when: ['✓ done', 'dn'],
+  return otCard({ room, dates, k: 'hd', tag: `Harvested · ${runName(r)}`, day: last && last !== hv.d ? `Harvest ${CM.wday(hv.d)} to ${CM.wday(last)}` : 'Harvest complete', when: ['✓ done', 'dn'],
     rows: otRunRows(X, r, sw), empty: 'No strains on record', total: full ? otCropTotal(c) : null,
-    facts: [r.flip ? ['Flip', `${r.flip.src === 'est' ? '≈ ' : ''}${CM.wday(r.flip.d)}`, 'c-fl'] : null,
-      r.plants ? ['Plants', `${num(r.plants)} harvested (Metrc)`] : null, c && c.wet > 0 ? ['Wet', `${lbFmt(c.wet, 1)} lb (Metrc)`] : null,
+    facts: [r.plants ? ['Plants', `${num(r.plants)} harvested (Metrc)`] : null, c && c.wet > 0 ? ['Wet', `${lbFmt(c.wet, 1)} lb (Metrc)`] : null,
       full ? otPerLight(c) : null, t ? ['Trim', `${CM.wday(t.a)}${t.z !== t.a ? ` to ${CM.wday(t.z)}` : ''}`, 'c-trim'] : null,
       r.state ? ['Now', RUN_STATE[r.state] || r.state] : null] });
 }
 // a run to come (or the room's run that flips soon)
-function otPlanHTML(X, b, today) {
+function otPlanHTML(X, b, today, dates) {
   const { room, V, RN } = X, r = RN.runs[b.ri], sw = otSw(V);
   if (!r) return '';
   const cur = r === RN.cur;
-  return otCard({ room, k: 'fl', tag: `${cur ? 'Flips soon' : r.forecast ? 'Forecast' : r === RN.next[0] ? 'Next run' : 'Planned run'} · ${runName(r)}`,
-    day: r.flip ? `Flip ${CM.wday(r.flip.d)}` : 'No flip day yet', when: r.flip ? [otWhen(r.flip.d, today), ''] : null,
+  return otCard({ room, dates, k: 'fl', tag: `${cur ? 'Flips soon' : r.forecast ? 'Forecast' : r === RN.next[0] ? 'Next run' : 'Planned run'} · ${runName(r)}`,
+    day: ovxDays(CM.diff(dates.a,dates.z)+1)+' in flower', when: r.flip ? [`starts ${otWhen(r.flip.d, today)}`, ''] : null,
     rows: cur ? otNow(V, sw) : otPlanRows(r, sw), empty: cur ? otMetrcNone() : otNone(r),
-    facts: [r.tr ? ['Transplant', `${r.tr.src === 'est' ? '≈ ' : ''}${CM.wday(r.tr.d)}`] : null,
-      r.harvest ? ['Harvest', CM.wday(r.harvest.d), 'c-hv'] : null, r.trim ? ['Trim', `≈ ${CM.wday(r.trim.a)}`, 'c-trim'] : null],
-    note: r.delay ? `Preview · ${ovxDays(r.delay)} later` : r.forecast ? 'Estimated from the preceding harvest and room turnaround.' : !cur && r.flip ? flipWords(r, RN.usual.turn) : '' });
+    facts: [r.tr ? ['Transplant', `${r.tr.src === 'est' ? '≈ ' : ''}${CM.wday(r.tr.d)}`] : null],
+    note: r.delay ? `Preview · ${ovxDays(r.delay)} later` : r.forecast ? 'Estimated from the preceding harvest and room turnaround.' : '' });
 }
 // a dry: the day after the harvest to the trim, its harvest's strains, the dry room and weights
 function otDryHTML(X, d, today) {
@@ -12192,6 +12227,150 @@ function scheduleDateForm(f) {
     <button class="btn primary" type="submit" disabled>Preview move</button></div>
     <p>${esc(f.note)}</p><div role="alert"></div></form>`;
 }
+// A flower bar and its harvest open the same run dates. The working
+// harvest can be today for overdue work, so keep the original target visible.
+function scheduleRunDates(x, i, today) {
+  const b = x.L.bars[i], r = x.RN.runs[b.ri], a = r.flip.d, z = r.harvest.last || r.harvest.d;
+  const recorded = b.k === 'hd' || r.kind === 'past' || r.harvest.src === 'metrc';
+  const first = !recorded && a > today && scheduleField(x,'b'+i,today);
+  const last = !recorded && scheduleField(x,'h'+i,today);
+  const start = first?.kind === 'plan' || first?.kind === 'flip' ? first : null;
+  const end = last?.kind && last.min <= last.max && z <= last.max ? last : null;
+  const mark = x.L.marks.findIndex(m => m.k === 'trim' && m.ri === b.ri);
+  const trimField = !recorded && mark >= 0 && scheduleField(x,'m'+mark,today);
+  const trim = trimField?.kind && trimField.min <= trimField.max && trimField.from <= trimField.max ? trimField : null;
+  const span = r.trim ? CM.diff(r.trim.a,r.trim.z) : 0;
+  const manual = t => t?.pinned || t?.moved;
+  const source = { metrc:'Metrc', typed:'Entered', est:'Estimated', plan:'Planned', forecast:'Forecast' };
+  return { a, z, r, start, end, trim, span, today, overdue: !recorded && r.harvest.planned < today ? r.harvest.planned : null,
+    left:source[r.flip.src] || 'Projected', right:recorded ? 'Recorded' : manual(r.calendar?.harvest) ? 'Manual' : 'Projected',
+    finish:r.trim?.src === 'sheet' || r.trim?.done ? 'Recorded' : manual(r.calendar?.trim) ? 'Manual' : 'Projected',
+    reason:last?.note && !last.kind ? last.note : '' };
+}
+const scheduleDay = d => new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+const scheduleNumeric = d => d.slice(5,7)+'/'+d.slice(8)+'/'+d.slice(0,4);
+const scheduleWeekday = (d, source) => CM.wday(d).split(' ')[0] + ' · ' + source;
+function scheduleRunForm(dates) {
+  const { a, z, start, end, trim, span, r, left, right, finish, reason, overdue } = dates;
+  const editable = start || end || trim;
+  function bound(id, name, d, f, source) {
+    const value = f ? `<input id="sc-${id}" aria-label="${name}" aria-describedby="sc-${id}-info" type="date" value="${d}" min="${f.min}" max="${f.max}" required>`
+      : `<time datetime="${d}" aria-label="${name}, ${scheduleDay(d)}, locked"><span>${scheduleNumeric(d)}</span><svg class="ot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></time>`;
+    return `<label class="sc-bound ${id}">${id === 'finish' ? '' : `<strong>${name}</strong>`}${value}<small id="sc-${id}-info">${esc(scheduleWeekday(d,source))}${f ? '' : ' · Locked'}</small></label>`;
+  }
+  const hint = start ? 'Move the start to shift the run. Manual dates stay fixed.' :
+    end ? 'A harvest correction shifts cleaning, drying and trim unless set manually.' : reason;
+  const trimEnd = trim && { min:CM.addDays(trim.min,span), max:CM.addDays(trim.max,span) };
+  return `<form class="sc-run" aria-label="Run dates" novalidate>
+    <div class="sc-bounds">${bound('start','Flower start',a,start,left)}${bound('end','Harvest (flower end)',z,end,right)}
+      ${r.trim ? `<div class="sc-run-meta"><div class="sc-bound"><strong>${OT_ICON.trim} Run end (last trim day)</strong>
+        <small data-trim-span>${ovxDays(span+1)} · starts ${CM.short(r.trim.a)}</small></div>
+        ${bound('finish','Run end (last trim day)',r.trim.z,trimEnd,finish)}</div>` : ''}
+    </div>
+    ${overdue ? `<p>Original harvest target · ${scheduleDay(overdue)}</p>` : ''}
+    ${hint ? `<p>${r.forecast ? 'Preview only. ' : ''}${esc(hint)}</p>` : ''}
+    ${editable ? `<div role="alert"></div><div class="sc-run-actions"><span role="status"></span>
+      <button class="btn ghost" type="button" data-revert hidden>Reset dates</button>
+      <button class="btn primary" type="submit" disabled>Preview dates</button></div>` : ''}
+  </form>`;
+}
+function scheduleRunWire(form, x, dates) {
+  const { a, z, start, end, trim, span, r, left, right, finish, today } = dates;
+  if (!start && !end && !trim) return;
+  const find = q => form.querySelector(q), first = find('#sc-start'), last = find('#sc-end'), final = find('#sc-finish');
+  const revert = find('[data-revert]'), submit = find('[type=submit]'), msg = find('[role=alert]');
+  const day = form.parentElement.querySelector('.otc-d'), title = day.querySelector('b'), when = day.querySelector('span');
+  const original = [title.textContent,when.textContent];
+  let adjustHarvest = false, adjustTrim = false;
+  function info(id, d, input, was, source, change) {
+    const text = find('#sc-'+id+'-info');
+    const different = d !== was;
+    if (!input) {
+      const time = text.previousElementSibling;
+      if (time.dateTime !== d) {
+        time.dateTime = d;
+        time.setAttribute('aria-label',scheduleDay(d)+', locked');
+        time.querySelector('span').textContent = scheduleNumeric(d);
+      }
+    } else input.classList.toggle('changed',different);
+    text.textContent = scheduleWeekday(d,different ? change : source)+(input ? '' : ' · Locked');
+  }
+  function update() {
+    submit.disabled = true;
+    msg.textContent = '';
+    find('[role=status]').textContent = '';
+    [title.textContent,when.textContent] = original;
+    const d = first ? first.value : a, moved = d !== a;
+    revert.hidden = !moved && !adjustHarvest && !adjustTrim;
+    const fail = text => { msg.textContent = text; };
+    if (first && !first.validity.valid)
+      return fail(d && d <= today ? 'Choose tomorrow or later for the start.' : 'Choose a valid start after the previous cleaning.');
+    // Resolve the dates in order. Let the schedule move linked work before
+    // applying a correction. A trim finish moves its entire block together.
+    const edits = [];
+    let result, args;
+    function change(field,to) {
+      edits.push({ ...field,to });
+      args = [edits[0], edits[0].to, edits.slice(1)];
+      result = x.tryDate(...args);
+    }
+    if (moved) change(start,d);
+    info('start',d,first,a,left,'New start');
+    const ceiling = [CM.addDays(d,200),CM.addDays(today,400),r.forecast ? x.through : null].filter(Boolean).sort()[0];
+    const linked = result?.run?.harvest?.last || z;
+    if (last) {
+      last.min = d >= today ? CM.addDays(d,1) : today;
+      last.max = ceiling;
+      if (!adjustHarvest) last.value = linked;
+      if (last.value === linked) adjustHarvest = false;
+      if (adjustHarvest) {
+        if (!last.validity.valid) return fail(last.value && last.value <= d ? 'Harvest must follow the flower start.' : 'Choose a valid harvest date within the schedule.');
+        change(end,last.value);
+      }
+    }
+    const h = last ? last.value : linked;
+    info('end',h,last,z,right,adjustHarvest ? 'Correction' : 'Linked');
+    const projected = result?.run || r;
+    if (r.trim) {
+      const natural = projected.trim?.z || r.trim.z;
+      if (final) {
+        final.min = CM.addDays(projected.dryStart >= today ? CM.addDays(projected.dryStart,1) : today,span);
+        final.max = CM.addDays(ceiling,span);
+        if (!adjustTrim) final.value = natural;
+        if (final.value === natural) adjustTrim = false;
+        if (adjustTrim) {
+          if (!final.validity.valid) return fail('Choose a finish that keeps all trim days after drying starts and within the schedule.');
+          change(trim,CM.addDays(final.value,-span));
+        }
+      }
+      const f = final ? final.value : natural;
+      info('finish',f,final,r.trim.z,finish,adjustTrim ? 'New finish' : 'Linked');
+      find('[data-trim-span]').textContent = ovxDays(span+1)+' · starts '+CM.short(CM.addDays(f,-span));
+    }
+    revert.hidden = !result;
+    if (!result) return;
+    if (result.error) return fail(result.error);
+    const next = result.run;
+    if (next?.flip?.d !== d || next.harvest?.last !== h || (final && next.trim?.z !== final.value))
+      return fail('These dates would change a fixed task. Check the room plan first.');
+    title.textContent = ovxDays(CM.diff(d,h)+1)+' in flower';
+    when.textContent = 'harvest '+otWhen(h,today);
+    find('[role=status]').textContent = 'Not saved';
+    submit.disabled = false;
+    return args;
+  }
+  for (const input of [first,last,final].filter(Boolean)) input.oninput = () => {
+    if (input === last) adjustHarvest = true;
+    if (input === final) adjustTrim = true;
+    update();
+  };
+  revert.onclick = () => { form.reset(); adjustHarvest = adjustTrim = false; update(); };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const args = update();
+    if (args) msg.textContent = x.moveDate(...args) || '';
+  };
+}
 function otOpen(t) {
   const today = CM.todayLA();
   if (t.dataset.otday) { otDayPop(t.dataset.otday, today, t); return; }
@@ -12199,7 +12378,7 @@ function otOpen(t) {
   const ln = t.closest('[data-otr]'), X = ln && S.otCtx.get(ln.dataset.otr), k = t.dataset.otk;
   if (!X || !k) return;
   const i = +k.slice(1), { L } = X;
-  let h = '';
+  let h = '', dates;
   if (k[0] === 'c') {
     const c = L.cleanings[i], r = X.RN.runs[c.ri];
     h = otCard({ room: X.room, k: 'clean', tag: `Room cleaning · ${runName(r)}`,
@@ -12217,15 +12396,17 @@ function otOpen(t) {
   else {
     const b = L.bars[i];
     if (!b) return;
-    if (b.k === 'hd') h = otDoneHTML(X, b);
-    else if (k[0] === 'h' || b.k === 'late') h = otHvHTML(X, b, today);
-    else h = b.k === 'fl' ? otFlowerHTML(X, b, today) : otPlanHTML(X, b, today);
+    dates = scheduleRunDates(X,i,today);
+    if (b.k === 'hd') h = otDoneHTML(X, b, dates);
+    else if (k[0] === 'h' || b.k === 'late') h = otHvHTML(X, b, today, dates);
+    else h = b.k === 'fl' ? otFlowerHTML(X, b, today, dates) : otPlanHTML(X, b, today, dates);
   }
   if (!h) return;
-  const field = scheduleField(X,k,today);
+  const field = dates ? null : scheduleField(X,k,today);
   h += scheduleTimeCard(X,k,i,today);
   h += scheduleDateForm(field);
   showPop(h, t, { card: true });
+  if (dates) scheduleRunWire($('pop').querySelector('.sc-run'),X,dates);
   const form = $('pop').querySelector('form.sc-date');
   if (form) {
     const input = form.querySelector('input'), msg = form.querySelector('[role=alert]');
