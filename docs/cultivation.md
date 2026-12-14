@@ -1611,4 +1611,21 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     including work that moves with a run. Undo goes back one preview action. Reset preview shows saved
     dates and can itself be undone. Only the confirmation in the review saves. History & restore handles
     saved batches, preserving previous manual dates, notes and existing run plans on restore.
+- **Pheno evaluation photos** (2026-12-14). Open Strains → Pheno hunts → Upload evaluations or
+  `#strains&hunts&upload`. The camera and file picker accept up to six sheets. Read sheets sends resized JPEGs to
+  `cult-read-evaluation` for transcription using the existing Anthropic setup. The app keeps photos and drafts in the
+  current tab only. They stay out of Storage, the room photo gallery, email and alerts. Enter by hand also works.
+  Check each sample against the photo, choose the right run, then review the batch and explicitly confirm. Hold skips
+  that sample. Score only preserves the existing decision. Unclear BLIC marks, conflicting verdicts, new numbers,
+  changed decisions and score replacements require review. Paper grams stay in the notes unless confirmed as dry flower.
+  Hunt suggestions respect parent order and ambiguity across facilities. Only a unique harvested run by the paper date
+  can be suggested. A call to rerun by itself does not identify which run was scored.
+  - Apply `supabase/cult-evaluations.sql` after `cult-strains.sql` and `cult-hunt-trace.sql` (reapply it if those
+    triggers are reinstalled). Deploy `cult-read-evaluation` with JWT verification. It verifies the signed-in caller's
+    access and returns suggestions only. Check with `node tests/cult-eval-reader-check.mjs` and the regular page check.
+  - Existing hunt editors work in their assigned sites. A separate private assignment in `cult_eval_reviewers`
+    can give a staff account only the review screen and scoring access for named sites without general room access.
+    No assignment is seeded here. Keep accounts, photos and transcriptions out of this public repo.
+    `cult_eval_context` returns active hunt details for comparison. `cult_eval_confirm` checks permissions and versions,
+    records changes in hunt history and saves the approved rows together. A conflict aborts the whole batch for review.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

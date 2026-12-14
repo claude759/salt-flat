@@ -3018,6 +3018,68 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(linked.stage === 'past' && linked.trimSrc === 'linked' && linked.room === 'Earlier room' && !linked.flip,
     'a staff-linked trim source never creates flower evidence');
 }
+// Photo review uses invented sheets. Reading one must never approve a new number, an overwrite or a call change.
+{
+  const h = { id: 84, name: 'Amber Lake x Clover', metrc: ['AL x CV'], site: 'X', popped: '2026-01-10', version: 'hunt-a' };
+  const reverse = { id: 85, name: 'Clover x Amber Lake', metrc: ['CV x AL'], site: 'X' };
+  const hunts = [h, reverse];
+  ok(CM.evalMatch('A-L × CV', hunts) === h && CM.evalMatch('cv X al', hunts) === reverse &&
+    !CM.evalMatch('Clover x Amber Lake', [h]), 'paper aliases preserve which parent comes first');
+  ok(CM.evalMatch('Amber L × Clover', hunts) === h && !CM.evalMatch('Amber L × Clov', hunts) &&
+    !CM.evalMatch('Amber × Clover', [...hunts, { name: 'Amber Peak x Clover' }]), 'a unique first-parent abbreviation needs the full second parent');
+  ok(!CM.evalMatch('AL x CV', [...hunts, { ...h, site: 'Y', id: 86 }]) && !CM.evalMatch('', hunts),
+    'ambiguous facilities and blank names require a manual hunt choice');
+
+  const today = '2026-06-15', day = '2026-06-01';
+  const ph = { id: 42, hunt_id: h.id, num: 9, stage: 'rerun', version: 'pheno-b' };
+  const run = { id: 51, hunt_id: h.id, pheno_id: ph.id, run: 1, harvested: '2026-05-01', dry_g: 215, version: 'run-c' };
+  const ctx = { hunts, phenos: [ph], runs: [run] };
+  const sheet = { cross: 'AL x CV', num: 9, nose: 3, grind: 3.5, taste: 4, smooth: 2.5, uniq: 5, blic: 'Y-NY',
+    calls: ['rerun'], look: ' Round ', aroma: ' Fresh ', flavor: ' Bright ', grams: 52.5, starred: true };
+  const row = CM.evalRow(ctx, sheet, day);
+  const check = (edits, data = ctx, batch = []) => CM.evalCheck(data, { ...row, ...edits }, today, batch).payload;
+  ok(row.status === 'open' && row.hunt_id === h.id && row.run === 1 && row.stage === 'rerun',
+    'one prior harvested run can be suggested while the review remains open');
+  const unsure = CM.evalRow({ ...ctx, hunts: [...hunts, { ...h, site: 'Y', id: 86 }] }, sheet, day);
+  ok(!unsure.hunt_id && !unsure.run && !check({ ...unsure, run: 1 }), 'a matching sample number alone cannot resolve the facility');
+  const next = { ...run, id: 52, run: 2, harvested: '2026-06-12' };
+  ok(!CM.evalRow({ ...ctx, runs: [next] }, sheet, day).run && !CM.evalRow({ ...ctx, runs: [run, next] }, sheet, today).run,
+    'future harvests and multiple eligible runs cannot pick a run automatically');
+  const both = CM.evalRow(ctx, { ...sheet, calls: ['keeper', 'rerun'] }, day);
+  ok(both.marks.length === 2 && !both.stage && !check(both) && !check(CM.evalRow(ctx, { ...sheet, calls: [] }, day)),
+    'a double mark or an empty verdict must be resolved explicitly');
+  ok(!check({ stage: 'keeper' }) && check({ stage: 'keeper', change_call: true }).change_call &&
+    check({ ...both, stage: 'same' }).stage === null, 'changing a prior call needs consent and Score only keeps the current call');
+  const linked = { ...ctx, phenos: [{ ...ph, stage: 'keeper', linked: true }] };
+  ok(!check({ stage: 'kill', change_call: true }, linked) && check({ stage: 'same' }, linked).stage === null,
+    'even explicit replacement cannot demote a keeper linked to a catalog strain');
+  const missing = { num: 13, run: 2 };
+  const create = check({ ...missing, create_number: true });
+  ok(!check(missing) && create.create_number && create.pheno_version === null && create.run_version === null,
+    'only a reviewer can accept a missing number, with absent versions checked on save');
+  const scored = { ...ctx, runs: [{ ...run, nose: 4 }] };
+  ok(!check({}, scored) && !check({}, { ...ctx, runs: [{ ...run, traits: 'Prior observations' }] }) &&
+    check({ replace_score: true }, scored).replace_score, 'existing scores and written notes require explicit replacement');
+  const accepted = check({});
+  ok(accepted.confirmed && accepted.hunt_version === h.version && accepted.pheno_version === ph.version && accepted.run_version === run.version &&
+    accepted.date === day && accepted.blic === sheet.blic && accepted.starred && accepted.look === 'Round' && accepted.aroma === 'Fresh' &&
+    accepted.flavor === 'Bright' && CM.evalScores.every(k => accepted[k] === sheet[k]), 'review sends the versions, paper date, five scores and notes as checked');
+  ok(accepted.grams === 52.5 && !accepted.apply_weight && run.dry_g === 215 && check({ apply_weight: true }).apply_weight &&
+    check({ grams: '' }).grams === null && !check({ grams: '', apply_weight: true }), 'paper grams only change dry flower by explicit choice');
+  ok(!check({ date: '2026-05-32' }) && check({ date: run.harvested }) && check({ date: today }),
+    'review accepts harvest day and today, and rejects an impossible day within that range');
+  for (const edits of [{ hunt_id: 999 }, { num: 0 }, { run: '' }, { run: 51 }, { taste: '' }, { smooth: 2.25 }, { uniq: 5.5 },
+    { blic: 'Y?-Y' }, { grams: -1 }, { grams: 3.14 }, { look: 'x'.repeat(501) }, { date: '' }, { date: '2026-06-16' }, { date: '2026-04-30' }])
+    ok(!check(edits), 'review blocks an invalid field: ' + Object.keys(edits)[0]);
+  ok(!check({}, { ...ctx, hunts: [{ ...h, popped: '2026-06-02' }] }) &&
+    !check({ stage: 'kill', change_call: true }, { ...ctx, phenos: [{ ...ph, called: '2026-06-02' }] }),
+    'a sheet cannot predate the hunt or replace a newer call');
+  const ready = { ...row, status: 'ready' };
+  ok(!check({}, ctx, [ready]) && !check({ run: 2 }, ctx, [ready]) && !check({}, ctx, [{ ...row, status: 'saved' }]) &&
+    check({}, ctx, [{ ...ready, hunt_id: reverse.id }]) && check({}, ctx, [{ ...row, status: 'held' }]) &&
+    CM.evalCheck(ctx, ready, today, [ready]).payload,
+    'a batch reviews one number per hunt only once, even across runs, without blocking other crosses or the row itself');
+}
 // One unsent request, scoped to the facility, hunt and relevant run. Use invented records throughout.
 {
   const h = { id: 71, name: 'A x B', site: 'F', status: 'active' };
