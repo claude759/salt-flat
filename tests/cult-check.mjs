@@ -3017,6 +3017,22 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     'backdated saved calls and scores sort by LA save time, grouped by hunt and author, excluding unrelated edits, removed or incomplete results'); n++;
   ok(calls.groups[0].samples[0].r.run === 2 && CM.huntCalls([h],phenos,runs,stamps,today).total === 4,
     'one result per sample, opening its newest scored run and respecting filtered hunts');
+  const calTraces = new Map([[1,{rows:[{n:1,calls:[phenos[0],phenos[1]]}]}],[2,{rows:[{n:3,calls:[phenos[5]]}]}]]);
+  const days = CM.huntCalendarCalls(calls, calTraces, today);
+  assert.deepEqual(days.map(d => [d.day,d.samples,d.hunts.size,[...d.authors],d.counts]),
+    [[today,3,2,['alex','sam'],{rerun:1,keeper:1,kill:1}],['2026-12-13',1,1,['alex'],{growing:1}]],
+    'calendar groups results by LA save day and counts a hunt once across runs, leaving undated calls off the axis'); n++;
+  assert.deepEqual(days[0].rows.map(x => [x.h.id,x.run,x.samples[0].r?.run]),
+    [[1,2,2],[1,1,1],[2,3,undefined]], 'scores belong to the scored run, unscored calls use the traced run'); n++;
+  const older = CM.huntCalendarCalls(calls, calTraces, '2026-12-13');
+  ok(older.length===1 && older[0].counts.growing===1, 'a future save cannot appear on the calendar early');
+  const changed = CM.huntCalls([h],phenos,runs,[{id:1,stage:'rerun',at:'2026-12-15T06:50:00Z',author:'sam'}],today);
+  const current = CM.huntCalendarCalls(changed,calTraces,today)[0];
+  ok(current.rows.length===1 && current.rows[0].samples.length===2 && current.rows[0].samples[0].r===null,
+    'same run groups across authors and a later decision never borrows a score from another run');
+  ok(html.includes('data-hc="results"') && html.includes('hcShowResults(') && html.includes('class="ot-ln hc-received"') &&
+    html.includes('data-gact="scorecard" data-id="${p.id}" data-run="${r.run}"') && html.includes('hc-progress'),
+    'calendar offers a dated summary, current steps and direct links to run scorecards');
   const dated = CM.huntCalls(hunts, phenos, [], null, today);
   ok(!dated.today && dated.groups[0].day === '2026-12-01' && !dated.groups[0].author,
     'without stamps, keep actual call dates and do not attribute them to later editors');

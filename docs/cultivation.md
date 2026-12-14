@@ -1465,6 +1465,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   follows Overview’s Next dates with one row per hunt run. Facility and search apply to Upcoming, Room dates,
   No dates and Past runs. A cross opens its hunt, a day or week lists milestones, and a stage opens its dates,
   sources and current handoff. The chart uses LA dates, with Days and Weeks, a Today marker and pinned labels.
+  - Calls & scores leads Upcoming with the latest dated results in the current filters. Use the same current
+    result per pheno as All hunts. Place it on the Los Angeles save date, falling back to an actual call
+    date for older records. Leave estimates and undated calls off the timeline. Keep paper dates on scorecards.
+    Count each hunt once per day. Expand a day by cross and run to see decisions, scores, current step and
+    next action. Link a score to its own run and original sheet. A later decision can belong to another run.
+    Mark matching runs and day or week headers without adding scheduled work or changing the tab counts.
   - Use the hunt’s own Metrc batches, tag trace and recorded runs. Current flower needs one matching room
     and cycle for a harvest target. Use Overview’s room schedule, including task moves and the usual drying
     and trim intervals. Preserve a missed target. A confirmed trim needs the matching run’s sheet or staff
