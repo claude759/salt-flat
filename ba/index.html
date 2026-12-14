@@ -471,7 +471,7 @@ const state = {
   period: null, periods: [], dispensaries: [],
   baTab: 'home', adminTab: 'dash', adminRegion: 'all', dispOpen: {}, preview: null, gridMode: 'miles', recentPlaces: [],
 };
-const APP_VERSION = '2026-12-09.2';   // shown top-left; bump on each deploy so we can confirm the live build
+const APP_VERSION = '2026-12-14.1';   // shown top-left; bump on each deploy so we can confirm the live build
 const REGIONS = ['CA','FL','NY'];
 // profile types map to role|region: Universal Admin = admin|, {R} Admin = admin|{R}, {R} BA = ba|{R}
 const isRegionalAdmin = ()=> state.profile?.role==='admin' && !!state.profile?.region;   // admin scoped to one state
@@ -7693,7 +7693,7 @@ function schedRebuildIndex(){
 }
 // fetch app-created tasks and rebuild the date index (workbook rows + app rows)
 async function schedReloadTasks(){
-  const S=state.sched;
+  const S=state.sched, st=state.schedState;
   try{
     // tasks belong to a board; RLS already scopes to boards you may see, and this
     // keeps the viewed board's calendar from showing the other state's tasks
@@ -7701,10 +7701,12 @@ async function schedReloadTasks(){
     // so a removed task is still in the table and can be undeleted.
     // visits the BA has since logged are marked done by the database: ask it to catch up on this board's
     // last weeks first (at most every 2 minutes; the calendar loads the same if it can't)
-    await schedAutocomplete(state.schedState||'CA', schedIso(schedAdd(S.month||new Date(),-45)));
-    let q=supabase.from('schedule_tasks').select('*').is('deleted_at',null).order('created_at');
-    if(state.schedState) q=q.eq('state',state.schedState);
-    const { data:tasks, error } = await q;
+    await schedAutocomplete(st||'CA', schedIso(schedAdd(S.month||new Date(),-45)));
+    // Store counts span all months. Keep both old and new tasks when the board passes 1,000 rows.
+    const { data:tasks, error }=await readAll(()=>{
+      const q=supabase.from('schedule_tasks').select('*',{count:'exact'}).is('deleted_at',null);
+      return st?q.eq('state',st):q;
+    }, ['created_at','id']);
     // supabase-js RESOLVES with {data:null,error} on 401/5xx/offline — it doesn't throw.
     // Ignoring `error` turned every hiccup into "all app tasks vanished", which right
     // after a save reads as "the save didn't work". Keep what we had and say so.
@@ -7720,7 +7722,7 @@ async function schedReloadTasks(){
     });
   }catch(e){ S.dbRows=S.dbRows||[];        // keep the last good rows rather than blanking
     toast('Couldn’t refresh tasks. Showing the last loaded copy.'); }
-  schedRebuildIndex();
+  if(state.sched===S) schedRebuildIndex();
 }
 function schedCss(){
   if(document.getElementById('sbCss')) return;
@@ -7838,6 +7840,11 @@ function schedCss(){
   .sp-checks input{width:auto;margin:0}
   .sp-facts{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:6px 0 4px;font-size:13px}
   .sp-facts .k{color:var(--muted)}
+  .sp-card .sp-open{align-self:flex-start;min-height:32px;font-size:13px;text-underline-offset:3px}
+  .sp-task-list{display:grid;gap:6px;clear:both;margin-top:8px}
+  .sp-task-list .btn{justify-content:space-between;text-align:left;overflow-wrap:anywhere}
+  .sp-task-list .muted{display:block;margin-top:2px;font-weight:400}
+  .sp-task-list .btn::after{content:'›';font-size:18px;color:var(--accent2)}
   /* billed names no store of the list answers to (managers) */
   .sp-stale{margin:0 0 10px;padding:8px 11px;font-size:12.5px;font-weight:650;line-height:1.45;color:var(--orange);
     background:color-mix(in srgb,var(--orange) 12%,transparent);border:1px solid color-mix(in srgb,var(--orange) 40%,var(--line));border-radius:10px}
@@ -8853,11 +8860,20 @@ function schedTaskSheet(iso, task, preset){
     const r=$('#stRegion'); if(!r||r.value.trim()) return;
     const g=regionFor($('#stAcct').value); if(g) r.value=g;
   }));
-  // After a save the new/edited task MUST be visible. A person-chip filter left on
+  // From Stores, refresh the counts and the open list after a save, delete or undo, without changing calendar filters.
+  // On the calendar the new/edited task MUST be visible. A person-chip filter left on
   // would otherwise hide it from both the calendar and the day sheet, which reads as
   // "the save failed" — and the fix people reach for is saving it again.
-  const refresh=async(dateIso,drv)=>{
-    const S=state.sched;
+  const refresh=async(dateIso,drv,rec)=>{
+    if(state.sched!==S) return;
+    if(preset.onSaved){
+      await schedReloadTasks();
+      if(state.sched!==S) return;
+      if($('#sheet')===formSh) closeSheet();
+      if(S.view==='stores') await preset.onSaved(rec);
+      else if($('#main .sb-cal')) schedRender($('#main'));   // Undo after returning to the calendar
+      return;
+    }
     if(S&&S.sel&&drv!==undefined&&!S.sel.has(schedCanon(drv))) S.sel=null;
     await schedReloadTasks();
     const m=$('#main'); if(m&&m.querySelector('.sb-wrap,.loading')) schedRender(m);
@@ -8935,8 +8951,7 @@ function schedTaskSheet(iso, task, preset){
       const told=schedNoticeWords(rec, task, wantDone);   // done after this save: no email
       const said=(task?'Saved':'Added to the schedule')+(told?'. '+told:'');
       // a slow save closes only its own form, never one opened since
-      if(preset.onSaved){ if($('#sheet')===formSh) closeSheet(); await schedReloadTasks(); if(!$('#sheet')||$('#sheet')===formSh) await preset.onSaved(rec); toast(said,'ok'); }
-      else if(!$('#sheet')||$('#sheet')===formSh){ await refresh(rec.task_date, rec.driver); if(told) toast(said,'ok'); }
+      if(preset.onSaved||!$('#sheet')||$('#sheet')===formSh){ await refresh(rec.task_date, rec.driver, rec); if(preset.onSaved||told) toast(said,'ok'); }
       else { await schedReloadTasks(); const m=$('#main'); if(m&&m.querySelector('.sb-wrap,.loading')) schedRender(m); toast(said,'ok'); }
     }catch(e){ btn.disabled=false; btn.textContent=task?'Save changes':'Add to schedule'; toast('Could not save: '+(e.message||e)); }
   };
@@ -9400,6 +9415,7 @@ function storesDrawList(m, trim){
     const visit=r.lastVisit?`Last visit ${esc(spShort(r.lastVisit))} · ${spAgo(r.daysSince)}${r.lastBy?' · '+esc(r.lastBy.split(' ')[0]):''}`
       :'No visit logged in the last year';
     const sales=mgr&&r.sales!=null?`<div><b>${spMoney(r.sales)}</b> <span class="small muted">6-month sales${r.salesShared>1?` · the whole account, ${r.salesShared} stores`:''}</span></div>`:'';
+    const count=`${r.tasks.length} open task${r.tasks.length===1?'':'s'}`;
     return `<div class="sp-card">
       <div class="sp-top">${mgr?`<input type="checkbox" class="sp-sel" data-spsel="${r.id}"${S.storesSel.has(r.id)?' checked':''} aria-label="Select ${esc(r.name)}">`:''}
         <div class="sp-name">${esc(r.name)}</div></div>
@@ -9407,7 +9423,7 @@ function storesDrawList(m, trim){
       <div class="sp-team">${team}</div>
       ${sales}
       <div class="small muted">${visit}</div>
-      ${r.tasks.length?`<div class="small" style="color:var(--accent)">${r.tasks.length} open task${r.tasks.length!==1?'s':''}</div>`:''}
+      ${r.tasks.length?`<button type="button" class="sp-ulink sp-open" data-spopen="${r.id}" aria-label="${count} for ${esc(r.name)}">${count} ›</button>`:''}
       <div class="sp-acts"><button class="btn sm" data-spvisit="${r.id}">＋ Visit</button><button class="btn sm ghost" data-sptask="${r.id}">＋ Task</button>
         <button class="btn sm ghost" data-spprof="${r.id}">${mgr?'Profile':'Details'}</button></div>
     </div>`; };
@@ -9427,7 +9443,40 @@ function storesDrawList(m, trim){
     schedTaskSheet(today, null, { account:r.name, kind:'visit', booking:'needs', driver:spAssignee(r.team), onSaved:reopen }); });
   list.querySelectorAll('[data-sptask]').forEach(b=>b.onclick=()=>{ const r=byId.get(b.dataset.sptask); if(!r) return;
     schedTaskSheet(today, null, { account:r.name, kind:'followup', driver:spAssignee(r.team), onSaved:reopen }); });
+  list.querySelectorAll('[data-spopen]').forEach(b=>b.onclick=()=>storeOpenTasks(byId.get(b.dataset.spopen), m));
   list.querySelectorAll('[data-spprof]').forEach(b=>b.onclick=()=>{ const r=byId.get(b.dataset.spprof); if(r) storeProfileSheet(r, m); });
+  const open=$('#spOpenList');
+  if(open) storeTaskLinks(open, byId.get(open.dataset.store), m);
+}
+// Use the exact tasks behind the count. Calendar months and selected people can hide even an entire day.
+function storeOpenTasks(r, m){
+  if(!r?.tasks.length) return;
+  if(r.tasks.length===1) return storeEditTask(r.tasks[0], m);
+  openSheet(`<h3>Open tasks</h3><div class="muted">${esc(r.name)}</div><div id="spOpenList" class="sp-task-list"></div>`);
+  storeTaskLinks($('#spOpenList'), r, m);
+}
+function storeTaskLinks(host, r, m){
+  if(!r?.tasks.length){ host.innerHTML='<span class="small muted">No open tasks</span>'; return; }
+  host.dataset.store=r.id;
+  const today=schedIso(new Date());
+  const tasks=r.tasks.slice().sort((a,b)=>a.iso.localeCompare(b.iso) || (a.time?.mins??1440)-(b.time?.mins??1440));
+  host.innerHTML=tasks.map((t,i)=>{
+    const status=schedTaskStatus(t,today), kind=schedKindLabel(schedKindOf(t));
+    const when=`${spShort(t.iso)}, ${t.iso.slice(0,4)}`;
+    const details=[when, t.time?.label, t.title?kind:'', t.canon||'Unassigned', status==='open'?'':SCHED_STATUS_WORD[status]];
+    return `<button type="button" class="btn sm" data-spedit="${i}"><span>${esc(t.title||kind)}
+      <span class="small muted">${esc(details.filter(Boolean).join(' · '))}</span>
+      ${!t.title&&t.soNotes?`<span class="small muted">${esc(t.soNotes)}</span>`:''}</span></button>`;
+  }).join('');
+  host.querySelectorAll('[data-spedit]').forEach(b=>b.onclick=()=>storeEditTask(tasks[+b.dataset.spedit], m));
+}
+function storeEditTask(t, m){
+  const S=state.sched, parent=$('#sheet');
+  // Restore the actual profile (including any unsaved fields) or task list when the editor closes.
+  if(parent) state._sheetReturn=()=>{
+    if(state.sched===S && S.view==='stores' && m.isConnected) document.body.appendChild(parent);
+  };
+  schedTaskSheet(t.iso, t, { onSaved:()=>storesDrawList(m, true) });
 }
 // "Billed but not in the store list" (managers, Gianni 2026-11-25): what the sales app billed in the last 6 months that
 // no store of this list answers to (spUnlinked), so its sales show nowhere here, with why the registry sync didn't add
@@ -9734,15 +9783,14 @@ function storeProfileSheet(r, m){
   let team=r.team.slice();
   const link=/^https?:\/\//i.test(p.demo_link||'')?p.demo_link:'';
   const fact=(k,v)=>v?`<div class="k">${k}</div><div>${v}</div>`:'';
-  const tasks=r.tasks.slice().sort((a,b)=>a.iso.localeCompare(b.iso));
   openSheet(`<h3 style="margin:0 0 2px">${esc(r.name)}</h3>
     ${r.address?`<div class="sb-addr"><a href="https://maps.google.com/?q=${encodeURIComponent(r.address)}" target="_blank" rel="noopener">📍 ${esc(r.address)}</a></div>`:''}
     <div class="sp-facts">
       ${fact('6-month sales', mgr&&r.sales!=null?`${spMoney(r.sales)}${r.orders?` · ${r.orders} order${r.orders!==1?'s':''}`:''}${r.salesShared>1?` <span class="muted">(the whole account, ${r.salesShared} stores)</span>`:''}`:'')}
       ${fact('Last visit', r.lastVisit?`${esc(spShort(r.lastVisit))} · ${spAgo(r.daysSince)}${r.lastBy?' · '+esc(r.lastBy):''}`:'None logged in the last year')}
       ${fact('In the last year', `${r.visits} visit day${r.visits!==1?'s':''} · ${r.edu} EDU${r.lastEdu?` (last ${esc(spShort(r.lastEdu))})`:''} · ${r.pad} PAD`)}
-      ${fact('Open tasks', tasks.length?tasks.map(t=>`${esc(spShort(t.iso))} ${esc(schedKindLabel(schedKindOf(t)))}${t.canon?' · '+esc(t.canon):''}`).join('<br>'):'')}
     </div>
+    ${r.tasks.length?'<div class="small muted" style="margin-top:10px">Open tasks</div><div id="spOpenList" class="sp-task-list"></div>':''}
     <label class="fl">Territory</label>
     <select id="spfTerr" data-searchable${dis}><option value="">Not set</option>${terrs.map(t=>`<option${t===r.territory?' selected':''}>${esc(t)}</option>`).join('')}</select>
     <label class="fl">Team</label>
@@ -9762,6 +9810,7 @@ function storeProfileSheet(r, m){
       +(gone.length?`<div class="small" style="color:var(--orange);flex-basis:100%">${esc(gone.join(', '))} can't be reached on this board now (no active login, or two people share that first name), so a visit or task for ${gone.length!==1?'them':'that name'} reaches nobody.</div>`:''):'<span class="small muted">Nobody assigned</span>'; };
   drawTeam();
   const today=schedIso(new Date()), sh=$('#sheet');
+  if(r.tasks.length) storeTaskLinks(sh.querySelector('#spOpenList'), r, m);
   const reopen=async()=>{ await storesLoad(true).catch(()=>{}); if(S.view==='stores') storesDrawList(m); };
   // the profile's fields as they stand; what the sheet opened with is kept to send only what a manager changed
   const read=()=>({ territory:sh.querySelector('#spfTerr').value||null, team:team.slice(),

@@ -41,6 +41,7 @@ function api(rows, o = {}) {
     const b = {
       select(c, opts) { st.cols = c; st.count = (opts && opts.count) || null; return b; },
       eq(c, v) { st.filters.push(r => r[c] === v); return b; },
+      is(c, v) { return b.eq(c, v); },
       order(c) { st.order.push(c); return b; },
       range(a, z) { st.range = [a, z]; return b; },
       then(res, rej) { return Promise.resolve().then(() => run(st)).then(res, rej); },
@@ -117,6 +118,22 @@ test('a store added between two pages is read once; a server that ignores the ra
   const r2 = await vm.runInContext("readStores('*')", paged(bad.client));
   assert.equal(r2.data.length, 1000);
   assert.equal(bad.log.length, 2);
+});
+
+test('store task counts can reach older tasks past 1,000 rows on the same board, excluding deleted tasks', async () => {
+  const base = { state: 'CA', deleted_at: null, task_date: '2026-12-12', account: 'Test store' };
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ ...base, id: pad(i), done_at: '2026-12-12' }));
+  rows.push({ ...base, id: 'older', task_date: '2026-09-09' }, { ...base, id: 'other', state: 'NY' },
+    { ...base, id: 'gone', deleted_at: '2026-12-13' });
+  const { client, log } = api(rows), s = paged(client);
+  Object.assign(s, { state: { sched: {}, schedState: 'CA' }, schedAutocomplete() {}, schedRebuildIndex() {},
+    schedCanon() {}, schedColor() {}, schedTime() {}, schedClock() {}, schedIso() {}, schedAdd() {}, toast: assert.fail });
+  vm.runInContext(between(html, 'async function schedReloadTasks(', 'function schedCss('), s);
+  await s.schedReloadTasks();
+  assert.deepEqual(log.map(x => [x.table, x.order, x.range]), [
+    ['schedule_tasks', 'created_at,id', '0-999'], ['schedule_tasks', 'created_at,id', '1000-1999']]);
+  const open = s.state.sched.dbRows.filter(t => !t.doneAt);
+  assert.deepEqual(plain(open.map(t => [t.dbId, t.iso])), [['older', '2026-09-09']]);
 });
 
 test('no read of the store list skips readStores (writes may still return what they wrote)', () => {

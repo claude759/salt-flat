@@ -55,6 +55,32 @@ test('rows: the board\'s real stores only, with plan, sales, visits and open tas
   assert.deepEqual(d.team, []);
 });
 
+test('a store count opens its one task directly, or offers the exact tasks in date and time order', () => {
+  const opened = [], host = { dataset: {}, querySelectorAll() { return buttons; } };
+  const buttons = [0, 1, 2].map(spedit => ({ dataset: { spedit } }));
+  const ui = vm.createContext({
+    state: { sched: { view: 'stores', sel: new Set(['Someone else']), month: new Date(2026, 11, 1) } },
+    openSheet: () => {}, $: selector => selector === '#spOpenList' ? host : null,
+    schedTaskSheet: (iso, task) => opened.push([iso, task.dbId]),
+    schedIso: () => '2026-12-14', schedTaskStatus: get('schedTaskStatus'), SCHED_STATUS_WORD: get('SCHED_STATUS_WORD'),
+    schedKindOf: get('schedKindOf'), schedKindLabel: get('schedKindLabel'),
+  });
+  vm.runInContext(between('const esc =', 'const todayISO =') + between('const SCHED_MONL=', 'let schedGen=') +
+    between('const spShort=', 'const spMoney=') + between('function storeOpenTasks(', '// "Billed but not in the store list"'), ui);
+  const old = { dbId: 'old', iso: '2025-10-12', kind: 'training', title: 'First <visit>', canon: 'Taylor' };
+  ui.storeOpenTasks({ id: 'a', tasks: [] });
+  ui.storeOpenTasks({ id: 'a', tasks: [old] });
+  assert.deepEqual(opened, [['2025-10-12', 'old']]);
+  const tasks = [{ dbId: 'pm', iso: '2026-11-04', time: get('schedClock')('16:30') }, old,
+                 { dbId: 'am', iso: '2026-11-04', time: get('schedClock')('09:00') }];
+  ui.storeOpenTasks({ id: 'a', name: 'Test store', tasks });
+  assert.equal(opened.length, 1);
+  assert.match(host.innerHTML, /First &lt;visit&gt;[\s\S]*Oct 12, 2025 · Training · Taylor · Overdue[\s\S]*9 AM[\s\S]*4:30 PM/);
+  buttons.forEach(b => b.onclick());
+  assert.deepEqual(opened.slice(1), [['2025-10-12', 'old'], ['2026-11-04', 'am'], ['2026-11-04', 'pm']]);
+  assert.deepEqual(tasks.map(t => t.dbId), ['pm', 'old', 'am']);
+});
+
 test('sales: the stores the sales app links an account to, else the sales_key; shared accounts say so', () => {
   const rows = build({ sales: [
     // linked by the sales app to a (Westwood) only, though b shares its sales_key
