@@ -1380,7 +1380,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Keeper its call's day. A step with nothing to show has no day. On a narrow screen the day drops under the step's name.
 - **The smoke test is the call** (Gianni, 2026-12-11, of Carlos's pheno log: "carlos sent me this, we should save the
   data, this is what the call section will look like"; Victoria: "Testing=smoking all of them. Different from lab
-  testing"): the Call pill (or the score beside it) opens a pheno's smoke test for one run, the last one harvested first:
+  testing"): the Call pill opens the smoke test editor. The score beside it opens the scorecard for that run.
+  The editor defaults to the last run harvested and records
   its weight (the run's dry flower), nose, grind, taste, smoothness and uniqueness each 1 to 5 in half points, the total
   out of 25, notes on its look, its terpenes and its traits, a star, and the call. All five scores or none (the database
   refuses four of five and a quarter point); "Save and score #N" goes on to the next number. The scores live on the run
@@ -1627,8 +1628,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   with recent updates first within each group. A batch saved at once has one byline. Each result shows the
   cross, facility, run when scored, number and score. On days with no activity, show up to three groups from
   the past week. Show all includes older and undated decisions. Facility and Find apply here too.
-  Each number shows its current call and latest complete score once. Select the cross to open the hunt or
-  the number to open the scored run for editing. Read-only viewers go to the hunt.
+  Each number shows its current call and latest complete score once. Press anywhere on a scored card to see
+  the evaluation. The same scorecard opens from Show all, the run's total in a hunt, or the limited reviewer
+  page. Open hunt and Edit score are separate actions for people with the corresponding access.
+  - Keep the five ratings in paper order. Each contributes up to five points. Score key shows the paper scale.
+    Show Look, Nose, Taste, and the four BLIC boxes with a check, an X or a blank as recorded. The paper weight
+    stays separate from dry flower. Display the current call separately from the sheet's scores and notes.
+  - View original sheet opens the full photo for the selected run. Original sheets on the list cycles through
+    distinct pages for the visible hunts. The photo viewer supports zoom on desktop and phones.
   - Hunts by stage keeps a single set of column headings and gives each stage a colored heading and count.
     Collapse stages individually or together. Open every run also reveals the collapsed groups. Expand a
     cross for its full notes and runs. Drafts use the same controls by recipient.
@@ -1639,8 +1646,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     `called` for decisions and `scored_at` for scores. Unconfirmed uploads stay out of the list.
 - **Pheno evaluation photos** (2026-12-14). Open Strains → Pheno hunts → Upload evaluations or
   `#strains&hunts&upload`. The camera and file picker accept up to six sheets. Read sheets sends resized JPEGs to
-  `cult-read-evaluation` for transcription using the existing Anthropic setup. The app keeps photos and drafts in the
-  current tab only. They stay out of Storage, the room photo gallery, email and alerts. Enter by hand also works.
+  `cult-read-evaluation` for transcription using the existing Anthropic setup. Unconfirmed drafts remain
+  in the tab. Confirming one or more samples saves a private copy of the full reviewed sheet. Any held
+  entries visible on the photo stay out of the sample records. The photos stay out of the room gallery,
+  email and alerts. Enter by hand also works.
   Check each sample against the photo, choose the right run, then review the batch and explicitly confirm. Hold skips
   that sample. Score only preserves the existing decision. Unclear BLIC marks, conflicting verdicts, new numbers,
   changed decisions and score replacements require review. Paper grams stay in the notes unless confirmed as dry flower.
@@ -1654,6 +1663,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     No assignment is seeded here. Keep accounts, photos and transcriptions out of this public repo.
     `cult_eval_context` returns active hunt details for comparison. `cult_eval_confirm` checks permissions and versions,
     records changes in hunt history and saves the approved rows together. A conflict aborts the whole batch for review.
+  - Apply `supabase/cult-eval-sheets.sql` after `cult-evaluations.sql`. The photo path uses
+    `cult_eval_confirm_sheets` to run the same confirmation and link the JPEG to each approved run in one
+    transaction. The private tables deduplicate identical images by facility scope and keep earlier links.
+    If a number or scorecard changes, its original remains available with a warning. `cult_eval_sources`
+    lists metadata only. `cult_eval_photo` rechecks the run and all facilities on the page when opened.
+    Limited reviewers see active hunts only. Include held rows in facility checks. An unresolved facility
+    requires access to all sites. Never put images, transcriptions or private imports in this repo.
 - **Limited Pheno calls access** (2026-12-14). A reviewer with no general Cultivation access lands on
   Pheno calls, with numbered samples in active hunts at their assigned sites. They can upload evaluations,
   enter scores, or confirm a dated decision on an existing number. Direct calls preserve the whole run and

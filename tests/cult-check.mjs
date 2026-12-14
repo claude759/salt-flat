@@ -3029,10 +3029,15 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const top = edit(hunts, today);
   ok(top.includes('3 today') && top.includes('18.5<small>/25') && top.includes('data-id="1" data-run="2"') &&
     top.includes('Show all 5') && !top.includes('Undated') && !top.includes('#3</b>') && !read(hunts,today).includes('data-gact="pscore"'),
-    'every result from today leads, with the right score form for editors and hunt links for viewers');
+    'every result from today leads, with edit actions hidden for viewers');
   ok(top.includes('gn-outcome keeper') && top.includes('gn-outcome kill') && top.includes('gn-outcome rerun') &&
-    top.includes('Keepers<b>1</b>') && top.includes('data-gh="2"') && top.includes('alex') && top.includes('sam'),
-    'outcomes separate the keepers, reruns and kills, preserving the cross links and individual authors');
+    top.includes('Keepers<b>1</b>') && read(hunts,today).includes('data-gh="2"') && top.includes('alex') && top.includes('sam'),
+    'outcomes separate the keepers, reruns and kills, preserving unscored hunt links and individual authors');
+  runs[1].id=201; runs[2].id=202;
+  G.sources=[{sheet_id:1,run_id:201},{sheet_id:1,run_id:202},{sheet_id:2,run_id:303}];
+  ok(read(hunts,today).includes('Original sheets · 1') && !read([hunts[1]],today).includes('Original sheets') &&
+    read(hunts,today).includes('data-gact="scorecard" data-id="1" data-run="2"') && top.includes('View scorecard'),
+    'one link per visible sheet and the correct scorecard for workers and viewers');
   const sameBatch = edit([h], today);
   ok(sameBatch.includes('gn-savedby') && sameBatch.match(/alex/g).length === 1 &&
     html.includes('data-gact="stageToggle"') && html.includes('aria-controls="gn-stage-') && html.includes('G.closedStages?.clear()'),
@@ -3208,6 +3213,38 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     check({}, ctx, [{ ...ready, hunt_id: reverse.id }]) && check({}, ctx, [{ ...row, status: 'held' }]) &&
     CM.evalCheck(ctx, ready, today, [ready]).payload,
     'a batch reviews one number per hunt only once, even across runs, without blocking other crosses or the row itself');
+}
+// The scorecard is readable without edit access. The paper notes and numeric
+// ratings stay distinct, including half marks, crosses and unmarked boxes.
+{
+  const traits='Sweet on the finish\nSecond line\nSheet 2026-11-30 · BLIC Y-NY · 91.5 g on paper';
+  assert.deepEqual(CM.evalPaper({traits}),{date:'2026-11-30',blic:'Y-NY',grams:'91.5',notes:'Sweet on the finish\nSecond line'});n++;
+  assert.deepEqual(CM.evalPaper({traits:'Sheet 2026-12-01 · BLIC ----'}),{date:'2026-12-01',blic:'----',grams:'',notes:''});n++;
+  ok(CM.evalPaper({traits:'Sheet music\nBLIC'}).notes==='Sheet music\nBLIC' && CM.evalPaper({}).blic==='',
+     'keep free-form comments intact and never infer marks from missing data');
+  const a={hunt_id:1},b={hunt_id:2},c={hunt_id:1},d={hunt_id:3};
+  const pages=[{blob:'one',rows:[a,b]},{blob:'held',rows:[d]},{blob:'two',rows:[c]}];
+  const hunts=[{id:1,site:'I'},{id:2,site:'F'},{id:3,site:'S'}];
+  assert.deepEqual(CM.evalPages(pages,[c,a],hunts),{sheets:[{blob:'one',sites:['F','I']},{blob:'two',sites:['I']}],numbers:[2,1]},
+    'one copy of each confirmed page and stable mapping in review order, with held sites on the same sheet protected');n++;
+  assert.deepEqual(CM.evalPages(pages,[a,b],hunts).numbers,[1,1]);n++;
+  assert.deepEqual(CM.evalPages([{blob:'one',rows:[a,{}]}],[a],hunts).sheets[0].sites,['F','I','O','S']);n++;
+  assert.deepEqual(CM.evalPages([{rows:[c]}],[c],hunts),{sheets:[],numbers:[0]});n++;
+  const sql=readFileSync(new URL('../supabase/cult-eval-sheets.sql',import.meta.url),'utf8');
+  ok(sql.includes('s.sites <@ allowed_sites') && sql.includes('r.site=any(allowed_sites)') &&
+    sql.includes('x.run_id=p_run and x.sheet_id=s.id') && sql.includes('revoke all on public.cult_eval_sheets,public.cult_eval_links from public, anon, authenticated;') &&
+    sql.includes('l.score_hash<>public.cult_eval_hash(r)'),'sheet links check every facility, the exact run, and subsequent changes');
+  ok(sql.includes('result := public.cult_eval_confirm(p)') && sql.includes('r.run=(j->>') &&
+    sql.includes('insert into public.cult_eval_links') && sql.includes('if n=0 or n<>') &&
+    html.includes("sb.rpc('cult_eval_confirm_sheets'") && html.includes("sb.rpc('cult_eval_confirm',{p})"),
+    'photo approvals attach the exact run atomically while manual scores still work without a photo');
+  for(const sig of ['cult_eval_confirm_sheets(jsonb,jsonb)','cult_eval_photo(bigint,bigint)','cult_eval_sources()']) {
+    ok(sql.includes('revoke all on function public.'+sig+' from public, anon;') &&
+      sql.includes('grant execute on function public.'+sig+' to authenticated;'),sig+' requires authentication');
+  }
+  ok(html.includes('data-rvcard=') && html.includes('class="gn-sc" data-gact="scorecard"') &&
+    html.includes('View original sheet') && html.includes('b.hasAttribute(\'data-edit\') && genWork()') &&
+    html.includes('if (!box.isConnected || S.leaving) return;'), 'reviewers and viewers can see score details, only editors can edit, and late photo replies are discarded');
 }
 // Limited reviewers must not inherit the general room, staffing or planning surfaces.
 {
