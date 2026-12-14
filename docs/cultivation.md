@@ -1623,10 +1623,15 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     dates and can itself be undone. Only the confirmation in the review saves. History & restore handles
     saved batches, preserving previous manual dates, notes and existing run plans on restore.
 - **Calls & scores at the top of Pheno hunts** (2026-12-14). All hunts shows every active sample updated
-  today in Los Angeles, newest first, grouped by cross, day and person. On quieter days show up to three
-  groups from the past week. Show all includes older and undated decisions. Facility and Find apply here too.
+  today in Los Angeles. Separate the current decisions into Keepers, Fast track, Reruns, Kills and Score only,
+  with recent updates first within each group. A batch saved at once has one byline. Each result shows the
+  cross, facility, run when scored, number and score. On days with no activity, show up to three groups from
+  the past week. Show all includes older and undated decisions. Facility and Find apply here too.
   Each number shows its current call and latest complete score once. Select the cross to open the hunt or
   the number to open the scored run for editing. Read-only viewers go to the hunt.
+  - Hunts by stage keeps a single set of column headings and gives each stage a colored heading and count.
+    Collapse stages individually or together. Open every run also reveals the collapsed groups. Expand a
+    cross for its full notes and runs. Drafts use the same controls by recipient.
   - Use the later of the score save time and the current call's recorded change. Keep the paper day on the
     hunt. A note, tag or weight edit cannot move an old call up. `supabase/cult-call-stamps.sql` reads the
     latest stage change or first dated confirmation per visible active number from `cult_strain_edits`.

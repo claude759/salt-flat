@@ -3027,9 +3027,16 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     return genCallList;`);
   const edit = draw(CM, {gen:G}, () => true), read = draw(CM, {gen:G}, () => false);
   const top = edit(hunts, today);
-  ok(top.includes('3 today') && top.includes('18.5/25') && top.includes('data-id="1" data-run="2"') &&
+  ok(top.includes('3 today') && top.includes('18.5<small>/25') && top.includes('data-id="1" data-run="2"') &&
     top.includes('Show all 5') && !top.includes('Undated') && !top.includes('#3</b>') && !read(hunts,today).includes('data-gact="pscore"'),
     'every result from today leads, with the right score form for editors and hunt links for viewers');
+  ok(top.includes('gn-outcome keeper') && top.includes('gn-outcome kill') && top.includes('gn-outcome rerun') &&
+    top.includes('Keepers<b>1</b>') && top.includes('data-gh="2"') && top.includes('alex') && top.includes('sam'),
+    'outcomes separate the keepers, reruns and kills, preserving the cross links and individual authors');
+  const sameBatch = edit([h], today);
+  ok(sameBatch.includes('gn-savedby') && sameBatch.match(/alex/g).length === 1 &&
+    html.includes('data-gact="stageToggle"') && html.includes('aria-controls="gn-stage-') && html.includes('G.closedStages?.clear()'),
+    'a simultaneous upload has a single byline and each stage folds separately without hiding Open every run');
   G.show.calls = true;
   const expanded = edit(hunts,today);
   ok(expanded.includes('Undated') && expanded.includes('#3</b>Scored') && expanded.includes('Yesterday') &&
