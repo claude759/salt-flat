@@ -2997,6 +2997,51 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     html.includes('data-open-trim') && html.includes('data-trim-line') && html.includes('data-link-trim') &&
     html.includes('const edit = draft && !partial') && !pop.includes('genRpc'), 'opening a sheet, selecting a row, saving the link and copying a draft are distinct actions');
 }
+// Pheno hunts list: the latest saved decision or complete score per visible sample.
+{
+  const today = '2026-12-14', late = '2026-12-15T06:20:00Z', am = '2026-12-14T18:15:00Z';
+  const h = { id:1, name:'A x B', site:'F', status:'active' };
+  const hunts = [h, { ...h, id:2, name:'C x D' }, { ...h, id:3, status:'done' }, { ...h, id:4, deleted_at:am }];
+  const p = (id, stage, x = {}) => ({id, num:id, hunt_id:1, site:'F', stage, ...x});
+  const phenos = [p(1,'rerun',{ called:'2026-11-30' }), p(2,'keeper',{ called:'2026-12-01' }), p(3,'growing'),
+    p(4,'growing'), p(5,'fast',{ updated_at:late }), p(6,'kill',{ hunt_id:2, called:'2026-11-29' }),
+    p(7,'kill',{deleted_at:am}), p(8,'keeper',{hunt_id:3}), p(9,'rerun',{hunt_id:4}), p(10,'rerun',{site:'O'})];
+  const score = (pheno_id, scored_at, x = {}) => ({pheno_id, hunt_id:1, run:1, nose:4, grind:3, taste:4, smooth:4, uniq:3.5,
+    scored_at, scored_by:'alex', ...x});
+  const runs = [score(1,am), score(1,late,{run:2, starred:true}), score(2,late),
+    score(3,'2026-12-14T07:59:00Z',{updated_at:late}), score(4,late,{uniq:null}), score(4,late,{deleted_at:late})];
+  const stamps = [{id:6, stage:'kill', author:'sam', at:am}, {id:5,stage:'rerun',author:'sam',at:late}];
+  const calls = CM.huntCalls(hunts, phenos, runs, stamps, today);
+  assert.deepEqual([calls.total, calls.today, calls.groups.map(g=>[g.day,g.author,g.samples.map(x=>x.p.num)])],
+    [5,3,[[today,'alex',[1,2]],[today,'sam',[6]],['2026-12-13','alex',[3]],['','',[5]]]],
+    'backdated saved calls and scores sort by LA save time, grouped by hunt and author, excluding unrelated edits, removed or incomplete results'); n++;
+  ok(calls.groups[0].samples[0].r.run === 2 && CM.huntCalls([h],phenos,runs,stamps,today).total === 4,
+    'one result per sample, opening its newest scored run and respecting filtered hunts');
+  const dated = CM.huntCalls(hunts, phenos, [], null, today);
+  ok(!dated.today && dated.groups[0].day === '2026-12-01' && !dated.groups[0].author,
+    'without stamps, keep actual call dates and do not attribute them to later editors');
+  const G = {phenos, runs, callStamps:stamps, show:{}};
+  const draw = new Function('CM','S','genWork',`
+    const esc=String, whoName=String, facShort=String;
+    ${html.slice(html.indexOf('function genCallList('),html.indexOf('function huntsParts('))}
+    return genCallList;`);
+  const edit = draw(CM, {gen:G}, () => true), read = draw(CM, {gen:G}, () => false);
+  const top = edit(hunts, today);
+  ok(top.includes('3 today') && top.includes('18.5/25') && top.includes('data-id="1" data-run="2"') &&
+    top.includes('Show all 5') && !top.includes('Undated') && !top.includes('#3</b>') && !read(hunts,today).includes('data-gact="pscore"'),
+    'every result from today leads, with the right score form for editors and hunt links for viewers');
+  G.show.calls = true;
+  const expanded = edit(hunts,today);
+  ok(expanded.includes('Undated') && expanded.includes('#3</b>Scored') && expanded.includes('Yesterday') &&
+    !edit([],today) && html.includes('if (G.hunts && !filtered) list += genCallList(act, today);'),
+    'older decisions and score-only entries are easy to open without changing the stage groups or Drafts');
+  const sql = readFileSync(new URL('../supabase/cult-call-stamps.sql', import.meta.url),'utf8');
+  ok(sql.includes('public.cult_can_view()') && sql.includes('public.cult_my_sites()') && sql.includes('h.site = p.site') &&
+    sql.includes("split_part(stamp.edited_by, '@', 1)") && sql.includes("e.before->>'stage' is distinct from p.stage") &&
+    sql.includes('revoke all on function public.cult_call_stamps() from public, anon;') && html.includes("sb.rpc('cult_call_stamps')"),
+    'the decision timestamp read is scoped to the viewer and returns no email address or prior versions');
+}
+
 // The hunt calendar takes room dates from the same room cycle, plans and tasks as Overview.
 {
   const room = { id: 'X1', site: 'X', name: 'Example room', harvest_day: 56, turnover_days: 2,

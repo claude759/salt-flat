@@ -1622,6 +1622,16 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     including work that moves with a run. Undo goes back one preview action. Reset preview shows saved
     dates and can itself be undone. Only the confirmation in the review saves. History & restore handles
     saved batches, preserving previous manual dates, notes and existing run plans on restore.
+- **Calls & scores at the top of Pheno hunts** (2026-12-14). All hunts shows every active sample updated
+  today in Los Angeles, newest first, grouped by cross, day and person. On quieter days show up to three
+  groups from the past week. Show all includes older and undated decisions. Facility and Find apply here too.
+  Each number shows its current call and latest complete score once. Select the cross to open the hunt or
+  the number to open the scored run for editing. Read-only viewers go to the hunt.
+  - Use the later of the score save time and the current call's recorded change. Keep the paper day on the
+    hunt. A note, tag or weight edit cannot move an old call up. `supabase/cult-call-stamps.sql` reads the
+    latest stage change or first dated confirmation per visible active number from `cult_strain_edits`.
+    Only the current stage, number's ID, save time and account name are returned. If unavailable, use
+    `called` for decisions and `scored_at` for scores. Unconfirmed uploads stay out of the list.
 - **Pheno evaluation photos** (2026-12-14). Open Strains → Pheno hunts → Upload evaluations or
   `#strains&hunts&upload`. The camera and file picker accept up to six sheets. Read sheets sends resized JPEGs to
   `cult-read-evaluation` for transcription using the existing Anthropic setup. The app keeps photos and drafts in the
