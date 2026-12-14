@@ -2025,14 +2025,25 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // the Overview (2026-11-25): the rooms switched on, their next dates, every room's tasks for 30 days, the next trims
   ok(/S\.rooms\.length === 1 && !\/\(\^#\|&\)overview\\b\/\.test\(location\.hash\)/.test(html) && /: 'overview'; \}/.test(html), 'the Overview has its own address; one room on still opens straight into it');
   ok(/<h1>Overview<\/h1>/.test(html) && !html.slice(html.indexOf('function renderRooms()'), html.indexOf('const ovSoon =')).includes('id="ov-tl"') && /<h3>Tasks\$\{list\.length \? tshowSeg\(\) : ''\}<span class=\"grow\"><\/span>\$\{list\.length \? '<button class=\"btn ghost\" type=\"button\" id=\"ov-today\">Today<\/button>' : ''\}<label class=\"ov-ntsw\">/.test(html) && /<h3>Next trims<\/h3>/.test(html), 'Overview retains tasks and next trims and keeps the Schedule editor separate');
-  const nd = html.slice(html.indexOf('const overviewDates ='), html.indexOf('function renderRooms()'));
-  const ndPage = html.slice(html.indexOf('function renderRooms()'), html.indexOf('const ovSoon ='));
-  ok(/if \(veg\)[^\n]+return; \}\s+h \+= overviewDates\.html\(groups, today\);\s+h \+= `<div id="ov-gl"/.test(ndPage)
-    && nd.includes('ids.has(x.room.id)') && ndPage.includes('overviewDates.wire(el)'), 'Next dates follows the Overview filter above readings, except on Veg Only');
-  ok(nd.includes("localStorage.getItem('cult.ovNextOpen') !== '1'") && nd.includes("shut ? '' : grid(groups, today)")
-    && nd.includes('aria-controls="ov-next-grid"') && nd.includes('data-ndtoday') && ndPage.includes('overviewDates.keep()'), 'Next dates starts folded and keeps its viewport apart from Schedule');
-  ok(nd.includes('CM.ovLane({ runs: RN.runs, cur: RN.cur, C: V.C, trim, today, W0, W1 })') && nd.includes('class="nd-m cut')
-    && nd.includes('Next clone cut') && !/scheduleRunForm|scheduleField|\.rpc\(|S\.otCtx/.test(nd), 'Overview shows clone cuts with read-only details from room runs');
+  // The room's four green date cells precede Air in the same row as its readings.
+  {
+    const table = html.slice(html.indexOf('function ovRoomsHTML('), html.indexOf('/* ----- Schedule. Keep'));
+    ok(/colspan="4"><i class="dot"><\/i>Next dates<\/th>/.test(table)
+      && /Day of flower<\/th><th class="gx1">Clone cut<\/th><th class="gx1">Harvest<\/th><th class="gx1">Trim<\/th>/.test(table)
+      && table.includes('${ovxDay(C, today)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today)}${ovxDate(tr.d, tr.st, today)}')
+      && table.includes('all = 1 + 4 + sCols') && (table.match(/\$\{dashes\}/g) || []).length === 2,
+      'Next dates lines up with the room and sensor columns, including on veg, dry and chart rows');
+    const { ovxDay, ovxDate } = new Function('CM', 'esc', html.slice(html.indexOf('const ovxDays ='), html.indexOf("// a room's lights beside its name")) + '\nreturn { ovxDay, ovxDate };')(CM, String);
+    const day = '2026-12-14';
+    ok(ovxDay({ state:'flower', day:19, H:56, week:3 }, day).includes('19 of 56</b><small>week 3')
+      && ovxDay({ state:'upcoming', flip:'2026-12-16' }, day).includes('Flips 12/16')
+      && ovxDay({ state:'harvested', lastHarvest:{ day:'2026-12-13' } }, day).includes('Harvested')
+      && ovxDay({ state:'empty' }, day).includes('Empty'), 'Flower day follows room state');
+    ok(ovxDate(day,'',day).includes('Mon </span>12/14</b><small>today')
+      && ovxDate('2026-12-15','',day).includes('tomorrow') && ovxDate('2026-12-20','',day).includes('in 6 days')
+      && ovxDate('2026-12-13','done',day).includes('gx1 dn') && ovxDate('2026-12-13','late',day).includes('overdue')
+      && ovxDate(null,'',day).includes('dash'), 'Dates show timing and distinguish completed, overdue and missing work');
+  }
   // between the opening and closing lists, a day's tasks are grouped by facility (2026-12-04), a line where it changes
   ok(/\|\| ntSiteN\(siteOf\(a\)\) - ntSiteN\(siteOf\(b\)\) \|\| \(a\.t\.nt \? 1 : 0\) - \(b\.t\.nt \? 1 : 0\)/.test(html)
     && /if \(gap\) row = row\.replace\('<tr class="', '<tr class="facgap '\);/.test(html) && /\.ovk tr\.facgap td\{border-top:1px solid/.test(html),
@@ -2182,7 +2193,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /<div id="ov-gl" class="ovx-all">/.test(html) && /const OT_DW = 24, OT_BACK = 52;/.test(html)
     && /--gx-tl:#0891b2;--gx-tl-t:#155e75;/.test(html) && /--gx-tl:#22d3ee;--gx-tl-t:#22d3ee;/.test(html)
     && /CM\.ovLane\(\{ runs: RN\.runs, cur: RN\.cur, C: V\.C, trim, today, W0, W1, schedule: true \}\)/.test(html)
-    && !/ovxDate\(|ovxDay\(|>Day of flower</.test(html),
+    && !/id="ov-next"|data-next-toggle|overviewDates\.html/.test(html),
     "Schedule owns the cyan timeline, a lane per room under its facility, separate from Overview readings");
   // (2026-12-09, Gianni: "can we try having more colors to distinguish flower, clone cut, harvest, drying, trim, ect",
   // "everything should be clickable to get more info", "let's make collapsed the default for the next dates section but make
@@ -2736,7 +2747,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/showPop\(trimDetailHTML\(M\), c, \{ wide: true \}\)/.test(html) && /p\.classList\.toggle\('wide', !!\(o && o\.wide\)\)/.test(html) && !/id="ty-detail"/.test(html), "a trim's strains open in a bubble beside it");
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
     ok(/k not in \('status', 'note', 'due', 'delete', 'kind', 'text'\)/.test(sql), "a one-off task's kind and words can be saved"); }
-  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /for \(const x of dry\) body \+= `<tr><td class="rm"><span class="nm plain">\$\{esc\(x\.p\.name\)\}<\/span><\/td>` \+ sensors\(x\.p\.id, placeName\(x\.p\), x\.gv, noRead\)/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
+  ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /for \(const x of dry\) body \+= `<tr><td class="rm"><span class="nm plain">\$\{esc\(x\.p\.name\)\}<\/span><\/td>\$\{dashes\}` \+ sensors\(x\.p\.id, placeName\(x\.p\), x\.gv, noRead\)/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
   // (2026-12-04, Gianni: "yes" to the veg rooms' Growlink readings on the Veg rows and pages, "yes" to Olympic's two dry rooms
   // on the Overview) places: Growlink's veg and dry rooms, read with the rooms' readings, shown in the same cells and graph
   { const gsql = readFileSync(new URL('../supabase/cult-growlink.sql', import.meta.url), 'utf8');
