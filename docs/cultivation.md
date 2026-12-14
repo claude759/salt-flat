@@ -1666,4 +1666,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - Set the limited assignment by user ID in private SQL. Leave `cult_access` empty for this person.
     People shows the assignment to admins. An ordinary Cultivation grant supersedes the limited path.
     The session check detects revoked access and changes to sites or Schedule visibility. No notifications.
+- **Estimated call dates** (2026-12-14). In Pheno hunts → Calls & scores → Show all, an undated
+  decision can show Est. call and the calculation beside it. Use the last matched trim day or confirmed
+  trim link plus three calendar days. Fall back to a single completed harvest plus 14 days when there
+  is no trim date. Use the run carrying the decisions at that facility, even if a rerun has begun.
+  Keep uncertain or future estimates undated. These provisional dates never change saved calls, scores,
+  activity order, counts, drafts or reminders.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

@@ -3040,8 +3040,33 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   G.show.calls = true;
   const expanded = edit(hunts,today);
   ok(expanded.includes('Undated') && expanded.includes('#3</b>Scored') && expanded.includes('Yesterday') &&
-    !edit([],today) && html.includes('if (G.hunts && !filtered) list += genCallList(act, today);'),
+    !edit([],today) && html.includes('if (G.hunts && !filtered) list += genCallList(act, today, TR);'),
     'older decisions and score-only entries are easy to open without changing the stage groups or Drafts');
+  const old = calls.groups.at(-1), first = {n:1, site:h.site, calls:[phenos[4]], rooms:['F1'], now:0,
+    harvested:'2026-11-17', harvestDays:['2026-11-17'], trim:{kind:'share',days:['2026-11-28','2026-11-27']}};
+  const later = {...first,n:2,calls:[],trim:{kind:'own',days:['2026-12-07']}};
+  const trace = {rows:[first,later]}, traces = new Map([[h.id,trace]]);
+  const estimate = opts => CM.huntCallEstimate(old,{rows:[{...first,...opts},later]},today);
+  assert.deepEqual(estimate({}),{day:'2026-12-01',base:'2026-11-28',offset:3,source:'Trim'},
+    'use the last trim day of the run carrying the call, even on a shared Phenos sheet'); n++;
+  const withDates = read(hunts,today,traces);
+  ok(withDates.includes('datetime="2026-12-01">Est. call 12/1') && withDates.includes('Trim 11/28 + 3 days') &&
+    withDates.includes('3 today') && !withDates.includes('Est. call 12/10') && (withDates.match(/gn-callest/g)||[]).length===1 &&
+    !phenos[4].called && !old.day && !withDates.includes('data-gact="pscore"'),
+    'estimates replace only Undated, preserving activity, permissions and original records');
+  ok(estimate({harvested:null, harvestDays:[], rooms:[], trim:null, trimIssue:'No linked harvest',
+    source:{day:'2026-11-15',a:'2026-11-27',z:'2026-11-29'}})?.day==='2026-12-02',
+    'a confirmed source link dates the estimate even without a Metrc match');
+  const fallback = estimate({trim:null,trimIssue:'No matching trim line',harvested:'2026-11-16',harvestDays:['2026-11-16']});
+  ok(fallback?.day==='2026-11-30' && fallback.source==='Harvest' && fallback.offset===14,
+    'a single completed harvest without a matching trim uses the two-week fallback');
+  ok([{site:'I'}, {now:1}, {calls:[]}, {rooms:['F1','F2']}, {harvestDays:['2026-11-17','2026-11-19']},
+    {trimWarning:'Refresh failed'}, {trimIssue:'Check trim sheets'}, {trimIssue:'Reading trim sheets…'},
+    {trim:{days:['2026-12-13']}}, {trim:{days:['2026-11-16']}}, {trim:null,harvested:null}].every(x=>!estimate(x)) &&
+    !CM.huntCallEstimate({...old,day:today},trace,today) &&
+    !CM.huntCallEstimate({...old,samples:[{p:p(5,'growing')}]},trace,today) &&
+    !CM.huntCallEstimate({...old,samples:[{p:p(5,'fast',{called:'2026-11-30'})}]},trace,today),
+    'never infer from a different facility, active or uncertain run, unread trim, invalid timeline, score only or dated decision');
   const sql = readFileSync(new URL('../supabase/cult-call-stamps.sql', import.meta.url),'utf8');
   ok(sql.includes('public.cult_can_view()') && sql.includes('public.cult_my_sites()') && sql.includes('h.site = p.site') &&
     sql.includes("split_part(stamp.edited_by, '@', 1)") && sql.includes("e.before->>'stage' is distinct from p.stage") &&

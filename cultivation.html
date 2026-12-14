@@ -1431,6 +1431,10 @@
   .gn-callrow{display:grid;grid-template-columns:minmax(180px,23%) minmax(0,1fr) auto;align-items:center;gap:6px 12px;padding:8px 14px;border-top:1px solid var(--line);overflow-wrap:anywhere}
   .gn-callname{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
   .gn-callmeta{text-align:right}
+  .gn-callest{display:flex;flex-direction:row-reverse;align-items:baseline;gap:1px 12px;font-variant-numeric:tabular-nums}
+  .gn-callest time{color:var(--gn-purple);font-weight:650;min-width:100px}
+  .gn-callest span{font-size:12px}
+  @media(max-width:860px){.gn-callest{flex-direction:column;align-items:flex-end}.gn-callest span{font-size:11.5px}}
   .gn-callrow .gn-st{display:inline-flex;gap:6px;align-items:center;padding:5px 9px;font-size:12.5px;border-radius:6px;font-variant-numeric:tabular-nums}
   .gn-callrow .gn-st span{border-left:1px solid color-mix(in srgb,currentColor 32%,transparent);padding-left:6px}
   .gn-callrow button.gn-st:hover{outline:1px solid currentColor}
@@ -4825,6 +4829,23 @@ const CM = (() => {
     }
     return { groups: [...groups.values()], total: items.length, today: items.filter(x => x.day === today).length };
   }
+  // Display only. A historical call belongs to the row that carries the decision,
+  // even when a newer rerun has scores. Never use an estimate as a feed timestamp.
+  function huntCallEstimate(group, trace, today) {
+    if (group.day || !group.samples.length || group.samples.some(({p}) => p.called || p.stage === 'growing')) return null;
+    const rows = (trace?.rows || []).filter(w => group.samples.every(({p}) => w.calls.some(c => c.id === p.id)));
+    if (rows.length !== 1) return null;
+    const w = rows[0], site = group.h.site;
+    if (w.site !== site || w.now || w.rooms.length > 1 || w.trimWarning || w.harvestDays.length > 1) return null;
+    const harvest = w.source?.day || w.harvested;
+    if (!realDay(harvest) || harvest > today || (group.h.popped && harvest < group.h.popped) || (w.day && w.day > harvest)) return null;
+    if (!w.source && w.trimIssue && !['No matching trim line','No flower weight','Harvest room needed','No matching harvest'].includes(w.trimIssue)) return null;
+    const days = w.source ? [w.source.a, w.source.z] : w.trim?.days || [];
+    if (days.some(d => !realDay(d) || d < harvest || d > today)) return null;
+    const trim = days.length ? [...days].sort().at(-1) : null;
+    const base = trim || harvest, offset = trim ? 3 : 14, day = addDays(base, offset);
+    return day <= today ? { day, base, offset, source: trim ? 'Trim' : 'Harvest' } : null;
+  }
   const MOMS = /\bmoms?\b|mother/i;   // a Metrc location for mothers (the veg pages' rule)
   const KORD = { flower: 0, veg: 1, moms: 2 };
   // a Metrc strain named for a cross ("Riptide X TB", "Wizzy x Zoap"): a hunt's plants
@@ -5957,7 +5978,7 @@ const CM = (() => {
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
-    evalScores, evalMatch, evalRow, evalCheck, huntCalls,
+    evalScores, evalMatch, evalRow, evalCheck, huntCalls, huntCallEstimate,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
 })();
 /* ===== CULT MODEL END ===== */
@@ -16301,7 +16322,7 @@ function genHandoff(h, T) {
 }
 const genNextButton = (h, n) => `<button type="button" class="gn-next ${n.kind}" data-gact="handoff" data-id="${h.id}" aria-haspopup="dialog" aria-label="${esc(n.action + ' for ' + h.name + (n.kind === 'draft' ? ', review draft' : ''))}">${esc(n.action)}</button>`;
 // Read the newest batch by outcome. Keep the older entries in date order below it.
-function genCallList(active, today = CM.todayLA()) {
+function genCallList(active, today = CM.todayLA(), traces) {
   const G = S.gen, calls = CM.huntCalls(active, G.phenos, G.runs, G.callStamps, today);
   if (!calls.total) return '';
   const all = !!G.show?.calls, week = CM.addDays(today, -6);
@@ -16335,8 +16356,15 @@ function genCallList(active, today = CM.todayLA()) {
     if (!hits.length) return '';
     return `<div class="gn-outcome ${key}"><div class="gn-outlabel"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>${label}<b>${hits.length}</b></div><div class="gn-picks">${hits.map(tile).join('')}</div></div>`;
   }).join('');
+  const callMeta = g => {
+    const est = CM.huntCallEstimate(g, traces?.get(g.h.id), today);
+    if (!est) return esc(byline(g));
+    const date = d => CM.short(d) + (d.slice(0,4) === today.slice(0,4) ? '' : '/' + d.slice(2,4));
+    return `<div class="gn-callest"><time datetime="${est.day}">Est. call ${date(est.day)}</time>`
+      + `<span>${est.source} ${date(est.base)} + ${est.offset} days</span></div>`;
+  };
   const line = g => `<div class="gn-callrow"><div class="gn-callname"><button type="button" class="gn-l" data-gh="${g.h.id}">${esc(g.h.name)}</button><span>${esc(facShort(g.h.site))}</span></div>`
-    + `<div class="gn-callsamples">${g.samples.map(x => sample(x,false)).join('')}</div><div class="gn-callmeta">${esc(byline(g))}</div></div>`;
+    + `<div class="gn-callsamples">${g.samples.map(x => sample(x,false)).join('')}</div><div class="gn-callmeta">${callMeta(g)}</div></div>`;
   const toggle = (action, expanded, label) => `<button type="button" class="gn-opall" data-gact="${action}" aria-expanded="${expanded}" aria-controls="gn-callrows">${label}</button>`;
   const latest = calls.today ? `<span class="gn-newday">${calls.today} today</span>` : '';
   const title = recent.length ? toggle('foldCalls', !folded, '<span class="chev" aria-hidden="true"></span>Calls &amp; scores') : '<strong>Calls &amp; scores</strong>';
@@ -16416,7 +16444,7 @@ function huntsParts(today) {
   if (G.hunts) list += `<div class="gn-tools" role="group" aria-label="Show hunts"><button type="button" class="btn" data-gact="allHunts" aria-pressed="${!calendar && !filtered}">All hunts · ${act.length}</button><button type="button" class="btn" data-gact="calendar" aria-pressed="${!!calendar}"><svg width="14" height="14" style="vertical-align:-2px;margin-right:5px" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="3" width="13" height="11.5" rx="2"/><path d="M1.5 6.5h13M5 1v4m6-4v4"/></svg>Calendar</button>`
     + (genWork() ? `<button type="button" class="btn" data-gact="drafts" aria-pressed="${!!filtered}">Drafts · ${drafts.length}</button>${filtered ? '<small>Messages ready to review · Nothing sent automatically</small>' : ''}` : '') + '</div>';
   if (calendar) return { sub, list: list + (G.hunts ? hcCalendar(act, TR, today, nexts) : ''), more: '' };
-  if (G.hunts && !filtered) list += genCallList(act, today);
+  if (G.hunts && !filtered) list += genCallList(act, today, TR);
   if (G.hunts) list += visible.length ? grouped(visible) : `<p class="muted" style="margin:0">${filtered ? 'No drafts for the current filters.' : G.q ? 'No active hunt matches.' : 'No active pheno hunts.'}</p>`;
   if (filtered) return { sub, list, more: '' };
   let more = '';
