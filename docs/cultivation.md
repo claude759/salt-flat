@@ -131,6 +131,17 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 
 ## Decisions already made (add new ones here)
 
+- **Nick & Liz (2026-12-15).** On Pheno hunts, the Nick & Liz tab (`#strains&hunts&vegTeam`) shows
+  the current start, number and tag requests for visible active hunts using the same checks as Drafts.
+  Keep pending data checks separate. The actions open the fields directly. Review a possible rerun
+  before entering labels. Tag actions only save the supplied missing tags for the selected number.
+  Keep invalid endings visible until corrected. The tab grants no access and sends no messages.
+  Find includes hunt notes for short names that do not yet have an official Metrc alias.
+  New hunts need a facility choice when several are available and none is selected. Review active
+  same-site cross or alias matches before creating another record. Confirm changes of facility.
+  Start numbering with one label. Preview the range and skip existing numbers. Use Put back for
+  removed records to retain their history. Never derive the last label from a plant or seed count.
+
 - **Open a pheno stage where the work happens (2026-12-14).** The entire stage tile is a button for editors.
   Cross, Seeds and Pop focus the matching hunt field. Number opens the range for review before adding.
   Clone through Test open the relevant sample or run field. Ask which sample when the run has several.

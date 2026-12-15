@@ -3075,6 +3075,22 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     html.includes('data-open-trim') && html.includes('data-trim-line') && html.includes('data-link-trim') &&
     html.includes('const edit = draft && !partial') && !pop.includes('genRpc'), 'opening a sheet, selecting a row, saving the link and copying a draft are distinct actions');
 }
+// Proposed labels have to agree with the database rules before any write.
+{
+  const numberPlan = new Function(html.slice(html.indexOf('function genNumberPlan('), html.indexOf('function genNumberPreview(')) + ';return genNumberPlan;')();
+  const rows = [{num:2}, {num:4}, {num:6,deleted_at:'old'}, {num:2,deleted_at:'prior'}];
+  const plan = numberPlan(rows,'1','5');
+  ok(plan.ok && plan.from === 1 && plan.to === 5 && plan.text.includes('3 phenos · #1, #3, #5') &&
+    plan.text.includes('Skip existing #2, #4'), 'the numbering preview lists only new labels and skips existing ones');
+  ok(!numberPlan(rows,'2','2').ok && !numberPlan(rows,'4','6').ok &&
+    numberPlan(rows,'4','6').text.includes('Put back') && numberPlan(rows,'7','8').text.includes('#7–#8'),
+    'nothing to add and removed labels block new writes, with a path back to the original records');
+  ok([['','1'],['1',''],['1.5','2'],['1','1.5'],['0','1'],['3','2'],['1','301'],['1000','1000']].every(pair=>!numberPlan([], ...pair).ok) &&
+    numberPlan([],'700','999').ok, 'numbering rejects missing, fractional, reversed or oversized ranges and accepts 300 up to 999');
+  ok(html.includes('genNumberPlan(P, String(next), String(next))') && !html.includes('data-gact="pnumgo" data-to=') &&
+    html.includes('if (!plan?.ok) return;') && html.includes('p_from: plan.from, p_to: plan.to'),
+    'both numbering shortcuts start with one label and save only the reviewed range');
+}
 // Editing the detail page must keep the selected number and actual run, even with gaps.
 {
   const a = {id:10,num:3,stage:'keeper'}, b = {id:11,num:4,stage:'rerun'}, c = {id:12,num:9,stage:'kill'};
@@ -3109,6 +3125,30 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(html.includes("if (want && !nums.includes(want))") && html.includes('CM.huntRunSamples(T, run).find') &&
     html.includes('Source records · Read only') && html.includes('id="rf-g" min="0" step="0.1" value="${nv(v.dry_g)}"'),
     'evaluation never falls back to a different run, and only entered dry grams fill the run editor');
+}
+// The veg team's list follows the same permission and freshness decisions as the board.
+{
+  const model = new Function('CM', html.slice(html.indexOf('function genVegAction('),html.indexOf('function genVegButton('))
+    + html.slice(html.indexOf('function genHuntMatches('),html.indexOf('function genHuntForm('))
+    + html.slice(html.indexOf('function genTagIn('),html.indexOf("// a pheno's smoke test and its call"))
+    + '; return {genVegAction,genHuntMatches,genTagIn}')(CM);
+  const h = {name:'A x B', site:'F', status:'active', metrc:['AB1'], id:1};
+  const task = {owner:'Nick & Liz',kind:'draft',code:'numbers'};
+  ok(model.genVegAction(h, task).action==='Add numbers' && model.genVegAction({...h,notes:'Rerun.'}, task).rerun &&
+    model.genVegAction(h,{...task,code:'mothers'}).action==='Add mom tags' && !model.genVegAction(h,{...task,kind:'hold'})
+    && !model.genVegAction(h,{...task,owner:'Another team'}), 'Nick and Liz can go directly to current work and check reruns before adding labels');
+  const matches = d => model.genHuntMatches([h], {site:'F',metrc:[],...d}).length;
+  ok(matches({name:'a × b'}) && matches({name:'Other',metrc:['AB-1']}) && !matches({name:'B x A'}) &&
+    !matches({name:'A x B',site:'I'}) && !matches(h),'same-site cross or alias warns before a duplicate without conflating reversed crosses and self edits');
+  const field = {value:'321',dataset:{ok:'original'},setAttribute(){},removeAttribute(){}}, message={};
+  const tags = [{tag:'1A4000000000000000000321'},{tag:'1A4000000000000000001321'}];
+  ok(model.genTagIn(field,tags,message,'mom')===null && field.value==='321' && field.dataset.ok==='original' &&
+     model.genTagIn(field,tags,message,'mom')===null,'ambiguous tag remains unresolved through blur and save');
+  field.value='1321';
+  ok(model.genTagIn(field,tags,message,'mom')===tags[1].tag && field.value===tags[1].tag,'more characters resolve the correct full tag');
+  ok(html.includes('n.sampleIds.includes(p.id)') && html.includes("genRpc('cult_pheno_save', {p:update}, msg)") &&
+    html.includes('if (!item || n.key !== t.dataset.request)') && html.includes("genFold('vegChecks'"),
+    'tag requests are scoped to the missing numbers, rechecked and saved separately from evaluation fields');
 }
 // Board chronology is independent of both crop timing and the recent calls panel.
 {
@@ -4013,7 +4053,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /where tg in \(y\.tag, y\.mom_tag\)/.test(ht) && /where mt in \(y\.tag, y\.mom_tag\)/.test(ht) && /The mom''s tag is the seedling''s own tag/.test(ht)
     && /'mom_tag', a->'mom_tag'/.test(ht)
     && /const m = \/\^1A4\[0-9A-Z\]\{21\}\$\/\.test\(t\) \? \[t\] : t\.length >= 3 \? list\.filter\(x => x\.tag\.endsWith\(t\)\)\.map\(x => x\.tag\) : \[\];/.test(html)
-    && /if \(m\.length === 1\) \{ inp\.value = m\[0\]; inp\.dataset\.ok = m\[0\];/.test(html) && /inp\.value = was; return null;/.test(html)
+    && /if \(m\.length === 1\) \{ inp\.value = m\[0\]; inp\.dataset\.ok = m\[0\];/.test(html) && html.includes("inp.setAttribute('aria-invalid', 'true');")
     && /genPickWire\(ti, seedL, msg, 'seedling', genTagIn\);/.test(html) && /genPickWire\(mti, momL, msg, 'mom', genTagIn\);/.test(html),
     "a pheno's tag and its mom's tag are Metrc plant tags, each one pheno's (never two), picked by typing its last digits or the whole tag (else refused, the last one kept), and a put back version brings its mom's tag back");
   ok(/check \(kind in \('strain', 'hunt', 'pheno', 'run'\)\)/.test(ht) && (ht.match(/insert into public\.cult_strain_edits \(kind, row_id, before, after, edited_by\) values \('run'/g) || []).length === 3,

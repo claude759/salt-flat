@@ -1350,6 +1350,10 @@
   .gn-pn{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
   .gn-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:12px 0 0;font-size:13px;color:var(--muted)}
   .gn-add input{width:72px;margin-left:5px}
+  .gn-add small,.gn-add output{flex:1 0 100%;min-width:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+  .gn-add output{font-weight:600;color:var(--gn-purple)}
+  .gn-add output.warn{color:var(--amber)}
+  .gn-add .btn:disabled{opacity:.55}
   .gn-gone{margin:10px 0 0;font-size:12.5px;color:var(--muted)}
   .gn-mn{font-size:13px;color:var(--muted);margin:0 0 8px}
   .gn-notes{white-space:pre-wrap;font-size:13px}
@@ -1534,6 +1538,7 @@
   .gn-hub .pickmsg:empty{display:none}
   .gn-hub .gn-fs .btn{min-height:34px}
   .gn-hub .gn-fs .ph-f input{min-height:34px}
+  .gn-veg-help{margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.5}
   .gn-hub .gn-tools{margin:0 0 16px;border-bottom:1px solid var(--line2);gap:6px 20px}
   .gn-hub .gn-tools .btn{background:none;color:var(--muted);border:none;border-radius:0;border-bottom:3px solid transparent;padding:9px 2px;font-size:14px;min-height:40px}
   .gn-hub .gn-tools .btn[aria-pressed=true]{border-color:var(--gn-purple);color:var(--gn-purple)}
@@ -6458,7 +6463,7 @@ const CM = (() => {
       const facility = code === 'source' || (room && room.includes(site(h?.site))) ? '' : site(h?.site);
       const detail = code === 'source' ? h.name : [h?.name, facility, (proposed ? 'proposed run ' : 'run ') + run, room, event].filter(Boolean).join(' · ');
       const message = kind === 'draft' && !restricted ? detail + '\n\n' + ask : '';
-      return { key, code, stage, owner, role, action, why, task: title, message, run, kind: restricted ? 'hold' : kind, evidence };
+      return { key, code, stage, owner, role, action, why, task: title, message, run, kind: restricted ? 'hold' : kind, evidence, sampleIds: scope.map(p => p.id) };
     };
     const hold = (why, w) => task('hold', 'hold', 'Check records', ['App', 'Data check'], 'Check records', why, 'Refresh before drafting', '', w);
     const done = why => task('complete', 'done', 'Complete', ['Complete', 'No follow-up'], 'View history', why, 'Review the recorded outcomes');
@@ -15688,7 +15693,7 @@ const genShow = (h, anchor, o) => { showPop(h, anchor, o); for (const c of $('po
 const GEN_ST = new Map(CM.GEN_STATUS), GEN_SG = new Map(CM.GEN_STAGE);
 const genCat = () => !!(S.me && S.me.edit && !S.me.preview);   // changes the catalog (room setup)
 const genWork = () => !!(S.me && S.me.work && !S.me.preview);   // records pheno hunts (check off, as cult_can_work)
-const genPg = () => { const h = location.hash, m = h.match(/[#&]hunt=(\d+)/); return { hunts: !!m || /[#&]hunts\b/.test(h), hunt: m ? +m[1] : null, calendar: !m && /[#&]hunts\b/.test(h) && /&calendar\b/.test(h) }; };
+const genPg = () => { const h = location.hash, m = h.match(/[#&]hunt=(\d+)/); return { vegTeam: /&vegTeam\b/.test(h), hunts: !!m || /[#&]hunts\b/.test(h), hunt: m ? +m[1] : null, calendar: !m && /[#&]hunts\b/.test(h) && /&calendar\b/.test(h) }; };
 const genSites = () => SITES.filter(s => (S.allRooms || S.rooms).some(r => r.site === s.id));
 const genCtx = () => ({ plants: S.plants, veg: S.ovVeg.rows || [], rooms: S.allRooms || S.rooms });
 const genRows = () => CM.strainsNow({ ...genCtx(), codes: S.codes, strains: S.gen.strains || [], hunts: S.gen.hunts || [] });
@@ -15779,9 +15784,12 @@ const genTagged = id => (S.gen.phenos || []).some(p => p.hunt_id === id && !p.de
 // the crosses open on the hunts list, as the list shows them
 function genVisibleHunts() {
   const G = S.gen, k = CM.key(G.q);
-  return (G.hunts || []).filter(h => (!G.site || h.site === G.site) && (!k || [h.name, ...(h.metrc || [])].some(x => CM.key(x).includes(k))));
+  return (G.hunts || []).filter(h => (!G.site || h.site === G.site) && (!k || [h.name, ...(h.metrc || []), h.notes].some(x => CM.key(x).includes(k))));
 }
-const genOpenHunts = () => genVisibleHunts().filter(h => S.gen.open.has(h.id) && !h.deleted_at);
+const genOpenHunts = () => {
+  const team = genPg().vegTeam && genWork();
+  return genVisibleHunts().filter(h => !h.deleted_at && (team ? h.status === 'active' : S.gen.open.has(h.id)));
+};
 const genMtSoon = () => { const pg = genPg(); if (pg.hunt) genMetrcLoad(pg.hunt, true); else if (pg.hunts) for (const h of genOpenHunts()) if (genTagged(h.id)) genMetrcLoad(h.id, true); };
 // what a hunt's runs need from elsewhere: the trim sheets of the rooms they were harvested in (cult_room_history, as the room pages
 // read them) and the lab's results (cult_lab_results: the Excelbis COAs the Production Pipeline's job reads from the e-mails)
@@ -17391,7 +17399,7 @@ function renderStrains() {
     + (pg.hunts ? '<div class="gn-hub"><div>' : '<div class="panel"><div class="pbody">') + '<div class="ph-fs gn-fs">'
     + (mine.length > 1 ? `<label class="ph-f">Facility<input type="text" list="gn-sites" data-genf="site" value="${esc(siteV)}" data-ok="${esc(siteV)}" placeholder="All facilities" autocomplete="off"></label>`
       + `<datalist id="gn-sites"><option value="All facilities"></option>${mine.map(s => `<option value="${esc(s.name)}"></option>`).join('')}</datalist>` : '')
-    + `<label class="ph-f">Find<input type="text" data-genf="q" value="${esc(G.q)}" placeholder="${pg.hunts ? 'Cross or Metrc name' : 'Name, code or cross'}" autocomplete="off"></label><span class="grow"></span>`
+    + `<label class="ph-f">Find<input type="text" data-genf="q" value="${esc(G.q)}" placeholder="${pg.hunts ? 'Cross, Metrc or notes' : 'Name, code or cross'}" autocomplete="off"></label><span class="grow"></span>`
     + (pg.hunts ? (genWork() ? '<button class="btn ev-open" type="button" data-gact="evopen">Upload evaluations</button><button class="btn" type="button" data-gact="newhunt">New pheno hunt</button>' : '') : (genCat() ? '<button class="btn" type="button" data-gact="addstrain">Add a strain</button>' : ''))
     + `</div><div class="pickmsg" id="gn-msg"></div><div id="gn-list">${P.list}</div></div></div><div id="gn-more">${P.more}</div>`;
   if (pg.calendar) hcPlace();
@@ -17504,6 +17512,52 @@ function genHandoff(h, T) {
   if (['trimDue', 'drying', 'roster', 'weights'].includes(next.code)) next.timing = timings[next.run];
   return next;
 }
+// Use the same live handoff and freshness checks as Drafts. A data hold is never a completed task.
+function genVegAction(h, n) {
+  if (n.kind !== 'draft' || n.owner !== 'Nick & Liz') return null;
+  const label = {start:'Edit start date', numbers:'Add numbers', tags:'Add tags', mothers:'Add mom tags'}[n.code];
+  if (!label) return null;
+  const rerun = n.code === 'numbers' && /\bre[- ]?run\b/i.test(h.notes || '');
+  const action = rerun ? 'Check run type' : label;
+  const why = n.code === 'start' ? 'If this hunt started, enter the actual pop date.'
+    : rerun ? 'Check the original labels before adding numbers.'
+    : n.code === 'numbers' ? 'Enter only the numbers on physical labels.' : n.why;
+  return { action, why, rerun };
+}
+function genVegButton(h, n, item) {
+  return `<button type="button" class="gn-next draft" data-gact="vegFix" data-id="${h.id}"${n.code === 'numbers' ? ' data-step="4"' : ''} data-request="${esc(n.key)}" aria-label="${esc(item.action + ' for ' + h.name)}">${esc(item.action)}</button>`;
+}
+function genVegFix(t, id) {
+  const h = S.gen.hunts?.find(x => x.id === id && !x.deleted_at && x.status === 'active');
+  if (!genWork() || !h) return;
+  const T = genTrace(h, genPM(h), true), n = genHandoff(h, T), item = genVegAction(h,n);
+  if (!item || n.key !== t.dataset.request) {
+    genShow('<h4>This request changed</h4>Refresh and check who’s next.<div class="gn-acts"><button class="btn" data-close>Close</button></div>',t);
+    return;
+  }
+  if (n.code === 'start') return genHuntForm(h, null, t, 'hf-pop');
+  const numbers = () => genStepEdit(t, id);
+  if (n.code === 'numbers') {
+    if (!item.rerun) return numbers();
+    genShow(`<h4>${esc(h.name)} · Check run type</h4>
+      <p>${esc(h.notes || '')}</p>
+      <p>For a rerun, keep the original numbers and mom tags. If you have seedling labels instead, use those numbers. Leave this open until the labels match.</p>
+      <div class="gn-acts"><button type="button" class="btn primary" data-original>Enter verified numbers</button><button type="button" class="btn" data-gh="${id}">Open hunt</button><button type="button" class="btn" data-close>Cancel</button></div>`, t, {wide:true});
+    $('pop').querySelector('[data-original]').onclick = e => { e.stopPropagation(); closePop(); numbers(); };
+    return;
+  }
+  // Load suffix choices for untagged hunts too. Preserve the editor if the read finishes late.
+  const samples = T.phenos.filter(p => n.sampleIds.includes(p.id));
+  const focus = p => n.code === 'mothers' || p.tag ? 'pf-mtag' : 'pf-tag';
+  const edit = p => genPhenoForm(p, t, focus(p), n.code);
+  if (samples.length === 1) return edit(samples[0]);
+  genShow(`<section class="gn-choose"><h4><span>${esc(h.name)} · Missing tags</span><button type="button" class="btn ghost" data-close aria-label="Close">×</button></h4>
+    <p>Choose the number on the label. Save only the tags you can verify.</p>
+    <div>${samples.map(p => `<button type="button" data-tag-pick="${p.id}" data-pick-pheno="${p.id}"><b>#${p.num}</b><span>${[n.code !== 'mothers' && !p.tag ? 'Seedling' : '', !p.mom_tag ? 'Mom' : ''].filter(Boolean).join(' + ')}</span>›</button>`).join('')}</div></section>`, t, {wide:true});
+  for (const b of $('pop').querySelectorAll('[data-tag-pick]')) b.onclick = e => {
+    e.stopPropagation(); edit(samples.find(p => p.id === +b.dataset.tagPick));
+  };
+}
 const genNextButton = (h, n) => `<button type="button" class="gn-next ${n.kind}" data-gact="handoff" data-id="${h.id}" aria-haspopup="dialog" aria-label="${esc(n.action + ' for ' + h.name + (n.kind === 'draft' ? ', review draft' : ''))}">${esc(n.action)}</button>`;
 // Read the newest batch by outcome. Keep the older entries in date order below it.
 function genCallList(active, today = CM.todayLA(), traces) {
@@ -17577,8 +17631,10 @@ function huntsParts(today) {
   genFactsLoad([...TR.values()]);
   const nexts = new Map(act.map(h => [h.id, genHandoff(h, TR.get(h.id))]));
   const drafts = act.filter(h => nexts.get(h.id).kind === 'draft');
-  const calendar = genPg().calendar, filtered = !calendar && genWork() && G.onlyDrafts;
-  const visible = filtered ? drafts : act;
+  const calendar = genPg().calendar, team = !calendar && genWork() && genPg().vegTeam;
+  const filtered = !calendar && !team && genWork() && G.onlyDrafts;
+  const veg = genWork() ? drafts.filter(h => genVegAction(h, nexts.get(h.id))) : [];
+  const visible = team ? veg : filtered ? drafts : act;
   const order = G.huntOrder || 'group', sorted = order !== 'group', asc = !!G.huntAsc;
   const dates = !calendar && CM.huntActivity([...act, ...done], G.phenos, G.runs, G.callStamps);
   const cols = one ? 6 : 7, direction = asc ? '↑' : '↓';
@@ -17598,7 +17654,7 @@ function huntsParts(today) {
     const modes = options.map(([key, label]) =>
       `<button type="button" data-gact="huntOrder" data-order="${key}" aria-pressed="${order === key}"`
       + (sorted && key === order ? ` aria-label="${label}, ${asc ? 'oldest' : 'newest'} first">${label} ${direction}` : `>${label}`) + '</button>');
-    return `<div class="gn-boardtitle"><h2>${filtered ? 'Drafts' : 'Hunts'}</h2>`
+    return `<div class="gn-boardtitle"><h2>${team ? 'Nick &amp; Liz' : filtered ? 'Drafts' : 'Hunts'}</h2>`
       + `<div class="gn-order" role="group" aria-label="Order hunts">${modes.join('')}</div>`
       + (sorted ? '' : `<button type="button" class="gn-opall" data-gact="stageAll" data-keys="${esc(JSON.stringify(sections))}" aria-expanded="${!shut}">${shut ? 'Expand all' : 'Collapse all'}</button>`)
       + `<button type="button" class="gn-opall" data-gop="all" data-ids="${act.map(h => h.id).join(',')}">${allOpen ? 'Close every run' : 'Open every run'}</button></div>`;
@@ -17608,7 +17664,7 @@ function huntsParts(today) {
     const sort = sorted && active ? ` aria-sort="${asc ? 'ascending' : 'descending'}"` : '';
     const dateHead = active ? `<button type="button" data-gact="huntOrder" data-order="${field}" title="Sort all visible hunts by ${field === 'added' ? 'creation date' : 'last saved change'}">${field === 'added' ? 'Date added' : 'Last updated'} <span aria-hidden="true">${sorted ? direction : '↕'}</span></button>` : 'Last updated';
     return `<div class="wrapx"><table class="t gn-t gn-main gn-board"><colgroup><col style="width:${one ? 25 : 21}%">${one ? '' : '<col style="width:7.5%">'}<col style="width:12%"><col><col class="gn-date-col"><col style="width:13%"><col style="width:15%"></colgroup>`
-      + `<thead><tr><th>Cross</th>${one ? '' : '<th>Facility</th>'}<th>Stage</th><th>Progress</th><th${sort}>${dateHead}</th><th>Who’s next</th><th>Action</th></tr></thead>`;
+      + `<thead><tr><th>Cross</th>${one ? '' : '<th>Facility</th>'}<th>Stage</th><th>${team ? 'What’s missing' : 'Progress'}</th><th${sort}>${dateHead}</th><th>Who’s next</th><th>Action</th></tr></thead>`;
   };
   const row = h => {
     const T = TR.get(h.id), M = CM.huntMetrc(h, o), now = [M.veg ? `${num(M.veg)} veg` : '', M.flower ? `${num(M.flower)} flower` : '', M.moms ? `${num(M.moms)} mom${M.moms === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
@@ -17620,17 +17676,18 @@ function huntsParts(today) {
     const trim = next.timing ? `<div class="gn-x">${esc(next.why)}</div>` : next.code === 'source' ? `<button class="gn-opall" type="button" data-gact="handoff" data-id="${h.id}" aria-haspopup="dialog">Original harvest unconfirmed</button>`
       : last?.source ? genLinkedTrimButton(h, last) : last ? `<button class="gn-opall" type="button" data-gop="${h.id}" aria-expanded="${op}" title="${esc(last.fact.flower.h || 'Show runs')}">${esc(last.trimNote)}</button>` : '';
     const tone = next.run < T.run ? 'earlier' : T.group;
+    const item = team && genVegAction(h,next);
     const stageNo = {start:3,numbers:4,tags:5,veg:5,mothers:5,room:6,flower:6,waiting:6,plan:6,planned:6,
       harvest:7,roster:7,drying:8,trimDue:8,weights:8,tasting:10,decision:10,catalog:11}[next.code];
-    const stage = genWork() && stageNo
+    const stage = !team && genWork() && stageNo
       ? `<button type="button" class="gn-state gn-open-step ${next.kind}" data-gact="editStep" data-hunt="${h.id}" data-run="${next.run}" data-step="${stageNo}"${next.code === 'tags' ? ' data-focus="pf-tag"' : next.code === 'mothers' ? ' data-focus="pf-mtag"' : ''}>${esc(next.stage)} ›</button>`
       : `<button type="button" class="gn-state gn-open-step ${next.kind}" data-gh="${h.id}">${esc(next.stage)} ›</button>`;
     return `<tr${sorted && h.status === 'active' ? ` data-tone="${tone}"` : ''}${op ? ' class="gn-open"' : ''}><td class="gn-nm"><button type="button" class="gn-op" data-gop="${h.id}" aria-expanded="${op}" aria-label="${op ? 'Hide' : 'Show'} runs for ${esc(h.name)}" title="${op ? 'Hide' : 'Show'} each run"><span class="chev" aria-hidden="true"></span></button>`
       + `<button type="button" class="gn-l" data-gh="${h.id}">${esc(h.name)}</button>${notes ? `<div class="gn-x" title="${esc(notes)}">${esc(notes)}</div>` : ''}<div class="gn-pc">${genCounts(h.id)}</div></td>`
       + (one ? '' : `<td class="gn-site">${esc(facShort(h.site))}</td>`) + `<td class="gn-stp">${stage}<div>${next.run < T.run ? `<span class="gn-run">Review run ${next.run}</span>` : genDots(T)}</div></td>`
-      + `<td class="gn-now">${esc(T.say)}${trim}<div class="gn-wh">${esc(now ? counts : (M.harvested.n ? `${num(M.harvested.n)} harvested ${CM.short(M.harvested.last)}` : ''))}</div></td>`
+      + `<td class="gn-now">${item ? `${esc(item.why)}<div class="gn-wh">${next.code === 'start' ? '' : esc(T.say)}</div>` : esc(T.say)}${trim}<div class="gn-wh">${esc(now ? counts : (M.harvested.n ? `${num(M.harvested.n)} harvested ${CM.short(M.harvested.last)}` : ''))}</div></td>`
       + dateCell(h)
-      + `<td class="gn-owner"><b>${esc(next.owner)}</b><div class="gn-x">${esc(next.role)}</div></td><td class="gn-act">${genNextButton(h, next)}</td></tr>`
+      + `<td class="gn-owner"><b>${esc(next.owner)}</b><div class="gn-x">${esc(next.role)}</div></td><td class="gn-act">${item ? genVegButton(h, next, item) : genNextButton(h, next)}</td></tr>`
       + (op ? `<tr class="gn-rw"><td colspan="${cols}">${genRunLines(h, T)}</td></tr>` : '');
   };
   // Show follow-ups on earlier runs independently of the proposed run. Drafts are grouped by recipient.
@@ -17661,9 +17718,23 @@ function huntsParts(today) {
   let list = genUndoHTML('hunt');
   if (G.err === 'none') list += '<p class="muted">The pheno hunts aren\'t on the server yet. Ask Gianni.</p>';
   else if (G.err === 'read') list += '<p class="muted">Couldn\'t read the pheno hunts. Press Refresh.</p>';
-  if (G.hunts) list += `<div class="gn-tools" role="group" aria-label="Show hunts"><button type="button" class="btn" data-gact="allHunts" aria-pressed="${!calendar && !filtered}">All hunts · ${act.length}</button><button type="button" class="btn" data-gact="calendar" aria-pressed="${!!calendar}"><svg width="14" height="14" style="vertical-align:-2px;margin-right:5px" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="3" width="13" height="11.5" rx="2"/><path d="M1.5 6.5h13M5 1v4m6-4v4"/></svg>Calendar</button>`
+  if (G.hunts) list += `<div class="gn-tools" role="group" aria-label="Show hunts"><button type="button" class="btn" data-gact="allHunts" aria-pressed="${!calendar && !filtered && !team}">All hunts · ${act.length}</button>`
+    + (genWork() ? `<button type="button" class="btn" data-gact="vegTeam" aria-pressed="${!!team}">Nick &amp; Liz · ${veg.length}</button>` : '')
+    + `<button type="button" class="btn" data-gact="calendar" aria-pressed="${!!calendar}"><svg width="14" height="14" style="vertical-align:-2px;margin-right:5px" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="3" width="13" height="11.5" rx="2"/><path d="M1.5 6.5h13M5 1v4m6-4v4"/></svg>Calendar</button>`
     + (genWork() ? `<button type="button" class="btn" data-gact="drafts" aria-pressed="${!!filtered}">Drafts · ${drafts.length}</button>${filtered ? '<small>Messages ready to review · Nothing sent automatically</small>' : ''}` : '') + '</div>';
   if (calendar) return { sub, list: list + (G.hunts ? hcCalendar(act, TR, today, nexts) : ''), more: '' };
+  if (G.hunts && team) {
+    const waiting = act.filter(h => nexts.get(h.id).code === 'hold');
+    for (const h of waiting) if (genTagged(h.id)) setTimeout(() => genMetrcLoad(h.id), 0);
+    for (const h of veg) if (['mothers','tags'].includes(nexts.get(h.id).code) && !genTagged(h.id))
+      setTimeout(() => genMetrcLoad(h.id), 0);
+    list += `<div class="gn-veg-help">Open the purple action to update a record. Leave unknown details blank.${G.site || G.q ? ' <button class="lnk2" data-gact="vegClear">Clear filters</button>' : ''}</div>`;
+    if (waiting.length) list += genFold('vegChecks','Pending data checks', `${waiting.length} excluded from this count`,
+      waiting.map(h => `<div class="gn-veg-help"><button class="lnk2" data-gh="${h.id}">${esc(h.name)}</button> · ${esc(nexts.get(h.id).why)}</div>`).join(''));
+    if (visible.length) list += grouped(visible);
+    else list += `<p class="muted">${waiting.length ? 'Check pending records above or press Refresh.' : G.q || G.site ? 'No requests match these filters.' : 'No open requests for Nick &amp; Liz.'}</p>`;
+    return { sub, list, more: '' };
+  }
   if (G.hunts && !filtered) list += genCallList(act, today, TR);
   if (G.hunts) list += visible.length ? grouped(visible) : `<p class="muted" style="margin:0">${filtered ? 'No drafts for the current filters.' : G.q ? 'No active hunt matches.' : 'No active pheno hunts.'}</p>`;
   if (filtered) return { sub, list, more: '' };
@@ -17815,7 +17886,7 @@ function genHandoffPop(id, anchor) {
 }
 function huntPageHTML(id, today) {
   const G = S.gen, h = (G.hunts || []).find(x => x.id === id && !x.deleted_at), w = genWork();
-  const crumb = /&calendar\b/.test(location.hash) ? '<div class="gn-crumb"><button type="button" class="lnk2" data-gact="calendar">‹ Hunt calendar</button></div>' : '<div class="gn-crumb"><button type="button" class="lnk2" data-gpg="hunts">‹ Pheno hunts</button></div>';
+  const crumb = genPg().vegTeam && w ? '<div class="gn-crumb"><button type="button" class="lnk2" data-gpg="hunts">‹ Nick &amp; Liz</button></div>' : /&calendar\b/.test(location.hash) ? '<div class="gn-crumb"><button type="button" class="lnk2" data-gact="calendar">‹ Hunt calendar</button></div>' : '<div class="gn-crumb"><button type="button" class="lnk2" data-gpg="hunts">‹ Pheno hunts</button></div>';
   if (!h) return `<div class="rhead"><div>${crumb}<h1>Pheno hunt</h1></div></div>${genUndoHTML('hunt')}<p class="muted">${G.hunts ? 'No such pheno hunt here (it may have been removed, or be at another facility).' : G.err ? "Couldn't read the pheno hunts. Press Refresh." : 'Reading the hunt…'}</p>`;
   setTimeout(() => genMetrcLoad(id), 0);   // each pheno's Metrc (read again only when older than 2 minutes)
   const o = genCtx(), M = CM.huntMetrc(h, o), PM = genPM(h), T = genTrace(h, PM, true), P = (G.phenos || []).filter(p => p.hunt_id === id);
@@ -17825,8 +17896,8 @@ function huntPageHTML(id, today) {
   let x = `<div class="rhead"><div>${crumb}<h1>${esc(h.name)}</h1><div class="sub">${esc([siteName(h.site), h.status === 'active' ? 'Active' : 'Done', cross, h.popped ? `popped ${CM.wday(h.popped)}` : '', CM.germ(h) ? CM.germ(h).say : '', T.seed ? `${T.seed.plants} seedlings flowered` : ''].filter(Boolean).join(' · '))}</div></div><span class="grow"></span>`
     + (w ? `<button class="btn gn-main-edit" type="button" data-gact="hedit" data-id="${h.id}">${GEN_PEN} Edit hunt</button><button class="btn" type="button" data-gact="hstatus" data-id="${h.id}">${h.status === 'active' ? 'Mark done' : 'Mark active'}</button><button class="btn" type="button" data-gact="hdel" data-id="${h.id}">Remove</button>` : '') + '</div>';
   if (h.status === 'active') {
-    const next = genHandoff(h, T);
-    x += `<div class="gn-prompt"><span class="gn-state ${next.kind}">${esc(next.stage)}</span><b>${esc(next.owner)}</b><small>${esc(next.task)}</small>${genNextButton(h, next)}</div>`;
+    const next = genHandoff(h, T), item = w && genVegAction(h, next);
+    x += `<div class="gn-prompt"><span class="gn-state ${next.kind}">${esc(next.stage)}</span><b>${esc(next.owner)}</b><small>${esc(next.task)}</small>${item ? genVegButton(h,next,item) + `<button class="lnk2" type="button" data-gact="handoff" data-id="${h.id}">View draft</button>` : genNextButton(h, next)}</div>`;
   }
   for (const row of T.rows || []) if (row.source) x += `<div class="gn-prompt">${genLinkedTrimButton(h, row)}</div>`;
   x += genTreeHTML(h, T, w) + genStepsHTML(T);
@@ -17841,8 +17912,14 @@ function huntPageHTML(id, today) {
     if (!isFinite(at) || Date.now() - at > 7 * 3600e3) x += `<p class="warn" style="margin:8px 0 0">${isFinite(at) ? `Metrc's plant tags were last read ${esc(CM.glClock(at, Date.now()))}` : "Metrc's plant tags haven't been read yet"}</p>`;
   }
   if (w) {
-    const live = T.phenos, next = live.length ? Math.min(999, Math.max(...live.map(p => p.num)) + 1) : 1, to = Math.min(999, h.seeds && h.seeds >= next ? h.seeds : next);
-    x += `<div class="gn-add" id="gn-number"><label>Add phenos #<input type="number" id="gp-from" min="1" max="999" value="${next}"></label><label>to #<input type="number" id="gp-to" min="1" max="999" value="${to}"></label><button class="btn" type="button" id="gp-add" data-gact="pnum" data-id="${h.id}">Add numbers</button></div>`;
+    const next = T.phenos.length ? Math.min(999, Math.max(...T.phenos.map(p => p.num)) + 1) : 1;
+    const preview = genNumberPlan(P, String(next), String(next));
+    x += `<div class="gn-add" id="gn-number">
+      <small>Use the numbers on the labels. For one pheno, use the same number in both boxes. For gaps, add each group separately.</small>
+      <label>Add phenos #<input type="number" inputmode="numeric" id="gp-from" min="1" max="999" value="${next}"></label>
+      <label>to #<input type="number" inputmode="numeric" id="gp-to" min="1" max="999" value="${next}"></label>
+      <button class="btn" type="button" id="gp-add" data-gact="pnum" data-id="${h.id}" aria-describedby="gp-preview"${preview.ok ? '' : ' disabled'}>Add numbers</button>
+      <output id="gp-preview" for="gp-from gp-to" aria-live="polite" class="${preview.ok ? '' : 'warn'}">${esc(preview.text)}</output></div>`;
   }
   x += '<div class="pickmsg" id="gp-msg"></div>';
   if (gone.length || goneR.length) {
@@ -17928,6 +18005,43 @@ function genStepsHTML(T) {
   });
   return `<div class="panel"><h3>Order of operations <span class="gn-edit-key">${edit ? 'Choose a step to edit' : 'View only'}</span></h3><div class="gn-steps">${x}</div></div>`;
 }
+// Only physical labels identify a pheno. Match cult_pheno_number's active-row
+// skips, but never reuse a removed number and strand its original history.
+function genNumberPlan(phenos, first, last) {
+  const from = Number(first), to = Number(last);
+  if (![first, last].every(s => /^\d{1,3}$/.test(s)) || from < 1 || to < 1)
+    return {ok:false, text:'Enter a whole number from 1 to 999 in each box.'};
+  if (from > to) return {ok:false, text:'The last number must equal or exceed the first.'};
+  if (to - from >= 300) return {ok:false, text:'Choose up to 300 numbers at a time.'};
+  const live = new Set(), gone = new Set(), add = [], skip = [], removed = [];
+  for (const p of phenos) (p.deleted_at ? gone : live).add(p.num);
+  for (let i = from; i <= to; i++) (live.has(i) ? skip : gone.has(i) ? removed : add).push(i);
+  const labels = nums => {
+    const parts = [];
+    for (let i = 0; i < nums.length; i++) {
+      const start = nums[i];
+      while (nums[i+1] === nums[i] + 1) i++;
+      parts.push('#' + start + (start === nums[i] ? '' : '–#' + nums[i]));
+    }
+    return parts.join(', ');
+  };
+  if (removed.length) return {ok:false, text:`Removed earlier · ${labels(removed)}. Use Put back below to keep the original records, or choose another range.`};
+  if (!add.length) return {ok:false, text:`Already here · ${labels(skip)}. No numbers to add.`};
+  const text = `Will add ${add.length} ${add.length === 1 ? 'pheno' : 'phenos'} · ${labels(add)}` + (skip.length ? `. Skip existing ${labels(skip)}.` : '');
+  return {ok:true, text, from, to};
+}
+function genNumberPreview(input) {
+  const f = $('gp-from'), z = $('gp-to'), b = $('gp-add'), out = $('gp-preview');
+  if (!b || !f || !z || !out) return;
+  if (input === f && !z.dataset.range) z.value = f.value;
+  if (input === z) z.dataset.range = f.value === z.value ? '' : 'yes';
+  const plan = genNumberPlan((S.gen.phenos || []).filter(p => p.hunt_id === +b.dataset.id), f.value, z.value);
+  out.textContent = plan.text;
+  out.classList.toggle('warn', !plan.ok);
+  b.disabled = !plan.ok;
+  if (input) $('gp-msg').textContent = '';
+  return plan;
+}
 function genNumberFocus(note) {
   if (!genWork() || !$('gp-from')) return;
   $('gp-msg').textContent = note || '';
@@ -17949,7 +18063,7 @@ function genStepEdit(trigger, id = +trigger.dataset.hunt || genPg().hunt, anchor
     const note = step === 4 ? 'Choose the range to add. Existing numbers stay as they are.' : 'Add the pheno numbers first. Then choose a number to edit this step.';
     if (genPg().hunt === id) return genNumberFocus(note);
     G.numberTarget = {id, note};
-    location.hash = 'strains&hunt=' + id + (genPg().calendar ? '&calendar' : '');
+    location.hash = 'strains&hunt=' + id + (genPg().calendar ? '&calendar' : genPg().vegTeam ? '&vegTeam' : '');
     return;
   }
   const keepers = step === 11 ? row?.calls.filter(p => p.stage === 'keeper') || [] : [];
@@ -18138,7 +18252,7 @@ function genPhenoTable(h, T, w, today, PM) {
     const F0 = genRunFacts(T, 1, null);
     x += `<tr class="gn-rest"><td class="gn-pn">+${T.unnumbered}</td><td colspan="2">No number yet</td><td data-h="Flower">${seedF}</td><td data-h="Harvest">${seedH}</td>`
       + `<td data-h="Trim">${genSheetTrimHTML(F0.trim, F0.w)}</td><td data-h="Test">${genLabHTML(F0.test)}</td><td></td>`
-      + `<td>${w ? `<button class="btn" type="button" data-gact="pnumgo" data-to="${Math.min(999, sd.plants)}">Number them</button>` : ''}</td></tr>`;
+      + `<td>${w ? `<button class="btn" type="button" data-gact="pnumgo">Number them</button>` : ''}</td></tr>`;
   }
   return x + '</tbody></table></div>';
 }
@@ -18337,13 +18451,20 @@ function genSamePop(R, anchor) {
   inp.focus();
 }
 // write a hunt down, or change one (pre: what a new one starts with)
+// Check visible active records before saving. A separate start may share the same parents.
+function genHuntMatches(hunts, draft) {
+  const norm = s => CM.key(String(s || '').replace(/×/g,'x'));
+  const names = new Set([draft.name, ...draft.metrc].map(norm).filter(Boolean));
+  return hunts.filter(x => x.id !== draft.id && !x.deleted_at && x.status === 'active' && x.site === draft.site &&
+    [x.name,...(x.metrc || [])].some(n => names.has(norm(n))));
+}
 function genHuntForm(h, pre, anchor, focus) {
-  const v = h || pre || {}, mine = genSites(), sN = mine.map(s => s.name), site0 = v.site || S.gen.site || (mine[0] && mine[0].id) || '';
+  const v = h || pre || {}, mine = genSites(), sN = mine.map(s => s.name), site0 = v.site || S.gen.site || (mine.length === 1 ? mine[0].id : '');
   let status = v.status || 'active';
   genShow(`<h4><span>${esc(h ? `Edit ${h.name}` : 'New pheno hunt')}</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
     <div class="gn-form">
-      <label class="w">Cross<input type="text" id="hf-name" value="${esc(v.name || '')}" maxlength="80" autocomplete="off"></label>
-      ${mine.length > 1 ? `<label>Facility<input type="text" id="hf-site" list="hf-site-l" value="${esc(siteName(site0))}" data-ok="${esc(siteName(site0))}" autocomplete="off"></label><datalist id="hf-site-l">${sN.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>` : ''}
+      <label class="w">Cross<input type="text" id="hf-name" placeholder="Mom x Dad" required value="${esc(v.name || '')}" maxlength="80" autocomplete="off"></label>
+      ${mine.length > 1 ? `<label>Facility<input type="text" id="hf-site" list="hf-site-l" placeholder="Choose facility" required value="${site0 ? esc(siteName(site0)) : ''}" data-ok="${site0 ? esc(siteName(site0)) : ''}" autocomplete="off"></label><datalist id="hf-site-l">${sN.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>` : ''}
       <label>Seeds popped<input type="number" id="hf-seeds" value="${v.seeds || ''}" min="1" max="5000" step="1"></label>
       <label>Sprouted<input type="number" id="hf-up" value="${v.sprouted != null ? v.sprouted : ''}" min="0" max="5000" step="1"></label>
       <label>Popped on<input type="date" id="hf-pop" value="${esc(v.popped || '')}"></label>
@@ -18351,18 +18472,23 @@ function genHuntForm(h, pre, anchor, focus) {
       <label class="w">Metrc names, with commas between<input type="text" id="hf-metrc" value="${esc((v.metrc || []).join(', '))}" autocomplete="off"></label>
       <label class="w">Notes<textarea id="hf-notes" rows="3" maxlength="1000">${esc(v.notes || '')}</textarea></label>
     </div>
+    <div class="gn-veg-help">${h ? '' : 'Choose the facility and enter the cross. '}Leave unknown dates and counts blank. Add only verified Metrc names.</div>
+    <div id="hf-review" class="gn-ref" role="status" hidden></div>
     <div class="gn-acts"><button class="btn primary" type="button" id="hf-save">Save</button><button class="btn ghost" type="button" data-close>Cancel</button></div>
     <div class="pickmsg" id="hf-msg"></div>`, anchor, {wide:true});
-  const msg = $('hf-msg'), si = $('hf-site');
+  const msg = $('hf-msg'), si = $('hf-site'), review = $('hf-review');
+  let confirmed = '';
+  const resetReview = () => { confirmed = ''; review.hidden = true; $('hf-save').textContent = 'Save'; };
+  for (const input of $('pop').querySelectorAll('.gn-form input,.gn-form textarea')) input.addEventListener('input', resetReview);
   const sitePick = () => {
     if (!si) return site0;
     const p = pickFrom(sN, si.value);
-    if (!p) { msg.textContent = `"${si.value.trim()}" isn't one of your facilities. Kept ${si.dataset.ok}.`; si.value = si.dataset.ok; return null; }
+    if (!p) { msg.textContent = 'Choose a facility from the list before saving.'; return null; }
     si.value = p; si.dataset.ok = p; msg.textContent = ''; return mine.find(s => s.name === p).id;
   };
   if (si) { si.addEventListener('change', sitePick); si.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sitePick(); } }); }
   for (const b of $('pop').querySelectorAll('[data-hfst]')) b.addEventListener('click', e => {
-    e.stopPropagation(); status = b.dataset.hfst;
+    e.stopPropagation(); resetReview(); status = b.dataset.hfst;
     for (const y of $('pop').querySelectorAll('[data-hfst]')) y.setAttribute('aria-pressed', String(y.dataset.hfst === status));
   });
   $('hf-save').addEventListener('click', async e => {
@@ -18378,12 +18504,27 @@ function genHuntForm(h, pre, anchor, focus) {
     const p = { name: $('hf-name').value, site, seeds: seeds ? +seeds : null, sprouted: up ? +up : null, popped: CM.isDay(pop) ? pop : null, status,
       metrc: $('hf-metrc').value.split(',').map(x => x.trim()).filter(Boolean), notes: $('hf-notes').value };
     if (h) p.id = h.id;
+    const changed = h && site !== h.site;
+    const renamed = !h || changed || h.name !== p.name || JSON.stringify(h.metrc || []) !== JSON.stringify(p.metrc) || h.status !== status;
+    const matches = renamed && status === 'active' ? genHuntMatches(S.gen.hunts || [], p) : [];
+    const check = JSON.stringify([p, matches.map(x => x.id)]);
+    if ((changed || matches.length) && check !== confirmed) {
+      confirmed = check;
+      review.hidden = false;
+      review.innerHTML = (matches.length ? `<div>Possible duplicate at ${esc(siteName(site))}. Open the existing hunt to update it. Save separately only for a different start.</div>
+        ${matches.map(x => `<div><button class="lnk2" type="button" data-gh="${x.id}">Open ${esc(x.name)}${x.popped ? ' · '+esc(x.popped) : ''}</button></div>`).join('')}` : '')
+        + (changed ? `<div>This moves the hunt and all its phenos and runs from ${esc(siteName(h.site))} to ${esc(siteName(site))}.</div>` : '');
+      b.textContent = changed ? 'Confirm move' : h ? 'Confirm change' : 'Save separate hunt';
+      msg.textContent = '';
+      review.scrollIntoView({block:'nearest'});
+      return;
+    }
     b.disabled = true;
     const r = await genRpc('cult_hunt_save', { p }, msg);
     b.disabled = false;
     if (!r.ok) return;
     genPut('hunts', r.data); closePop();
-    if (!h && r.data && r.data.id) location.hash = `strains&hunt=${r.data.id}`; else genPatch();
+    if (!h && r.data && r.data.id) location.hash = `strains&hunt=${r.data.id}${genPg().vegTeam ? '&vegTeam' : ''}`; else genPatch();
     genLoad(true);
   });
   ($(focus || anchor?.dataset.focus || 'hf-name') || $('hf-name')).focus();
@@ -18446,14 +18587,16 @@ const genPickWire = (inp, list, msg, what, fn) => {
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f(inp, list, msg, what); } });
 };
 // a typed Metrc tag: the one plant on the list whose tag ends in what was typed (its last digits), else a whole tag (24 letters
-// and numbers from 1A4), else refused (the last one kept)
+// and numbers from 1A4). Keep unmatched text visible and block Save until it is corrected or cleared.
 function genTagIn(inp, list, msg, what) {
-  const t = inp.value.replace(/\s+/g, '').toUpperCase(), was = inp.dataset.ok || '';
+  const t = inp.value.replace(/\s+/g, '').toUpperCase();
+  inp.removeAttribute('aria-invalid');
   if (!t) { inp.value = ''; inp.dataset.ok = ''; msg.textContent = ''; return ''; }
   const m = /^1A4[0-9A-Z]{21}$/.test(t) ? [t] : t.length >= 3 ? list.filter(x => x.tag.endsWith(t)).map(x => x.tag) : [];
   if (m.length === 1) { inp.value = m[0]; inp.dataset.ok = m[0]; msg.textContent = ''; return m[0]; }
-  msg.textContent = m.length > 1 ? `${m.length} ${what} tags on the list end in ${t}. Type more of it.` : `No ${what} tag on the list ends in ${t}, and it isn't a whole Metrc tag. Kept ${was ? '…' + was.slice(-6) : 'none'}.`;
-  inp.value = was; return null;
+  msg.textContent = m.length > 1 ? `${m.length} ${what} tags end in ${t}. Enter more characters.` : `No unique ${what} tag matches. Check the label or enter the full 24-character tag.`;
+  inp.setAttribute('aria-invalid', 'true');
+  return null;
 }
 // a pheno's smoke test and its call, the way Carlos keeps his pheno log (Gianni, 2026-12-11: "carlos sent me this, we should save
 // the data, this is what the call section will look like"): its weight, five scores 1 to 5 in half points (out of 25), notes on
@@ -18547,7 +18690,7 @@ function genScoreForm(p, anchor, want) {
 }
 // a pheno: its call and the day of it, its seedling's Metrc tag, the day its clones were cut and where its mom lives, its notes,
 // the strain it became and its runs
-function genPhenoForm(p, anchor, focus) {
+function genPhenoForm(p, anchor, focus, tagRequest) {
   const G = S.gen, h = (G.hunts || []).find(x => x.id === p.hunt_id), today = CM.todayLA();
   const rs = (G.runs || []).filter(r => r.pheno_id === p.id && !r.deleted_at).sort((a, b) => a.run - b.run);
   const locs = genLocs(h, 'mom', p.mom_loc), s = p.strain_id != null && (G.strains || []).find(x => x.id === p.strain_id);
@@ -18562,6 +18705,39 @@ function genPhenoForm(p, anchor, focus) {
   const optL = x => [x.location, x.phase === 'harvested' ? `harvested ${CM.short(x.harvested)}` : x.phase === 'destroyed' ? `destroyed ${CM.short(x.destroyed)}`
     : x.phase === 'flowering' && !MOM.test(x.location || '') && CM.isDay(x.flowering) ? `in flower since ${CM.short(x.flowering)}` : CM.isDay(x.planted) ? `planted ${CM.short(x.planted)}` : ''].filter(Boolean).join(' · ');
   const opts = L => L.map(x => `<option value="${esc(x.tag)}">${esc(optL(x))}</option>`).join('');
+  if (tagRequest) {
+    // A targeted tag save must not rewrite another user's evaluation, notes or dates.
+    const inputs = [['tag', 'Seedling', 'pf-tag', seedL], ['mom_tag', 'Mom', 'pf-mtag', momL]]
+      .filter(([k]) => !p[k] && (k === 'mom_tag' || tagRequest !== 'mothers'));
+    if (!inputs.length || !genWork() || !h || h.deleted_at || p.deleted_at) return;
+    genShow(`<h4><span>${esc(h.name)} #${p.num}</span><button type="button" class="btn ghost" data-close aria-label="Close">×</button></h4>
+      <div class="gn-veg-help">${esc(siteName(h.site))} · Check the number on the physical label.</div>
+      <div class="gn-form">${inputs.map(([,name,id,list]) => `<label class="w">${name}'s Metrc tag<input id="${id}" list="${id}-l" maxlength="40" autocomplete="off" placeholder="Last characters or full tag"><datalist id="${id}-l">${opts(list)}</datalist></label>`).join('')}</div>
+      <p class="gn-veg-help">Type at least 3 ending characters. Check the full match before saving. If there’s no match, use the full tag.</p>
+      <div id="pf-msg" class="pickmsg" role="status"></div>
+      <div class="gn-acts"><button class="btn primary" type="button" id="pf-save">Save</button><button type="button" class="btn" data-close>Cancel</button></div>`,anchor,{wide:true});
+    const msg = $('pf-msg');
+    for (const [,name,id,list] of inputs) genPickWire($(id),list,msg,name.toLowerCase(),genTagIn);
+    $(focus)?.focus();
+    $('pf-save').onclick = async e => {
+      e.stopPropagation();
+      if (!genWork()) return;
+      const b = e.currentTarget, update = {id:p.id};
+      for (const [k,name,id,list] of inputs) {
+        const value = genTagIn($(id),list,msg,name.toLowerCase());
+        if (value === null) { $(id).focus(); return; }
+        if (value) update[k] = value;
+      }
+      if (!update.tag && !update.mom_tag) { msg.textContent = 'Enter a tag or cancel to leave this open.'; return; }
+      if ((update.tag || p.tag) && (update.tag || p.tag) === (update.mom_tag || p.mom_tag)) { msg.textContent = 'The seedling and mom need different tags.'; return; }
+      b.disabled = true;
+      const result = await genRpc('cult_pheno_save', {p:update}, msg);
+      b.disabled = false;
+      if (!result.ok) return;
+      genPut('phenos', result.data); closePop(); renderStrains(); genLoad(true); genMetrcLoad(h.id, true);
+    };
+    return;
+  }
   // what Metrc has of it now
   const pm = M && (p.tag || p.mom_tag) ? CM.phenoMetrc(p, M, { rooms: S.allRooms || S.rooms, hunt: h, strains: G.strains || [], codes: S.codes }) : null;
   const rn = loc => { const r = (S.allRooms || S.rooms).find(y => M && (M.licenses || []).includes(y.license) && y.metrc_location === loc); return r ? r.name : loc; };
@@ -18580,6 +18756,7 @@ function genPhenoForm(p, anchor, focus) {
       <label>Mom kept in<input type="text" id="pf-mom" list="pf-mom-l" value="${esc(p.mom_loc || '')}" data-ok="${esc(p.mom_loc || '')}" placeholder="A Metrc location" autocomplete="off"></label>
       <label>Mom's Metrc tag<input type="text" id="pf-mtag" list="pf-mtag-l" value="${esc(p.mom_tag || '')}" data-ok="${esc(p.mom_tag || '')}" maxlength="40" placeholder="Its last digits, or 1A4…" autocomplete="off" spellcheck="false"></label>
       <label class="w">Notes<textarea id="pf-notes" rows="2" maxlength="1000">${esc(p.notes || '')}</textarea></label>
+      <div class="w gn-veg-help">Enter at least 3 ending characters and check the full match, or type the whole tag. Leave unknown tags blank.</div>
     </div><datalist id="pf-mom-l">${locs.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><datalist id="pf-tag-l">${opts(seedL)}</datalist><datalist id="pf-mtag-l">${opts(momL)}</datalist>
     <div class="gn-pfx">${mtLine ? `<span>Metrc</span><div class="gn-mt">${esc(mtLine)}</div>` : ''}<span>Became</span><div>${s ? esc(s.name) : 'Not linked'} <button type="button" class="lnk2" id="pf-link">${s ? 'Change' : 'Link a strain'}</button></div>
       <span>Runs</span><div>${rs.map(r => `<div>${esc(runLine(r))} <button type="button" class="lnk2" data-pfrun="${r.id}">Edit</button></div>`).join('') || '<div class="muted">None written down</div>'}<button type="button" class="lnk2" id="pf-addrun" style="margin-left:0">Add run</button></div></div>
@@ -18607,9 +18784,9 @@ function genPhenoForm(p, anchor, focus) {
     const b = e.currentTarget, mom = genPickIn(mi, locs, msg, 'a location');
     if (mom === null) return;
     const tag = genTagIn(ti, seedL, msg, 'seedling');
-    if (tag === null) return;
+    if (tag === null) { ti.focus(); return; }
     const mtag = genTagIn(mti, momL, msg, 'mom');
-    if (mtag === null) return;
+    if (mtag === null) { mti.focus(); return; }
     if (tag && tag === mtag) { msg.textContent = "The mom's tag is the seedling's own tag."; return; }
     const called = ci.value, cloned = $('pf-cloned').value;
     if ((called && !CM.isDay(called)) || (cloned && !CM.isDay(cloned))) { msg.textContent = 'Pick a day.'; return; }
@@ -18711,9 +18888,9 @@ document.addEventListener('click', async e => {
   const t = e.target.closest && e.target.closest('[data-gpg],[data-gs],[data-gh],[data-gop],[data-gsort],[data-gfold],[data-gact]');
   if (!t || !($('view-room').contains(t) || $('pop').contains(t))) return;
   const G = S.gen, msg = $('gn-msg') || $('gp-msg');
-  if (t.dataset.gpg) { const want = t.dataset.gpg === 'hunts' ? 'strains&hunts' : 'strains'; if (location.hash.slice(1) !== want) location.hash = want; return; }
+  if (t.dataset.gpg) { const want = t.dataset.gpg === 'hunts' ? (genPg().hunt && genPg().vegTeam ? 'strains&hunts&vegTeam' : 'strains&hunts') : 'strains'; if (location.hash.slice(1) !== want) location.hash = want; return; }
   if (t.dataset.gs) { e.stopPropagation(); genStrainPop(t.dataset.gs, t); return; }
-  if (t.dataset.gh) { closePop(); location.hash = `strains&hunt=${t.dataset.gh}${genPg().calendar ? '&calendar' : ''}`; return; }
+  if (t.dataset.gh) { closePop(); location.hash = `strains&hunt=${t.dataset.gh}${genPg().calendar ? '&calendar' : genPg().vegTeam ? '&vegTeam' : ''}`; return; }
   if (t.dataset.gop) {
     // a Set of ids: kept as a new set, never a table write
     const v = +t.dataset.gop, ids = t.dataset.gop === 'all' ? String(t.dataset.ids || '').split(',').map(Number).filter(i => i > 0) : [v];
@@ -18772,9 +18949,21 @@ document.addEventListener('click', async e => {
     genPatch();
     $('gn-list').querySelector(`[data-gact="${a}"]`)?.focus({preventScroll:true}); return;
   }
+  if (a === 'vegFix') { e.stopPropagation(); genVegFix(t,id); return; }
+  if (a === 'vegClear' && genWork()) {
+    G.site = G.q = '';
+    try { localStorage.removeItem('cult.genSite'); } catch (err) { /* this visit only */ }
+    renderStrains(); return;
+  }
+  if (a === 'vegTeam' && genWork()) {
+    G.onlyDrafts = false;
+    if (genPg().calendar) hcKeep();
+    location.hash = 'strains&hunts&vegTeam';
+    return;
+  }
   if (a === 'allHunts' || a === 'drafts') {
     G.onlyDrafts = a === 'drafts';
-    if (genPg().calendar) { hcKeep(); location.hash = 'strains&hunts'; return; }
+    if (genPg().calendar || genPg().vegTeam) { hcKeep(); location.hash = 'strains&hunts'; return; }
     genPatch();
     $('gn-list').querySelector(`[data-gact="${a}"]`)?.focus({preventScroll:true}); return;
   }
@@ -18799,9 +18988,8 @@ document.addEventListener('click', async e => {
     e.stopPropagation();
     const r = id ? (G.runs || []).find(x => x.id === id) : null, p = (G.phenos || []).find(x => x.id === (r ? r.pheno_id : +t.dataset.p));
     if (p && !p.deleted_at && (!id || (r && !r.deleted_at))) genRunForm(p, r, t, +t.dataset.run || null, t.dataset.focus);
-  } else if (a === 'pnumgo') {   // the seedlings with no number: #1 to the seedling run's plants (numbers there already are skipped)
-    const f = $('gp-from'), z = $('gp-to');
-    if (f && z) { f.value = '1'; z.value = t.dataset.to; $('gp-add').focus(); $('gp-msg').textContent = `Add #1 to #${t.dataset.to}: the numbers already there stay as they are.`; }
+  } else if (a === 'pnumgo') {
+    genNumberFocus();
   } else if (a === 'hrestore') {
     const H = G.hist, ed = H && (H.rows || []).find(x => x.id === id);
     if (!ed) return;
@@ -18834,13 +19022,13 @@ document.addEventListener('click', async e => {
     t.disabled = false;
     if (ok) { if (a === 'undo') G.undo = null; if (genPg().hunt) renderStrains(); else genPatch(); genLoad(true); genMtSoon(); }
   } else if (a === 'pnum') {
-    const f = Math.floor(+$('gp-from').value), z = Math.floor(+$('gp-to').value), m = $('gp-msg');
-    if (!(f >= 1 && z >= f && z <= 999)) { m.textContent = 'Pick numbers from 1 to 999, the first no bigger than the last.'; return; }
-    if (z - f >= 300) { m.textContent = 'Up to 300 at a time.'; return; }
-    t.disabled = true;
-    const r = await genRpc('cult_pheno_number', { p_hunt: id, p_from: f, p_to: z }, m);
-    t.disabled = false;
-    if (!r.ok) return;
+    const m = $('gp-msg'), before = $('gp-preview').textContent, plan = genNumberPreview();
+    if (!plan?.ok) return;
+    if (before !== plan.text) { m.textContent = 'The list changed. Check the numbers again.'; return; }
+    const f = $('gp-from'), z = $('gp-to');
+    f.disabled = z.disabled = t.disabled = true;
+    const r = await genRpc('cult_pheno_number', { p_hunt: id, p_from: plan.from, p_to: plan.to }, m);
+    if (!r.ok) { f.disabled = z.disabled = t.disabled = false; return; }
     while (S.gen.busy) await new Promise(ok => setTimeout(ok, 100));   // a read already going may predate the new numbers
     await genLoad(true); renderStrains();
     const m2 = $('gp-msg'); if (m2) m2.textContent = r.data ? `Added ${r.data} pheno${r.data === 1 ? '' : 's'}.` : 'Those numbers are all there already.';
@@ -18864,6 +19052,7 @@ document.addEventListener('change', async e => {
   }
 });
 document.addEventListener('input', e => {
+  if (e.target.id === 'gp-from' || e.target.id === 'gp-to') { genNumberPreview(e.target); return; }
   if (!S.strainsPg || S.room || !e.target.closest || !e.target.closest('[data-genf="q"]')) return;
   S.gen.q = e.target.value;
   genPatch();
