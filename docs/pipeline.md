@@ -624,3 +624,19 @@ launch. The check fails if one of the three pieces is missing.
   when the tab opens and `{source:'pipeline', type:'refresh'}` for Refresh. The frame shows only
   after it has answered; with no answer in 12 seconds (an old BA build) the page drops it and offers
   a link to the BA app, so the whole BA app never shows inside the pipeline.
+- **Batch V2 packaging forecast** (2026-12-15, beta, read only). The lot canvas stays the default.
+  Open Packaging forecast beside it or use `?beta#view=batches2&forecast=1`. The daily timeline and the
+  13-week summary show closing quantities, incoming supplies, crew hours and output. Selecting a date
+  or component shows the math. What if changes crew size or one delivery in memory only.
+  - PACK reads a copy of the schedule, including multiline strain, size and quantity notes. ACT folds
+    repeat lists. Batch counts take precedence. Tracker output beyond those counts is spread over open
+    strain targets for the format. Five-pack production is sticks divided by five. Jar weights and sample
+    quantities missing from the plan use historical batch sizes, marked as estimates.
+  - Direct production rates use the previous 90 days. Typical crew and hours come from the most recent
+    20 production shifts. The shared hours go to the earliest deadlines, divided across tied formats by
+    remaining person-hours. Work only spends parts and time when it can run on a listed date.
+  - OH supplies the pooled DISTRO SUPPLY counts, per-strain parts, incoming Order Tracker quantities
+    and estimated flower inflows. PACK applies consumption once. A matching full untested Distru
+    pre-roll quantity is assumed staged for a near-term run and can be excluded in What if. It never
+    proves the packaging task is complete. Missing counts and unmapped orders are disclosed. Dates
+    beyond the schedule carry forward stock and known deliveries without inventing packaging work.

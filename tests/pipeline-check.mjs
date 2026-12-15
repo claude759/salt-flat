@@ -3546,5 +3546,64 @@ if (realPipe) {
     assert.ok(/'late'/.test(fC) && /'overdue'/.test(fC) && /may already be counted there/.test(fC) && /counted as landing tomorrow/.test(fC) && /isn't set on the Admin page yet/.test(fC) && /the orders counted are from the copy read/.test(fC) && !/<select/.test(fA), "the can't-tell list says what isn't counted, and why; no plain select");
     console.log(`on hand packaging: ${PK.kinds.length} unit types from the supply tab's rows, ${A.items.length} parts on the way from ${new Set(A.items.map(x => x.inv)).size} orders (ocean ${tr.days('ocean')} days, every transport ${tr.all.days}); ${PK.cant.length} things it can't count are said`);
   }
+  // Batch V2 forecast. A synthetic shared shift, repeated multi-line targets and one incoming order.
+  {
+    const source = html.split('/* ===== PACK FORECAST MODEL START =====')[1].split('/* ===== PACK FORECAST MODEL END ===== */')[0];
+    const FC = new Function('PIPE', 'ACT', 'OH', '/*' + source + '; return PACK;')(PIPE, ACT, OH);
+    const today = '2026-03-10', date = i => PIPE.addDays(today, i);
+    const item = { type: 'prerolls', title: 'PREROLLS FOR MAR', notes: ['Alpha - 1G - 100\nAlpha - 5PK - 100'], lines: [] };
+    const weeks = [{ days: [0, 1, 3].map(i => ({ date: date(i), items: [item] })) }];
+    const labor = (offset, task, packaged) => ({ work_date: date(offset), task, hours: 5, people: 2, packaged });
+    const tasks = [labor(-10, '5pk produced (rec)', 500), labor(-8, '1g pre-roll produced (rec)', 100),
+      labor(-7, '1g pre-roll labeled (rec)', 999), labor(-6, '3.5g jar packed (void)', 888), labor(-5, 'break', 777)];
+    const act = ACT.build(FC.schedule(weeks), tasks, [], today, BAT.statusKey);
+    assert.equal(item.lines.length, 0, 'forecast reads a copy of the schedule, leaving edit targets alone');
+    const sup = [['Preroll Papers - 5pk', 125], ['Preroll Jar - 5pk', 120], ['Preroll Lid - 5pk', 120],
+      ['Alpha - 5pk - Preroll Label', 120], ['Preroll Papers - 1g', 160]].map(([name, total]) => ({ name, total }));
+    const orders = [{ kind: '5pk', key: '', part: 'cones', day: date(1), n: 500 }];
+    const input = { today, pk: { sup, orders, late: [] }, est: {}, rows: [], fl: { stock: [{ lab: 'pass', key: 'ALPHA', lb: 3 }] } };
+    const m = FC.prepare(input, act), sim = FC.simulate(m);
+    const p = m.byId.get('5pk|cones|'), lid = m.byId.get('5pk|lid5|');
+    const day = (d, kind) => sim.days[d].work.find(w => w.j.kind === kind);
+    assert.deepEqual([m.jobs.length, m.pace.crew, m.pace.perHead, m.pace.rates['5pk'].rate, m.pace.shifts], [2, 2, 5, 10, 2]);
+    assert.deepEqual([day(0, '5pk').n, day(0, '1g').n, day(0, '5pk').blockers[0], sim.days[0].used], [25, 75, p, 10],
+      'the other format uses time released by a shortage, with one crew budget');
+    assert.equal(sim.series.get(lid)[0].end, 95, 'blocked demand spends no other components');
+    assert.deepEqual(sim.left, [0, 0], 'a delivery before the next shift covers the rest, no repeated demand');
+    const v = FC.amounts(sim.series.get(p)[1], true);
+    assert.deepEqual([v.before, v.incoming, v.used, v.end].map(n => n * p.mult), [0, 500, 375, 125], 'pre-roll supply receipts appear in the same units as closing stock');
+    const moved = FC.simulate(m, { part: p.id, replace: 0, date: date(2), qty: 250 });
+    assert.deepEqual([moved.days[1].blocked, moved.days[2].budget, moved.days[3].work[0].n, moved.left[0]], [7.5, 0, 50, 25],
+      'a moved delivery lands once, even on a day off, and cannot power an unscheduled shift');
+    assert.equal(FC.simulate(m, { crew: 0 }).left[0], 100);
+    assert.deepEqual(FC.simulate(m).left, sim.left, 'simulations never write back');
+    const even = FC.simulate(m, { part: p.id, date: today, qty: 500 });
+    assert.deepEqual(even.days[0].work.map(w => w.n), [50, 50], 'equal effort and deadline split the hours evenly');
+    for (const run of [sim, moved, even]) {
+      for (const d of run.days) assert.ok(d.used >= 0 && d.used + d.blocked <= d.budget + 1e-7);
+      for (const series of run.series.values()) for (const row of series) for (const pre of [false, true]) {
+        const a = FC.amounts(row, pre);
+        assert.ok(a.end >= 0 && Math.abs(a.before + a.incoming - a.used - a.end) < 1e-7, 'every daily balance reconciles');
+      }
+    }
+    const credited = ACT.build(FC.schedule(weeks), [...tasks, labor(-1, '5pk produced (rec)', 150)], [], today, BAT.statusKey);
+    const staged = FC.prepare({ ...input, fl: { stock: [] }, rows: [{ src: 'distru', kind: '5pk', strain: 'Alpha', testing: true, lab_state: 'NOT_TESTED', qty: 100 }] }, credited);
+    assert.deepEqual([staged.jobs[0].qty, staged.jobs[0].staged, FC.simulate(staged).left[0], FC.simulate(staged, { looseOnly: true }).left[0]], [70, 70, 0, 70],
+      'untested records can cover inputs, while only recorded production reduces scheduled packaging');
+    const noPace = FC.prepare(input, ACT.build(FC.schedule(weeks), [], [], today, BAT.statusKey));
+    assert.deepEqual(FC.simulate(noPace).left, [100, 100], 'no labor history never invents production');
+    const wait = FC.prepare({ ...input, fl: { turn: 2, stock: [{ key: 'ALPHA', lab: 'pend', lb: 2 }] } }, act);
+    const flow = FC.simulate(wait).series.get(wait.byId.get('flower|ALPHA'));
+    assert.ok(flow[2].incoming < 2 && Math.abs(flow[2].incoming - flow[1].pending) < 1e-7, 'flower consumed before release cannot return as cleared stock');
+    const jarWeeks = [{ days: [1, 3].map(i => ({ date: date(i), items: [{ type: 'jars', title: 'Package to jars', lines: [{ strain: 'ALPHA', lbs: 1 }] }] })) }];
+    const jars = ACT.build(jarWeeks, [labor(-8, '3.5g jar packed (rec)', 200)], [], today, BAT.statusKey);
+    const arrival = FC.prepare({ ...input, fl: { stock: [], share: { A: 1 }, turn: 2, tests: { ALPHA: [date(1)] },
+      trims: [{ site: 'A', end: date(1), lb: 2, moved: 0, strains: [{ key: 'ALPHA', lb: 2 }] }] } }, jars);
+    const result = FC.simulate(arrival);
+    assert.deepEqual([result.days[1].work[0].n, result.days[3].work[0].n, result.left[0]], [0, Math.round(ACT.JARS_PER_LB), 0],
+      'a trim does not count as jar-ready until its projected lab release');
+    assert.ok(html.includes('data-pf-tab="pack"') && html.includes("p.get('forecast') === '1'") && html.includes("pfLoad('refresh')"));
+    console.log('Batch V2 packaging forecast: schedules, shared crew, conversions, scenarios, receipts and projected lab releases verified');
+  }
 }
 console.log('pipeline-check: all checks passed');
