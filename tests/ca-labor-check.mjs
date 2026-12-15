@@ -241,6 +241,34 @@ say(/<select id="reportSel">[\s\S]*?<option value="billing">[\s\S]*?<\/select>/.
   }
 }
 
+// 5e. every packaging task lands in its own Labor/Packaging column at the right weight, and the table's header, cells
+// and group lines agree (14g pouch added 2026-12-15)
+{
+  const cut = (from, to) => { const i = src.indexOf(from), j = src.indexOf(to, i); return i < 0 || j < 0 ? '' : src.slice(i, j); };
+  const code = ['const LP_UNIT_COLS', 'const PRODUCTS = ['].map((f, i) => cut(f, ['const PRODUCTS = [', '/* ---- size corrections'][i])).join('\n')
+    + cut('function productFor(lo)', '/* ================= formatting') + cut('function taskRank(lo)', '/* ============ in-app task entry')
+    + cut('const TASK_TYPES = [', 'const NONPACK') + cut('function lpColFor(lo)', '// the last imported sheet day');
+  let err = '', o = null;
+  try {
+    o = vm.runInNewContext(code + `;({ cols: LP_UNIT_COLS, all: LP_ALL_COLS.length, types: TASK_TYPES, map: TASK_TYPES.map(t => lpColFor(t.toLowerCase())),
+      ranks: TASK_TYPES.map(t => taskRank(t.toLowerCase())), grams: gramsFor('14g pouch packed (rec)'), small: gramsFor('3.5g pouch packed (void)'),
+      day: (d => (lpRecalc(d), d))({ pouch14_pack: 454, pouch14_label: 227 }) })`, {});
+  } catch (e) { err = String(e.message); }
+  say(!err && JSON.stringify(o.map) === JSON.stringify(o.cols) && o.ranks.every((r, i) => r === i),
+    'every task type has its own units column, in the table\'s order' + (err ? ': ' + err : ''));
+  say(!err && o.grams === 14 && o.small === 3.5 && o.day.tot_rec_pack === 454 && o.day.lbs_rec_pack === 14 && o.day.lbs_rec_label === 7 && !o.day.tot_void_pack,
+    '14g pouches weigh 14 g each and count as rec');
+  const head = cut('<table id="lpTable">', '</thead>'), [r1, r2] = head.split('</tr>');
+  const spans = [...(r1 || '').matchAll(/colspan="(\d+)"/g)].map(m => +m[1]), width = spans.reduce((a, b) => a + b, 0) + 2;
+  const ends = spans.reduce((a, n) => [...a, (a.at(-1) || 0) + n], []);
+  const css = cut('/* Labor / Packaging pivot */', '#lpTable tr.dayhead td');
+  const body = [...css.matchAll(/tbody td:nth-child\((\d+)\)/g)].map(m => +m[1]), sub = [...css.matchAll(/th:nth-child\((\d+)\)/g)].map(m => +m[1]);
+  say(!err && width === o.all + 2 && ((r2 || '').match(/<th>/g) || []).length === o.all
+    && JSON.stringify(sub) === JSON.stringify(ends) && JSON.stringify(body) === JSON.stringify([1, ...ends.slice(0, -1).map(n => n + 1)])
+    && (src.match(new RegExp('colspan="' + width + '"', 'g')) || []).length === 2,
+    `Labor/Packaging table: ${width} columns in the header, the rows and the group lines`);
+}
+
 // 5d. paged loads order by a unique key, so a page boundary cannot skip or repeat a row
 const fa = grab(/^async function fetchAll\(table, orderCol\)\{/m) || '';
 say(/q = q\.order\(key\)/.test(fa) && /const FETCH_KEY = \{ packaging_notes: 'work_date', packaging_units_days: 'work_date' \};/.test(src),
