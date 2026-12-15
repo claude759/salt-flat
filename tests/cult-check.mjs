@@ -3349,9 +3349,25 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     harvest:'2027-03-20',a:'2027-03-30',z:'2027-03-31'},before(4));
   ok(plan.dates[10].day==='2027-04-03' && Object.values(plan.dates).every(x=>x.kind==='Preview'),
     'the preview label carries through every projected stage');
-  ok(html.includes('aria-current="step"') && html.includes('data-hc="step"') &&
-    html.includes('hcStepDetails(t)') && html.includes('hcSteps(h.id,run)') && html.includes('hcSteps(r.id,r.run,r.forecast)'),
-    'steps are visible beside runs and expanded results, with a keyboard-accessible detail view');
+  const items=[{x:160,width:70},{x:40,width:110},{x:40,width:110},{x:61,width:125}];
+  assert.deepEqual(CM.huntBubbleLayout(items).map(b=>[b.x,b.lane]),[[40,0],[40,1],[61,2],[160,0]],
+    'same-day and nearby steps stack without shifting the date, then reuse the first available row'); n++;
+  const timeline=new Function('CM','HC','esc','otTw','mon','genTrimDate',
+    html.slice(html.indexOf('const hcKind ='),html.indexOf('function hcNext('))+
+    html.slice(html.indexOf('function hcOrigin('),html.indexOf('const hcByline ='))+
+    html.slice(html.indexOf('function hcTimeline('),html.indexOf('function hcLane('))+
+    html.slice(html.indexOf('function hcDates('),html.indexOf('function hcPanel('))+
+    ';return hcTimeline;')(CM,{slots:[]}, String, t=>t.length*6, String, String);
+  const dots=timeline({...crop,id:21,run:2,name:'Example',flow:{...flowering,recorded:{3:['2026-08-05'],5:['2026-09-28']}},
+    forecast:due},0,'2026-08-01',20,today);
+  ok(dots.includes('data-step="3" data-day="2026-08-05"') && dots.includes('data-step="5" data-day="2026-09-28"') &&
+    dots.includes('data-step="6" data-day="2026-10-31"') && dots.includes('aria-current="step"') &&
+    dots.includes('data-step="7" data-day="2026-12-30"') && dots.includes('data-step="8" data-day="2027-01-09"') &&
+    dots.includes('data-step="10" data-day="2027-01-12"') && !dots.includes('data-step="9"') &&
+    !dots.includes('data-step="4"'), 'only date-backed hunt steps become clickable timeline bubbles, including next year');
+  ok(!html.includes('class="hc-steps"') && html.includes('data-hc="steps"') && html.includes('hcStepDetails(b,anchor)') &&
+    html.includes('hcSteps(h.id,run)') && html.includes('hcSteps(r.id,r.run)'),
+    'the pinned stage opens every step and its editor without a repeated strip');
 }
 // A run needs its own room evidence. Projections never insert assignments into hunt or room records.
 {

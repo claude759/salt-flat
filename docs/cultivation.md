@@ -1478,11 +1478,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   follows Overview’s Next dates with one row per hunt run. Facility and search apply to Upcoming, Room dates,
   No dates and Past runs. A cross opens its hunt, a day or week lists milestones, and a stage opens its dates,
   sources and current handoff. The chart uses LA dates, with Days and Weeks, a Today marker and pinned labels.
-  - Keep all 11 numbered hunt steps visible beneath each run as the dates scroll. Use the same records as
-    Order of operations. Steps 1 to 5 belong to the hunt. Flower through Keeper belong to the displayed run,
-    including when viewing earlier scores. Distinguish waiting for a room from being in flower at step 6.
+  - Show the numbered steps as clickable bubbles on the timeline (2026-12-15). Put each on its known
+    start date, stack close dates vertically and keep ongoing veg or flower visible as dates scroll.
+    Projected steps have dashed outlines. The pinned stage opens the full list of 11 steps for that run,
+    including undated steps. Keep that list available in No dates and By run. Room dates has no assigned hunt.
+    Use the same records as Order of operations. Steps 1 to 5 belong to the hunt. Flower through Keeper
+    belong to the displayed run. Distinguish waiting for a room from being in flower at step 6.
     A step opens its details and known dates. A preview or a scheduled date cannot complete a step.
-    Show the steps on Upcoming, Past runs, No dates and expanded evaluations. Room dates has no assigned hunt.
   - Today's evaluations opens above Upcoming. Give each visible pheno and run its own result, including
     multiple runs scored today for the same number. Show the cross, facility, run, number, decision and
     score. Open the matching scorecard and original sheet. A score on a different run from the decision
