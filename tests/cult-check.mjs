@@ -3075,6 +3075,41 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     html.includes('data-open-trim') && html.includes('data-trim-line') && html.includes('data-link-trim') &&
     html.includes('const edit = draft && !partial') && !pop.includes('genRpc'), 'opening a sheet, selecting a row, saving the link and copying a draft are distinct actions');
 }
+// Editing the detail page must keep the selected number and actual run, even with gaps.
+{
+  const a = {id:10,num:3,stage:'keeper'}, b = {id:11,num:4,stage:'rerun'}, c = {id:12,num:9,stage:'kill'};
+  const steps = CM.HUNT_STEPS.map(([k,title], i) => ({k,title,step:i+1,status:'done',say:title,sub:''}));
+  const row = (n,phenos,calls) => ({n,phenos,calls,label:'',steps:steps.slice(5,10),keeper:steps[10]});
+  const T = {steps,phenos:[a,b,c],reruns:[b],run:4,group:'wait',rows:[row(1,[],[a,b]),row(2,[c],[c]),row(4,[],[])]};
+  ok(CM.huntRunSamples(T,1).length===3 && CM.huntRunSamples(T,2).map(p=>p.id).join()==='12' &&
+    !CM.huntRunSamples(T,3).length && CM.huntRunSamples(T,4).map(p=>p.id).join()==='11',
+    'seedlings, earlier records and the waiting rerun have distinct sets of editable numbers');
+  const renderSteps = new Function('T','genWork','esc',html.slice(html.indexOf('const GEN_PEN ='),html.indexOf('function genNumberFocus('))+';return genStepsHTML(T)');
+  const edit = renderSteps(T,()=>true,String), view = renderSteps(T,()=>false,String);
+  ok((edit.match(/data-gact="editStep"/g)||[]).length===23 && edit.includes('data-step="8" data-run="4"') &&
+    edit.includes('data-step="11" data-run="2"') && !edit.includes('data-run="3"') && edit.includes('Link strain'),
+    'all 11 steps and each rerun from Flower through Keeper are native controls for their actual run');
+  ok(!view.includes('<button') && view.includes('View only') && view.includes('Evaluation'),
+    'read-only users can inspect progress without seeing edit controls');
+  const show = new Function('CM','scoreCard','S',html.slice(html.indexOf('function genRunEvaluation('),html.indexOf('function scoreCard(h,'))+';return genRunEvaluation');
+  let shown;
+  const open = show(CM, (...args) => { shown=args; }, {gen:{sources:[]}});
+  const score = {hunt_id:8,pheno_id:a.id,run:1,nose:4,grind:3,taste:3.5,smooth:3,uniq:3};
+  const trace = {...T,typed:[{...score,hunt_id:9,pheno_id:b.id},{...score,run:4,pheno_id:b.id,deleted_at:'gone'},score]};
+  ok(open({id:8},trace,1,null) && shown[1]===a && shown[2]===score && shown[5].length===3 &&
+    !shown[5][1].r && !open({id:8},trace,4,null), 'Evaluation opens a saved scorecard from the requested run only, with the other phenos available');
+  trace.typed.push({...score,run:4,pheno_id:b.id});
+  ok(open({id:8},trace,4,null) && shown[1]===b && shown[5].length===1 && shown[2].run===4,
+    'a rerun evaluation cannot fall back to the original score or include earlier samples');
+  const cells = html.slice(html.indexOf('function genPhenoTable('),html.indexOf('function genPhenoNow('));
+  ok(cells.includes('!w ? html') && cells.includes('data-focus="${GEN_STEP_FIELD[step]}"') &&
+    cells.includes('data-p="${p.id}" data-run="${n}"') && cells.includes('sampleField(p, \'pf-tag\'') &&
+    cells.includes('sampleField(p, \'pf-cloned\'') && cells.includes('data-focus="pf-called"'),
+    'saved and inferred values route to their field with a sample, run and editor boundary');
+  ok(html.includes("if (want && !nums.includes(want))") && html.includes('CM.huntRunSamples(T, run).find') &&
+    html.includes('Source records · Read only') && html.includes('id="rf-g" min="0" step="0.1" value="${nv(v.dry_g)}"'),
+    'evaluation never falls back to a different run, and only entered dry grams fill the run editor');
+}
 // Board chronology is independent of both crop timing and the recent calls panel.
 {
   const first = '2026-12-11T09:05:00Z', second = '2026-12-14T23:30:00Z', latest = '2026-12-15T07:05:00Z';
@@ -3099,6 +3134,9 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(ids('updated')==='1,2,4,3' && ids('added')==='2,1,4,3' && ids('updated',true)==='2,4,1,3' &&
     ids('added',true)==='1,4,2,3' && hunts.map(h=>h.id).join()==='1,2,3,4',
     'sort by exact save time or original addition across stages with stable ties, undated last, source order unchanged');
+  ok(html.includes("for (const h of CM.huntDateOrder(L, dates, 'updated', false))") &&
+    html.includes("CM.huntDateOrder(done, dates, 'updated', false).map(row)"),
+    'stage and recipient groups and completed hunts always place the most recent save first');
   const recent = CM.huntDateInfo(scored.get(1),false,'2026-12-14');
   ok(recent.label==='Today' && recent.clock==='11:05 PM' && !recent.isNew && recent.what==='Updated' &&
     CM.huntDateInfo(scored.get(1),true,'2026-12-14').label==='Dec 11' &&
@@ -3863,15 +3901,15 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /localStorage\.getItem\('cult\.huntRuns'\)/.test(html) && /localStorage\.setItem\('cult\.huntRuns', JSON\.stringify\(\[\.\.\.S\.gen\.open\]\)\)/.test(html)
     && /data-gop="all" data-ids="\$\{act\.map\(h => h\.id\)\.join\(','\)\}"/.test(html) && /\[data-gh\],\[data-gop\]/.test(html) && /genOpenSave\(\); genPatch\(\); return;/.test(html)
     && /const R = T\.rows \|\| \[\]/.test(grl) && /if \(tagged\) setTimeout\(\(\) => genMetrcLoad\(h\.id\), 0\);/.test(grl)
-    && /const GEN_RT = \['Room', 'Into flower', 'Harvested', 'Trimmed flower', 'THC', 'Evaluations'\];/.test(html) && /if \(F\.wait\) x \+= `<div class="gn-rgw now">\$\{esc\(F\.wait\)\}<\/div>`;/.test(grl)
+    && /const GEN_RT = \['Room', 'Into flower', 'Harvested', 'Trimmed flower', 'THC', 'Evaluations'\];/.test(html) && grl.includes("action(w.n,6,'Flower',esc(F.wait))") && grl.includes('data-hunt="${h.id}" data-step="${step}" data-run="${run}"')
     && /td\('Trimmed flower', tW \? READ : F\.flower\) \+ td\('THC', eW \? READ : F\.thc\)/.test(grl) && /'<span class="gn-rgx">–<\/span>'/.test(grl) && /\$\{f\.h \? ` title="\$\{esc\(f\.h\)\}"` : ''\}/.test(grl)
     && /\.gn-rgr>div\[data-h\]::before\{content:attr\(data-h\)/.test(html),
-    "each cross on the hunts list opens to a table of its runs in plain words (a dash where nothing is found, its hover says why; labels on a phone), remembered in this browser, all at once from the header; opening one uses the same trace and adds only that hunt's tagged plants");
+    "expanded runs link to their own steps and keep the read-only fallback, source hints, mobile labels, saved expansion and scoped tag reads");
   ok(!/G\.mt\b/.test(html) && /const Y = G\.mts\[id\] = \{/.test(html) && /if \(G\.mts\[id\] !== Y\) return;/.test(html) && (html.match(/G\.mts\[h\.id\] \? G\.mts\[h\.id\]\.data : null/g) || []).length === 2
     && /else if \(pg\.hunts\) for \(const h of genOpenHunts\(\)\) if \(genTagged\(h\.id\)\) genMetrcLoad\(h\.id, true\);/.test(html) && /else if \(pg\.hunts\) genFactsLoad\(genVisibleHunts\(\)\.filter\(genNeedsRuns\)\.map\(x => genTrace\(x, null, true\)\), true\);/.test(html),
     "Metrc's tags are kept by hunt, so a hunt's page and the crosses open on the list each keep theirs; Refresh reads the open crosses again");
-  ok(/cell\(R \? R\[0\]\.keeper : T\.steps\[10\], 'grid-column:11;grid-row:1'\)/.test(html) && /cell\(w\.keeper, `grid-column:11;grid-row:\$\{j \+ 2\}`\)/.test(html) && !/grid-row:1 \/ span \$\{/.test(html) && /<b>↺ Run \$\{w\.n\}<\/b>/.test(html) && /\.gn-steps > \*\{grid-column:auto !important;grid-row:auto !important\}/.test(html)
-    && /genSheetTrimHTML\(F1\.trim, F1\.w\) \|\| genMtEst\(m1\)/.test(html) && /genLabHTML\(F1\.test\)/.test(html) && /const F0 = genRunFacts\(T, 1, null\);/.test(html),
+  ok(/cell\(R \? R\[0\]\.keeper : T\.steps\[10\], 'grid-column:11;grid-row:1'\)/.test(html) && /cell\(w\.keeper, `grid-column:11;grid-row:\$\{j \+ 2\}`, w\.n\)/.test(html) && !/grid-row:1 \/ span \$\{/.test(html) && /<b>↺ Run \$\{w\.n\}<\/b>/.test(html) && /\.gn-steps > \*\{grid-column:auto !important;grid-row:auto !important\}/.test(html)
+    && html.includes('genSheetTrimHTML(facts.trim, facts.w) || genMtEst(m)') && html.includes('cell(9, testC(r), genLabHTML(facts.test)') && html.includes('runCells(p, 1, r1, m1)') && /const F0 = genRunFacts\(T, 1, null\);/.test(html),
     "Order of operations shows a row per run, each ending in the keepers called on it (stacked on a phone); each pheno's Trim and Test fill in from the trim sheets and the lab, in grey, until written down");
   // a change in words, for the History
   const hc = { phenos: [{ id: 7, num: 7 }], strains, site: s => (s === 'F' ? '25th St' : s) };
@@ -3907,7 +3945,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
       && /if up > sd then raise exception 'More sprouted than seeds popped'; end if;/.test(htg) && /seeds = sd::int, sprouted = up::int,/.test(htg)
       && /values \(s, nm, sd::int, up::int, pd,/.test(htg) && /'seeds', a->'seeds', 'sprouted', a->'sprouted',/.test(htg),
       'cult_hunts.sprouted: saved only with the seeds popped and never more, kept in every change and put back by restore'); }
-  ok(/const rr = p\.stage === 'fast' \? 'fast track' : 'rerun';/.test(html) && (html.match(/<td class="gn-pn">run \$\{[rm]\.run\}<small>\$\{rr\}<\/small><\/td>/g) || []).length === 2,
+  ok(/const rr = p\.stage === 'fast' \? 'fast track' : 'rerun';/.test(html) && html.includes('<td class="gn-pn">run ${n}<small>${rr}</small></td>') && html.includes('runCells(p, n, r, m)') && html.includes('m = mts.find(y => y.run === n)'),
     "each pheno's later runs say rerun (or fast track) under their number; run 1 is the seedling run");
   // the database (supabase/cult-hunt-trace.sql): runs read-only to the facility's people, changed only through the functions, every change kept
   const ht = readFileSync(new URL('../supabase/cult-hunt-trace.sql', import.meta.url), 'utf8');
@@ -4015,10 +4053,13 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(/try \{ r = await sb\.rpc\('cult_hunt_metrc', \{ p_hunt: id \}\); \}/.test(html) && !/from\('cult_metrc_(?:tags|pbatches|trace_meta)'\)/.test(html)
     && /out\[p\.id\] = CM\.phenoMetrc\(p, M, o\);/.test(html) && /if \(!force && X && \(X\.data \|\| X\.err\) && Date\.now\(\) - X\.at < 2 \* 60e3\) return;/.test(html),
     "the hunt page reads its Metrc in one call (again after 2 minutes, on Refresh or when a tag changes), never the tables");
-  ok(/<td data-h="Flower">\$\{flowerC\(r1\) \|\| genMtFlower\(m1\) \|\| seedF\}<\/td><td data-h="Harvest">\$\{harvestC\(r1\) \|\| genMtHarvest\(m1\) \|\| seedH\}<\/td>/.test(html)
-    && /const genMtFlower = m => \(m \? `<span class="gn-mt"/.test(html) && /Write down run \$\{m\.run\}/.test(html),
+  ok(html.includes('const value = manual || source;') && html.includes("cell(6, flowerC(r), genMtFlower(m) || (n === 1 ? seedF : '')") &&
+    html.includes("cell(7, harvestC(r), genMtHarvest(m) || (n === 1 ? seedH : '')") &&
+    html.includes('const genMtFlower = m => (m ? `<span class="gn-mt"') && html.includes("${r ? 'Edit' : 'Add'} run ${n}"),
     "what is written down comes first; Metrc fills the rest in grey; a run Metrc has and nobody wrote down can be written down from it");
-  ok(/const pr = !r && PM\[p\.id\] \? PM\[p\.id\]\.runs\.find\(x => x\.run === next\) : null/.test(html) && /cult_hunt_metrc: a => \{/.test(html),
+  ok(html.includes('const pr = PM[p.id]?.runs.find(x => !x.after && x.run === next)') &&
+    html.includes('!pr && matches.length === 1 ? matches[0] : null') && html.includes('const v = r || (pr ? { run: next, room: pr.where') &&
+    html.includes('cult_hunt_metrc: a => {'),
     "a new run starts from the pheno's own Metrc run; the preview answers the Metrc read");
   ok(/if \(!isFinite\(at\) \|\| Date\.now\(\) - at > 7 \* 3600e3\) x \+= `<p class="warn" style="margin:8px 0 0">\$\{isFinite\(at\) \? `Metrc's plant tags were last read /.test(html),
     "the hunt page says when the trace job last read Metrc, once that is over 7 hours ago (it runs every 3)");

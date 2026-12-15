@@ -131,6 +131,15 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 
 ## Decisions already made (add new ones here)
 
+- **Open a pheno stage where the work happens (2026-12-14).** The entire stage tile is a button for editors.
+  Cross, Seeds and Pop focus the matching hunt field. Number opens the range for review before adding.
+  Clone through Test open the relevant sample or run field. Ask which sample when the run has several.
+  Evaluation opens the first recorded scorecard with a switcher for the other samples on that run.
+  When none are scored, offer scoring to editors. Keeper opens the relevant keeper link or evaluation.
+  Keep the same run when opening from the board, calendar or individual pheno. Leave forecasts as previews,
+  source observations read-only and shared trim estimates separate from individual weights. Keep existing
+  permissions and save history. Viewers can inspect recorded evaluations without getting edit controls.
+
 - **Pheno evaluations** (2026-12-14). Step 10 is Evaluation. Use Evaluations & scores on the hunt list
   and calendar, and Pheno evaluations for the reviewer page. Earlier references to a pheno call mean
   the same decision. Keep the stored keys, dates, permissions, scores and original evidence unchanged.
@@ -1728,6 +1737,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   a call or a score. Automatic data refreshes, estimated dates and unconfirmed uploads do not count.
   Use Los Angeles time and mark hunts created today as New. Last updated and Date added sort the
   filtered list across stages, newest first. Press the same choice again to reverse the order.
-  By stage returns to the previous stage groups. The Drafts tab groups hunts by recipient. Keep the same choices
-  above the phone cards and leave the Calendar and Calls & scores order independent.
+  By stage returns to the previous stage groups. The Drafts tab groups hunts by recipient. Show the latest
+  update first within each stage, recipient and Done group, even after filtering or returning from a different
+  sort. Keep the same choices above phone cards and leave Calendar and Evaluations & scores order independent.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.
