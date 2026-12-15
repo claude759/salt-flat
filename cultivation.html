@@ -1713,6 +1713,44 @@
   .hc-scroll .ot-rm.hc-label{border-left:3px solid var(--gx-cyc-t);padding:0;background:color-mix(in srgb,var(--gx-cyc-t) 10%,var(--bg))}
   .hc-scroll .hc-label button{display:grid;gap:5px;color:var(--gx-cyc-t);padding:8px 10px;height:100%;align-content:center;max-height:none;font-size:14px}
   .hc-scroll .ot-rm small.hc-progress{color:var(--gx-cyc-t);font-weight:600;white-space:normal;line-height:1.14}
+  .hc-steps{display:grid;grid-template-columns:var(--ot-rw,226px) repeat(11,minmax(0,1fr));align-items:center;
+    background:var(--panel2);color:var(--text);padding:4px 0;border-bottom:1px solid var(--line2);font-size:12px;box-sizing:border-box}
+  .hc-scroll .hc-steps{grid-column:1/-1;position:sticky;left:0;z-index:4;justify-self:start;width:100cqi}
+  .hc-step-title{display:flex;align-items:center;gap:8px;padding:0 10px;line-height:1.25}
+  .hc-step-title b{white-space:nowrap;font-size:11px;color:var(--muted)}
+  .hc-step-title span{font-weight:650}
+  .hc-step{display:flex;align-items:center;justify-content:center;gap:5px;min-height:30px;
+    font:inherit;font-weight:550;line-height:1.2;border:none;border-radius:0;background:transparent;color:var(--muted);cursor:pointer;padding:0 2px}
+  .hc-step+.hc-step{box-shadow:inset 1px 0 var(--line2)}
+  .hc-step b{font-size:11px;font-weight:650;font-variant-numeric:tabular-nums}
+  .hc-step.done{color:var(--gx-cyc-t);background:color-mix(in srgb,var(--gx-cyc) 9%,transparent)}
+  .hc-step.done:before{content:'✓';font-size:11px;font-weight:750}
+  .hc-step.miss b{text-decoration:underline dotted var(--amber) 2px;text-underline-offset:3px}
+  .hc-step.now{color:var(--gn-ink);background:var(--gn-purple);font-weight:750;border-radius:5px}
+  .hc-step.now,.hc-step.now+.hc-step{box-shadow:none}
+  .hc-step.now.waiting{color:var(--gn-purple);background:color-mix(in srgb,var(--gn-purple) 9%,var(--panel));border:1px dashed currentColor}
+  .hc-step:not(.now):hover{color:var(--text);background:var(--line2)}
+  .hc-step.now:hover{text-decoration:underline}
+  .hc .hc-step.now:not(.waiting):focus-visible{outline-color:var(--gn-ink)}
+  @media(max-width:1190px){
+    .hc-steps{font-size:11px}
+    .hc-step{gap:3px}
+    .hc-step.done:before{display:none}
+  }
+  @media(max-width:1040px){
+    .hc-steps{grid-template-columns:repeat(11,minmax(0,1fr))}
+    .hc-step-title{grid-column:1/-1;padding-bottom:5px}
+  }
+  @media(max-width:840px){
+    .hc-steps{grid-template-columns:repeat(6,minmax(0,1fr));gap:3px 0}
+    .hc-step-title{grid-column:auto;padding:0 3px;display:grid;gap:1px;text-align:center}
+    .hc-step{min-height:35px}
+  }
+  @media(max-width:510px){
+    .hc-steps{grid-template-columns:repeat(4,minmax(0,1fr))}
+    .hc-step-title b{font-size:10px}
+    .hc-step{min-height:37px}
+  }
   .hc-scroll .ot-rm.hc-result-name{background:color-mix(in srgb,var(--gx-cyc-t) 4%,var(--bg))}
   .hc-scroll .hc-label small{color:var(--text);font-size:12px}
   .hc-scroll .ot-rm.hc-label button{white-space:normal}
@@ -6124,6 +6162,30 @@ const CM = (() => {
     }
     return line;
   }
+  // Use the same evidence as Order of operations. Only the first five steps
+  // are shared. The next run must not inherit a trim, test, call or keeper.
+  function huntCalendarSteps(T, w, today) {
+    const first = T.steps.slice(0,5);
+    const steps = [...first, ...w.steps, w.keeper];
+    // Before a first flower date the hunt can be ready for step 6 even
+    // though the run has no recorded events yet.
+    if (w.n === T.run && T.now === 6 && !steps.some(s => s.status === 'now')) steps[5] = T.steps[5];
+    // A future date typed into a run is a plan, even if a room is already recorded.
+    for (const [index,day] of [[5,w.day],[6,w.harvested]]) {
+      if (!realDay(day) || day <= today) continue;
+      const s = steps[index];
+      steps[index] = {...s, status:s.status==='now'?'now':'todo', say:s.title+' planned', when:'', sub:w.where || ''};
+    }
+    const current = steps.find(s => s.status === 'now');
+    const waiting = current?.step === 6 && !w.now;
+    const caption = current ? ({
+      3:'Pop seeds', 4:'Number phenos', 5:'Cut clones',
+      6: waiting ? (T.group === 'wait' ? 'Awaiting room' : 'Awaiting flower') : 'In flower',
+      8:current.say === 'Drying' ? 'Drying' : 'Trim', 9:'Test', 10:'Make calls', 11:'Name keeper'
+    })[current.step] || current.title : w.keeper.status === 'done' ? 'Keeper named'
+      : w.calls.length ? 'Calls made' : 'Run '+w.n;
+    return { steps, current, caption, waiting };
+  }
   // One proposed handoff from a single trace. Never infer sample numbers from a plant count,
   // a room total, the previous run or a lab result. No recipient lookup, writes or sends.
   function huntHandoff(h, T, state = {}) {
@@ -6254,7 +6316,7 @@ const CM = (() => {
     runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     evalPaper, evalPages, evalScores, evalMatch, evalRow, evalCheck, huntCalls, huntCalendarCalls, huntCallEstimate,
-    HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntHandoff, germ };
+    HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntCalendarSteps, huntHandoff, germ };
 })();
 /* ===== CULT MODEL END ===== */
 
@@ -16603,6 +16665,40 @@ function hcAxis(d0, n, scale, today) {
     + `<div class="ot-c ot-rh"><button type="button" data-hc="today" class="ot-today">Today</button><span>${HC.tab === 'rooms' ? 'Room' : 'Cross · Run'}</span></div>`
     + `<div class="ot-band">${head}</div><div class="ot-days">${days}</div>`;
 }
+const hcStatus = {done:'Recorded', now:'Current step', miss:'No record', todo:'Pending'};
+// The process stays with its cross when the dates scroll horizontally.
+function hcSteps(id,run) {
+  const info=HC.progress.get(id), flow=info?.runs.get(run);
+  if (!flow) return '';
+  const {steps,current,caption}=flow;
+  const state=current ? `Step ${current.step} of 11` : `Run ${run}`;
+  const cells=steps.map(s=>{
+    const detail=[s.step+' '+s.title, hcStatus[s.status], s.when, s.status!=='miss' && s.say].filter(Boolean).join(' · ');
+    return `<button type="button" class="hc-step ${s.status}${s===current && flow.waiting?' waiting':''}" data-hc="step" data-id="${id}" data-run="${run}" data-step="${s.step}"
+      ${s.status==='now'?'aria-current="step"':''} aria-haspopup="dialog" aria-label="${esc(detail)}" title="${esc(detail)}"><b>${s.step}</b> ${esc(s.title)}</button>`;
+  }).join('');
+  return `<div class="hc-steps" role="group" aria-label="${esc(info.h.name)} · Run ${run} · Hunt steps">
+    <div class="hc-step-title"><b>${esc(state)}</b>${caption!==state?`<span>${esc(caption)}</span>`:''}</div>${cells}</div>`;
+}
+function hcStepDetails(t) {
+  const {id,run,step}=t.dataset, info=HC.progress.get(+id);
+  const s=info?.runs.get(+run)?.steps[+step-1];
+  if (!s) return;
+  const row=HC.rows.find(r=>r.id===+id && r.run===+run);
+  const date=row && hcDates(row).find(([k])=>k===s.k);
+  const projection=date && !s.when && s.status!=='done' && s.status!=='miss' && date[2]>=CM.todayLA();
+  const result=(+step===9 || +step===10) && HC.days.find(d=>d.rows.some(r=>r.h.id===+id && r.run===+run));
+  const origin=+step<6 ? 'Original hunt' : 'Run '+run;
+  const status=[hcStatus[s.status],s.when].filter(Boolean).join(' · ');
+  genShow(`<section class="hc-detail" role="dialog" aria-label="Hunt step">
+    <h4><span>${step} · ${esc(s.title)}</span><button class="lnk2" type="button" data-close>Close</button></h4>
+    <small>${esc(info.h.name)} · ${origin}</small>
+    <div><b>${esc(status)}</b>${s.status==='miss'?'':`<div>${esc(s.say)}</div>`}${s.sub?`<div class="muted">${esc(s.sub)}</div>`:''}</div>
+    ${projection?`<div>${row.plan==='Preview'?'Preview':'Planned'} · ${esc(genTrimDate(date[2],date[4]))}</div>`:''}
+    ${result?`<button class="hc-event hc-call" type="button" data-hc="results" data-date="${result.day}"><b>Calls &amp; scores</b><span>${esc(mon(result.day))} ›</span></button>`:''}
+    <div><button type="button" class="btn" data-gh="${id}">Open hunt</button></div></section>`,t);
+  $('pop').querySelector('[data-close]').focus({preventScroll:true});
+}
 function hcLane(r, i, d0, scale, today) {
   const X = d => CM.diff(d0, d) * scale, right = d => X(d) + scale;
   const label = r.stage === 'room' ? r.name : r.name.replace(/ x /gi, ' × ');
@@ -16611,8 +16707,7 @@ function hcLane(r, i, d0, scale, today) {
     [r.room || facShort(r.site), 'Run ' + r.run, r.stage === 'veg' ? `${num(r.veg.n)} in veg` : r.count ? otPl(r.count) : r.plan].filter(Boolean).join(' · ');
   const compact = r.stage === 'room' ? 'Flower ' + mon(r.flip) : [r.room || facShort(r.site), r.plan || (r.stage === 'veg' ? `${r.veg.n} in veg` : 'Run ' + r.run)].filter(Boolean).join(' · ');
   const due = r.harvest ? `<small class="hc-meta"><span class="hc-harvest">Harvest ${CM.short(r.harvest)}</span>${r.a ? ` · <span class="hc-trim">Trim ${CM.short(r.a)}</span>` : ''}</small>` : '';
-  const progress=r.current && r.stage!=='past' ? `<small class="hc-progress">${esc(HC.progress.get(r.id).label)}</small>` : '';
-  const row = `<div class="ot-c ot-rm"><button type="button" ${target} title="${esc(label)}">${esc(label)}</button><small class="hc-wide" title="${esc(detail)}">${esc(detail)}</small><small class="hc-meta">${esc(compact)}</small>${due}${progress}</div>`;
+  const row = `<div class="ot-c ot-rm"><button type="button" ${target} title="${esc(label)}">${esc(label)}</button><small class="hc-wide" title="${esc(detail)}">${esc(detail)}</small><small class="hc-meta">${esc(compact)}</small>${due}</div>`;
   let bars = '';
   const btn = (k, pos, width, text, title, cls = '') => {
     if (width != null && width < 1) return;
@@ -16688,7 +16783,7 @@ function hcResults(d,d0,scale,today) {
   let tracks=' minmax(var(--hc-head,64px),auto)';
   if (open) for (const {h,run,samples} of d.rows) {
     const next=HC.nexts.get(h.id), current=HC.progress.get(h.id);
-    const progress=run && current.run>run ? 'Run '+current.run+' · '+current.label : current.label;
+    const progress=run===current.run ? '' : 'Run '+current.run+' · '+current.label;
     const meta=[facShort(h.site),run && 'Run '+run].filter(Boolean).join(' · ');
     const chips=samples.map(({p,r,author})=>{
       const title=p.stage==='growing'?'Score only':GEN_SG.get(p.stage);
@@ -16697,9 +16792,11 @@ function hcResults(d,d0,scale,today) {
     }).join('');
     const step=next?`<button type="button" data-gact="handoff" data-id="${h.id}" class="hc-next">${next.kind==='done'?'':'Next · '}${esc(next.action)} ›</button>`:'';
     lanes+=`<div class="ot-c ot-rm hc-result-name"><button type="button" data-gh="${h.id}">${esc(h.name)}</button><small>${esc(meta)}</small>
-      <small class="hc-progress">${esc(progress)}</small></div>
+      ${progress?`<small class="hc-progress">${esc(progress)}</small>`:''}</div>
       <div class="ot-ln hc-records" ${anchor}><div class="hc-record"><div>${chips}</div>${step}</div></div>`;
-    tracks+=' auto';
+    const steps=hcSteps(h.id,run);
+    lanes+=steps;
+    tracks+=steps?' auto auto':' auto';
   }
   return {lanes,tracks};
 }
@@ -16735,6 +16832,10 @@ function hcChart(rows, today) {
     if (group !== last) lanes += `<div class="hc-group"><span>${esc(group)}${r.stage === 'veg' && HC.slots.some(s => s.site === r.site) ? '<em>◇ Try a flower date<b> to preview harvest and trim</b></em>' : ''}</span></div>`;
     last = group;
     lanes += hcLane(r, i, d0, scale, today);
+    if (r.stage!=='room') {
+      lanes+=hcSteps(r.id,r.run);
+      tracks+=' auto';
+    }
   });
   return `<div id="hc-scroll" class="hc-scroll" data-start="${d0}" data-scale="${scale}" tabindex="0" role="region" aria-label="Hunt dates, scroll for more dates">`
     + `<div class="ot-g" style="--hc-width:${n * scale}px;grid-template-rows:${tracks}">${hcAxis(d0, n, scale, today)}${lanes}</div></div>`;
@@ -16749,7 +16850,8 @@ function hcCalendar(active, traces, today, nexts) {
     const T=traces.get(h.id), step=T.now;
     const name=({wait:'Awaiting room',flower1:'In flower',rerun:'Rerun in flower',name:'Name keeper'})[T.group] || CM.HUNT_STEPS[step-1]?.[1];
     const label=step ? `Step ${step} · ${name}` : T.group==='killed'?'All killed':'Keeper named';
-    return [h.id,{run:T.run,label}];
+    const runs=new Map(T.rows.map(w=>[w.n,CM.huntCalendarSteps(T,w,today)]));
+    return [h.id,{h,run:T.run,label,runs}];
   }));
   const groups = [['now','Upcoming',now], ['rooms','Room dates',rooms], ['later','No dates',later], ['past','Past runs',past]];
   const list = groups.find(g => g[0] === HC.tab)[2];
@@ -16768,7 +16870,7 @@ function hcCalendar(active, traces, today, nexts) {
   else if (HC.tab !== 'later') board = hcChart(list, today);
   else board = later.map((r, i) => `<div class="hc-unscheduled"><button class="gn-l" type="button" data-gh="${r.id}">${esc(r.name)}</button><small>${esc(facShort(r.site))} · Run ${r.run}</small>`
     + `<span>${esc(r.issue || (r.stage === 'wait' ? 'Waiting for a room' : r.info))}</span>`
-    + (r.stage === 'wait' ? `<button type="button" class="gn-next" data-hc-row="${i}">Compare rooms</button>` : `<button class="gn-next" type="button" data-gh="${r.id}">Open hunt</button>`) + '</div>').join('');
+    + (r.stage === 'wait' ? `<button type="button" class="gn-next" data-hc-row="${i}">Compare rooms</button>` : `<button class="gn-next" type="button" data-gh="${r.id}">Open hunt</button>`) + '</div>'+hcSteps(r.id,r.run)).join('');
   return `<section class="hc" aria-label="Pheno hunt calendar">${controls}${msg ? `<div role="status" class="hc-msg">${esc(msg)}</div>` : ''}${board}</section>`;
 }
 function hcDates(r) {
@@ -16848,6 +16950,7 @@ function hcDay(day, b) {
 }
 function hcAction(t) {
   const d = t.dataset, w = $('hc-scroll');
+  if (d.hc==='step') { hcStepDetails(t); return; }
   if (d.hc==='results') { hcShowResults(d.date,t.hasAttribute('aria-expanded')); return; }
   if (d.hcDay) { hcDay(d.hcDay, t); return; }
   if (d.hcRow != null) {

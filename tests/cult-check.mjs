@@ -3203,6 +3203,34 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(!dates({ C: { ...C, state: 'harvested' } }).current && !dates({ RN: { ...RN, cur: { ...RN.cur, harvest: { src: 'metrc' } } } }).current,
     'an actual harvest is never projected as in flower');
 }
+// The calendar shows the hunt's first five steps and the selected run's own evidence.
+{
+  const steps = CM.HUNT_STEPS.map(([k,title],i) => ({ k,title,step:i+1,status:i<5?'done':'todo' }));
+  const first = { n:1, calls:[{stage:'keeper'}], steps:steps.slice(5,10).map(s=>({...s,status:'done'})),
+    keeper:{...steps[10],status:'done'} };
+  const second = { n:2, calls:[], steps:steps.slice(5,10).map(s=>s.step===6?{...s,status:'now'}:s), keeper:steps[10] };
+  const T = { group:'wait', run:2, now:6, steps };
+  const today = '2026-12-14';
+  const waiting = CM.huntCalendarSteps(T,second,today), earlier = CM.huntCalendarSteps(T,first,today);
+  assert.deepEqual(waiting.steps.map(s=>s.step),[1,2,3,4,5,6,7,8,9,10,11],'all steps are visible and ordered on a rerun'); n++;
+  ok(waiting.waiting && waiting.current.step===6 && waiting.caption==='Awaiting room' &&
+    waiting.steps.slice(6).every(s=>s.status==='todo') && earlier.steps.every(s=>s.status==='done') && !earlier.current,
+    'the previous trim, test, decision and keeper stay on their own run');
+  const flowering = CM.huntCalendarSteps({...T,group:'rerun'},{...second,now:5},today);
+  ok(!flowering.waiting && flowering.caption==='In flower' && flowering.current.step===6,
+    'an active run and a run waiting for a room look different at the same step');
+  const veg = { n:1, now:0, steps:steps.slice(5,10), keeper:steps[10], calls:[] };
+  const before = now => CM.huntCalendarSteps({now,run:1,group:'seedlings',
+    steps:steps.map(s=>s.step===now?{...s,status:'now'}:s)},veg,today);
+  ok(before(4).current.title==='Number' && before(5).current.title==='Clone' && before(6).waiting && veg.steps[0].status==='todo',
+    'numbering, cutting clones and awaiting first flower follow the hunt without modifying saved run steps');
+  const scheduled = CM.huntCalendarSteps(T,{...first,day:'2026-12-15',harvested:'2027-02-15'},today);
+  ok(scheduled.steps[5].status==='todo' && scheduled.steps[6].status==='todo' && first.steps[0].status==='done',
+    'future dates entered in advance do not count as recorded flower or harvest');
+  ok(html.includes('aria-current="step"') && html.includes('data-hc="step"') &&
+    html.includes('hcStepDetails(t)') && html.includes('hcSteps(h.id,run)') && html.includes('hcSteps(r.id,r.run)'),
+    'steps are visible beside runs and expanded results, with a keyboard-accessible detail view');
+}
 // A run needs its own room evidence. Projections never insert assignments into hunt or room records.
 {
   const h = { id: 71, site: 'X', status: 'active', name: 'A x B', metrc: ['A x B', 'Alpha x B'] };

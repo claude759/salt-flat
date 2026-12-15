@@ -1465,6 +1465,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   follows Overview’s Next dates with one row per hunt run. Facility and search apply to Upcoming, Room dates,
   No dates and Past runs. A cross opens its hunt, a day or week lists milestones, and a stage opens its dates,
   sources and current handoff. The chart uses LA dates, with Days and Weeks, a Today marker and pinned labels.
+  - Keep all 11 numbered hunt steps visible beneath each run as the dates scroll. Use the same records as
+    Order of operations. Steps 1 to 5 belong to the hunt. Flower through Keeper belong to the displayed run,
+    including when viewing earlier scores. Distinguish waiting for a room from being in flower at step 6.
+    A step opens its details and known dates. A preview or a scheduled date cannot complete a step.
+    Show the steps on Upcoming, Past runs, No dates and expanded calls. Room dates has no assigned hunt.
   - Calls & scores leads Upcoming with the latest dated results in the current filters. Use the same current
     result per pheno as All hunts. Place it on the Los Angeles save date, falling back to an actual call
     date for older records. Leave estimates and undated calls off the timeline. Keep paper dates on scorecards.
