@@ -1482,13 +1482,19 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Order of operations. Steps 1 to 5 belong to the hunt. Flower through Keeper belong to the displayed run,
     including when viewing earlier scores. Distinguish waiting for a room from being in flower at step 6.
     A step opens its details and known dates. A preview or a scheduled date cannot complete a step.
-    Show the steps on Upcoming, Past runs, No dates and expanded calls. Room dates has no assigned hunt.
-  - Calls & scores leads Upcoming with the latest dated results in the current filters. Use the same current
-    result per pheno as All hunts. Place it on the Los Angeles save date, falling back to an actual call
-    date for older records. Leave estimates and undated calls off the timeline. Keep paper dates on scorecards.
-    Count each hunt once per day. Expand a day by cross and run to see decisions, scores, current step and
-    next action. Link a score to its own run and original sheet. A later decision can belong to another run.
-    Mark matching runs and day or week headers without adding scheduled work or changing the tab counts.
+    Show the steps on Upcoming, Past runs, No dates and expanded evaluations. Room dates has no assigned hunt.
+  - Today's evaluations opens above Upcoming. Give each visible pheno and run its own result, including
+    multiple runs scored today for the same number. Show the cross, facility, run, number, decision and
+    score. Open the matching scorecard and original sheet. A score on a different run from the decision
+    stands on its own. Keep By run for the grouped view, current steps and next action. Use the Los Angeles
+    save date and fall back to an actual evaluation date for older records. Leave paper dates on scorecards.
+    Mark matching run and day or week headers. Keep estimates out of result counts and preserve tab counts.
+  - Keep the current stage and next date beside the cross as Upcoming scrolls. Date the individual steps
+    when supported by the run. Label targets, estimates, room options and previews. A future cut date or
+    flower date from an available same-site cycle is only an option. Show a missing clone date explicitly
+    even if a flower date is available. Reruns go straight to Flower. Estimate Evaluation three days after
+    the last trim day, or fourteen days after harvest when trim dates are missing. Suppress that estimate
+    on conflicting or overdue cycles and once the evaluation is recorded. These dates never book a room.
   - Use the hunt’s own Metrc batches, tag trace and recorded runs. Current flower needs one matching room
     and cycle for a harvest target. Use Overview’s room schedule, including task moves and the usual drying
     and trim intervals. Preserve a missed target. A confirmed trim needs the matching run’s sheet or staff

@@ -3192,9 +3192,19 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const current = CM.huntCalendarCalls(changed,calTraces,today)[0];
   ok(current.rows.length===1 && current.rows[0].samples.length===2 && current.rows[0].samples[0].r===null,
     'same run groups across authors and a later decision never borrows a score from another run');
-  ok(html.includes('data-hc="results"') && html.includes('hcShowResults(') && html.includes('class="ot-ln hc-received"') &&
-    html.includes('data-gact="scorecard" data-id="${p.id}" data-run="${r.run}"') && html.includes('hc-progress'),
-    'calendar offers a dated summary, current steps and direct links to run scorecards');
+  const allScores = CM.huntCalendarCalls(calls,calTraces,today,[...runs,...runs,
+    score(1,late,{site:'S',run:3}),score(7,late),score(8,late),score(11,late)])[0];
+  ok(allScores.samples===4 && allScores.hunts.size===2 && allScores.counts.growing===1 &&
+    allScores.rows.filter(x=>x.samples.some(s=>s.p.id===1 && s.r?.run===x.run)).length===2,
+    'two runs scored today for one number get separate cards without duplicating the decision or showing hidden scores');
+  const panel = new Function('CM','HC','esc','facShort','mon','whoName','GEN_SG',
+    html.slice(html.indexOf('const hcByline = '),html.indexOf('function hcShowResults('))+';return hcResults;')
+    (CM,{days:[allScores]},String,String,String,String,new Map(CM.GEN_STAGE))(today);
+  ok((panel.match(/class="hc-sample"/g)||[]).length===4 && panel.includes('data-id="1" data-run="2"') &&
+    panel.includes('data-id="1" data-run="1"') && panel.includes('aria-expanded="true"') &&
+    panel.includes('Today’s evaluations') && panel.includes('Score only') && panel.includes('data-gh="2"') &&
+    html.includes('hcShowResults(') && html.includes('data-hc="group-results"'),
+    'today opens with every filtered pheno and exact scorecard visible, including separate links for unscored decisions');
   const dated = CM.huntCalls(hunts, phenos, [], null, today);
   ok(!dated.today && dated.groups[0].day === '2026-12-01' && !dated.groups[0].author,
     'without stamps, keep actual call dates and do not attribute them to later editors');
@@ -3273,6 +3283,11 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   assert.deepEqual(upcoming, [{ room: 'X1', site: 'X', name: 'Example room', flip: '2026-12-02', harvest: '2027-01-26',
     a: '2027-02-03', z: '2027-02-05', flipSrc: 'plan', harvestSrc: 'plan', trimSrc: 'est', names: ['A x B'], late: false }],
     'the next flip uses its plan and the room’s prior dry and trim lengths, never this cycle’s calendar'); n++;
+  const withCut = (cut, T = []) => dates({ RN:{...RN,next:[{...RN.next[0],cut}]}, T }).upcoming[0];
+  const cut = {d:'2026-11-21',src:'plan',task:'cut-1'};
+  ok(withCut(cut).cut===cut.d && withCut(cut).cutSrc==='plan' && !withCut({...cut,done:true}).cut &&
+    !withCut(cut,[{key:cut.task,status:'skipped'}]).cut && !withCut({...cut,d:'2026-11-09'}).cut &&
+    !withCut({...cut,d:upcoming[0].flip}).cut, 'only pending clone dates before the same room cycle starts are options');
   const moves = T.map((t, i) => ({ room_id: room.id, cycle: C.flip, task_key: t.key, moved_to: i ? '2026-12-16' : '2026-12-02', status: 'open' }));
   const moved = dates({ T: CM.tasks(room, C, moves, today) });
   ok(moved.current.harvestSrc === 'cal' && moved.current.harvest === '2026-12-02' && moved.current.a === '2026-12-16' &&
@@ -3305,14 +3320,37 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     'an active run and a run waiting for a room look different at the same step');
   const veg = { n:1, now:0, steps:steps.slice(5,10), keeper:steps[10], calls:[] };
   const before = now => CM.huntCalendarSteps({now,run:1,group:'seedlings',
-    steps:steps.map(s=>s.step===now?{...s,status:'now'}:s)},veg,today);
+    steps:steps.map(s=>({...s,status:s.step===now?'now':s.step<now?'done':'todo'}))},veg,today);
   ok(before(4).current.title==='Number' && before(5).current.title==='Clone' && before(6).waiting && veg.steps[0].status==='todo',
     'numbering, cutting clones and awaiting first flower follow the hunt without modifying saved run steps');
   const scheduled = CM.huntCalendarSteps(T,{...first,day:'2026-12-15',harvested:'2027-02-15'},today);
   ok(scheduled.steps[5].status==='todo' && scheduled.steps[6].status==='todo' && first.steps[0].status==='done',
     'future dates entered in advance do not count as recorded flower or harvest');
+  const room = {site:'X',name:'Example room',flip:'2027-01-23',cut:'2026-12-19',cutSrc:'plan'};
+  const options = [{...room,site:'Y',flip:'2026-12-28'},room];
+  const forecast = (r,f=flowering,slots=options)=>CM.huntCalendarForecast({site:'X',run:1,...r},f,slots,today);
+  const vegNext = forecast({stage:'veg'},before(4));
+  ok(vegNext.title==='Clone' && vegNext.dates[5].day===room.cut && vegNext.dates[5].kind==='Option' &&
+    vegNext.dates[6].day===room.flip && !vegNext.dates[7], 'a same-site room option supplies no assigned crop dates');
+  const unplanned = forecast({stage:'wait',run:2},waiting);
+  ok(unplanned.title==='Flower' && unplanned.dates[6].kind==='Option' && !unplanned.dates[5] &&
+    !forecast({stage:'veg'},before(4),[]).dates[5] && !forecast({stage:'veg',issue:'Multiple plans'},before(4)).dates[6],
+    'reruns do not repeat clone steps, unresolved or conflicting room plans cannot supply targets');
+  const crop = {stage:'flower',flip:'2026-10-31',harvest:'2026-12-30',a:'2027-01-09',z:'2027-01-09',trimSrc:'est'};
+  const due = forecast(crop);
+  ok(due.title==='Harvest' && due.dates[7].kind==='Target' && due.dates[7].day===crop.harvest &&
+    due.dates[8].day===crop.a && due.dates[10].day==='2027-01-12' && due.dates[10].kind==='Estimate' &&
+    due.dates[10].basis==='3 days after trim',
+    'the next stage stays visible across the year boundary and the evaluation estimate follows the last trim day');
+  ok(!forecast({...crop,late:true}).dates[10] && !forecast(crop,{...flowering,timingConflict:true}).dates[10] &&
+    !forecast(crop,earlier).dates[10] && forecast({...crop,a:null,z:null}).dates[10].day==='2027-01-13',
+    'no estimate replaces a real result or uses an overdue or conflicting cycle, with a 14-day fallback from harvest');
+  const plan = forecast({...crop,stage:'plan',flip:room.flip,room:room.name,plan:'Preview',
+    harvest:'2027-03-20',a:'2027-03-30',z:'2027-03-31'},before(4));
+  ok(plan.dates[10].day==='2027-04-03' && Object.values(plan.dates).every(x=>x.kind==='Preview'),
+    'the preview label carries through every projected stage');
   ok(html.includes('aria-current="step"') && html.includes('data-hc="step"') &&
-    html.includes('hcStepDetails(t)') && html.includes('hcSteps(h.id,run)') && html.includes('hcSteps(r.id,r.run)'),
+    html.includes('hcStepDetails(t)') && html.includes('hcSteps(h.id,run)') && html.includes('hcSteps(r.id,r.run,r.forecast)'),
     'steps are visible beside runs and expanded results, with a keyboard-accessible detail view');
 }
 // A run needs its own room evidence. Projections never insert assignments into hunt or room records.
