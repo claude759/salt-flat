@@ -1489,7 +1489,18 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   follows Overview’s Next dates with one row per hunt run. Facility and search apply to Upcoming, Room dates,
   No dates and Past runs. A cross opens its hunt, a day or week lists milestones, and a stage opens its dates,
   sources and current handoff. The chart uses LA dates, with Days and Weeks, a Today marker and pinned labels.
-  - Show the numbered steps as clickable bubbles on the timeline (2026-12-15). Put each on its known
+  - **Date guides and Stage dates** (2026-12-15). Days uses Schedule’s 24 px columns, alternating shading,
+    Monday lines and an exact day or range guide on hover and keyboard focus. Weeks keeps daily positions.
+    The date header opens all starts and continuing spans, including drying and every trim day. Distinct
+    clone, test and decision dates stay separate. A late harvest keeps its original target and suppresses
+    dependent forecasts. Draw the current flower bar solid through today and dashed through the day before
+    the harvest target. Put the numbered marker on the assigned date, even when its caption is wider.
+    Stage dates (`#strains&hunts&calendar&stageDates`) shows the same run events in columns or phone cards,
+    with recorded sources, estimates, targets, scheduled dates and previews. Separate recorded decision
+    dates from save dates. A diamond previews one same-site room option for both clone and flower.
+    Keep the pinned next date empty for unassigned rooms. Compare rooms opens all alternatives.
+    No schedule writes, room reservations, permissions or handoff changes.
+  - Show the numbered steps as clickable markers on the timeline (2026-12-15). Put each on its known
     start date, stack close dates vertically and keep ongoing veg or flower visible as dates scroll.
     Projected steps have dashed outlines. The pinned stage opens the full list of 11 steps for that run,
     including undated steps. Keep that list available in No dates and By run. Room dates has no assigned hunt.

@@ -3408,6 +3408,46 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(!html.includes('class="hc-steps"') && html.includes('data-hc="steps"') && html.includes('hcStepDetails(b,anchor)') &&
     html.includes('hcSteps(h.id,run)') && html.includes('hcSteps(r.id,r.run)'),
     'the pinned stage opens every step and its editor without a repeated strip');
+  const example={...crop,run:2,id:21,name:'Example',site:'X',flipSrc:'metrc',flow:flowering,forecast:due};
+  const unplaced={id:22,name:'Other',site:'X',stage:'veg',run:1,flow:before(4)};
+  const slots=[{...room,name:'Another room',flip:'2026-12-16',cut:null},room];
+  unplaced.forecast=forecast(unplaced,unplaced.flow,slots);
+  const hc={slots,tab:'now',zoom:'day',days:[],rows:[example]};
+  const {events,dayCard,table}=new Function('CM','HC','esc','genRoomName','mon','genTrimDate','genShow','hcSteps','facShort',
+    html.slice(html.indexOf('const hcKind ='),html.indexOf('function hcNext('))+
+    html.slice(html.indexOf('function hcOrigin('),html.indexOf('const hcByline ='))+
+    html.slice(html.indexOf('function hcDates('),html.indexOf('function hcPanel('))+
+    html.slice(html.indexOf('function hcDateTable('),html.indexOf('function hcChart('))+
+    html.slice(html.indexOf('function hcDay('),html.indexOf('function hcAction('))+
+    ';return {events:hcEvents,dayCard:hcDay,table:hcDateTable};')(
+      CM,hc,String,(_,room)=>room,String,(a,b)=>[a,b].join(' to '),h=>{hc.dialog=h;},()=>'',String);
+  const marks=events(example,0,today);
+  const dates=k=>marks.filter(e=>e.k===k).map(e=>[e.day,e.end]);
+  assert.deepEqual(dates('flower'),[['2026-10-31','2026-12-29']]);n++;
+  assert.deepEqual(dates('dry'),[['2026-12-31','2027-01-08']]);n++;
+  ok(dots.includes('data-end="2027-01-08"') && dots.includes('data-kind="Target"') && dots.includes('data-kind="Estimate"'),
+    'date guides use the actual interval and distinguish the harvest target from estimates');
+  const choices=events(unplaced,1,today).filter(e=>e.option);
+  ok(choices.length===2 && choices.every(e=>e.action.includes('data-projection="1"')) &&
+    choices.map(e=>e.day).join(',')==='2026-12-19,2027-01-23',
+    'one possible room for clone and flower, even when an earlier room lacks a clone date');
+  const delayed={...example,late:true,forecast:forecast({...crop,late:true})};
+  ok(!events(delayed,0,today).some(e=>['dry','trim','call'].includes(e.k)),
+    'an overdue harvest keeps its target but cannot place a provisional trim on the calendar');
+  const two={...example,a:'2027-01-10',z:'2027-01-11',flow:{...flowering,recorded:{5:['2026-09-23','2026-09-28','2026-09-23']}}};
+  two.forecast=forecast(two);
+  const singles=events(two,0,today).filter(e=>e.k==='clone');
+  ok(singles.length===2 && singles.every(e=>e.day===e.end),'separate clone records do not create a continuous date assignment');
+  hc.rows=[two];
+  for(const [zoom,d,k] of [['day','2027-01-11','trim'],['week','2027-01-11','trim'],['day','2027-01-09','dry']]){
+    hc.zoom=zoom;dayCard(d);
+    ok(hc.dialog.includes('data-phase="'+k+'"'),'the day and week lists include work continuing into '+d+' in '+zoom+' mode');
+  }
+  dayCard('2027-01-18');
+  ok(!hc.dialog.includes('data-phase="trim"'),'the next week excludes completed trims');
+  const grid=table([example,unplaced],today);
+  ok(grid.includes('Wed 12/30') && grid.includes('Target') && grid.includes('Example room option') &&
+    grid.includes('data-stage="Harvest"') && grid.includes('data-step="10"'), 'the date table shares event actions and labels room options');
 }
 // A run needs its own room evidence. Projections never insert assignments into hunt or room records.
 {
