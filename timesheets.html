@@ -6622,16 +6622,48 @@
     if (!$('adminPanel').hidden) renderAdmin();
     if (A.ePick) { const tr = $('ae-' + A.ePick); if (tr) tr.scrollIntoView({ block: 'center' }); }
   }
+  function removeEditParam(key) {
+    try {
+      const q = new URLSearchParams(location.search); q.delete(key);
+      const rest = q.toString().replace(/=(?=&|$)/g, '');
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    } catch (e) { /* the address keeps it; harmless */ }
+  }
+  function linkedEditId() {
+    const ids = QS.getAll('edit');
+    return ids.length === 1 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(ids[0]) ? ids[0].toLowerCase() : '';
+  }
+  // Books for today links to one edit. Keep the board's dates and region, and show the current
+  // status of that exact change, including a change cleared or replaced since the email was sent.
+  async function openEditLink() {
+    if (DEMO) return;
+    if (!S.me || !S.me.is_admin || S.viewer) { toast('Only timesheet admins can open this edit.'); return; }
+    const id = linkedEditId();
+    if (!id) { toast('This timesheet edit link is invalid.'); return; }
+    try {
+      let edit = S.edits.get(id);
+      if (!edit) {
+        const { data, error } = await sb.from('ts_edits').select('work_date').eq('id', id).maybeSingle();
+        if (error) throw error;
+        edit = data;
+      }
+      if (!edit) { toast('This timesheet edit is no longer available.'); return; }
+      // Older edits can fall outside both loaded pay periods. Load that day with any later changes.
+      const day = edit.work_date;
+      if (!S.edits.has(id) || !covered(day, day)) await fetchDays(day, day);
+      if (!S.edits.has(id) || !editsOn()) { toast("Couldn't load this edit. Reload to try again."); return; }
+      if (S.viewer || !$('editPanel').hidden || !$('adminPanel').hidden) return;
+      A.ePick = id; A.eFilter = 'linked';
+      await openAdmin('edits');
+      removeEditParam('edit');
+    } catch (e) { toast("Couldn't load this edit. Reload to try again."); }
+  }
   // ?missed[=<edit id>] (the daily list's Done button): an admin lands on Admin > Edits > Missed payroll with that change
   // picked out. Anyone else is told it is for admins. Then it leaves the address, so a reload keeps the board.
   async function openMissedLink() {
     if (!QS.has('missed') || DEMO) return;
     const id = String(QS.get('missed') || '').trim();
-    try {
-      const q = new URLSearchParams(location.search); q.delete('missed');
-      const rest = q.toString().replace(/=(?=&|$)/g, '');
-      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
-    } catch (e) { /* the address keeps it; harmless */ }
+    removeEditParam('missed');
     if (!(S.me && S.me.is_admin)) { toast('The Missed payroll list is for admins'); return; }
     A.eFilter = 'missed'; A.ePick = /^[0-9a-f-]{36}$/i.test(id) ? id : '';
     await openAdmin('edits');
@@ -7770,6 +7802,7 @@
   function closeAdmin() {
     $('adminPanel').hidden = true;
     if ($('editPanel').hidden) document.body.classList.remove('modal');
+    if (A.eFilter === 'linked') A.eFilter = 'all';
     A.editing = null; A.confirm = ''; A.err = ''; A.vEditing = null; A.vConfirm = ''; A.eConfirm = ''; A.ePick = '';
   }
   // every company of every region that exists, California first ("All CA companies" covers only those)
@@ -7866,7 +7899,8 @@
     const tabs = [['users', 'Sign-ins'], ['views', 'Views']].concat(editsOn() ? [['edits', 'Edits']] : []);
     if (A.section === 'edits' && !editsOn()) A.section = 'users';
     setHTML($('adminTabs'), h`${tabs.map(([k, l]) => h`<button type="button" data-act="adm-section" data-section="${k}" aria-pressed="${String(A.section === k)}">${l}</button>`)}`);
-    $('adminHint').textContent = ADMIN_HINTS[A.section] || '';
+    $('adminHint').textContent = A.section === 'edits' && A.eFilter === 'linked'
+      ? 'Edit from your Books for today email' : ADMIN_HINTS[A.section] || '';
   }
   function renderAdmin() {
     renderAdminTabs();
@@ -9637,14 +9671,17 @@
     const asks = [...S.edits.values()].filter(F.approval).sort(newest);
     const f = F[A.eFilter] ? A.eFilter : 'all';
     const list = f === 'missed' ? missed : inRange.filter(F[f]);
-    const shown = f === 'approval' ? asks : list;
+    const linked = A.eFilter === 'linked';
+    const shown = linked ? [S.edits.get(A.ePick)].filter(Boolean) : f === 'approval' ? asks : list;
     const seg = h`<div class="seg" role="group" aria-label="Show">${[['approval', 'Waiting for you'], ['all', 'All'], ['pending', 'Pending'], ['conflict', 'Conflict'], ['failed', 'Failed'], ['missed', 'Missed payroll']].map(([k, l]) =>
       h`<button type="button" data-act="adm-e-filter" data-f="${k}" aria-pressed="${String(f === k)}">${l} <span class="cnt">${k === 'missed' ? missed.length : k === 'approval' ? asks.length : inRange.filter(F[k]).length}</span></button>`)}</div>`;
-    return h`<div class="adm-bar adm-ebar">${seg}<span class="faint">${f === 'missed' || f === 'approval' ? 'All dates' : C.fmtRange(S.from, S.to)}</span></div>
+    const bar = linked ? h`<button type="button" class="btn sm" data-act="adm-e-filter" data-f="all">Show all edits</button>`
+      : h`${seg}<span class="faint">${f === 'missed' || f === 'approval' ? 'All dates' : C.fmtRange(S.from, S.to)}</span>`;
+    return h`<div class="adm-bar adm-ebar">${bar}</div>
       ${f === 'approval' ? h`<p class="hint">Missed punches the leads sent. Approve sends one to Gusto at the next run; Decline drops it.</p>` : ''}
       ${f === 'missed' ? h`<p class="hint">Changes that reached Gusto after it had processed that payroll, so they never went in. Add the hours to the next payroll if they matter (or fix them in Gusto), then press Done. A note never goes on this list: one Gusto did not take reads Needs a look.</p>` : ''}
       ${shown.length ? h`<div class="tablewrap"><table class="adm"><thead><tr><th>Day</th><th>Change</th><th>By <span class="faint">(Pacific time)</span></th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${shown.map(e => editAdminRow(e, rep))}</tbody></table></div>`
-        : h`<p class="faint">${f === 'approval' ? 'Nothing waits for you.' : f === 'missed' ? (S.missedState === 'loading' ? 'Loading...' : S.missedState === 'error' ? "Couldn't load them. Close this and open it again." : 'Nothing has missed a payroll.') : f === 'all' ? 'No changes made here for these dates.' : 'None for these dates.'}</p>`}`;
+        : h`<p class="faint">${linked ? 'This timesheet edit is no longer available.' : f === 'approval' ? 'Nothing waits for you.' : f === 'missed' ? (S.missedState === 'loading' ? 'Loading...' : S.missedState === 'error' ? "Couldn't load them. Close this and open it again." : 'Nothing has missed a payroll.') : f === 'all' ? 'No changes made here for these dates.' : 'None for these dates.'}</p>`}`;
   }
   // the shift times in a change read on its own company clock; when each change was made, and when it
   // reaches Gusto, read in Pacific for every row, so the newest-first list reads in order
@@ -10104,7 +10141,8 @@
     applyLinkView();
     wire(); render(); measureHeader();
     showA2hs(false);
-    openMissedLink();
+    if (QS.has('edit')) openEditLink();
+    else openMissedLink();
     watchUpdates();
   }
   function normMe(me) {
@@ -10209,7 +10247,8 @@
   function safariHint(loud) {
     if (!standalone()) return;
     const el = $('login-standalone'); if (!el) return;
-    $('login-safari').href = location.origin + location.pathname;
+    const edit = linkedEditId();
+    $('login-safari').href = location.origin + location.pathname + (edit ? '?edit=' + edit : '');
     if (!isIOS()) { $('login-safari').textContent = 'open timesheets in your browser'; $('login-sa-note').hidden = true; }
     el.hidden = false;
     el.classList.toggle('loud', !!loud);

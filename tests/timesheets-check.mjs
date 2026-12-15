@@ -3565,6 +3565,53 @@ check('pay periods Gusto closed take no change; one sent to payroll warns; Misse
   ok(/\.is\('cancelled_at', null\)/.test(appFn('fetchMissed')), 'the list loads every open one, whatever the dates on screen');
 });
 
+await acheck('Books link opens just the requested edit across pay periods and keeps the board dates', async () => {
+  const id = 'abcdef01-2345-4678-9012-345678901234', day = '2026-08-10';
+  const target = { id, work_date: day, day_id: 'old', times_status: 'conflict', breaks_status: 'none' };
+  const other = { ...target, id: 'other', work_date: '2026-10-02', day_id: 'recent' };
+  const code = ['linkedEditId', 'openEditLink', 'removeEditParam', 'editsAdminHtml', 'closeAdmin'].map(appFn).join('\n');
+  async function run({ query = 'edit=' + id, admin = true, demo = false, cached, found = true, error } = {}) {
+    const S = { me: { is_admin: admin }, from: '2026-10-01', to: '2026-10-15', edits: new Map([[other.id, other]]) };
+    if (cached) S.edits.set(id, cached);
+    const A = {}, reads = [], messages = [], panels = [], urls = [];
+    const env = { S, A, C, h: C.h, DEMO: demo, URLSearchParams, QS: new URLSearchParams(query),
+      location: { search: '?' + query + '&keep', pathname: '/timesheets.html', hash: '#top' },
+      history: { replaceState: (_, __, url) => urls.push(url) }, toast: msg => messages.push(msg),
+      $: () => ({ hidden: true }), document: { body: { classList: { remove() {} } } },
+      sb: { from(table) { return { select(col) { return { eq(key, value) {
+        reads.push([table, col, key, value]);
+        return { maybeSingle: async () => ({ data: found ? { work_date: day } : null, error }) };
+      } }; } }; } },
+      covered: () => !!cached, editsOn: () => true, openAdmin: async section => panels.push(section),
+      fetchDays: async (a, b) => { reads.push([a, b]); S.edits.set(id, target); },
+      editAdminRow: (e, rep) => C.h`<tr>${e.id} ${C.editShownStatus(e, rep)}</tr>` };
+    const app = vm.runInNewContext(code + '\n({openEditLink, editsAdminHtml, closeAdmin})', env);
+    await app.openEditLink();
+    return { app, S, A, reads, messages, panels, urls };
+  }
+  ok(/if \(QS\.has\('edit'\)\) openEditLink\(\);\s*else openMissedLink\(\);/.test(appFn('startApp')), 'opens after sign-in');
+  ok(appFn('safariHint').includes("'?edit=' + edit"), 'keep the link on the Safari sign-in fallback');
+  const r = await run({ query: 'edit=' + id.toUpperCase() });
+  eq(r.reads, [['ts_edits', 'work_date', 'id', id], [day, day]]);
+  eq([r.panels, r.A.ePick, r.A.eFilter, r.S.from, r.S.to, r.urls], [['edits'], id, 'linked', '2026-10-01', '2026-10-15', ['/timesheets.html?keep#top']]);
+  const html = r.app.editsAdminHtml().html;
+  ok(html.includes(id + ' attention') && !html.includes('other') && html.includes('data-f="all"'), 'only the linked change with a way back');
+  r.app.closeAdmin();
+  eq([r.A.ePick, r.A.eFilter], ['', 'all']);
+  ok(r.app.editsAdminHtml().html.includes('other'), 'closing restores the normal date filter');
+  const resolved = await run({ cached: { ...target, times_status: 'applied' } });
+  eq(resolved.reads, []);
+  ok(resolved.app.editsAdminHtml().html.includes(id + ' applied'), 'an old email shows current status');
+  for (const opts of [{ admin: false }, { demo: true }, { query: 'edit=bad' }, { query: 'edit=' + id + '&edit=' + id }]) {
+    const blocked = await run(opts);
+    eq([blocked.reads, blocked.panels], [[], []]);
+  }
+  for (const opts of [{ found: false }, { error: 'offline' }]) {
+    const missing = await run(opts);
+    eq([missing.panels, missing.messages.length, missing.urls], [[], 1, []], 'no substitute edit, reload can retry');
+  }
+});
+
 // ---------------------------------------------------------------------------------------------
 // 18. notes in Gusto (Gianni 2026-10-29: "can we add the feature to add gusto notes and see gusto notes?"): Gusto's notes
 //     per shift (ts_days.shifts[i].notes from the timesheet sync; the day's one ts_days.note before that), notes added
