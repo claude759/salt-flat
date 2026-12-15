@@ -3110,6 +3110,17 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     html.includes('aria-sort=') && html.includes('class="gn-recent"') && html.includes('CM.huntDateOrder(L, dates, order, asc)'),
     'visible hunt rows use the Pacific day with a new badge and accessible date sorting');
 }
+// Evaluation is the crew-facing name for step 10. Persisted stage keys stay compatible.
+{
+  assert.deepEqual(CM.HUNT_STEPS[9], ['call','Evaluation']); n++;
+  ok(html.includes('Evaluations &amp; scores') && html.includes('>Pheno evaluations</button>') &&
+    html.includes('>Confirm evaluation</button>') && html.includes('>Current evaluation</span>') &&
+    html.includes("th(10, 'Evaluation')") && html.includes('Evaluated on<input') &&
+    !/Calls &amp; scores|Pheno calls|Current call|Make call|Est\. call |No call date|Review calls|Smoke test and call/.test(html),
+    'the calendar, scorecard, reviewer controls, pheno form and draft actions use evaluation terminology');
+  const message = new Function(html.slice(html.indexOf('function genEvalError('), html.indexOf('async function genRpc('))+';return genEvalError;')();
+  assert.equal(message('#7 has a newer call. Leave it unchanged.'),'#7 has a newer evaluation. Leave it unchanged.'); n++;
+}
 // Pheno hunts list: the latest saved decision or complete score per visible sample.
 {
   const today = '2026-12-14', late = '2026-12-15T06:20:00Z', am = '2026-12-14T18:15:00Z';
@@ -3184,8 +3195,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   assert.deepEqual(estimate({}),{day:'2026-12-01',base:'2026-11-28',offset:3,source:'Trim'},
     'use the last trim day of the run carrying the call, even on a shared Phenos sheet'); n++;
   const withDates = read(hunts,today,traces);
-  ok(withDates.includes('datetime="2026-12-01">Est. call 12/1') && withDates.includes('Trim 11/28 + 3 days') &&
-    withDates.includes('3 today') && !withDates.includes('Est. call 12/10') && (withDates.match(/gn-callest/g)||[]).length===1 &&
+  ok(withDates.includes('datetime="2026-12-01">Est. evaluation 12/1') && withDates.includes('Trim 11/28 + 3 days') &&
+    withDates.includes('3 today') && !withDates.includes('Est. evaluation 12/10') && (withDates.match(/gn-callest/g)||[]).length===1 &&
     !phenos[4].called && !old.day && !withDates.includes('data-gact="pscore"'),
     'estimates replace only Undated, preserving activity, permissions and original records');
   ok(estimate({harvested:null, harvestDays:[], rooms:[], trim:null, trimIssue:'No linked harvest',
@@ -3584,7 +3595,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   assert.deepEqual(A.steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`), [
     '1 done Dark Matter × Zangbanger | made here', '2 done Collected | ', '3 done Popped | in Metrc by 5/20 · 12 seedlings flowered',
     '4 done 3 of 12 numbered | #5 to #7', '5 done Clones cut | 1 mom in VEG MOM · 2 destroyed 11/3', '6 done Flowered | 25th Room 1',
-    '7 done Harvested | 12 plants', '8 done Trimmed | 1 run weighed', '9 done Tested | 1 run tested', '10 done Calls made | 1 keeper · 2 kills', '11 done #7 is Gravitide | '],
+    '7 done Harvested | 12 plants', '8 done Trimmed | 1 run weighed', '9 done Tested | 1 run tested', '10 done Evaluations recorded | 1 keeper · 2 kills', '11 done #7 is Gravitide | '],
     'the 11 steps: done from Metrc or what was written down; a step gone past with nothing to show says what is missing'); n++;
   const W = T(dm, [ph(6, 1, 6, 'rerun'), ph(7, 1, 7, 'keeper', { strain_id: 3 })]);
   assert.deepEqual([W.group, W.run, W.now, W.say, W.steps[5].status, W.steps[5].say], ['wait', 2, 6, '#6 rerun · #7 keeper · 1 mom in VEG MOM', 'now', 'Run 2 waiting'],
@@ -3605,7 +3616,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const sm = T(hunt(5, 'Smoothie x Tidebanger', ['Smoothie X TB']), []);
   assert.deepEqual([sm.group, sm.now, sm.say, sm.steps[2].sub], ['seedlings', 4, '27 in veg since 11/2 · none numbered yet', 'in Metrc by 11/2'], 'seedlings in veg: number them'); n++;
   const grow = [ph(5, 1, 5, 'growing'), ph(6, 1, 6, 'growing')];
-  assert.deepEqual([T(dm, grow).group, T(dm, grow).now, T(dm, grow).say], ['call', 8, 'Harvested 8/24 · 12 plants · no calls yet'], 'harvested with no calls: trim, test and call'); n++;
+  assert.deepEqual([T(dm, grow).group, T(dm, grow).now, T(dm, grow).say], ['call', 8, 'Harvested 8/24 · 12 plants · no evaluations yet'], 'harvested with no calls: trim, test and call'); n++;
   assert.deepEqual([T(dm, [ph(5, 1, 5, 'kill'), ph(6, 1, 6, 'kill')]).group, T(dm, [ph(5, 1, 5, 'kill'), ph(6, 1, 6, 'kill')]).say], ['killed', 'All 2 killed · moms destroyed 11/3'], 'every pheno killed'); n++;
   assert.deepEqual([T(dm, [ph(7, 1, 7, 'keeper')]).group, T(dm, [ph(7, 1, 7, 'keeper')]).say], ['name', '#7 keeper, not named yet'], 'a keeper with no strain yet'); n++;
   const fl1 = CM.huntTrace(dm, { plants: [{ license: 'L1', location: 'FLOWER 1', strain: 'DM X ZB', state: 'flowering', day: '2026-11-20', plants: 12 }], veg: [], rooms, strains, phenos: [], runs: [], today: '2026-12-10' });
@@ -3644,8 +3655,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   assert.deepEqual([B1.group, B1.rows.map(w => `${w.n} ${w.label}`), st(B1.rows[0]), st(B1.rows[1])],
     ['wait', ['1 seedling run', '2 #2, #9 rerun'],
       ['6 done 25th Room 1 | seedling run · 11 plants', '7 done Harvested | 11 plants', '8 done 1,347 g flower | Brain Freeze line · 590 g trim',
-        '9 miss No flower test | Vape 77.1% THC 11/13', '10 done Calls made | 1 keeper · 2 reruns'],
-      ['6 now Run 2 waiting | 3 moms in VEG MOM', '7 todo Not harvested | ', '8 todo Not weighed | ', '9 todo Not tested | ', '10 todo No calls | ']],
+        '9 miss No flower test | Vape 77.1% THC 11/13', '10 done Evaluations recorded | 1 keeper · 2 reruns'],
+      ['6 now Run 2 waiting | 3 moms in VEG MOM', '7 todo Not harvested | ', '8 todo Not weighed | ', '9 todo Not tested | ', '10 todo No evaluations | ']],
     "a row per run: the seedling run's own harvest, trim (a keeper's name on the trim sheet, the whole run) and calls; a vape made under the keeper's name is shown, never as the flower's test; the rerun waits at Flower"); n++;
   ok(B1.rows[0].trim.whole && !Object.keys(B1.rows[0].trim.by).length && B1.rows[0].labs.other[0].p.num === 16 && !B1.rows[0].labs.flower.length && B1.steps[1].status === 'done',
     "one line under a keeper's name is the whole run's; the vape is the keeper's");
@@ -3655,7 +3666,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   assert.deepEqual([st(B2.rows[0])[3], B2.rows[0].steps[3].when, B2.rows[0].labs.flower.map(L => `${L.id} ${L.own ? '#' + L.p.num : 'run'}`)], ['9 done THC 27.2% to 29.1% | lab result · passed', '11/20', ['x3 #9', 'x1 run']],
     "the lab's flower result of the run's room and harvest day is its test (another room's is not); one the lab named by number is that pheno's"); n++;
   const B3 = BF(bfLabs, [ph(2, 28, 2, 'rerun', { called: '2026-11-20' }), ph(9, 28, 9, 'kill', { called: '2026-11-20' }), ph(16, 28, 16, 'keeper', { strain_id: 9 })]);
-  ok(st(B3.rows[0])[4] === '10 done Calls made | 1 keeper · 1 rerun · 1 kill', "a call's day puts it on the run harvested last before it");
+  ok(st(B3.rows[0])[4] === '10 done Evaluations recorded | 1 keeper · 1 rerun · 1 kill', "a call's day puts it on the run harvested last before it");
   // each run's keeper beside it, and each run in plain words for the hunts list (Gianni, 2026-12-11: "not sure brainfreeze should
   // extend vertically like this"; "the drop down isn't very intuitively readable")
   const fx = w => { const F = w.fact; return F.wait ? `wait ${F.wait}` : ['where', 'flowered', 'harvested', 'flower', 'thc', 'calls'].map(k => `${F[k].v}${F[k].n ? ` (${F[k].n})` : ''}${F[k].now ? ' now' : ''}`).join(' | '); };
@@ -3798,14 +3809,14 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     const smR = [sc(80, 5, [4, 4, 4.5, 4, 5], '2026-11-08T19:00:00Z'), sc(81, 6, [3, 3, 3, 3, 3.5], '2026-11-09T02:00:00Z'), sc(82, 9, [5, 5, null, null, null], '2026-11-09T02:00:00Z')];
     const smP = [...grow, ph(9, 1, 9, 'growing')], Sm = T(dm, smP, smR);
     assert.deepEqual([Sm.group, Sm.now, Sm.say, `${Sm.steps[8].status} ${Sm.steps[8].say} | ${Sm.steps[8].sub}`, `${Sm.steps[9].status} ${Sm.steps[9].say} | ${Sm.steps[9].sub}`],
-      ['call', 10, 'Harvested 8/24 · 12 plants · 2 smoked · no calls yet', 'done Smoked | 2 of 3 scored · best #5 21.5', 'now No calls | 2 smoked'],
+      ['call', 10, 'Harvested 8/24 · 12 plants · 2 smoked · no evaluations yet', 'done Smoked | 2 of 3 scored · best #5 21.5', 'now No evaluations | 2 smoked'],
       'smoked: the test is done and the calls are next, with how many were smoked and the best'); n++;
     const SmR = CM.huntTrace(dm, { plants, veg, rooms, strains, phenos: smP, runs: smR, today: '2026-12-10', rows: true }), r9 = SmR.rows[0].steps[3];
     assert.deepEqual([r9.status, r9.say, r9.sub, r9.when, SmR.rows[0].steps[4].status, SmR.rows[0].fact.calls],
       ['done', 'Smoked', '2 of 3 scored · best #5 21.5', '11/8', 'now', { v: '2 smoked', n: 'best #5 21.5', now: true }],
       "a run's test is its smoke test: its day is the day it was scored in LA; the hunts list shows it under Calls"); n++;
     const SmC = CM.huntTrace(dm, { plants, veg, rooms, strains, phenos: [ph(5, 1, 5, 'keeper', { called: '2026-11-09' }), ph(6, 1, 6, 'kill', { called: '2026-11-09' })], runs: smR, today: '2026-12-10', rows: true });
-    assert.deepEqual([SmC.rows[0].steps[3].sub, SmC.rows[0].steps[4].say, SmC.rows[0].fact.calls.v, SmC.rows[0].fact.calls.n], ['2 scored · best #5 21.5', 'Calls made', '#5 keeper · #6 kill', '2 smoked · best #5 21.5'],
+    assert.deepEqual([SmC.rows[0].steps[3].sub, SmC.rows[0].steps[4].say, SmC.rows[0].fact.calls.v, SmC.rows[0].fact.calls.n], ['2 scored · best #5 21.5', 'Evaluations recorded', '#5 keeper · #6 kill', '2 smoked · best #5 21.5'],
       'once the calls are made they lead, the smoke test under them'); n++;
     const Lab = T(dm, grow, [{ ...smR[0], thc: 27.5 }]);
     ok(Lab.steps[8].say === 'Tested' && Lab.steps[8].sub === '1 of 2 scored · best #5 21.5 · 1 run tested', 'a THC written down still reads Tested, the smoke test beside it');
@@ -3824,7 +3835,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
       'the save refuses a quarter point, four of five and a star that is not on or off, stamps who scored it when a score changes; a put back version brings its smoke test back');
     // the page: the run reads them, the Call cell shows the total and opens the smoke test, one run at a time, history in words
     ok(/'cult_pheno_runs'\)\.select\('id,pheno_id,hunt_id,site,run,room,plants,flowered,harvested,dry_g,thc,terps,test,nose,grind,taste,smooth,uniq,look,terp_notes,traits,starred,scored_by,scored_at,/.test(html)
-      && /<td data-h="Call">\$\{scoreC\(p, r1\)\}/.test(html) && /data-gact="pscore"/.test(html) && /else if \(a === 'pcall' \|\| a === 'pscore'\) \{[^\n]*genScoreForm\(p, t, \+t\.dataset\.run \|\| null\)/.test(html)
+      && /<td data-h="Evaluation">\$\{scoreC\(p, r1\)\}/.test(html) && /data-gact="pscore"/.test(html) && /else if \(a === 'pcall' \|\| a === 'pscore'\) \{[^\n]*genScoreForm\(p, t, \+t\.dataset\.run \|\| null\)/.test(html)
       && /function genScoreForm\(p, anchor, want\)/.test(html) && /const HALF = \[1, 1\.5, 2, 2\.5, 3, 3\.5, 4, 4\.5, 5\];/.test(html) && /Still to score: \$\{/.test(html)
       && /genRpc\('cult_pheno_run_save', \{ p: q \}, msg\)/.test(html) && /genRpc\('cult_pheno_save', \{ p: \{ id: p\.id, stage: st\.stage \} \}, msg\)/.test(html)
       && /Save and score #\$\{next\.num\}/.test(html) && !/genCallPop|data-gstage/.test(html),
@@ -3840,7 +3851,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const nr = CM.huntTrace(hunt(40, 'Frog x Sour Dub', ['FROG X SD']), { plants, veg, rooms, strains, phenos: [ph(60, 40, 1, 'keeper')], runs: [], today: '2026-12-10', rows: true });
   assert.deepEqual(nr.rows[0].steps.map(s => `${s.step} ${s.status} ${s.say} | ${s.sub}`),
     ['6 miss Flowered | not in Metrc or written down', '7 miss Harvested | not in Metrc or written down', '8 miss Trimmed | no weights written down',
-      '9 miss Tested | no lab result or written down', '10 done Calls made | 1 keeper'],
+      '9 miss Tested | no lab result or written down', '10 done Evaluations recorded | 1 keeper'],
     'a run with calls made but nothing recorded: it was flowered, harvested, trimmed and tested, nothing says when or how much'); n++;
   ok(T(dm, named).rows === null && /const genTrace = \(h, pm, rows, sheets\) => CM\.huntTrace/.test(html) && /T = genTrace\(h, PM, true\)/.test(html) && /setTimeout\(\(\) => genFactsLoad\(T\), 0\);/.test(html)
     && /if \(S\.strainsPg && !S\.room && genPg\(\)\.hunts\) genSoon\(\);/.test(html) && /sb\.rpc\('cult_lab_results'\)/.test(html),
@@ -3852,7 +3863,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /localStorage\.getItem\('cult\.huntRuns'\)/.test(html) && /localStorage\.setItem\('cult\.huntRuns', JSON\.stringify\(\[\.\.\.S\.gen\.open\]\)\)/.test(html)
     && /data-gop="all" data-ids="\$\{act\.map\(h => h\.id\)\.join\(','\)\}"/.test(html) && /\[data-gh\],\[data-gop\]/.test(html) && /genOpenSave\(\); genPatch\(\); return;/.test(html)
     && /const R = T\.rows \|\| \[\]/.test(grl) && /if \(tagged\) setTimeout\(\(\) => genMetrcLoad\(h\.id\), 0\);/.test(grl)
-    && /const GEN_RT = \['Room', 'Into flower', 'Harvested', 'Trimmed flower', 'THC', 'Calls'\];/.test(html) && /if \(F\.wait\) x \+= `<div class="gn-rgw now">\$\{esc\(F\.wait\)\}<\/div>`;/.test(grl)
+    && /const GEN_RT = \['Room', 'Into flower', 'Harvested', 'Trimmed flower', 'THC', 'Evaluations'\];/.test(html) && /if \(F\.wait\) x \+= `<div class="gn-rgw now">\$\{esc\(F\.wait\)\}<\/div>`;/.test(grl)
     && /td\('Trimmed flower', tW \? READ : F\.flower\) \+ td\('THC', eW \? READ : F\.thc\)/.test(grl) && /'<span class="gn-rgx">–<\/span>'/.test(grl) && /\$\{f\.h \? ` title="\$\{esc\(f\.h\)\}"` : ''\}/.test(grl)
     && /\.gn-rgr>div\[data-h\]::before\{content:attr\(data-h\)/.test(html),
     "each cross on the hunts list opens to a table of its runs in plain words (a dash where nothing is found, its hover says why; labels on a phone), remembered in this browser, all at once from the header; opening one uses the same trace and adds only that hunt's tagged plants");
@@ -3865,7 +3876,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   // a change in words, for the History
   const hc = { phenos: [{ id: 7, num: 7 }], strains, site: s => (s === 'F' ? '25th St' : s) };
   assert.deepEqual(CM.huntEditSay({ kind: 'pheno', before: { num: 7, stage: 'growing', called: null, tag: null, strain_id: null }, after: { num: 7, stage: 'keeper', called: '2026-12-10', tag: '1A4060200056609000017499', strain_id: 3 } }, hc),
-    { who: '#7', what: 'changed', changes: ['Call Growing → Keeper', 'Called on blank → 12/10', 'Tag blank → …017499', 'Became blank → Gravitide'] }, 'a pheno change: each field before and after'); n++;
+    { who: '#7', what: 'changed', changes: ['Evaluation Growing → Keeper', 'Evaluated on blank → 12/10', 'Tag blank → …017499', 'Became blank → Gravitide'] }, 'a pheno change: each field before and after'); n++;
   assert.deepEqual(CM.huntEditSay({ kind: 'run', before: { pheno_id: 7, run: 1, dry_g: 288.6, test: 'a' }, after: { pheno_id: 7, run: 1, dry_g: 301, test: 'b' } }, hc),
     { who: '#7, run 1', what: 'changed', changes: ['Dry flower 288.6 g → 301 g', 'Test changed'] }, "a run's change names its pheno"); n++;
   ok(CM.huntEditSay({ kind: 'hunt', before: null, after: { name: 'X' } }, hc).what === 'written down' && CM.huntEditSay({ kind: 'run', before: null, after: { pheno_id: 7, run: 2 } }, hc).what === 'added'

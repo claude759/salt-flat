@@ -131,6 +131,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 
 ## Decisions already made (add new ones here)
 
+- **Pheno evaluations** (2026-12-14). Step 10 is Evaluation. Use Evaluations & scores on the hunt list
+  and calendar, and Pheno evaluations for the reviewer page. Earlier references to a pheno call mean
+  the same decision. Keep the stored keys, dates, permissions, scores and original evidence unchanged.
+
 - **The Wizard Trees logo** (Gianni, 2026-12-10: "can we add our wizard trees logo somwhere? Show me a mockup first", then
   "both"): in the top bar in place of the green leaf, and above "Cultivation" on the sign-in card (every gate screen). It is
   the onboarding letters' `logo.png` with its white background made see-through (its own white outline kept), 312px tall
