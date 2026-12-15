@@ -3413,13 +3413,14 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const slots=[{...room,name:'Another room',flip:'2026-12-16',cut:null},room];
   unplaced.forecast=forecast(unplaced,unplaced.flow,slots);
   const hc={slots,tab:'now',zoom:'day',days:[],rows:[example]};
-  const {events,dayCard,table}=new Function('CM','HC','esc','genRoomName','mon','genTrimDate','genShow','hcSteps','facShort',
-    html.slice(html.indexOf('const hcKind ='),html.indexOf('function hcNext('))+
+  const {events,dayCard,table,next,banner,section}=new Function('CM','HC','esc','genRoomName','mon','genTrimDate','genShow','hcSteps','facShort',
+    html.slice(html.indexOf('function hcSection('),html.indexOf('function hcData('))+
+    html.slice(html.indexOf('const hcKind ='),html.indexOf('function hcTimeline('))+
     html.slice(html.indexOf('function hcOrigin('),html.indexOf('const hcByline ='))+
     html.slice(html.indexOf('function hcDates('),html.indexOf('function hcPanel('))+
     html.slice(html.indexOf('function hcDateTable('),html.indexOf('function hcChart('))+
     html.slice(html.indexOf('function hcDay('),html.indexOf('function hcAction('))+
-    ';return {events:hcEvents,dayCard:hcDay,table:hcDateTable};')(
+    ';return {events:hcEvents,dayCard:hcDay,table:hcDateTable,next:hcNext,banner:hcPreviewBanner,section:hcSection};')(
       CM,hc,String,(_,room)=>room,String,(a,b)=>[a,b].join(' to '),h=>{hc.dialog=h;},()=>'',String);
   const marks=events(example,0,today);
   const dates=k=>marks.filter(e=>e.k===k).map(e=>[e.day,e.end]);
@@ -3446,8 +3447,34 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   dayCard('2027-01-18');
   ok(!hc.dialog.includes('data-phase="trim"'),'the next week excludes completed trims');
   const grid=table([example,unplaced],today);
-  ok(grid.includes('Wed 12/30') && grid.includes('Target') && grid.includes('Example room option') &&
+  ok(grid.includes('Wed 12/30') && grid.includes('Target') && grid.includes('Preview Example room') &&
     grid.includes('data-stage="Harvest"') && grid.includes('data-step="10"'), 'the date table shares event actions and labels room options');
+  const trial={...unplaced,stage:'plan',plan:'Preview',forecast:plan,room:room.name,flip:room.flip,veg:{n:3}};
+  const undo='data-hc="undo-preview" data-id="22" data-run="1"';
+  ok(section(trial)==='veg' && section({...trial,plan:'Room plan'})==='plan' &&
+    next(trial,0,today).includes(undo) && next(trial,0,today).includes('Change room') &&
+    table([trial],today).includes(undo) && !grid.includes(undo), 'a comparison stays in veg and offers undo beside the right run in both views');
+  ok(!banner([]) && banner([trial]).includes(undo) && banner([trial,{...trial,id:23}]).includes('data-hc="clear-previews"'),
+    'a single comparison offers undo, multiple comparisons offer clear all');
+  ok(!/\.hc-bubble\.interval \.hc-caption\s*\{[^}]*sticky/.test(html) && html.includes('.hc-scroll .ot-band span{position:static}'),
+    'interval and month labels move horizontally with the dates');
+  const state={tab:'now',zoom:'day',rows:[trial],previews:{}};
+  const apply=new Function('HC','$','document','closePop','genPatch',
+    html.slice(html.indexOf('function hcPreview('),html.indexOf('function hcDay('))+';return hcPreview;')
+    (state,()=>null,{querySelector:()=>null},()=>{},()=>{});
+  apply(unplaced,room);
+  apply(trial,slots[0]);
+  ok(state.zoom==='day' && state.previews['22:1'].flip===slots[0].flip && state.tab==='now',
+    'choosing and changing a preview preserves the date scale');
+  state.previews['22:2']={room:'Hidden'};
+  apply(trial);
+  assert.deepEqual(Object.keys(state.previews),['22:2'],'undo clears just this run');n++;
+  state.rows=[trial,{...trial,id:23}];
+  for (const r of state.rows) apply(r,room);
+  apply();
+  assert.deepEqual(Object.keys(state.previews),['22:2'],'bulk undo leaves filtered-out runs alone');n++;
+  apply({...trial,veg:{n:0}});
+  ok(state.tab==='later','clearing an undated hunt returns to No dates');
 }
 // A run needs its own room evidence. Projections never insert assignments into hunt or room records.
 {

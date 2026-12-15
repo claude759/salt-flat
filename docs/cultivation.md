@@ -1501,7 +1501,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Keep the pinned next date empty for unassigned rooms. Compare rooms opens all alternatives.
     No schedule writes, room reservations, permissions or handoff changes.
   - Show the numbered steps as clickable markers on the timeline (2026-12-15). Put each on its known
-    start date, stack close dates vertically and keep ongoing veg or flower visible as dates scroll.
+    start date and stack close dates vertically. Move the stage text with its date when scrolling
+    horizontally, even for long stretches of veg or flower. Keep the cross and next action in view.
     Projected steps have dashed outlines. The pinned stage opens the full list of 11 steps for that run,
     including undated steps. Keep that list available in No dates and By run. Room dates has no assigned hunt.
     Use the same records as Order of operations. Steps 1 to 5 belong to the hunt. Flower through Keeper
@@ -1526,7 +1527,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   - A recorded future move or unique same-site room plan naming this cross or an exact Metrc alias can
     place a planned move. Preserve parent order. A numbered rerun must use the numbers called for that run.
     Show other projected room cycles as options only. A diamond or Compare rooms previews a cycle in this tab
-    until cleared or reloaded. It never books a room, writes a hunt, changes a draft or contacts the team.
+    until cleared or reloaded. Keep the same zoom and veg row order. Show the room, Change room and Undo
+    preview beside the run. Offer Undo preview in Stage dates and the preview dialogs too. Clear all previews
+    applies to the runs in the current filters. A hunt coming from No dates returns there on undo.
+    A preview never books a room, writes a hunt, changes a draft or contacts the team.
 - **Schedule** (2026-12-11). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
   every day, a vertical guide on hover, a separate harvest bubble after each flower bar and leaf pulls on their dates.
   Room columns stay visible. Stage labels scroll with their dates. Overview keeps its readings, tasks and Next trims.
