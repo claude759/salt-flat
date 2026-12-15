@@ -1719,4 +1719,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Apply `supabase/cult-room-lights.sql` after `cultivation.sql` before publishing.
   `cult_fixture_set` checks room scope, setup rights and the room version,
   writes `cult_rooms.fixture_counts` and records changes in `cult_fixture_edits`.
+- **Pheno hunt dates (2026-12-14).** The All hunts tab opens grouped by stage, with Progress and Last updated
+  side by side. The date and time reflect the latest saved change to the hunt, a visible pheno, a run,
+  a call or a score. Automatic data refreshes, estimated dates and unconfirmed uploads do not count.
+  Use Los Angeles time and mark hunts created today as New. Last updated and Date added sort the
+  filtered list across stages, newest first. Press the same choice again to reverse the order.
+  By stage returns to the previous stage groups. The Drafts tab groups hunts by recipient. Keep the same choices
+  above the phone cards and leave the Calendar and Calls & scores order independent.
 - **Local preview:** on localhost only, `?demo=<file>.json` beside the page reads data from that file with no sign-in.

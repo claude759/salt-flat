@@ -1502,7 +1502,25 @@
   .gn-callrow .gn-st span{border-left:1px solid color-mix(in srgb,currentColor 32%,transparent);padding-left:6px}
   .gn-callrow button.gn-st:hover{outline:1px solid currentColor}
   .gn-boardtitle{margin:18px 0 8px;gap:8px 18px}
-  .gn-boardtitle h2{margin-right:auto}
+  .gn-order{display:flex;align-items:stretch;gap:2px;margin-right:auto;padding:2px;border:1px solid var(--line2);border-radius:8px;background:var(--panel)}
+  .gn-order button{border:0;border-radius:5px;background:none;color:var(--muted);padding:6px 11px;font-size:13px;font-weight:600;line-height:1.3;cursor:pointer}
+  .gn-order [aria-pressed=false]:hover{background:var(--panel2);color:var(--text)}
+  .gn-order [aria-pressed=true]{color:var(--gn-purple);background:color-mix(in srgb,var(--gn-purple) 15%,var(--panel))}
+  .gn-board .gn-date-col{width:142px}
+  .gn-board th [data-order]{display:inline-flex;gap:5px;align-items:center;border:0;padding:3px 0;font:inherit;letter-spacing:inherit;text-transform:inherit;background:none;color:var(--gn-purple);cursor:pointer;text-align:left}
+  .gn-board th [data-order]:hover{text-decoration:underline;text-underline-offset:3px}
+  .gn-board th [data-order]:focus-visible{outline:2px solid var(--gn-purple);outline-offset:2px}
+  .gn-board .gn-date time{font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .gn-date-key{display:none}
+  .gn-date b{font-weight:600}
+  .gn-date small{display:block;margin-top:3px;color:var(--muted);font-size:12px}
+  .gn-date .gn-today{color:var(--gn-purple)}
+  .gn-recent{margin-left:6px;padding:2px 6px;border-radius:5px;background:var(--accent-soft);color:var(--accent);font-size:11.5px;font-weight:650}
+  @media(min-width:861px) and (max-width:1120px){
+    table.t.gn-board :is(td,th){padding-left:6px;padding-right:6px}
+    table.t.gn-board thead th{font-size:10px;letter-spacing:.03em}
+    .gn-board .gn-date-col{width:112px}
+  }
   .gn-board{table-layout:fixed;overflow-wrap:anywhere;--tone:var(--gn-iris)}
   .gn-board [data-tone=earlier],.gn-board [data-tone=wait]{--tone:var(--amber)}
   .gn-board [data-tone=pop]{--tone:var(--gx-tl-t)}
@@ -1633,7 +1651,14 @@
     .gn-outcome{grid-template-columns:1fr}
     .gn-outlabel{padding:6px 10px;font-size:13px}
     .gn-outlabel b{margin-left:0;font-size:13px}
-    .gn-boardtitle h2{flex-basis:100%}
+    .gn-boardtitle h2{margin-right:auto}
+    .gn-order{order:1;flex-basis:100%}
+    .gn-order button{flex:1 0 auto;min-height:36px;padding:5px 3px;font-size:12px}
+    .gn-board tr .gn-date{grid-column:1/-1}
+    .gn-date time{display:flex;align-items:center;gap:4px}
+    .gn-date-key,.gn-date small{display:inline;color:var(--muted);margin:0}
+    .gn-date small::before{content:' · '}
+    .gn-date .gn-recent{order:1;margin-left:2px}
     .gn-boardtitle .gn-opall{height:28px}
     .gn-board tbody tr{background:var(--panel);padding:12px}
     table.gn-board tbody tr.gn-grp{border:none;background:none;padding:0}
@@ -1642,6 +1667,8 @@
     .gn-board .gn-pc{margin-left:0}
   }
   @media(max-width:530px){
+    .gn-boardtitle{column-gap:10px}
+    .gn-boardtitle .gn-opall{font-size:12px}
     .gn-hub .gn-fs{gap:8px}
     .gn-hub .gn-fs .ph-f{flex:1 1 42%;min-width:0}
     .gn-hub .gn-fs input{width:100%}
@@ -5062,6 +5089,44 @@ const CM = (() => {
   const SCORE_CATS = [['nose', 'Nose'], ['grind', 'Grind'], ['taste', 'Taste'], ['smooth', 'Smoothness'], ['uniq', 'Uniqueness']];
   const scoreTotal = r => (r && SCORE_CATS.every(([k]) => r[k] != null && r[k] !== '' && Number.isFinite(+r[k])) ? SCORE_CATS.reduce((a, [k]) => a + +r[k], 0) : null);
   const scoreNum = t => (t == null ? '' : String(Math.round(t * 2) / 2));
+  // Board activity uses actual saves. Crop dates, paper dates and automatic refreshes
+  // are independent of when someone added or changed a hunt.
+  function huntActivity(hunts, phenos, runs, stamps) {
+    const time = t => Date.parse(t) || 0;
+    const dates = new Map(hunts.map(h => [h.id, { site: h.site, added: time(h.created_at),
+      updated: Math.max(time(h.created_at), time(h.updated_at)) }]));
+    const calls = new Map((stamps || []).map(s => [s.id, s])), samples = new Map();
+    for (const p of phenos || []) {
+      const d = dates.get(p.hunt_id);
+      if (!d || p.deleted_at || (p.site && p.site !== d.site)) continue;
+      samples.set(p.id, p.hunt_id);
+      const call = calls.get(p.id);
+      d.updated = Math.max(d.updated, time(p.created_at), time(p.updated_at), call?.stage === p.stage ? time(call?.at) : 0);
+    }
+    for (const r of runs || []) {
+      const d = dates.get(r.hunt_id);
+      if (!d || r.deleted_at || (r.site && r.site !== d.site) || samples.get(r.pheno_id) !== r.hunt_id) continue;
+      d.updated = Math.max(d.updated, time(r.created_at), time(r.updated_at), time(r.scored_at));
+    }
+    return dates;
+  }
+  const huntMonthDay = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles', month:'short', day:'numeric'});
+  function huntDateInfo(d, added, today) {
+    const stamp = added ? d.added : d.updated;
+    if (!stamp) return null;
+    const date = new Date(stamp), day = todayLA(date), fresh = day === today;
+    const label = fresh ? 'Today' : day === addDays(today, -1) ? 'Yesterday' : day.slice(0,4) === today.slice(0,4)
+      ? huntMonthDay.format(date) : short(day) + '/' + day.slice(2,4);
+    return { iso:date.toISOString(), day, label, fresh, clock:LA_HM.format(date),
+      isNew:fresh && !!d.added && todayLA(new Date(d.added)) === today,
+      what:added || stamp === d.added ? 'Added' : 'Updated' };
+  }
+  function huntDateOrder(hunts, dates, field, asc) {
+    return [...hunts].sort((a, b) => {
+      const x = dates.get(a.id)?.[field] || 0, y = dates.get(b.id)?.[field] || 0;
+      return Number(!x) - Number(!y) || (asc ? x - y : y - x) || a.name.localeCompare(b.name) || a.id - b.id;
+    });
+  }
   // One entry per visible number. A score belongs to a run, the current call belongs to
   // the pheno. Only a decision change or a complete score can bring it back to the top.
   function huntCalls(hunts, phenos, runs, stamps, today = todayLA()) {
@@ -6315,6 +6380,7 @@ const CM = (() => {
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
+    huntActivity, huntDateInfo, huntDateOrder,
     evalPaper, evalPages, evalScores, evalMatch, evalRow, evalCheck, huntCalls, huntCalendarCalls, huntCallEstimate,
     HUNT_STEPS, HUNT_GROUPS, crossParts, huntTrace, huntEditSay, phenoMetrc, harvestShare, labDay, labBatch, labType, huntNames, runTrim, runLabs, huntRows, huntTrimSource, huntRoomDates, huntTrimTiming, huntPlanMatches, huntCalendarRow, huntCalendarSteps, huntHandoff, germ };
 })();
@@ -17192,16 +17258,37 @@ function huntsParts(today) {
   const drafts = act.filter(h => nexts.get(h.id).kind === 'draft');
   const calendar = genPg().calendar, filtered = !calendar && genWork() && G.onlyDrafts;
   const visible = filtered ? drafts : act;
+  const order = G.huntOrder || 'group', sorted = order !== 'group', asc = !!G.huntAsc;
+  const dates = !calendar && CM.huntActivity([...act, ...done], G.phenos, G.runs, G.callStamps);
+  const cols = one ? 6 : 7, direction = asc ? '↑' : '↓';
+  const dateCell = h => {
+    const info = CM.huntDateInfo(dates.get(h.id), order === 'added' && h.status === 'active', today);
+    if (!info) return '<td class="gn-date muted">—</td>';
+    const {iso, day, label, fresh, clock, isNew, what} = info;
+    return `<td class="gn-date"><time datetime="${iso}" title="${what} ${day} · ${clock} PT">`
+      + `<span class="gn-date-key">${what} </span><b${fresh ? ' class="gn-today"' : ''}>${label}</b>`
+      + (isNew ? '<span class="gn-recent">New</span>' : '') + `<small>${clock}</small></time></td>`;
+  };
   // Keep the filter on active hunts and scope the expand control to what is shown.
   const boardTitle = (act, sections) => {
     const allOpen = act.length > 0 && act.every(h => G.open.has(h.id));
     const shut = sections.every(k => G.closedStages?.has(k));
-    return `<div class="gn-boardtitle"><h2>${filtered ? 'Drafts by recipient' : 'Hunts by stage'}</h2>`
-      + `<button type="button" class="gn-opall" data-gact="stageAll" data-keys="${esc(JSON.stringify(sections))}" aria-expanded="${!shut}">${shut ? 'Expand all' : 'Collapse all'}</button>`
+    const options = [['group', filtered ? 'By recipient' : 'By stage'], ['updated','Last updated'], ['added','Date added']];
+    const modes = options.map(([key, label]) =>
+      `<button type="button" data-gact="huntOrder" data-order="${key}" aria-pressed="${order === key}"`
+      + (sorted && key === order ? ` aria-label="${label}, ${asc ? 'oldest' : 'newest'} first">${label} ${direction}` : `>${label}`) + '</button>');
+    return `<div class="gn-boardtitle"><h2>${filtered ? 'Drafts' : 'Hunts'}</h2>`
+      + `<div class="gn-order" role="group" aria-label="Order hunts">${modes.join('')}</div>`
+      + (sorted ? '' : `<button type="button" class="gn-opall" data-gact="stageAll" data-keys="${esc(JSON.stringify(sections))}" aria-expanded="${!shut}">${shut ? 'Expand all' : 'Collapse all'}</button>`)
       + `<button type="button" class="gn-opall" data-gop="all" data-ids="${act.map(h => h.id).join(',')}">${allOpen ? 'Close every run' : 'Open every run'}</button></div>`;
   };
-  const head = () => `<div class="wrapx"><table class="t gn-t gn-main gn-board"><colgroup><col style="width:${one ? 27 : 22}%">${one ? '' : '<col style="width:8%">'}<col style="width:13%"><col><col style="width:14%"><col style="width:16%"></colgroup>`
-    + `<thead><tr><th>Cross</th>${one ? '' : '<th>Facility</th>'}<th>Stage</th><th>Latest update</th><th>Who’s next</th><th>Action</th></tr></thead>`;
+  const head = (active = false) => {
+    const field = order === 'added' ? 'added' : 'updated';
+    const sort = sorted && active ? ` aria-sort="${asc ? 'ascending' : 'descending'}"` : '';
+    const dateHead = active ? `<button type="button" data-gact="huntOrder" data-order="${field}" title="Sort all visible hunts by ${field === 'added' ? 'creation date' : 'last saved change'}">${field === 'added' ? 'Date added' : 'Last updated'} <span aria-hidden="true">${sorted ? direction : '↕'}</span></button>` : 'Last updated';
+    return `<div class="wrapx"><table class="t gn-t gn-main gn-board"><colgroup><col style="width:${one ? 25 : 21}%">${one ? '' : '<col style="width:7.5%">'}<col style="width:12%"><col><col class="gn-date-col"><col style="width:13%"><col style="width:15%"></colgroup>`
+      + `<thead><tr><th>Cross</th>${one ? '' : '<th>Facility</th>'}<th>Stage</th><th>Progress</th><th${sort}>${dateHead}</th><th>Who’s next</th><th>Action</th></tr></thead>`;
+  };
   const row = h => {
     const T = TR.get(h.id), M = CM.huntMetrc(h, o), now = [M.veg ? `${num(M.veg)} veg` : '', M.flower ? `${num(M.flower)} flower` : '', M.moms ? `${num(M.moms)} mom${M.moms === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
     const op = G.open.has(h.id), next = nexts.get(h.id) || genHandoff(h, T);
@@ -17211,15 +17298,19 @@ function huntsParts(today) {
     const notes = (h.notes || '').split('\n').filter(t => !T.rows?.some(w => w.source?.note === t)).join(' ');
     const trim = next.timing ? `<div class="gn-x">${esc(next.why)}</div>` : next.code === 'source' ? `<button class="gn-opall" type="button" data-gact="handoff" data-id="${h.id}" aria-haspopup="dialog">Original harvest unconfirmed</button>`
       : last?.source ? genLinkedTrimButton(h, last) : last ? `<button class="gn-opall" type="button" data-gop="${h.id}" aria-expanded="${op}" title="${esc(last.fact.flower.h || 'Show runs')}">${esc(last.trimNote)}</button>` : '';
-    return `<tr${op ? ' class="gn-open"' : ''}><td class="gn-nm"><button type="button" class="gn-op" data-gop="${h.id}" aria-expanded="${op}" aria-label="${op ? 'Hide' : 'Show'} runs for ${esc(h.name)}" title="${op ? 'Hide' : 'Show'} each run"><span class="chev" aria-hidden="true"></span></button>`
+    const tone = next.run < T.run ? 'earlier' : T.group;
+    return `<tr${sorted && h.status === 'active' ? ` data-tone="${tone}"` : ''}${op ? ' class="gn-open"' : ''}><td class="gn-nm"><button type="button" class="gn-op" data-gop="${h.id}" aria-expanded="${op}" aria-label="${op ? 'Hide' : 'Show'} runs for ${esc(h.name)}" title="${op ? 'Hide' : 'Show'} each run"><span class="chev" aria-hidden="true"></span></button>`
       + `<button type="button" class="gn-l" data-gh="${h.id}">${esc(h.name)}</button>${notes ? `<div class="gn-x" title="${esc(notes)}">${esc(notes)}</div>` : ''}<div class="gn-pc">${genCounts(h.id)}</div></td>`
       + (one ? '' : `<td class="gn-site">${esc(facShort(h.site))}</td>`) + `<td class="gn-stp"><span class="gn-state ${next.kind}">${esc(next.stage)}</span><div>${next.run < T.run ? `<span class="gn-run">Review run ${next.run}</span>` : genDots(T)}</div></td>`
       + `<td class="gn-now">${esc(T.say)}${trim}<div class="gn-wh">${esc(now ? counts : (M.harvested.n ? `${num(M.harvested.n)} harvested ${CM.short(M.harvested.last)}` : ''))}</div></td>`
+      + dateCell(h)
       + `<td class="gn-owner"><b>${esc(next.owner)}</b><div class="gn-x">${esc(next.role)}</div></td><td class="gn-act">${genNextButton(h, next)}</td></tr>`
-      + (op ? `<tr class="gn-rw"><td colspan="${one ? 5 : 6}">${genRunLines(h, T)}</td></tr>` : '');
+      + (op ? `<tr class="gn-rw"><td colspan="${cols}">${genRunLines(h, T)}</td></tr>` : '');
   };
   // Show follow-ups on earlier runs independently of the proposed run. Drafts are grouped by recipient.
   const grouped = L => {
+    if (sorted) return boardTitle(L, []) + head(true) + '<tbody>'
+      + CM.huntDateOrder(L, dates, order, asc).map(row).join('') + '</tbody></table></div>';
     const by = new Map();
     for (const h of L) {
       const trace = TR.get(h.id), next = nexts.get(h.id);
@@ -17230,13 +17321,13 @@ function huntsParts(today) {
     const groups = filtered ? [...by.keys()].sort().map(owner => [owner, '', owner])
       : [...(by.has('earlier') ? [['earlier', '', 'Follow up on an earlier run']] : []), ...CM.HUNT_GROUPS.filter(([g]) => by.has(g))];
     const keys = groups.map(([g]) => (filtered ? 'draft:' : 'stage:') + g);
-    return boardTitle(L, keys) + head() + groups.map(([g, st, w], i) => {
+    return boardTitle(L, keys) + head(true) + groups.map(([g, st, w], i) => {
       const key = keys[i], open = !G.closedStages?.has(key), count = by.get(g).length;
       const tone = filtered ? 'draft' : g;
       const title = `<button type="button" class="gn-section" data-gact="stageToggle" data-key="${esc(key)}" aria-expanded="${open}" aria-controls="gn-stage-${i}">`
         + (st ? `<span class="gn-stepno">Step ${st}</span>` : '')
         + `<b>${esc(w)}</b><span class="gn-groupnum">${count} hunt${count === 1 ? '' : 's'}</span><span class="chev" aria-hidden="true"></span></button>`;
-      return `<tbody><tr class="gn-grp" data-tone="${tone}"><td colspan="${one ? 5 : 6}">${title}</td></tr></tbody>`
+      return `<tbody><tr class="gn-grp" data-tone="${tone}"><td colspan="${cols}">${title}</td></tr></tbody>`
         + `<tbody id="gn-stage-${i}" data-tone="${tone}"${open ? '' : ' hidden'}>${open ? by.get(g).map(row).join('') : ''}</tbody>`;
     }).join('') + '</table></div>';
   };
@@ -18209,6 +18300,14 @@ document.addEventListener('click', async e => {
       pages.get(x.sheet_id).labels.add(h.name);
     }
     if (pages.size) photoSheets([...pages.values()].map(x=>({...x,names:[...x.labels].sort().join(' · ')})));
+    return;
+  }
+  if (a === 'huntOrder') {
+    const order = t.dataset.order, header = !!t.closest('th');
+    G.huntAsc = order !== 'group' && G.huntOrder === order && !G.huntAsc;
+    G.huntOrder = order;
+    genPatch();
+    $('gn-list').querySelector(`${header ? 'th' : '.gn-order'} [data-order="${order}"]`)?.focus({preventScroll:true});
     return;
   }
   if (a === 'stageToggle' || a === 'stageAll') {

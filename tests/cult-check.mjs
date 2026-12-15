@@ -3075,6 +3075,41 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     html.includes('data-open-trim') && html.includes('data-trim-line') && html.includes('data-link-trim') &&
     html.includes('const edit = draft && !partial') && !pop.includes('genRpc'), 'opening a sheet, selecting a row, saving the link and copying a draft are distinct actions');
 }
+// Board chronology is independent of both crop timing and the recent calls panel.
+{
+  const first = '2026-12-11T09:05:00Z', second = '2026-12-14T23:30:00Z', latest = '2026-12-15T07:05:00Z';
+  const hunts = [{id:1, site:'F', name:'B', created_at:first, popped:'2026-12-20'},
+    {id:2, site:'F', name:'A', created_at:second}, {id:3, site:'I', name:'C', created_at:'bad'},
+    {id:4, site:'I', name:'D', created_at:first, updated_at:second}];
+  const p = {id:5, hunt_id:1, site:'F', stage:'rerun', created_at:first, called:'2026-12-20'};
+  const r = {pheno_id:5, hunt_id:1, site:'F', created_at:first};
+  const dates = CM.huntActivity(hunts, [p,{...p,id:6,deleted_at:latest,updated_at:latest},{...p,id:7,site:'I',updated_at:latest}],
+    [r,{...r,deleted_at:latest,scored_at:latest},{...r,pheno_id:6,updated_at:latest},
+      {...r,site:'I',updated_at:latest},{...r,hunt_id:2,updated_at:latest}],
+    [{id:5,stage:'keeper',at:latest}]);
+  ok(dates.get(1).updated === Date.parse(first) && dates.get(2).updated === Date.parse(second) &&
+    dates.get(4).updated === Date.parse(second) && !dates.get(3).updated,
+    'fall back to creation, ignore invalid dates, deleted or mismatched children, stale calls and crop dates');
+  const saved = (samples,runs,stamps) => CM.huntActivity(hunts,samples,runs,stamps).get(1).updated;
+  ok([saved([{...p,updated_at:latest}]), saved([p],[{...r,created_at:latest}]),
+    saved([p],[{...r,updated_at:latest}]), saved([p],[],[{id:5,stage:'rerun',at:latest}])].every(t=>t===Date.parse(latest)),
+    'hunt activity reflects a sample change, new run, edited run or current call save');
+  const scored = CM.huntActivity(hunts,[p],[{...r,scored_at:latest}]);
+  const ids = (key,asc) => CM.huntDateOrder(hunts,scored,key,asc).map(h=>h.id).join();
+  ok(ids('updated')==='1,2,4,3' && ids('added')==='2,1,4,3' && ids('updated',true)==='2,4,1,3' &&
+    ids('added',true)==='1,4,2,3' && hunts.map(h=>h.id).join()==='1,2,3,4',
+    'sort by exact save time or original addition across stages with stable ties, undated last, source order unchanged');
+  const recent = CM.huntDateInfo(scored.get(1),false,'2026-12-14');
+  ok(recent.label==='Today' && recent.clock==='11:05 PM' && !recent.isNew && recent.what==='Updated' &&
+    CM.huntDateInfo(scored.get(1),true,'2026-12-14').label==='Dec 11' &&
+    CM.huntDateInfo(scored.get(2),false,'2026-12-14').isNew &&
+    CM.huntDateInfo(scored.get(2),false,'2026-12-15').label==='Yesterday' &&
+    CM.huntDateInfo(scored.get(3),false,'2026-12-15')===null,
+    'only hunts created on the current Los Angeles day get a New badge and an edit never changes Date added');
+  ok(html.includes('data-gact="huntOrder"') &&
+    html.includes('aria-sort=') && html.includes('class="gn-recent"') && html.includes('CM.huntDateOrder(L, dates, order, asc)'),
+    'visible hunt rows use the Pacific day with a new badge and accessible date sorting');
+}
 // Pheno hunts list: the latest saved decision or complete score per visible sample.
 {
   const today = '2026-12-14', late = '2026-12-15T06:20:00Z', am = '2026-12-14T18:15:00Z';
@@ -3812,7 +3847,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     "a hunt's page and the collapsed list works out its runs, reading the trim sheets of the rooms they were harvested in and the lab's results, and draws again with each answer");
   // the hunts list: a dropdown per cross with a line per run (Gianni, 2026-12-11: "separate lines or dropdowns per cross, so we can better track each run")
   const grl = (html.match(/function genRunLines\(h, T\) \{[\s\S]*?\n\}/) || [''])[0];
-  ok(/data-gop="\$\{h\.id\}" aria-expanded="\$\{op\}"/.test(html) && /\(op \? `<tr class="gn-rw"><td colspan="\$\{one \? 5 : 6\}">\$\{genRunLines\(h, T\)\}<\/td><\/tr>` : ''\)/.test(html)
+  ok(/data-gop="\$\{h\.id\}" aria-expanded="\$\{op\}"/.test(html) && html.includes('const cols = one ? 6 : 7') &&
+    /\(op \? `<tr class="gn-rw"><td colspan="\$\{cols\}">\$\{genRunLines\(h, T\)\}<\/td><\/tr>` : ''\)/.test(html)
     && /localStorage\.getItem\('cult\.huntRuns'\)/.test(html) && /localStorage\.setItem\('cult\.huntRuns', JSON\.stringify\(\[\.\.\.S\.gen\.open\]\)\)/.test(html)
     && /data-gop="all" data-ids="\$\{act\.map\(h => h\.id\)\.join\(','\)\}"/.test(html) && /\[data-gh\],\[data-gop\]/.test(html) && /genOpenSave\(\); genPatch\(\); return;/.test(html)
     && /const R = T\.rows \|\| \[\]/.test(grl) && /if \(tagged\) setTimeout\(\(\) => genMetrcLoad\(h\.id\), 0\);/.test(grl)
