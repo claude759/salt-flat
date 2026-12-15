@@ -1585,8 +1585,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     whole batch only if the affected records are unchanged and still eligible. No messages are sent.
   - On Schedule (2026-12-12) the harvest takes its own day, with the date under a basket. Use scissors on
     the purple trim block and a leaf on each green pull with the flower day below it. Use the same icons in
-    the legend. Each trim has one control with scissors and a plain date beside it. Only the colored bar
-    spans booked days. Clicking the date opens the same card. Omit clone cuts from Schedule and its cards.
+    the legend. Each trim has one control spanning its booked days. Keep the scissors and start date
+    inside that bar. Use a numeric date for two days and add the weekday when it fits. A single visible
+    day shows only the scissors. Hover, the accessible label and the detail card give the full dates.
+    Omit clone cuts from Schedule and its cards.
     Leave them in the room records and Overview.
     A red dot below the date selects only that day's crew and dry room conflicts.
     Highlight the booked tasks and their rooms in red,

@@ -2405,10 +2405,25 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   // (2026-12-10, Gianni: "I want the on click trim popup to look more like these. Trim, drying, clone cuts need to stand out
   // more", "there should be more historical data as well")
   ok(/\.ot-dry\{[^}]*border:1\.5px solid var\(--gx-root\)/.test(html) && /\.ot-m\{position:absolute;top:31px;height:18px;[^}]*background:var\(--gx-lit\)/.test(html)
-    && /\.ot-m span\{[^}]*color:var\(--gx-lit-t\)/.test(html) && !/\.ot-m span\{[^}]*background/.test(html)
-    && !html.includes('ot-ml') && /\$\{OT_ICON\.trim\}\$\{caption\}<\/div>/.test(scheduleUI)
-    && /grid-auto-rows:54px/.test(html) && /<div class="ot-m trim\$\{k\}" style="left:\$\{m\.s\[0\]\}px;width:\$\{m\.s\[1\] - m\.s\[0\]\}px"/.test(html),
-    'the trim bar spans booked days and owns a plain date caption with a single click target');
+    && /\.ot-m\{[^}]*display:flex;[^}]*justify-content:center/.test(html) && !html.includes('ot-ml')
+    && /grid-auto-rows:54px/.test(html), 'the trim icon and date share a centered row inside the booked span');
+  {
+    const drawLane = new Function('CM','OT_DW','OT_ICON','otTw','esc',
+      scheduleUI.slice(scheduleUI.indexOf('function otLaneHTML('), scheduleUI.indexOf('function ovTlHTML(')) + 'return otLaneHTML;'
+    )(CM, 24, { trim: '<svg></svg>' }, text => text.length * 6, String);
+    const renderTrim = (d, z, days = 14) => drawLane({
+      bars: [], cleanings: [], leaves: [], dry: [], marks: [{ k: 'trim', d, z, txt: ['trim ' + CM.wday(d)] }]
+    }, d, days, d);
+    const three = renderTrim('2027-01-08','2027-01-10');
+    ok(three.includes('width:70px') && three.endsWith('<svg></svg>Fri 1/8</div>')
+      && three.includes('aria-label="Trim · Fri 1/8 to Sun 1/10"')
+      && (three.match(/data-otk=/g) || []).length === 1, 'Jan 8 trim has one control, a date inside it and the whole booked range on hover');
+    const two = renderTrim('2026-12-31','2027-01-01'), one = renderTrim('2027-01-08','2027-01-08');
+    ok(two.includes('width:46px') && two.endsWith('<svg></svg>12/31</div>') && two.includes('to Fri 1/1')
+      && one.includes('width:22px') && one.endsWith('<svg></svg></div>') && one.includes('title="Trim · Fri 1/8"')
+      && renderTrim('2027-01-08','2027-01-10',1).endsWith('<svg></svg></div>'),
+      'two days fit the numeric start date, one visible day keeps just the scissors with the date in the title');
+  }
   ok(/function otCard\(o\)/.test(html) && /<button class="nm" type="button" data-otgo="\$\{esc\(o\.room\.id\)\}"/.test(html) && /showPop\(h, t, \{ card: true \}\);/.test(html)
     && /p\.classList\.toggle\('otp', !!\(o && o\.card\)\);/.test(html) && /const tr = ovTrim\(V, RN\), rows = ovNowRows\(V\);/.test(html)
     && /const otNow = \(V, sw\) => ovNowRows\(V\)\.map\(z => \(\{ name: z\.name, sw: sw\(z\.name\), right: ovPlantsWords\(z\) \}\)\);/.test(html)
