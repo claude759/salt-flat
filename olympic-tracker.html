@@ -59,6 +59,7 @@ body.ro .editonly{display:none !important}
 .stable tbody td.st:hover{background:color-mix(in srgb,var(--olyDot) 12%,var(--surface))}
 .stable tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:none;background:color-mix(in srgb,var(--sc,transparent) 5%,var(--surface))}
 .stable{table-layout:fixed}
+.stable tfoot td[id$="-cost"]{padding-inline:1px;font-size:11px}
 .sstat{font-size:10.5px;font-weight:600;line-height:1.3;white-space:normal;margin-top:3px;border-radius:6px;padding:1px 6px;display:block;width:fit-content;max-width:100%;box-sizing:border-box}
 .sstat.sell,.mstat.sell{color:var(--nabDot);background:color-mix(in srgb,var(--nabDot) 13%,transparent)}
 .sstat.due,.mstat.due{color:var(--filDot);background:color-mix(in srgb,var(--filDot) 15%,transparent)}
@@ -266,6 +267,7 @@ tfoot th{border-top:1px solid var(--text2)}
 </div>
 
 <div class="heroes" id="heroes"></div>
+<div id="mixNotice"></div>
 <div id="board"></div>
 <div id="overlay" style="display:none"><div class="modal" id="modalBox"></div></div>
 
@@ -358,6 +360,11 @@ const ISO_DAY=/^\d{4}-\d\d-\d\d$/;
 const normCode=c=>String(c??'').trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'');
 const codesOf=s=>[...new Set(String(s||'').split(',').map(normCode).filter(Boolean))]; // a package's batch code list, as the feed reads it
 const rate01=v=>{const n=normNum(v);return n!=null&&n>=0&&n<=1?n:null};
+// Only runs and sales have already been prorated. The source invoices keep their full lines.
+const estimated=r=>Number.isFinite(r?.estimatedShare)&&r.estimatedShare>0&&r.estimatedShare<1;
+const shareFields=r=>estimated(r)?{estimatedShare:Number(r.estimatedShare)}:{};
+const sharePct=r=>(100*r.estimatedShare).toFixed(2)+'%';
+const olympicPart=(l,n)=>(n||0)*(estimated(l)?l.estimatedShare:1);
 // Nabis credit notes can say who approved a credit; the public board keeps what a credit was for, never who approved it.
 // The feed cleans each note before it saves (cleanCreditNote in lib/olympic-feed.mjs); this is the same cleaner, rule for
 // rule, run in normalize() as a backstop so an older row is cleaned on the next save. Keep the two the same (a test compares
@@ -469,7 +476,7 @@ function normalize(s){
       total:normNum(sh.total)??0,
       lines:(Array.isArray(sh.lines)?sh.lines:[]).filter(l=>l&&typeof l==='object').map(l=>({
         pkgId:l.pkgId&&pkgIds.has(normId(l.pkgId,'PKG'))?normId(l.pkgId,'PKG'):null,product:normStr(l.product),batch:normStr(l.batch),
-        tag:normStr(l.tag),units:normNum(l.units)??0,ppu:normNum(l.ppu)??0,total:normNum(l.total)??0}))});
+        tag:normStr(l.tag),units:normNum(l.units)??0,ppu:normNum(l.ppu)??0,total:normNum(l.total)??0,...shareFields(l)}))});
   }
   for(const r of (Array.isArray(s.runs)?s.runs:[])){
     if(!r||typeof r!=='object'||!pkgIds.has(normId(r.pkgId,'PKG'))) continue;
@@ -496,6 +503,7 @@ function normalize(s){
       run.asOf=ISO_DAY.test(normStr(r.asOf))?normStr(r.asOf):'';
       if(ISO_DAY.test(normStr(r.heldFrom))) run.heldFrom=normStr(r.heldFrom); // the day the feed first held it (round 4): only when it has one
       run.flags=[...new Set((Array.isArray(r.flags)?r.flags:[]).filter(f=>RUN_FLAGS.includes(f)))];
+      if(estimated(r)) Object.assign(run,shareFields(r),{sourceUnits:normNum(r.sourceUnits)});
     }else{ // a hand run keeps its batch and product when it has them ("Enter by hand" copies)
       if(normCode(r.batch)) run.batch=normCode(r.batch);
       if(PRODUCTS.includes(r.product)) run.product=r.product;
@@ -511,6 +519,7 @@ function normalize(s){
     if(!o||typeof o!=='object'||!pkgIds.has(normId(o.pkgId,'PKG'))) continue;
     out.orders.push({id:normId(o.id,'O'),pkgId:normId(o.pkgId,'PKG'),src:o.src==='nabis'?'nabis':o.src==='distru'?'distru':'manual',
       orderNo:normStr(o.orderNo),date:normStr(o.date),customer:normStr(o.customer),
+      ...(estimated(o)?{...shareFields(o),batch:normCode(o.batch)}:{}),
       units:normNum(o.units)??0,price:normNum(o.price),total:normNum(o.total),
       discount:normNum(o.discount),credit:normNum(o.credit),remitDate:normStr(o.remitDate),
       payStatus:normStr(o.payStatus).toUpperCase(),paidAt:normStr(o.paidAt),
@@ -524,7 +533,7 @@ function normalize(s){
   if(s.nabisOrders&&typeof s.nabisOrders==='object'&&!Array.isArray(s.nabisOrders)){ // whole-order context from the feed
     for(const [k,v] of Object.entries(s.nabisOrders)){
       const key=normStr(k).replace(/[^\w-]/g,''); if(!key||key==='__proto__'||key==='constructor'||key==='prototype'||!v||typeof v!=='object') continue;
-      const lines=(Array.isArray(v.lines)?v.lines:[]).filter(l=>l&&typeof l==='object').map(l=>({sku:normStr(l.sku),batch:normStr(l.batch),
+      const lines=(Array.isArray(v.lines)?v.lines:[]).filter(l=>l&&typeof l==='object').map(l=>({sku:normStr(l.sku),batch:normStr(l.batch),...shareFields(l),
           units:normNum(l.units)??0,ppu:normNum(l.ppu)??0,total:normNum(l.total)??0,pkgId:l.pkgId&&pkgIds.has(normId(l.pkgId,'PKG'))?normId(l.pkgId,'PKG'):null,sample:!!l.sample}));
       const customer=normStr(v.customer);
       out.nabisOrders[key]={orderNo:normStr(v.orderNo)||key,customer,date:normStr(v.date),status:normStr(v.status).toUpperCase(),
@@ -631,6 +640,7 @@ async function pushRemote(){
       state.runs=mergeRuns(state.runs,srv.runs,seenRunIds,boardPkgIds([...state.transfers,...srv.transfers]),srvRunIds,dropped); noteRuns(state.runs); noteSrvRuns(srv.runs);
       if(dropped.length){const cs=[...new Set(dropped.map(d=>d.code))];
         saveNote=`${cs.length===1?'Batch':'Batches'} ${cs.join(', ')} ${cs.length===1?'was':'were'} entered by hand in another tab first, so the copies made here were dropped and only those count.`;}
+      if(dropped.some(d=>d.estimated)) saveNote='A mixed batch received an estimated share during editing. Conflicting manual runs were skipped. Check Packaging.';
       state.nabisOrders=srv.nabisOrders; state.shipments=srv.shipments; state.nabisNext=srv.nabisNext; state.salesWagesMeta=srv.salesWagesMeta||null;
       for(const t of state.transfers) for(const p of t.packages){ // on-hand snapshots are feed-owned
         const sp=srv.transfers.flatMap(x=>x.packages).find(x=>x.id===p.id); if(sp){p.nabisStock=sp.nabisStock;p.filiferaStock=sp.filiferaStock;p.metrcBulk=sp.metrcBulk;p.autoBatches=sp.autoBatches;p.blendBatches=sp.blendBatches;} }
@@ -736,6 +746,8 @@ const g1=n=>fin(n).toLocaleString(undefined,{maximumFractionDigits:1});
 const lb2=n=>(fin(n)/G_PER_LB).toLocaleString(undefined,{maximumFractionDigits:2});
 const lbs=n=>(fin(n)/G_PER_LB).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' lb'; // the Metrc bulk columns read in pounds
 const cnt=n=>fin(n).toLocaleString();
+// Board columns fit whole units. The dialogs and statement show fractional equivalents.
+const boardCount=n=>cnt(Math.round(fin(n)));
 const uid=p=>p+'-'+Math.random().toString(36).slice(2,8);
 
 const expanded=new Set(); // per-viewer UI state: which bubbles are open ("PKG-0001:pack" etc.)
@@ -797,7 +809,15 @@ function mergeRuns(localRuns,srvRuns,seen=null,pkgIds=null,synced=null,out=null)
   const mine=(localRuns||[]).filter(r=>!isAutoRun(r)&&!(synced&&r&&synced.has(r.id)&&!onSrv.has(r.id))), ids=new Set(mine.map(r=>r.id));
   const theirs=seen?(srvRuns||[]).filter(r=>!isAutoRun(r)&&!ids.has(r.id)&&!seen.has(r.id)):[];
   const first=new Set(theirs.map(copyKey).filter(Boolean));
-  const local=mine.filter(r=>{const k=copyKey(r); if(!k||!first.has(k)||onSrv.has(r.id)) return true;
+  const protectedRuns=(srvRuns||[]).filter(r=>isAutoRun(r)&&estimated(r));
+  const local=mine.filter(r=>{
+    // A new estimate may have reached the server after the hand-entry dialog opened.
+    const overlap=protectedRuns.find(a=>coveredBy([r],a,pkgIds));
+    if(overlap&&!onSrv.has(r.id)){
+      if(Array.isArray(out)) out.push({pkgId:r.pkgId,code:autoBatchOf(overlap),estimated:true});
+      return false;
+    }
+    const k=copyKey(r); if(!k||!first.has(k)||onSrv.has(r.id)) return true;
     if(Array.isArray(out)) out.push({pkgId:r.pkgId,code:handBatchOf(r),product:handProductOf(r)}); return false;});
   const hand=[...local,...theirs];
   return [...hand,...(srvRuns||[]).filter(isAutoRun).filter(a=>!coveredBy(hand,a,pkgIds))];
@@ -809,6 +829,7 @@ const handConfirm=code=>`Enter batch ${code} by hand? Its packaging stops updati
 // no batch on this strain), a press from a view drawn before that (or before another tab's save was read) only redraws.
 function enterByHand(pkg,code){
   code=normCode(code); if(!pkg||!code) return false;
+  if(hasEstimate(pkg,code)) return false;
   if(coveredBy(state.runs.filter(r=>!isAutoRun(r)),{pkgId:pkg,id:AUTO_PREFIX+code+'-jar',batch:code},boardPkgIds())){render();return false;}
   if(!confirm(handConfirm(code))) return false;
   const copies=handCopies(pkg,code); if(!copies.length) return false;
@@ -817,6 +838,7 @@ function enterByHand(pkg,code){
 }
 function handCopies(pkgId,code){ // "Enter by hand": a batch's auto runs on a package, as new hand runs
   code=normCode(code);
+  if(hasEstimate(pkgId,code)) return [];
   return state.runs.filter(r=>isAutoRun(r)&&r.pkgId===pkgId&&autoBatchOf(r)===code).map(r=>({
     id:uid(HAND_PREFIX+code+'-'+productOf(r)),pkgId,batch:code,product:productOf(r),date:r.date,label:r.label,
     unitG:r.unitG,units:r.units,sample:!!r.sample,
@@ -875,7 +897,26 @@ function packGaps(p){
 const strainOf=id=>{const q=findPkg(id); return q?q.strain||id:id||'another strain';};
 const runLabelOf=id=>{const r=state.runs.find(x=>x.id===id); return r?(r.label||'').trim()||(r.date?`run of ${usDate(r.date)}`:'a run'):'a run';};
 // the batches of a strain's auto runs whose flower isn't all Olympic's (the feed's 'mixed' flag)
-const mixedCodes=pkgId=>[...new Set(state.runs.filter(r=>isAutoRun(r)&&r.pkgId===pkgId&&(r.flags||[]).includes('mixed')).map(autoBatchOf))];
+const mixedCodes=pkgId=>[...new Set(state.runs.filter(r=>isAutoRun(r)&&r.pkgId===pkgId&&!estimated(r)&&(r.flags||[]).includes('mixed')).map(autoBatchOf))];
+const estimatedRuns=pkgId=>state.runs.filter(r=>isAutoRun(r)&&r.pkgId===pkgId&&estimated(r));
+const hasEstimate=(pkgId,code)=>estimatedRuns(pkgId).some(r=>!code||autoBatchOf(r)===code);
+const pendingMix=p=>codesOf(p.blendBatches).filter(code=>!hasEstimate(p.id,code));
+const estimateChip=r=>estimated(r)?` <span class="tagchip amber">Olympic est. ${sharePct(r)}</span>`:'';
+// Only Olympic's share counts in the totals. Source documents and full run counts remain visible in detail.
+function mixNotice(pkgs,detail=false){
+  const shares=[], pending=[];
+  for(const p of pkgs){
+    const runs=estimatedRuns(p.id), codes=pendingMix(p);
+    const label=esc(p.strain)+(p.transfer?' ('+esc(p.transfer.manifest)+')':'');
+    for(const share of new Set(runs.map(r=>r.estimatedShare))){
+      const group=runs.filter(r=>r.estimatedShare===share);
+      shares.push(`${label} <b>${sharePct(group[0])}</b>${detail?' · '+group.map(r=>esc(autoBatchOf(r))).join(', '):''}`);
+    }
+    if(codes.length) pending.push(label+' · '+esc(codes.join(', ')));
+  }
+  return (shares.length?`<div class="srule"><b>Estimated Olympic share of mixed batches</b> &nbsp; ${shares.join(' &nbsp; • &nbsp; ')}<br>Metrc shows which packages were combined. We estimated each grow’s remaining weight at the time. The same percentage applies to units, sales, collections and costs for each mixed run. ${detail?'Source documents show full quantities.':'The board rounds unit counts for display. Open Packaging for the full counts and Olympic’s share.'}</div>`:'')
+    +(pending.length?`<div class="srule"><span class="tagchip amber">Mixed bulk needs review</span> ${pending.join(' &nbsp; • &nbsp; ')}. No Olympic percentage assigned.</div>`:'');
+}
 function withHandRuns(add,drop=()=>false){ // hand runs first, then the feed's (the order the feed keeps)
   state.runs=[...state.runs.filter(r=>!isAutoRun(r)),...add,...state.runs.filter(r=>isAutoRun(r)&&!drop(r))];
 }
@@ -892,7 +933,7 @@ function nabisStockOf(p){
   const st=p.nabisStock; if(!st) return {onHand:0,inc:0,incoming:0,fromShip:false,unsold:0};
   const open=nabisOpen(p), onHand=Math.max(0,Math.min(st.avail,st.count-open)), fromShip=typeof st.incoming!=='number';
   const inc=!fromShip?Math.max(0,st.incoming):ISO_DAY.test(st.asOf||'')?(state.shipments||[]).filter(sh=>String(sh.date||'')>st.asOf)
-    .flatMap(sh=>sh.lines||[]).filter(l=>l.pkgId===p.id&&kindOfName(l.product)!=='pouch').reduce((a,l)=>a+(l.units||0),0):0;
+    .flatMap(sh=>sh.lines||[]).filter(l=>l.pkgId===p.id&&kindOfName(l.product)!=='pouch').reduce((a,l)=>a+olympicPart(l,l.units),0):0;
   const incoming=Math.max(0,inc-Math.max(0,open-st.count));
   return {onHand,inc,incoming,fromShip,unsold:onHand+incoming};
 }
@@ -1019,7 +1060,7 @@ function calcPkg(p){
   // and a strain's figure is its part of its transfer's, below $0 when its costs are ahead of its cash
   const owedRaw=remitted-(s.other||0)-labor-materials-commission-wages;
   const net=owedRaw, unrecovered=0;
-  const shipLines=(state.shipments||[]).flatMap(sh=>sh.lines.filter(l=>l.pkgId===p.id).map(l=>({...l,ship:sh})));
+  const shipLines=(state.shipments||[]).flatMap(sh=>sh.lines.filter(l=>l.pkgId===p.id).map(l=>({...l,ship:sh,units:olympicPart(l,l.units),total:olympicPart(l,l.total)})));
   const transferValue=shipLines.reduce((a,l)=>a+(l.total||0),0);
   const transferUnits=shipLines.reduce((a,l)=>a+(l.units||0),0);
   const transferJars=shipLines.filter(l=>!/budtender sample/i.test(l.product||'')).reduce((a,l)=>a+(l.units||0),0);
@@ -1201,7 +1242,7 @@ function flowHTML(t,M=null){
   const gh=STAGES.map(([kind,ent,title,cols])=>`<th colspan="${cols.length}" class="gs${cols.length===1?' one':''}" style="--sc:${ENTC[ent]}"><span class="dot" style="background:var(--sc)"></span>${title}</th>`).join('');
   const sh=each((kind,sc,[key,lbl,hl,tip],i)=>`<th class="${i?'':'gs'}" style="--sc:${sc}" title="${esc(stageWords(tip,pre))}">${stageWords(lbl,pre)}</th>`);
   const transit=t.status==='intransit', dash='<span class="dim">&ndash;</span>', TD=transit?transitDollars(t,M):null;
-  const rows=t.packages.map((p,pi)=>`<tr><td class="st" data-modal="${p.id}:src" tabindex="0" title="Metrc bulk, tag and batch codes">${esc(p.strain)}${transit?'':`<div class="sstat" id="ss-${p.id}"></div>`}</td>`
+  const rows=t.packages.map((p,pi)=>`<tr><td class="st" data-modal="${p.id}:src" tabindex="0" title="Metrc bulk, tag and batch codes">${esc(p.strain)}${transit?'':`<div class="sstat" id="ss-${p.id}"></div>${hasEstimate(p.id)?`<div class="cmix">Mixed · est. ${[...new Set(estimatedRuns(p.id).map(sharePct))].join(', ')}</div>`:''}${pendingMix(p).length?'<div class="cmix">Review mix</div>':''}`}</td>`
     +each((kind,sc,[key,lbl,hl],i)=>transit // not Filifera's yet: shipped weight and estimates only, filled here because refreshCalc skips in-transit bulk
       ?(()=>{const pj=key==='bkv'||key==='proj'||key==='plb'?TD.pjs[pi]:null;
         const val=key==='recv'?lbs(p.grams):key==='bkv'?dollars(TD.bkvRows[pi]):key==='proj'?`<span class="pos">${dollars(TD.projRows[pi])}</span>`:key==='plb'?(p.grams>0?dollars(pj.owed/(p.grams/G_PER_LB)):dash):dash;
@@ -1432,14 +1473,14 @@ function tableVals(p,c,D=null){ // per strain: n = numbers for the totals row, v
     left:[(mb==null?`<span class="dim">${lbs(leftM)}</span>`:`<span class="${mb>=5?'hl':'dim'}">${lbs(mb)}</span>`)+(blendG>=5?`<div class="cmix">+${lbs(blendG)} mixed</div>`:''),
       (mb==null?`No Metrc reading yet; ${g1(leftM)} g by ${noRuns?'Distru':'our count'}`:`${g1(mb)} g left in Metrc (${mr.src})`)
       +(blendG>=5?`. Another ${g1(blendG)} g is in bulk Filifera merged with another company's flower of the same strain to roll pre-rolls (${p.metrcBulk.blends.map(b=>b.otherBatches.join(', ')).filter(Boolean).join('; ')}); Olympic's share of it isn't counted until it is known.`:'')],
-    made:(!c.runs.length&&fs&&(fs.jars||fs.pouches))?[`<span class="${pj.overJars>0.5?'warn':'dim'}">${cnt(fs.jars)}+${cnt(fs.pouches)}</span>`,`From Distru/Metrc: ${cnt(fs.jars)} ${W} + ${cnt(fs.pouches)} samples at Filifera; no packaging run entered on the board yet.${pj.overJars>0.5?` The bulk used could make only about ${cnt(Math.round(pj.capJars))} ${W}, so ${cnt(Math.round(pj.overJars))} aren't counted in the estimate.`:''}`]:[samp?`${cnt(jars)}+${cnt(samp)}`:cnt(jars),`${madeWords} + ${cnt(samp)} budtender samples`+(adj.length?` · Metrc fixes: ${adj.map(a=>adjAmt(a)+' '+a.item).join(', ')}`:'')],
+    made:(!c.runs.length&&fs&&(fs.jars||fs.pouches))?[`<span class="${pj.overJars>0.5?'warn':'dim'}">${cnt(fs.jars)}+${cnt(fs.pouches)}</span>`,`From Distru/Metrc: ${cnt(fs.jars)} ${W} + ${cnt(fs.pouches)} samples at Filifera; no packaging run entered on the board yet.${pj.overJars>0.5?` The bulk used could make only about ${cnt(Math.round(pj.capJars))} ${W}, so ${cnt(Math.round(pj.overJars))} aren't counted in the estimate.`:''}`]:[samp?`${boardCount(jars)}+${boardCount(samp)}`:boardCount(jars),`${madeWords} + ${cnt(samp)} budtender samples`+(adj.length?` · Metrc fixes: ${adj.map(a=>adjAmt(a)+' '+a.item).join(', ')}`:'')],
     cost:(!c.runs.length&&pj.packUnbooked>0.5)?[`<span class="dim">&asymp; ${dollars(pj.packUnbooked)}</span>`,`Estimate, not in the total below or in what is owed: ${cnt(Math.round(pj.unbookedJars))} ${W} at ${money(pj.r.cpj)} each (a jar's packaging) until packaging costs are entered (it comes off Est. sold out)`]:[d$('cost',n.cost),`${money(c.labor)} labor + ${money(c.materials)} materials`],
-    filu:[fs?`<span class="${pj.overJars>0.5?'warn':fs.jars>0?'hl':'dim'}">${cnt(fs.jars)}</span>`:'&mdash;',fs?`${cnt(fs.jars)} ${W}${fs.pouches?` + ${cnt(fs.pouches)} samples`:''} still at Filifera (Distru, ${usDate(fs.asOf)})${pj.overJars>0.5?`. More than the bulk used could make (about ${cnt(Math.round(pj.capJars))} ${W}); the extra ${cnt(Math.round(pj.overJars))} aren't counted in the estimate.`:''}`:'No Distru snapshot yet'],
-    nrec:[cnt(nrec),`${cnt(nrec)} units on the Nabis transfer invoice`],
+    filu:[fs?`<span class="${pj.overJars>0.5?'warn':fs.jars>0?'hl':'dim'}">${boardCount(fs.jars)}</span>`:'&mdash;',fs?`${cnt(fs.jars)} ${W}${fs.pouches?` + ${cnt(fs.pouches)} samples`:''} still at Filifera (Distru, ${usDate(fs.asOf)})${pj.overJars>0.5?`. More than the bulk used could make (about ${cnt(Math.round(pj.capJars))} ${W}); the extra ${cnt(Math.round(pj.overJars))} aren't counted in the estimate.`:''}`:'No Distru snapshot yet'],
+    nrec:[boardCount(nrec),`${cnt(nrec)} units on the Nabis transfer invoice`],
     nval:[d$('nval',c.transferValue),`${money(c.transferValue)}, this strain's share of the Nabis transfer invoice`],
-    open:[`<span class="${n.open>0?'hl':'dim'}">${cnt(n.open)}</span>`,'On open retailer orders: placed in Nabis, not delivered yet'],
-    nabu:[st?`<span class="${n.nabu>0?'hl':'dim'}">${cnt(n.nabu)}</span>`:'&mdash;',st?`Nabis holds ${cnt(st.count)} units (${cnt(st.packed)} packed, ${cnt(st.outgoing)} allocated, ${cnt(st.avail)} unallocated) as of ${usDate(st.asOf)}${nst.incoming>0?`; ${cnt(nst.incoming)} more ${nst.fromShip?'were sent after that count and aren\u2019t in it yet':'are on their way in (incoming)'}`:''}. Unsold: ${cnt(nst.onHand)} on hand and on no open order${nst.incoming>0?` + ${cnt(nst.incoming)} on the way`:''}.`:'No Nabis snapshot yet'],
-    del:[n.of?`${cnt(c.unitsSold)}/${cnt(n.of)}`:cnt(c.unitsSold),`${cnt(c.retailers)} stores · ${cnt(c.unitsSold-c.unitsSoldDirect)} ${W} delivered through Nabis (of ${cnt(c.transferJars)} sent), ${cnt(c.unitsSoldDirect)} sold direct · ${cnt(c.unitsPipeline)} on order`],
+    open:[`<span class="${n.open>0?'hl':'dim'}">${boardCount(n.open)}</span>`,'On open retailer orders: placed in Nabis, not delivered yet'],
+    nabu:[st?`<span class="${n.nabu>0?'hl':'dim'}">${boardCount(n.nabu)}</span>`:'&mdash;',st?`Nabis holds ${cnt(st.count)} units (${cnt(st.packed)} packed, ${cnt(st.outgoing)} allocated, ${cnt(st.avail)} unallocated) as of ${usDate(st.asOf)}${nst.incoming>0?`; ${cnt(nst.incoming)} more ${nst.fromShip?'were sent after that count and aren\u2019t in it yet':'are on their way in (incoming)'}`:''}. Unsold: ${cnt(nst.onHand)} on hand and on no open order${nst.incoming>0?` + ${cnt(nst.incoming)} on the way`:''}.`:'No Nabis snapshot yet'],
+    del:[n.of?`${boardCount(c.unitsSold)}/${boardCount(n.of)}`:boardCount(c.unitsSold),`${cnt(c.retailers)} stores · ${cnt(c.unitsSold-c.unitsSoldDirect)} ${W} delivered through Nabis (of ${cnt(c.transferJars)} sent), ${cnt(c.unitsSoldDirect)} sold direct · ${cnt(c.unitsPipeline)} on order`],
     netsales:[d$('netsales',net),`${money(c.gross)} gross − ${money(c.discounts+c.credits)} credits and discounts (${money(c.directNet)} of it direct)`],
     remit:[d$('remit',c.remitted),`${money(c.nabisCollected-c.nabisFees)} remitted by Nabis (after ${money(c.nabisFees)} fees${c.feesEst>0.005?`, ${money(c.feesEst)} of them estimated until Nabis’s statement covers ${cnt(c.feesMissing)} remitted line${c.feesMissing===1?'':'s'}`:''}) + ${money(c.directCollected-c.directFee)} paid by stores`],
     await:[`<span class="${n.await>0.5?'':'dim'}">${d$('await',n.await)}</span>`,`${money(nabisNot)} Nabis hasn't remitted (before its fees) + ${money(c.directUnpaid)} stores haven't paid Filifera`],
@@ -1452,8 +1493,13 @@ function tableVals(p,c,D=null){ // per strain: n = numbers for the totals row, v
     comm:[shown('comm',c.commission,0.005)?d$('comm',c.commission):'<span class="dim">&ndash;</span>',`${money(c.commission)} sales team commission: ${commRates().all}% of the ${money(c.collected)} collected${c.repCollected>0.005?`, plus ${commRates().rep}% of the ${money(c.repCollected)} of it an account manager sold`:''}. About ${dollars(pj.commAhead)} more as the rest is collected (in Est. sold out). Click for the breakdown.`],
     owed:[`<span class="${c.net<0?'neg':'pos'}">${d$('owed',c.net)}</span>`,`${money(c.net)}: ${money(c.remitted)} cash to Filifera${(c.settle.other||0)>0.005?` − ${money(c.settle.other)} other`:''} − ${money(c.labor+c.materials)} packaging − ${money(c.commission)} sales team commission − ${money(c.wages)} sales team wages${c.net<0?' · below $0: comes off what its Metrc transfer’s other strains are owed':''}`]};
   // a batch whose flower isn't all Olympic's (amber Made), and a listed batch with no packaging yet (amber Cost)
-  const gp=packGaps(p), mix=mixedCodes(p.id), none=gp.filter(g=>g.kind==='none').map(g=>g.code), typed=gp.filter(g=>g.kind==='typed').map(g=>g.code);
+  const gp=packGaps(p), mix=mixedCodes(p.id), estimates=estimatedRuns(p.id), none=gp.filter(g=>g.kind==='none').map(g=>g.code), typed=gp.filter(g=>g.kind==='typed').map(g=>g.code);
   if(mix.length&&c.runs.length){v.made=[`<span class="warn">${v.made[0]}</span>`,`${v.made[1]} · Mixed flower: batch${mix.length>1?'es':''} ${mix.join(', ')} ${mix.length>1?'take':'takes'} flower from another grow too; all of ${mix.length>1?'their':'its'} packaging and sales count here`];}
+  if(estimates.length){
+    const labels=estimates.map(r=>autoBatchOf(r)+' '+sharePct(r)).join(', ');
+    v.made=[`<span class="warn">${v.made[0]}</span>`,v.made[1]+' · Estimated Olympic share of mixed batches '+labels];
+    v.nrec[1]=cnt(nrec)+' units attributed to Olympic on the Nabis transfer invoice';
+  }
   {const owedCell=v.owed; quietStages(v,{pack:!c.runs.length&&!(fs&&(fs.jars||fs.pouches)),nabis:!nrec&&!st,retail:!c.orders.length,remit:!(c.collected>0.005)&&!(c.remitted>0.005)});
    if(D&&D.owed!=null?D.owed!==0:r0(c.net)!==0) v.owed=owedCell;} // costs ahead of its cash show even before any cash (its transfer's floor)
   if(none.length||typed.length){const quiet=v.cost[1]==='Nothing here yet';
@@ -1481,7 +1527,7 @@ function renderModal(){
   const box=document.getElementById('modalBox');
   box.className='modal m-'+ent+((team||modal.kind==='nabis'||modal.kind==='retail')?' wide':'');
   box.innerHTML=`<div class="mtitle"><span style="color:var(--${ent}Dot)">${xl?'':esc(team?sc.label:p.strain)+' &middot; '}${title}</span>
-    <button class="small" data-act="closeModal">&#10005;</button></div>${body}`;
+    <button class="small" data-act="closeModal">&#10005;</button></div>${xl&&lineK!=='xbal'?'':mixNotice(team?sc.pkgs:[p],true)}${body}`;
   ov.style.display='flex';
 }
 function openModal(pkg,kind){modal={pkg,kind};renderModal();refreshCalc();}
@@ -1509,7 +1555,6 @@ function srcBody(p){
       <div class="stockline">Metrc tag <b>${esc(p.tag)}</b>${p.harvest?` &middot; harvest ${esc(p.harvest)}`:''}</div>
       ${p.metrcBulk&&p.metrcBulk.tags.length?`<div class="stockline">Re-tagged at Filifera as ${p.metrcBulk.tags.map(x=>`<b title="${esc(x)}">&hellip;${esc(x.slice(-5))}</b>`).join(', ')}</div>`:''}
       ${p.autoBatches?`<div class="stockline">Production batches (from Metrc, matched to Nabis automatically): <b>${esc(p.autoBatches)}</b></div>`:''}
-      ${p.blendBatches?`<div class="stockline">Made from mixed bulk, not counted as Olympic's yet: <b>${esc(p.blendBatches)}</b></div>`:''}
       ${t?`<div class="stockline">${esc(t.from)} (${esc(t.fromLicense)}) &rarr; ${esc(t.to)} (${esc(t.toLicense)}) &middot; ${esc(usDate(t.date))}</div>`:''}
       ${canEdit?`<div class="fld" style="margin-top:8px"><label>${p.autoBatches?'Extra Nabis batch codes':'Nabis batch codes'}</label><input type="text" class="wide" value="${esc(p.nabisBatches)}" placeholder="comma-separated" data-bf="nabisBatches" data-pkg="${p.id}"></div>`
         :(p.nabisBatches?`<div class="stockline">Nabis batches: ${esc(p.nabisBatches)}</div>`:'')}
@@ -1522,7 +1567,7 @@ function srcBody(p){
       ${mb!=null?`<div class="srow"><span>Left at Filifera, per Metrc (${esc(mr.src)})</span><b>${g1(mb)} g <span style="color:var(--muted);font-weight:400">(${lb2(mb)} lb)</span></b></div>`
         :`<div class="srow"><span>Left by our count (no Metrc reading yet)</span><b>${g1(Math.max(0,c.remaining))} g</b></div>`}
       <div class="sbar" title="${Math.round(mb!=null&&p.grams>0?100-mb/p.grams*100:pct)}% of the bulk used"><i style="width:${(mb!=null&&p.grams>0?Math.max(0,Math.min(100,100-mb/p.grams*100)):pct).toFixed(1)}%"></i></div>
-      ${((p.metrcBulk&&p.metrcBulk.blends)||[]).map(b=>`<div class="mwarn2"><b>${g1(b.g)} g in mixed bulk</b> (Metrc &hellip;${esc(b.label.slice(-5))}): Filifera merged what was left of this strain with another company's bulk of the same strain${b.otherBatches.length?` (${esc(b.otherBatches.join(', '))})`:''} to roll pre-rolls. Olympic's share of it, and of the pre-rolls made from it, isn't counted until it's known.</div>`).join('')}
+      ${((p.metrcBulk&&p.metrcBulk.blends)||[]).map(b=>`<div class="mwarn2"><b>${g1(b.g)} g in mixed bulk</b> (Metrc &hellip;${esc(b.label.slice(-5))}): Filifera merged what was left of this strain with another company's bulk of the same strain${b.otherBatches.length?` (${esc(b.otherBatches.join(', '))})`:''} to roll pre-rolls. Only runs with an assigned share count toward Olympic’s mixed-batch totals.</div>`).join('')}
       ${mb!=null&&c.runs.length?(gap=>`<div class="stockline">Metrc is the final word on bulk left. The packaging runs entered here used ${g1(c.packaged)} g${gap>5?`, so ${g1(gap)} g went somewhere the runs don't show (lab samples, moisture loss, fill weight, or Metrc fixes)`:gap<-5?`, ${g1(-gap)} g more than Metrc shows was used (label weight vs fill weight, or Metrc fixes)`:''}.</div>`)(p.grams-c.packaged-mb):''}
     </div>`}`;
 }
@@ -1535,7 +1580,7 @@ const FLAG_CHIPS={ // the COGS page's checks on an auto run: [chip, hover title]
   test_assumed:['Lab test assumed','No lab sample found for its Metrc tag: 1 sample assumed'],
   retest:['Retest','More than one lab sample was charged: a retest counts'],
   failed:['Failed testing','Its lab test failed'],
-  mixed:['Mixed flower',"Its batch's flower isn't all Olympic's: the COGS page lists another grow's flower in it too. All of its packaging is charged here, as all of its sales are credited here."]};
+  mixed:['Mixed flower',"This batch includes flower from another grow."]};
 const HOLD_DAYS=7; // the feed keeps a run COGS can't cost again for this many days after the later of its COGS day and the day it first held it (heldFrom; lib/olympic-pack-runs.mjs)
 const usd4=v=>(fin(v)<0?'-':'')+'$'+Math.abs(fin(v)).toLocaleString('en-US',{minimumFractionDigits:4,maximumFractionDigits:4});
 function autoRunHTML(p,r){ // a run the hourly feed writes from the COGS page: text only; "Enter by hand" takes its batch over
@@ -1554,10 +1599,11 @@ function autoRunHTML(p,r){ // a run the hourly feed writes from the COGS page: t
       <div class="sbhead">
         <span class="biglbl" style="flex:1;min-width:130px">${esc(r.label)}</span>
         <span class="tagchip sample" id="chip-${r.id}"${r.sample?'':' style="display:none"'}>Sample</span>
-        ${src}${flags}
+        ${src}${flags}${estimateChip(r)}
         <span class="dim" style="font-size:12px;white-space:nowrap">${esc(usDate(r.date))}</span>
-        ${pr!=='pouch'?`<button class="small editonly" data-act="autoToHand" data-pkg="${p.id}" data-batch="${esc(code)}">Enter by hand</button>`:''}
+        ${pr!=='pouch'&&!estimated(r)?`<button class="small editonly" data-act="autoToHand" data-pkg="${p.id}" data-batch="${esc(code)}">Enter by hand</button>`:''}
       </div>
+      ${estimated(r)?`<div class="stockline"><b>${cnt(r.sourceUnits)}</b> units made across all grows &middot; <b>${cnt(r.units)}</b> estimated Olympic units. Costs below reflect only Olympic’s share.</div>`:''}
       <div class="rl"><b>${cnt(r.units||0)}</b><span class="k">&times;</span><b>${g1(r.unitG)}</b><span class="k">g / unit</span></div>
       <div class="sechead">Labor <b id="ls-${r.id}"></b></div>
       ${(r.labs||[]).map(l=>line(l,'lt')).join('')||(pr==='pouch'?'<div class="lline ro"><span class="nm dim">The crew is on the jars run</span></div>':'')}
@@ -1633,7 +1679,7 @@ function packBody(p){
       <div class="rcalc">Units added are already counted in the runs above. Units written off were packaged and costed, then removed from Metrc.</div>
     </div>`:'';
   return mixHTML+(rows||'<div class="rcalc">Nothing packaged from this bulk yet.</div>')+gapHTML+adjHTML
-    +`<div class="editonly" style="margin-top:8px"><button class="small" data-act="addRun" data-pkg="${p.id}">+ Add packaging run</button></div>`;
+    +(hasEstimate(p.id)?'':`<div class="editonly" style="margin-top:8px"><button class="small" data-act="addRun" data-pkg="${p.id}">+ Add packaging run</button></div>`);
 }
 
 function nabisBody(p){
@@ -1642,7 +1688,7 @@ function nabisBody(p){
   const rows=runsFor(p.id).map(r=>isAutoRun(r)?`
     <div class="subbub nab">
       <div class="sbhead"><span class="biglbl">${esc(r.label||'Run')}</span> <span id="nb-${r.id}"></span> <span class="tagchip" title="${esc(`Sent to Nabis on batch ${autoBatchOf(r)}, from the transfers to Nabis. The hourly feed keeps it current.`)}">auto</span></div>
-      <div class="rl"><b>${r.nabis.date?esc(usDate(r.nabis.date)):'&ndash;'}</b><b>${cnt(r.nabis.units)}</b><span class="k">units</span>${r.nabis.ref?`<span class="dim">${esc(r.nabis.ref)}</span>`:''}</div>
+      <div class="rl"><b>${r.nabis.date?esc(usDate(r.nabis.date)):'&ndash;'}</b><b>${cnt(r.nabis.units)}</b><span class="k">units</span>${estimateChip(r)}${r.nabis.ref?`<span class="dim">${esc(r.nabis.ref)}</span>`:''}</div>
     </div>`:`
     <div class="subbub nab">
       <div class="sbhead"><span class="biglbl">${esc(r.label||'Run')}</span> <span id="nb-${r.id}"></span></div>
@@ -1658,13 +1704,13 @@ function nabisBody(p){
   const stock=st?`<div class="stockline">On hand at Nabis: <b>${cnt(st.count)}</b> units &middot; ${cnt(st.avail)} available &middot; ${cnt(st.packed)} packed for orders &middot; ${cnt(st.outgoing)} outgoing &middot; <b>${cnt(nabisOpen(p))}</b> on open retailer orders${ns.incoming>0?` &middot; <b>${cnt(ns.incoming)}</b> on the way in (${ns.fromShip?'sent after this count':'incoming at Nabis'})`:''} &middot; <b>${cnt(ns.unsold)}</b> unsold <span style="color:var(--muted)">(as of ${esc(usDate(st.asOf))})</span></div>`:'';
   const ships=(state.shipments||[]).filter(sh=>sh.lines.some(l=>l.pkgId===p.id)).map(sh=>{
     const mine=sh.lines.filter(l=>l.pkgId===p.id);
-    const myTotal=mine.reduce((a,l)=>a+(l.total||0),0), myUnits=mine.reduce((a,l)=>a+(l.units||0),0);
-    const tr=sh.lines.map(l=>`<tr class="${l.pkgId===p.id?'hl':''}"><td style="text-align:left">${esc(l.product)}${l.pkgId&&l.pkgId!==p.id?' <span class="tagchip">olympic</span>':''}</td><td class="dim">${esc(l.batch)}</td><td>${cnt(l.units)}</td><td>${money(l.ppu)}</td><td>${money(l.total)}</td></tr>`).join('');
+    const myTotal=mine.reduce((a,l)=>a+olympicPart(l,l.total),0), myUnits=mine.reduce((a,l)=>a+olympicPart(l,l.units),0);
+    const tr=sh.lines.map(l=>`<tr class="${l.pkgId===p.id?'hl':''}"><td style="text-align:left">${esc(l.product)}${estimateChip(l)}${!estimated(l)&&l.pkgId&&l.pkgId!==p.id?' <span class="tagchip">olympic</span>':''}</td><td class="dim">${esc(l.batch)}</td><td>${cnt(l.units)}</td><td>${money(l.ppu)}</td><td>${money(l.total)}</td></tr>`).join('');
     return `<div class="shipcard">
       <div class="sbhead"><span class="biglbl">Transfer ${esc(sh.ref)} &rarr; ${esc(sh.to)}</span><span class="k">${esc(usDate(sh.date))}</span>
         <span class="doclinks" style="margin-left:auto">${sh.fileUrl?`<a href="${esc(sh.fileUrl)}" target="_blank" rel="noopener">&#128206; Nabis manifest</a>`:''}${sh.reconUrl?`<a href="${esc(sh.reconUrl)}" target="_blank" rel="noopener">&#128196; reconstructed invoice</a>`:''}</span></div>
       <div class="rcalc">Distru invoice ${esc(sh.invoice)} &middot; Metrc manifest ${esc(sh.manifest)} &middot; Nabis order ${esc(sh.nabisOrder)} &middot; invoice total <b>${money(sh.total)}</b></div>
-      <div class="rcalc" style="margin-top:4px"><b style="color:var(--olyDot)">${esc(p.strain)} on this transfer: ${money(myTotal)}</b> &middot; ${cnt(myUnits)} units &middot; ${sh.total?(myTotal/sh.total*100).toFixed(1):'0'}% of the invoice</div>
+      <div class="rcalc" style="margin-top:4px"><b style="color:var(--olyDot)">${esc(p.strain)}${mine.some(estimated)?' (est. Olympic share)':''} on this transfer: ${money(myTotal)}</b> &middot; ${cnt(myUnits)} units &middot; ${sh.total?(myTotal/sh.total*100).toFixed(1):'0'}% of the invoice</div>
       <div class="otable"><table><thead><tr><th style="text-align:left">Product</th><th>Batch</th><th>Units</th><th>$/u</th><th>Line</th></tr></thead><tbody>${tr}</tbody>
         <tfoot><tr><th style="text-align:left">Invoice total</th><th></th><th>${cnt(sh.lines.reduce((a,l)=>a+(l.units||0),0))}</th><th></th><th>${money(sh.total)}</th></tr></tfoot></table></div>
     </div>`;
@@ -1698,14 +1744,16 @@ function retailBody(p){
     const units=rs.reduce((a,o)=>a+(o.units||0),0), total=rs.reduce((a,o)=>a+orderTotal(o),0);
     const disc=rs.reduce((a,o)=>a+(o.discount||0),0), cred=rs.reduce((a,o)=>a+(o.credit||0),0);
     const open=!!doc&&expandedOrders.has(g.orderNo);
+    const portions=rs.filter(estimated);
+    const chips=portions.map(o=>`<div class="dim">${esc(o.batch)}${estimateChip(o)} · ${cnt(o.units)} of ${cnt(o.units/o.estimatedShare)} units</div>`).join('');
     const stat=f.status?`<span class="${isDelivered(f)?'sent':'pending'}">${esc(f.status.toLowerCase().replace(/_/g,' '))}</span>`:'';
     let row=`<tr class="orow${doc?' can':''}" data-otoggle="${esc(g.orderNo)}" title="${doc?'Show the whole Nabis order':''}">
-      <td><span class="chev">${doc?(open?'&#9662;':'&#9656;'):''}</span>${esc(g.orderNo)}</td><td>${esc(f.date)}</td><td style="text-align:left">${esc(f.customer)}</td><td>${stat}</td>
+      <td><span class="chev">${doc?(open?'&#9662;':'&#9656;'):''}</span>${esc(g.orderNo)}</td><td>${esc(f.date)}</td><td style="text-align:left">${esc(f.customer)}${chips}</td><td>${stat}</td>
       <td>${cnt(units)}</td><td>${rs.length===1?money(f.price||0):'<span class="dim">mixed</span>'}</td><td>${money(total)}</td><td>${money(disc)}</td><td>${money(cred)}</td>
       <td><span class="srcchip">${f.src==='distru'?'Distru':'Nabis'}</span></td><td>${f.src==='distru'?(rs.reduce((a,o)=>a+(o.collected||0),0)>=total-disc-cred-0.01?'<span class="sent">paid</span>':'<span class="pending">unpaid</span>'):''}</td></tr>`;
     if(open){
       const share=l=>doc.subtotal>0?l.total/doc.subtotal:0;
-      const lines=doc.lines.map(l=>`<tr class="${l.pkgId===p.id?'hl':''}"><td style="text-align:left">${esc(l.sku)}${l.pkgId&&l.pkgId!==p.id?' <span class="tagchip">olympic</span>':''}${l.sample?' <span class="tagchip sample">sample</span>':''}</td>
+      const lines=doc.lines.map(l=>`<tr class="${l.pkgId===p.id?'hl':''}"><td style="text-align:left">${esc(l.sku)}${estimateChip(l)}${!estimated(l)&&l.pkgId&&l.pkgId!==p.id?' <span class="tagchip">olympic</span>':''}${l.sample?' <span class="tagchip sample">sample</span>':''}</td>
         <td class="dim">${esc(l.batch)}</td><td>${cnt(l.units)}</td><td>${money(l.ppu)}</td><td>${money(l.total)}</td><td>${money(doc.discount*share(l))}</td><td>${money(doc.credit*share(l))}</td><td class="dim">${(share(l)*100).toFixed(1)}%</td></tr>`).join('');
       row+=`<tr class="odetail"><td colspan="11"><div class="odbox">
         <div class="rcalc" style="margin:0 0 6px">Whole order <b>${esc(doc.orderNo)}</b> &middot; ${esc(doc.customer)} &middot; subtotal <b>${money(doc.subtotal)}</b> &middot; order discount <b>${money(doc.discount)}</b> &middot; credit <b>${money(doc.credit)}</b>${doc.creditNote?` <span class="dim">(${esc(doc.creditNote)})</span>`:''} &middot; ${doc.lines.length} line${doc.lines.length===1?'':'s'}. <span style="color:var(--olyDot);font-weight:600">${esc(p.strain)}</span> lines highlighted; the discount and credit are spread by each line's share of the subtotal.</div>
@@ -1730,7 +1778,7 @@ function nextBody(p){ // what's in Nabis's next payment for this strain, line by
   const paid=open.filter(isNabisPaid), unpaid=open.filter(o=>!isNabisPaid(o));
   const inNext=o=>!nx||!o.paidAt||o.paidAt<=nx.cutoff;
   const net=o=>orderTotal(o)-(o.discount||0)-(o.credit||0);
-  const rows=paid.sort((a,b)=>(a.paidAt||'').localeCompare(b.paidAt||'')).map(o=>`<tr${inNext(o)?'':' class="dim"'}><td>${esc(o.orderNo)}</td><td>${esc(usDate(o.paidAt))}</td><td style="text-align:left">${esc(o.customer)}</td>
+  const rows=paid.sort((a,b)=>(a.paidAt||'').localeCompare(b.paidAt||'')).map(o=>`<tr${inNext(o)?'':' class="dim"'}><td>${esc(o.orderNo)}${estimateChip(o)}</td><td>${esc(usDate(o.paidAt))}</td><td style="text-align:left">${esc(o.customer)}</td>
     <td>${cnt(o.units)}</td><td>${money(net(o))}</td><td>&minus;${money(orderTotal(o)*fee)}</td><td><b>${money(net(o)-orderTotal(o)*fee)}</b></td><td>${inNext(o)?'<span class="sent">next</span>':'<span class="tagchip">the one after</span>'}</td></tr>`).join('');
   const unpaidNet=unpaid.reduce((a,o)=>a+net(o),0);
   return `<div class="rcalc" style="margin:4px 0 8px">${nx?`Nabis pays Filifera every other Tuesday. The next payment is due <b>${esc(usDate(nx.due))}</b> and covers what stores paid Nabis through <b>${esc(usDate(nx.cutoff))}</b>, so it can still grow until then.`:'Orders stores have paid Nabis for that Nabis hasn’t remitted to Filifera yet.'}</div>
@@ -1761,7 +1809,7 @@ function remitBody(p){
     const lock=o.src==='nabis';
     const val=orderTotal(o)-(o.discount||0)-(o.credit||0);
     const f=o.remitDate?cF.lineFee(o):null, fe=!f&&o.remitDate&&o.src==='nabis'&&cF.feesMissing?orderTotal(o)*cF.feeRate:null; // fe: estimated until a statement covers it
-    return `<tr><td>${esc(o.orderNo)||'&mdash;'}</td><td style="text-align:left">${esc(o.customer)}</td><td>${money(val)}</td>
+    return `<tr><td>${esc(o.orderNo)||'&mdash;'}${estimateChip(o)}</td><td style="text-align:left">${esc(o.customer)}</td><td>${money(val)}</td>
       <td>${f?money(f.total):fe!=null?`<span title="Estimated: no Nabis statement covers this line yet">&asymp; ${money(fe)}</span>`:'<span class="dim">&mdash;</span>'}</td>
       <td>${o.remitDate?`<b>${money(val-(f?f.total:fe||0))}</b>`:'<span class="dim">&mdash;</span>'}</td>
       <td>${lock
@@ -1946,7 +1994,7 @@ function faqHTML(){
     ['Why does a transfer show $0 owed?','Its packaging and sales team costs so far are more than the cash its sales have brought in, usually because much of it has been delivered but not paid for yet (see Delivered, not paid to Filifera yet) or is still to sell. Those costs wait for that transfer’s later sales and never come off what another transfer owes. The estimate under the summary shows what each transfer should come to once everything has sold.'],
     ['Why does it start from cash, not sales?','Filifera pays Olympic from money it has actually received. Stores pay Nabis on their terms, and Nabis pays Filifera every other Tuesday for what stores paid it by the Friday before, less Nabis’s fees. Sales delivered but not paid yet have their own row and count as soon as they are paid.'],
     ['Where do the sales figures come from?','Nabis’s order export, read every hour and matched to Olympic’s flower by the batch codes on each package, and Filifera’s own invoices to stores. Only delivered orders count as sales. A strain’s sales cell on the board lists every order: date, store, units, price, credits and discounts.'],
-    ['What does packaging include?','For each batch: the packaging crew’s hours (from the task tracker) at what each person was actually paid that day, plus employer payroll taxes; the parts at what Filifera paid for them (jars, caps, labels, stickers, cases, cones, bags), plus freight on those parts; and $399 for each lab sample (Excelbis). A batch that mixes Olympic’s flower with another grow’s is charged here in full, and all of its sales are credited here. Each strain’s packaging dialog lists every batch line by line, with its cost per unit and per pound.'],
+    ['What does packaging include?','Each batch includes the crew’s recorded hours at actual pay rates, employer payroll taxes, materials, freight and $399 per Excelbis lab sample. For a mixed batch with an estimated Olympic share, the same percentage applies to packaging costs, sales and collections. Source invoices show the full quantities. Open Packaging for a strain to see each batch and its costs per unit and per pound.'],
     ['What is the sales team commission?',`${cm.all}% of the cash collected on every sale, plus ${cm.rep}% more where an account manager made the sale. The commission row opens every order it was charged on.`],
     ['What are the sales team wages?','The sales team’s pay (wages and employer payroll taxes) in each two-week pay period, spread over all of Filifera’s delivered sales in that period: Olympic pays the same percentage of its own delivered sales. The most recent pay periods are estimated until Gusto has processed that payroll. The wages row opens each pay period.'],
     ['What are the costs Filifera paid for Olympic?','Bills Filifera paid, or owes a vendor, for Olympic’s grow: CO2, beneficial insects, facility supplies, and the deleaf crew and cultivator Filifera pays through its payroll. They are rows of their own at the bottom of the summary (deleaf crew wages, cultivator wages, bugs, supplies, CO2), each opening its bills with the receipts (&#128206;), and they come off what Filifera owes, so Olympic doesn’t pay them separately. The wages are by pay period, from Filifera’s Gusto payroll.'],
@@ -1991,6 +2039,8 @@ function renderPayments(){
 // non-destructive recompute of every calculated readout (safe while typing)
 function refreshCalc(){withRates(()=>{
   const t=totals(), M=stmtModel(), A=M.all, $=k=>money(A[k]/100); // money figures: the statement's own cells (stmtModel)
+  const mixArea=document.getElementById('mixNotice');
+  if(mixArea) mixArea.innerHTML=mixNotice(allPackages());
   document.getElementById('heroes').innerHTML=`
     <div class="hero"><div class="lbl">Bulk received</div><div class="val">${g1(t.bulk)} g</div><div class="note">${lb2(t.bulk)} lb &middot; ${allPackages().length} strains</div></div>
     <div class="hero"><div class="lbl">Packaged</div><div class="val">${g1(t.packaged)} g</div><div class="note">${lb2(t.metrcLeft)} lb bulk left in Metrc${t.blendG>=5?` + ${lb2(t.blendG)} lb mixed`:''}</div></div>
@@ -2016,7 +2066,7 @@ function refreshCalc(){withRates(()=>{
         const lbs=(r.units||0)*(r.unitG||0)/453.59237, pr=productOf(r);
         const noun=pr==='jar'?'jar':pr==='5pk'?'5-pack':pr==='1g'?'pre-roll':pr==='pouch'?'sample':r.sample?'sample':(+r.unitG===3.5?'jar':'unit');
         rc.innerHTML=`<div class="ctiles">
-          <div class="ctile big"><div class="k">Cost per unit</div><b>${r.units?money(rcost/r.units):'\u2014'}</b><div class="n">per ${noun} &middot; ${cnt(r.units||0)} made</div></div>
+          <div class="ctile big"><div class="k">Cost per unit</div><b>${r.units?money(rcost/r.units):'\u2014'}</b><div class="n">per ${noun} &middot; ${cnt(r.units||0)} ${estimated(r)?'est. units':'made'}</div></div>
           <div class="ctile big"><div class="k">Cost per pound</div><b>${lbs>0?money(rcost/lbs):'\u2014'}</b><div class="n">${lbs.toFixed(2)} lb packaged</div></div>
           <div class="ctile"><div class="k">Total cost</div><b>${money(rcost)}</b><div class="n">${money(laborTotal(r))} labor + ${money(matTotal(r))} mat.</div></div>
           <div class="ctile"><div class="k">Bulk used</div><b>${g1(runGrams(r))} g</b><div class="n">${g1(r.unitG||0)} g &times; ${cnt(r.units||0)}</div></div>
@@ -2085,9 +2135,9 @@ function refreshCalc(){withRates(()=>{
     const f=k=>document.getElementById(`tt-${tr.id}-${k}`); if(!f('owed')) continue;
     const a=boardFoot(tr.packages.map(p=>tableVals({...p,transfer:tr},calcPkg(p)).n),colOf[tr.id]);
     const set=(k,h)=>{const el=f(k);if(el)el.innerHTML=h;};
-    set('recv',lbs(a.recv));set('left',`<span class="${a.left>=5?'hl':'dim'}">${lbs(a.left)}</span>`+(a.blendG>=5?`<div class="cmix">+${lbs(a.blendG)} mixed</div>`:''));set('nval',dollars(a.nval));set('made',a.samp?`${cnt(a.jars)}+${cnt(a.samp)}`:cnt(a.jars));
-    set('cost',dollars(a.cost));set('filu',cnt(a.filu));set('nrec',cnt(a.nrec));set('open',cnt(a.open));set('nabu',cnt(a.nabu));
-    set('del',a.of?`${cnt(a.del)}/${cnt(a.of)}`:cnt(a.del));set('netsales',dollars(a.net));set('remit',dollars(a.remit));set('await',dollars(a.await));set('pkv',r0(a.pkv)!==0?dollars(a.pkv):'<span class="dim">&ndash;</span>');set('bkv',r0(a.bkv)!==0?dollars(a.bkv):'<span class="dim">&ndash;</span>');
+    set('recv',lbs(a.recv));set('left',`<span class="${a.left>=5?'hl':'dim'}">${lbs(a.left)}</span>`+(a.blendG>=5?`<div class="cmix">+${lbs(a.blendG)} mixed</div>`:''));set('nval',dollars(a.nval));set('made',a.samp?`${boardCount(a.jars)}+${boardCount(a.samp)}`:boardCount(a.jars));
+    set('cost',dollars(a.cost));set('filu',boardCount(a.filu));set('nrec',boardCount(a.nrec));set('open',boardCount(a.open));set('nabu',boardCount(a.nabu));
+    set('del',a.of?`${boardCount(a.del)}/${boardCount(a.of)}`:boardCount(a.del));set('netsales',dollars(a.net));set('remit',dollars(a.remit));set('await',dollars(a.await));set('pkv',r0(a.pkv)!==0?dollars(a.pkv):'<span class="dim">&ndash;</span>');set('bkv',r0(a.bkv)!==0?dollars(a.bkv):'<span class="dim">&ndash;</span>');
     set('comm',r0(a.comm)!==0?dollars(a.comm):'<span class="dim">&ndash;</span>');set('wage',r0(a.wage)!==0?dollars(a.wage):'<span class="dim">&ndash;</span>');{const el=f('wage');if(el)el.title=a.wageEst>0.005?`${money(a.wageEst)} of it is for sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, estimated until Gusto has that payroll`:'';}set('owed',r0(a.owed)<0?`<span class="pos" title="${esc(`This transfer’s costs are ${money(-a.owed)} more than its cash so far, so Filifera owes nothing on it yet: the rest of its costs come off its later sales`)}">$0</span><div class="cmix">costs ${dollars(-a.owed)} ahead of its cash</div>`:`<span class="pos">${dollars(a.owed)}</span>`);set('proj',`<span class="pos">${dollars(a.proj)}</span>`);set('next',r0(a.next)!==0?dollars(a.next):'<span class="dim">&ndash;</span>');
     {const el=f('next'),nx=state.nabisNext; if(el&&nx){const all=nabisNextAll(); el.title=`Nabis's next payment, due ${usDate(nx.due)}: about ${dollars(all)} for all of Filifera's products (${money(nx.net)} paid by stores through ${usDate(nx.cutoff)}, less est. fees). ${dollars(a.next)} of it is from this manifest's Olympic sales.`;}}
     set('plb',a.recv>0?dollars(a.proj/(a.recv/G_PER_LB)):'<span class="dim">&ndash;</span>');
@@ -2261,7 +2311,7 @@ function renderSummary(t,M=stmtModel()){
     line('&minus; Payments to Olympic so far',pays.length?dollars(M.paid/100):'none yet'),
     ...fx.filter(e=>e.back).map(e=>line(`${esc(e.what||e.vendor)} ${e.dir==='held'?'goes back to Olympic':'is repaid'} by ${esc(usDate(e.back.date))}: not in this figure`,dollars(e.amount),'ssub')),
     line(likely>=0?'= Likely owed to Olympic':'= Olympic likely owes Filifera',`<span class="${likely>=0?'pos':'neg'}">${dollars(Math.abs(likely))}</span>`,'sbtot')];
-  el.innerHTML=`<p class="srule">Each Metrc transfer is settled on its own: Filifera owes Olympic the cash it has received for that transfer’s product, less packaging and the sales team’s commission and wages, and nothing on it until that cash is more than those costs.</p><table class="stmt"><thead>${head}</thead><tbody>${body}</tbody></table>
+  el.innerHTML=`<p class="srule">Each Metrc transfer is settled on its own: Filifera owes Olympic the cash it has received for that transfer’s product, less packaging and the sales team’s commission and wages, and nothing on it until that cash is more than those costs.</p>${mixNotice(allPackages())}<table class="stmt"><thead>${head}</thead><tbody>${body}</tbody></table>
     <div class="stmtbal"><div class="sbox"><div class="sbt">Balance now</div>${now.join('')}</div><div class="sbox"><div class="sbt">When everything has sold (estimate)</div>${later.join('')}</div></div>${faqHTML()}`;
 }
 // The statement's numbers for other tools (the QuickBooks sync): a pure read (no DOM, no save); null before the state loads.
@@ -2346,6 +2396,12 @@ document.addEventListener('input',e=>{
     save();refreshCalc();
   }else if(el.dataset.bf){ // package batch codes
     const p=findPkg(el.dataset.pkg); if(!p) return;
+    const extras=codesOf(el.value), mixed=state.runs.find(r=>estimated(r)&&extras.includes(autoBatchOf(r)));
+    if(mixed){
+      el.value=p.nabisBatches;
+      saveNote='Batch '+autoBatchOf(mixed)+' already has an estimated Olympic share. It cannot be added as a full batch.'; setNote();
+      return;
+    }
     p.nabisBatches=el.value;
     save();
   }else if(el.dataset.of){ // manual order fields
@@ -2402,6 +2458,7 @@ document.addEventListener('click',e=>{
   }
   if(!canEdit) return;
   if(b.dataset.act==='addRun'){
+    if(hasEstimate(b.dataset.pkg)) return;
     if(runsFor(b.dataset.pkg).some(isAutoRun)&&!confirm("This bulk's packaging comes from COGS. A run entered by hand replaces all of it once it has units or a cost (Enter by hand on a batch replaces only that batch). Add a run anyway?")) return;
     withHandRuns([{id:uid('R'),pkgId:b.dataset.pkg,date:new Date().toISOString().slice(0,10),
       label:'3.5g units',unitG:3.5,units:0,sample:false,labs:[],mats:[],nabis:{date:'',units:0,ref:''}}]);
