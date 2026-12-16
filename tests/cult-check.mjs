@@ -2256,6 +2256,26 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /\.ot-m\{[^}]*background:var\(--gx-lit\)/.test(html) && /\.ot-leaf\{[^}]*background:var\(--leaf\)/.test(html),
     'the timeline uses pink harvests, amber drying, purple trim and green leaf pulls');
   const scheduleUI = html.slice(html.indexOf('const OT_DW ='), html.indexOf('function roomCard(V, today)'));
+  {
+    const summary = new Function('CM','RUN_STATE','esc','scheduleDay','ovxDays',
+      scheduleUI.slice(scheduleUI.indexOf('function otRoomDates('),scheduleUI.indexOf('function otLaneHTML(')) +
+      'return otRoomDates;')(CM, {drying:'Drying'}, String, String, n => n+' days');
+    const C = {state:'flower',day:5,harvestDate:'2027-02-04',daysLeft:51};
+    const cur = {kind:'cur',flip:{d:'2026-12-11'},harvest:{d:C.harvestDate},trim:{a:'2027-02-14',z:'2027-02-16'}};
+    const next = {kind:'next',flip:{d:'2027-02-06'},harvest:{d:'2027-04-02'},trim:null};
+    const row = summary(C,{cur,next:[next]});
+    ok(row.includes('Day 5') && row.includes('>12/11<') && row.includes('>2/4<') && row.includes('>2/14–16<') &&
+      !row.includes('Week') && !row.includes('>2/6<'), 'the pinned room shows the flower day and dates from one run');
+    const late = summary({...C,day:57,daysLeft:-1},{cur:{...cur,harvest:{d:'2027-02-05'}}},{label:'Check Metrc'});
+    ok(late.includes('Check Metrc') && late.includes('>2/4<') && !late.includes('>2/5<'),
+      'checked harvest retains its target instead of the booking date');
+    const past = summary({state:'harvested'},{cur:{...cur,state:'drying',harvest:{d:'2027-02-01',last:'2027-02-02',src:'metrc'},
+      trim:{a:'2027-02-12',z:'2027-02-12',src:'sheet'}}});
+    ok(past.includes('Drying') && past.includes('>2/2<') && past.includes('>2/12<'), 'harvested rooms use recorded dates and one-day trims');
+    const planned = summary({state:'empty'},{next:[next]});
+    ok(planned.includes('Planned') && planned.includes('>2/6<') && planned.includes('>4/2<') && planned.includes('>—<') &&
+      summary({state:'empty'},{next:[]}).includes('Empty'), 'show a dated plan when available and leave missing dates unset');
+  }
   ok(scheduleUI.includes('data-collision=') && scheduleUI.includes("byType.set('Fixed',fixed)") &&
     scheduleUI.includes('data-step="-1"') && scheduleUI.includes('data-step="1"') && scheduleUI.includes('phCombo(picker, options.id)') &&
     scheduleUI.includes('All on this day'), 'conflict types, fixed dates, day navigation and room search are available together');

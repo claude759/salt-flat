@@ -1561,6 +1561,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **Schedule** (2026-12-11). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
   every day, a vertical guide on hover, a separate harvest bubble after each flower bar and leaf pulls on their dates.
   Room columns stay visible. Stage labels scroll with their dates. Overview keeps its readings, tasks and Next trims.
+  - In the pinned room column, show the current flower day beside the name and lights. Align Day 1, harvest
+    and the full trim range under shared headings. Use the same run as the timeline, including previews.
+    Keep the original harvest target visible when overdue, along with the Metrc warning. Once harvested,
+    show the room state and recorded harvest. With no current run, label a dated next run as Planned.
   - Group rooms by facility with a 5-pixel left rail, tinted labels, a matching line across the dates and
     7 pixels between facilities. Keep 23rd St teal, 25th St blue, 15th St amber and Olympic purple even
     when only some sites are visible. Opening a facility's card highlights its rooms. Keep red conflicts visible.
