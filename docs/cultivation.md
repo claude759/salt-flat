@@ -772,6 +772,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   and words, adds and removes tasks, through `cult_room_set`'s `tasks`. Each task carries the `key` its ticks are stored
   under (`CM.taskKey` takes a stored key first), kept through a new day or new words, so ticks stay; a HARVEST task's day
   also sets `harvest_day`.
+  - **Recurring sprays (2026-12-15).** Retire the old spray entries from flower and veg calendars across
+    facilities. Keep the other work on mixed entries and preserve its task keys. This is a calendar edit.
+    Crews can still add a one-off when needed. Keep staff Notes and earlier marks intact. Overview → Tasks →
+    All includes completed or skipped tasks removed from the current calendar as read-only history.
+    Do not repopulate retired entries from the original sheet seed.
 - **The veg schedule, on each facility's Veg page and All Veg** (Gianni, 2026-11-27, of the sheet's VEG - ALL LOCATIONS
   tab: "I think this info should be on the per facility veg room page and a page called All Veg"). Each flower room has a
   veg schedule (`cult_rooms.veg_tasks`, up to 40 `{day, kind, text, key}`, day 1 the transplant as the sheet counts; set

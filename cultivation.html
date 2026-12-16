@@ -2494,7 +2494,7 @@ const CM = (() => {
     return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.day || 0) - (b.day || 0) || a.text.localeCompare(b.text)));
   }
   // the rest of a room's task history in the database (the Overview's scroller, Gianni 2026-12-03: "up for all past tasks"):
-  // rows marked in earlier cycles (more than 3 weeks from this cycle's flip, which tasks() covers), each on its calendar day
+  // rows marked in earlier cycles and closed records whose calendar entry was removed, each on its calendar day
   // of that cycle (or the day it was moved to), named from the room's calendar by its key, else from the key itself
   // ("36|FINAL LEAF PULL"); and the one-offs tasks() leaves out (closed, due before this cycle). Veg and runoff marks are not
   // room tasks.
@@ -2502,11 +2502,14 @@ const CM = (() => {
     const out = [], cal = Array.isArray(room.tasks) ? room.tasks : [], seen = new Set();
     for (const d of done || []) {
       if (!d || d.room_id !== room.id || !isDay(d.cycle) || !d.task_key || /^(VEG|RUNOFF)\|/.test(d.task_key)) continue;
-      if (C && C.flip && Math.abs(diff(C.flip, d.cycle)) <= 21) continue;
+      // tasks() covers a current-cycle mark only while the template still has its key.
+      // A retired task keeps its completion in All without becoming work again.
+      const t = cal.find(x => x && taskKey(x) === d.task_key);
+      if (C && C.flip && Math.abs(diff(C.flip, d.cycle)) <= 21 && (t || !closed(d.status || 'done'))) continue;
       const k = `${d.cycle}|${d.task_key}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      const t = cal.find(x => x && taskKey(x) === d.task_key), m = /^(\d+)\|(.*)$/.exec(d.task_key);
+      const m = /^(\d+)\|(.*)$/.exec(d.task_key);
       const day = t ? +t.day : m ? +m[1] : null;
       if (!(day > 0)) continue;
       const st = d.status || 'done', planned = addDays(d.cycle, day - 1), date = isDay(d.moved_to) ? d.moved_to : planned;

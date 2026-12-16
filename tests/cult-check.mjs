@@ -2119,6 +2119,15 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const H = CM.taskHistory(room, C, done, one, '2026-12-03');
     assert.deepEqual(H.map(t => [t.date, t.text, t.status]), [['2026-09-24', 'Cal 58', 'done'], ['2026-09-28', 'OLD TASK', 'skipped'], ['2026-10-01', 'Fix fan', 'done']],
       "earlier cycles' marks on their days (named from the calendar, else the key), and closed one-offs from before the cycle"); n++;
+    const retired = { ...room, tasks: room.tasks.slice(1) };
+    const marks = [...done, { ...done[0], task_key: '6|REMOVED', status: 'skipped', moved_to: '2026-12-07', note: 'Skipped by crew' },
+      { ...done[0], task_key: '7|RETIRED', status: 'open' }, { ...done[0], task_key: '36|FINAL LEAF PULL' }];
+    const history = CM.taskHistory(retired, C, marks, [], '2026-12-09').filter(t => t.date >= C.flip);
+    assert.deepEqual(history.map(t => [t.date,t.text,t.status,t.old,t.note]),
+      [['2026-12-05','CAL 58','done',true,null],['2026-12-07','REMOVED','skipped',true,'Skipped by crew']],
+      'removed recurring tasks retain closed entries in Overview All without duplicating current tasks or reopening work'); n++;
+    assert.deepEqual(CM.tasks(retired, C, marks, '2026-12-09').map(t => t.text), ['Final leaf pull'],
+      'removed tasks stay out of the room calendar and its reminders'); n++;
   }
   // Still open | All (2026-12-03, Gianni: "two sub buttons (still open, all) with still open as the default")
   ok(/S\.taskShow = 'open'; S\.tsKeep = null;/.test(html) && /const taskOpen = t => !\['done', 'skipped', 'past'\]\.includes\(t\.status\);/.test(html)
