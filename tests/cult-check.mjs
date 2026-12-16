@@ -479,9 +479,9 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
     && /create policy cult_alert_seen_select on public\.cult_alert_seen for select to authenticated using \(public\.cult_can_view\(\) and room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\)\);/.test(sql)
     && /revoke insert, update, delete on table public\.cult_alert_seen from anon, authenticated;/.test(sql)
     && /create or replace trigger cult_scope_guard before insert or update or delete on public\.cult_alert_seen for each row/.test(sql)
-    && /function public\.cult_alert_seen_add\(p_room text, p_keys text\[\]\)[\s\S]{0,200}if not public\.cult_can_view\(\) then raise exception 'not allowed'; end if;[\s\S]{0,600}on conflict \(room_id, akey\) do nothing;/.test(sql)
+    && /function public\.cult_alert_seen_add\(p_room text, p_keys text\[\]\)[\s\S]{0,200}if not public\.cult_can_view\(\) or public\.cult_eval_viewer\(\) then raise exception 'not allowed'; end if;[\s\S]{0,600}on conflict \(room_id, akey\) do nothing;/.test(sql)
     && /grant execute on function public\.cult_alert_seen_add\(text, text\[\]\) to authenticated;/.test(sql),
-    'the first day an alert was seen: kept once, never changed, read in your own rooms, noted by anyone who can open the room');
+    'the first day an alert was seen: kept once, never changed, read in your own rooms, evaluation viewers cannot record it');
   ok(/<th>Location<\/th><th>Room<\/th><th>Since<\/th><th>For<\/th><th>What needs attention<\/th>/.test(html) && /<td class="al-d">\$\{d \? esc\(CM\.wday\(d\)\) : ''\}<\/td>/.test(html)
     && /\$\{j \? '' : ovRoomTd\(x\.room, items\.length\)\}/.test(html) && /sb\.from\('cult_alert_seen'\)\.select\('room_id,akey,first_seen'\)/.test(html)
     && /sb\.rpc\('cult_alert_seen_add', \{ p_room: room, p_keys \}\)/.test(html) && /if \(g === undefined\) return null;   \/\/ still being read: nothing noted/.test(html)
@@ -603,8 +603,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 // Timesheets (2026-12-03, "add a timesheets page at the top ... so raul doesn't have to log into a separate app", "Use app
 // sign-in"): the Timesheet app in a frame on this app's sign-in, the button only for the sign-ins the Timesheet allowlist lets in
 { ok(/<button type="button" data-pg="timesheets" hidden>Timesheets<\/button>/.test(html) && /nav\.querySelector\('\[data-pg="timesheets"\]'\)\.hidden = !S\.tsOk;/.test(html)
-    && /const ok = !r\.error && !!\(r\.data && r\.data\.active\);/.test(html) && /if \(!sb \|\| \(S\.me && S\.me\.preview\)\) return;/.test(html),
-    'the Timesheets button shows only when ts_me lets this sign-in in, never in Grower view');
+    && /const ok = !r\.error && !!\(r\.data && r\.data\.active\);/.test(html) && /if \(!sb \|\| S\.me\?\.preview \|\| S\.me\?\.eval_viewer\) return;/.test(html),
+    'the Timesheets button shows only with active Timesheets access, never in Grower view or for evaluation viewers');
   ok(/const src = S\.demo \? 'timesheets\.html\?demo' : 'timesheets\.html\?app=cult';/.test(html) && /<iframe title="Timesheets" src="\$\{src\}"><\/iframe>/.test(html)
     && /new ResizeObserver\(tsFit\)\.observe\(\$\('top'\)\)/.test(html) && /if \(!S\.tsOk\) tsLoad\(\);/.test(html) && /!S\.notes && !S\.photos && !S\.strainsPg && !S\.ts && !S\.schedule;/.test(html)
     && /@media \(max-width:640px\)\{ \.seg\.topnav\{max-width:100%;overflow-x:auto;/.test(html) && /S\.ts = !S\.room && !S\.veg && !S\.trims && !S\.alerts && !S\.check && !S\.people && !S\.notes && !S\.photos && !S\.strainsPg && \/\(\?:\^#\|&\)timesheets\\b\/\.test\(location\.hash\) && !!S\.tsOk;/.test(html)
@@ -739,8 +739,8 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
   ok(/alter table public\.cult_access add column if not exists veg_alerts boolean not null default false;/.test(sql)
     && /function public\.cult_veg_alerts\(\) returns boolean[\s\S]{0,120}select auth\.uid\(\) is not null and not public\.cult_admin_of\(auth\.uid\(\)\)/.test(sql)
-    && /public\.cult_can_yields\(\), case when public\.cult_veg_alerts\(\) then 'veg' end, 'view:' \|\| public\.cult_preview_site\(\)\);/.test(sql) && /'veg_alerts', public\.cult_veg_alerts\(\)/.test(sql)
-    && /'yields', a\.can_yields, 'veg_alerts', a\.veg_alerts\)/.test(sql)
+    && /public\.cult_can_yields\(\), case when public\.cult_veg_alerts\(\) then 'veg' end,\s+case when public\.cult_eval_viewer\(\) then 'eval_viewer' end, 'view:' \|\| public\.cult_preview_site\(\)\);/.test(sql) && /'veg_alerts', public\.cult_veg_alerts\(\)/.test(sql)
+    && /'yields', a\.can_yields, 'veg_alerts', a\.veg_alerts, 'eval_viewer', a\.eval_viewer\)/.test(sql)
     && /drop function if exists public\.cult_people_access\(text, boolean, text\[\], boolean, boolean, boolean, boolean\);/.test(sql)
     && /p_yields boolean default false, p_veg_alerts boolean default null\) returns jsonb/.test(sql) && /veg_alerts = coalesce\(p_veg_alerts, ca\.veg_alerts\)/.test(sql)
     && /alter table public\.cult_questions add column if not exists veg boolean not null default false;/.test(sql) && /p_veg_alerts: acc\.veg_alerts === true/.test(fn),
@@ -2899,18 +2899,18 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
       'Notes: a name on the crew list can be taken off and put back, saying who and when'); }
   ok(/values \('cult-photos', 'cult-photos', false,/.test(ph) && /on conflict \(id\) do update set public = false/.test(ph)
     && /create policy cult_photos_read on storage\.objects for select to authenticated\s+using \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and \(storage\.foldername\(name\)\)\[1\] = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\)\);/.test(ph)
-    && /create policy cult_photos_upload on storage\.objects for insert to authenticated\s+with check \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and public\.cult_preview_site\(\) is null\s+and \(storage\.foldername\(name\)\)\[1\] = any/.test(ph)
+    && /create policy cult_photos_upload on storage\.objects for insert to authenticated\s+with check \(bucket_id = 'cult-photos' and public\.cult_can_view\(\) and public\.cult_preview_site\(\) is null and not public\.cult_eval_viewer\(\)\s+and \(storage\.foldername\(name\)\)\[1\] = any/.test(ph)
     && !/for (update|delete|all) to authenticated/.test(ph) && /using \(public\.cult_can_view\(\) and deleted_at is null and site = any/.test(ph)
     && /o\.owner = auth\.uid\(\) or o\.owner_id = auth\.uid\(\)::text\)\) <> 2 then raise exception/.test(ph)
     && /if k = 'plant' and st is null then raise exception/.test(ph) && /if k = 'zone' and z is null then raise exception/.test(ph),
-    "photos: a private bucket read and written by the person's facilities only (any user, never in Grower view), never overwritten or deleted; a row only for files the caller uploaded");
+    "photos: a private bucket read and written by the person's facilities only (no uploads in Grower view or for evaluation viewers), never overwritten or deleted; a row only for files the caller uploaded");
   ok(/create or replace function public\.cult_photo_alert\(p_ids bigint\[\]\)/.test(ph) && /and urgent and lower\(uploaded_by\) = lower\(coalesce\(who, ''\)\) and uploaded_at > now\(\) - interval '1 hour';/.test(ph)
     && /if exists \(select 1 from public\.cult_photo_alerts a where a\.photo_ids && p_ids\) then raise exception/.test(ph) && /perform public\.cult_notify\('photos', aid\);/.test(ph)
     && /revoke all on function public\.cult_photo_alert_to\(\) from public, anon, authenticated;/.test(ph)
     && /const ids = \[\.\.\.\(alertIds \|\| \[\]\), \.\.\.\(urgent \? added : \[\]\)\];/.test(html) && /const a = await sb\.rpc\('cult_photo_alert', \{ p_ids: ids \}\);/.test(html)
     && /if \(a\.error\) \{ mailWhy = a\.error\.message; alertIds = ids; \} else alertIds = null;/.test(html) && /if \(!todo\.length && !alertIds\)/.test(html)
-    && /const phCanAdd = \(\) => !!\(S\.me && S\.me\.view\);/.test(html),
-    "photos: any user adds photos; Urgent emails the admins the photos just added, once, and only the uploader's own; an email that didn't go is sent again by Upload");
+    && /const phCanAdd = \(\) => !!\(S\.me && S\.me\.view && !S\.me\.eval_viewer\);/.test(html),
+    "photos: evaluation viewers cannot add photos; Urgent emails the admins the photos just added, once, and only the uploader's own; an email that didn't go is sent again by Upload");
   { const cn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
     ok(/create or replace function public\.cult_photo_alert_check\(\) returns int/.test(ph) && /where a\.emailed_at is null and a\.tries < 4 and a\.created_at > now\(\) - interval '6 hours'\s+and coalesce\(a\.tried_at, a\.created_at\) < now\(\) - interval '4 minutes' loop/.test(ph)
       && /select cron\.schedule\('cult-photo-alerts', '\*\/5 \* \* \* \*', \$cron\$select public\.cult_photo_alert_check\(\)\$cron\$\);/.test(ph)
@@ -3659,6 +3659,31 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(html.includes('data-rvcard=') && html.includes('class="gn-sc" data-gact="scorecard"') &&
     html.includes('View original sheet') && html.includes('b.hasAttribute(\'data-edit\') && genWork()') &&
     html.includes('if (!box.isConnected || S.leaving) return;'), 'reviewers and viewers can see score details, only editors can edit, and late photo replies are discarded');
+}
+// Full-site read access with sheet uploads is a separate, explicit grant.
+{
+  const db = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
+  const access = readFileSync(new URL('../supabase/cult-evaluations.sql', import.meta.url), 'utf8');
+  const photos = readFileSync(new URL('../supabase/cult-photos.sql', import.meta.url), 'utf8');
+  ok(db.includes('eval_viewer boolean not null default false') && db.includes('check (not eval_viewer or not (can_work or can_setup or can_lists))')
+    && db.includes('eval_viewer = ca.eval_viewer and not (excluded.can_work or excluded.can_setup or excluded.can_lists)')
+    && db.includes('u.id = auth.uid() and a.eval_viewer and not public.cult_admin_of(u.id)')
+    && db.includes("'eval_viewer', public.cult_eval_viewer()") && db.includes("'eval_viewer', a.eval_viewer")
+    && db.includes("case when public.cult_eval_viewer() then 'eval_viewer' end"), 'evaluation viewer is opt-in, incompatible with editing and included in access refresh and People');
+  ok(/if public.cult_can_view\(\) then\s+if public.cult_eval_viewer\(\) and exists[\s\S]*?then return public.cult_my_sites\(\); end if;\s+return '\{\}';/.test(access)
+    && access.includes('and public.cult_can_view() is false and cardinality(public.cult_eval_sites()) > 0'),
+    'only assigned sites accept uploads and ordinary viewers do not inherit the limited reviewer role');
+  for (const fn of ['add','set','delete','alert']) {
+    const body = photos.split('create or replace function public.cult_photo_' + fn + '(')[1].split('end $$;')[0];
+    ok(body.includes("or public.cult_eval_viewer() then raise exception 'not allowed'"), 'evaluation viewers cannot call photo ' + fn);
+  }
+  const gate = html.match(/const canEvaluate = (.*);/)[1];
+  const allowed = (me,work=false) => Function('S','genWork','return (' + gate + ')()')({me},()=>work);
+  ok(allowed({view:true,eval_viewer:true}) && allowed({evalOnly:true}) && allowed({view:true},true)
+    && !allowed({view:true}) && !allowed({eval_viewer:true,view:false}) && !allowed({view:true,eval_viewer:true,preview:'F'})
+    && html.includes('pg.hunts && canEvaluate()') && html.includes("a === 'evopen' && canEvaluate()")
+    && html.includes("$('ev-dry').innerHTML=!genWork()") && html.includes('if (S.me?.eval_viewer) return;'),
+    'evaluation viewers can submit sheets and resume drafts without general edits or dry weight access');
 }
 // Limited reviewers must not inherit the general room, staffing or planning surfaces.
 {

@@ -7,7 +7,7 @@
 -- The files: a private bucket, cult-photos, one JPEG (shrunk on the phone to 2048 px) and its thumbnail (_t, 480 px) per photo, at
 -- <facility>/<room id, or veg or dry>/<uuid>.jpg. Who sees them is the facility folder: anyone who may open the app and has that
 -- facility reads them (signed links) and uploads them (Gianni, 2026-12-05: "Any user should be able to upload photos, but should
--- only be able to see photos for their facility"; never in Grower view). Nothing overwrites or deletes a file.
+-- only be able to see photos for their facility"; never in Grower view or for evaluation viewers). Nothing overwrites or deletes a file.
 -- Urgent (Gianni, same day: "tag the photo as urgent ... so when it's uploaded all admins get an email notification"): photos
 -- marked urgent, once uploaded, are one cult_photo_alerts row, and cult-notify's 'photos' job emails them, attached, to the
 -- admins (cult_photo_alert_to(): this app's admins, and the BA app's admins of every region who have opened this app).
@@ -23,7 +23,7 @@ create policy cult_photos_read on storage.objects for select to authenticated
   using (bucket_id = 'cult-photos' and public.cult_can_view() and (storage.foldername(name))[1] = any((select public.cult_my_sites())::text[]));
 drop policy if exists cult_photos_upload on storage.objects;
 create policy cult_photos_upload on storage.objects for insert to authenticated
-  with check (bucket_id = 'cult-photos' and public.cult_can_view() and public.cult_preview_site() is null
+  with check (bucket_id = 'cult-photos' and public.cult_can_view() and public.cult_preview_site() is null and not public.cult_eval_viewer()
     and (storage.foldername(name))[1] = any((select public.cult_my_sites())::text[]));
 
 create table if not exists public.cult_photos (
@@ -103,7 +103,7 @@ declare
   who text := public.cult_jwt_email(); s text := coalesce(p->>'site', ''); t jsonb; pa text := coalesce(p->>'path', ''); th text;
   saved public.cult_photos;
 begin
-  if not public.cult_can_view() or public.cult_preview_site() is not null then raise exception 'not allowed'; end if;
+  if not public.cult_can_view() or public.cult_preview_site() is not null or public.cult_eval_viewer() then raise exception 'not allowed'; end if;
   if not (s = any(public.cult_my_sites())) then raise exception 'That facility isn''t one of yours'; end if;
   if p ? 'urgent' and jsonb_typeof(p->'urgent') <> 'boolean' then raise exception 'Urgent is yes or no'; end if;
   if coalesce(p->>'batch', '') !~ '^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$' then raise exception 'Not a batch'; end if;
@@ -152,7 +152,7 @@ create or replace function public.cult_photo_set(p_id bigint, p jsonb) returns j
 language plpgsql security definer set search_path = public as $$
 declare who text := public.cult_jwt_email(); x public.cult_photos; t jsonb; saved public.cult_photos; aid bigint;
 begin
-  if not public.cult_can_view() or public.cult_preview_site() is not null then raise exception 'not allowed'; end if;
+  if not public.cult_can_view() or public.cult_preview_site() is not null or public.cult_eval_viewer() then raise exception 'not allowed'; end if;
   if p ? 'urgent' and jsonb_typeof(p->'urgent') <> 'boolean' then raise exception 'Urgent is yes or no'; end if;
   select * into x from public.cult_photos where id = p_id and deleted_at is null for update;
   if x.id is null or not (x.site = any(public.cult_my_sites())) then raise exception 'No such photo'; end if;
@@ -180,7 +180,7 @@ create or replace function public.cult_photo_delete(p_id bigint, p_restore boole
 language plpgsql security definer set search_path = public as $$
 declare who text := public.cult_jwt_email(); x public.cult_photos;
 begin
-  if not public.cult_can_view() or public.cult_preview_site() is not null then raise exception 'not allowed'; end if;
+  if not public.cult_can_view() or public.cult_preview_site() is not null or public.cult_eval_viewer() then raise exception 'not allowed'; end if;
   select * into x from public.cult_photos where id = p_id for update;
   if x.id is null or not (x.site = any(public.cult_my_sites())) then raise exception 'No such photo'; end if;
   if lower(x.uploaded_by) <> lower(coalesce(who, '')) and not public.cult_can_edit() then raise exception 'Only who added a photo, or someone who sets up rooms, removes it'; end if;
@@ -230,7 +230,7 @@ create or replace function public.cult_photo_alert(p_ids bigint[]) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare who text := public.cult_jwt_email(); s text; n int; aid bigint;
 begin
-  if not public.cult_can_view() or public.cult_preview_site() is not null then raise exception 'not allowed'; end if;
+  if not public.cult_can_view() or public.cult_preview_site() is not null or public.cult_eval_viewer() then raise exception 'not allowed'; end if;
   if p_ids is null or cardinality(p_ids) not between 1 and 20 then raise exception '1 to 20 photos'; end if;
   select min(site), count(distinct site), count(*) into s, n, aid from public.cult_photos
    where id = any(p_ids) and deleted_at is null and urgent and lower(uploaded_by) = lower(coalesce(who, '')) and uploaded_at > now() - interval '1 hour';

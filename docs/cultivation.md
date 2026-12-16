@@ -1774,6 +1774,14 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Keep staff, hours, full plant and harvest records, yields, notes, edit controls and room links out.
   - Set the limited assignment by user ID in private SQL. Leave `cult_access` empty for this person.
     People shows the assignment to admins. An ordinary Cultivation grant supersedes the limited path.
+- **Read-only Cultivation with Pheno evaluation uploads** (2026-12-16). Set `cult_access.eval_viewer`
+  explicitly in private SQL for this role. It uses the normal app at the assigned facilities. Only
+  evaluation sheets, their review and private drafts are writable. Keep photo uploads, shared alert
+  timestamps, direct calls, dry weight edits and all worker permissions off. People shows both
+  View only and Pheno evaluations. A grant of work, setup or checklist editing clears this role.
+  Trim Yields has its own read flag. Leave Timesheets unassigned. No limited reviewer row is needed.
+  Apply the access changes in `supabase/cultivation.sql` before `supabase/cult-evaluations.sql`
+  and `supabase/cult-photos.sql`.
     The session check detects revoked access and changes to sites or Schedule visibility. No notifications.
 - **Estimated call dates** (2026-12-14). In Pheno hunts → Calls & scores → Show all, an undated
   decision can show Est. call and the calculation beside it. Use the last matched trim day or confirmed

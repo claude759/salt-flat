@@ -82,6 +82,9 @@ create table if not exists public.cult_access (
 );
 alter table public.cult_access enable row level security;
 alter table public.cult_access add column if not exists veg_alerts boolean not null default false;
+-- Explicitly assigned in private SQL. Evaluation sheets are the only operational writes for this role.
+alter table public.cult_access add column if not exists eval_viewer boolean not null default false
+  check (not eval_viewer or not (can_work or can_setup or can_lists));
 revoke all on table public.cult_access from anon, authenticated;
 -- Grower view (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see what
 -- the cultivators see when they log in"): a login in cult_preview_ok (his, set from his Mac, never in this repo) looks at the
@@ -448,6 +451,15 @@ $$;
 revoke all on function public.cult_is_admin() from public, anon;
 grant execute on function public.cult_is_admin() to authenticated;
 
+-- Check separately from cult_can_view: ordinary viewers may still upload room photos.
+create or replace function public.cult_eval_viewer() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.cult_access a join auth.users u on lower(u.email) = a.email
+    where u.id = auth.uid() and a.eval_viewer and not public.cult_admin_of(u.id));
+$$;
+revoke all on function public.cult_eval_viewer() from public, anon;
+grant execute on function public.cult_eval_viewer() to authenticated;
+
 -- who has opened the app (2026-12-02): the People page lists them beside the people added there, so an admin can sign
 -- anyone out. Kept at most every 10 minutes a person; a failure here never stops the page.
 create table if not exists public.cult_seen (
@@ -487,7 +499,8 @@ grant execute on function public.cult_veg_alerts() to authenticated;
 create or replace function public.cult_acc_sig() returns text
 language sql stable security definer set search_path = public as $$
   select concat_ws('|', public.cult_is_admin(), array_to_string(public.cult_my_sites(), ','), public.cult_can_work(), public.cult_can_edit(),
-    public.cult_can_lists(), public.cult_can_yields(), case when public.cult_veg_alerts() then 'veg' end, 'view:' || public.cult_preview_site());
+    public.cult_can_lists(), public.cult_can_yields(), case when public.cult_veg_alerts() then 'veg' end,
+    case when public.cult_eval_viewer() then 'eval_viewer' end, 'view:' || public.cult_preview_site());
 $$;
 revoke all on function public.cult_acc_sig() from public, anon;
 grant execute on function public.cult_acc_sig() to authenticated;
@@ -511,7 +524,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   perform public.cult_seen_touch();
   return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work() or (public.cult_can_view() and public.cult_preview_site() is not null),
-    'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(),
+    'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(), 'eval_viewer', public.cult_eval_viewer(),
     'admin', public.cult_is_admin(), 'ba_admin', public.cult_can_view() and public.cult_ba_admin_of(auth.uid()) and public.cult_preview_site() is null,
     'preview', public.cult_preview_site(),
     'preview_ok', exists (select 1 from public.cult_preview_ok o join auth.users u on lower(u.email) = o.email where u.id = auth.uid()),
@@ -639,7 +652,7 @@ begin
              'admin_cult', exists (select 1 from public.cult_admins a where a.email = x.email),
              'admin', coalesce(public.cult_ba_admin_of(u.id), false) or exists (select 1 from public.cult_admins a where a.email = x.email),
              'banned', coalesce(u.banned_until > now(), false), 'deleted_at', dl.deleted_at, 'deleted_by', dl.deleted_by,
-             'access', (select jsonb_build_object('sites', a.sites, 'work', a.can_work or a.can_setup, 'setup', a.can_setup, 'lists', a.can_lists, 'yields', a.can_yields, 'veg_alerts', a.veg_alerts)
+             'access', (select jsonb_build_object('sites', a.sites, 'work', a.can_work or a.can_setup, 'setup', a.can_setup, 'lists', a.can_lists, 'yields', a.can_yields, 'veg_alerts', a.veg_alerts, 'eval_viewer', a.eval_viewer)
                           from public.cult_access a where a.email = x.email),
              'seen_at', s.last_at, 'removed_at', r.removed_at, 'removed_by', r.removed_by,
              'signins', (select count(*) from (select 1 from auth.sessions z where z.user_id = u.id and (z.not_after is null or z.not_after > now()) limit 1000) q),
@@ -783,6 +796,7 @@ begin
   values (em, ss, coalesce(p_work, true) or coalesce(p_setup, false), coalesce(p_setup, false), coalesce(p_lists, false), coalesce(p_yields, false),
     coalesce(p_veg_alerts, false), me, now())
   on conflict (email) do update set sites = excluded.sites, can_work = excluded.can_work, can_setup = excluded.can_setup, can_lists = excluded.can_lists,
+    eval_viewer = ca.eval_viewer and not (excluded.can_work or excluded.can_setup or excluded.can_lists),
     can_yields = excluded.can_yields, veg_alerts = coalesce(p_veg_alerts, ca.veg_alerts), updated_by = excluded.updated_by, updated_at = excluded.updated_at;
   perform public.cult_people_note(uid, em, 'access', array_to_string(ss, ' ')
     || case when coalesce(p_work, true) or coalesce(p_setup, false) then ' work' else '' end || case when p_setup then ' setup' else '' end
@@ -1714,7 +1728,7 @@ grant execute on function public.cult_alert_respond(text, text, text, text, text
 -- Gianni, of Alerts: "there should probably be dates here right, like when did these alerts show up?". An alert with its own
 -- start (a harvest, a task's day, a runoff day, Growlink's last reading) shows that; any other shows the first time the app
 -- saw it, kept here once and never changed (akey: the alert and what makes it the same alert, made by the page). Noted only
--- through cult_alert_seen_add, by anyone who can open the room (the page notes an alert the first time it counts or draws it),
+-- through cult_alert_seen_add, except for evaluation viewers (the page notes an alert the first time it counts or draws it),
 -- in their own facilities (cult_scope_guard); read by anyone who can open those rooms.
 create table if not exists public.cult_alert_seen (
   room_id    text not null references public.cult_rooms(id) on delete cascade,
@@ -1733,7 +1747,7 @@ create or replace function public.cult_alert_seen_add(p_room text, p_keys text[]
 returns int language plpgsql security definer set search_path = public as $$
 declare n int;
 begin
-  if not public.cult_can_view() then raise exception 'not allowed'; end if;
+  if not public.cult_can_view() or public.cult_eval_viewer() then raise exception 'not allowed'; end if;
   if not exists (select 1 from public.cult_rooms where id = p_room) then raise exception 'no such room'; end if;
   if coalesce(array_length(p_keys, 1), 0) not between 1 and 100 then raise exception '1 to 100 keys'; end if;
   if exists (select 1 from unnest(p_keys) k where coalesce(length(k), 0) not between 1 and 200) then raise exception 'a key is 1 to 200 characters'; end if;

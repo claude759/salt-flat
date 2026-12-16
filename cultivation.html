@@ -7498,7 +7498,7 @@ function route() {
   S.peek = /[#&]zone=\d/.test(location.hash) ? { map: 1 } : S.toStrains ? { zones: 1 } : S.toPlan || S.toCheck ? { runs: 1 } : S.toRunoff ? { runoff: 1 } : {}; S.tOpen = {};   // a zone link opens the map for this visit
   closePop();
   render();
-  if (S.strainsPg && genPg().hunts && /&upload\b/.test(location.hash) && genWork()) {
+  if (S.strainsPg && genPg().hunts && /&upload\b/.test(location.hash) && canEvaluate()) {
     history.replaceState(null, '', '#strains&hunts');
     evOpen();
   }
@@ -7569,7 +7569,7 @@ window.addEventListener('hashchange', route);
    kept, so a page left and come back to is where it was. Not in Grower view (its reads are this app's only). ----- */
 S.tsOk = false;
 async function tsLoad() {
-  if (!sb || (S.me && S.me.preview)) return;
+  if (!sb || S.me?.preview || S.me?.eval_viewer) return;
   let r;
   try { r = await sb.rpc('ts_me'); } catch (e) { r = { error: e }; }
   const ok = !r.error && !!(r.data && r.data.active);
@@ -9640,10 +9640,9 @@ const phWhere = r => (r.room_id ? (phRoom(r.room_id) || { name: r.room_id }).nam
 const phWhat = r => (r.kind === 'zone' && r.zone ? `Zone ${r.zone}` : phKindWord(r.kind) + (r.zone ? ` · zone ${r.zone}` : ''));
 const phAlt = r => [phWhat(r), r.strain, phWhere(r), r.run_no ? `Run ${r.run_no}` : '', CM.wday(r.taken_on)].filter(Boolean).join(', ');
 const phMine = r => !!(S.me && r && String(r.uploaded_by || '').toLowerCase() === String(S.me.email || '').toLowerCase());
-const phCan = r => !!(S.me && (S.me.edit || phMine(r)));
-// any user adds photos, at their facilities only (Gianni, 2026-12-05: "Any user should be able to upload photos, but should only be
-// able to see photos for their facility"); the server keeps each to their facilities
-const phCanAdd = () => !!(S.me && S.me.view);
+const phCan = r => !!(S.me && !S.me.eval_viewer && (S.me.edit || phMine(r)));
+// Facility photos are separate from pheno evaluation sheets. Strict viewers can only browse here.
+const phCanAdd = () => !!(S.me && S.me.view && !S.me.eval_viewer);
 const phSpot = r => (r.room_id || `${r.site}:${r.place}`);   // the room, or a facility's veg or dry room
 // a scope's photos: a room's ('room:F1') or every facility's the person sees ('all'), newest first; read again after 2 minutes
 async function phLoad(key, force) {
@@ -9823,6 +9822,7 @@ async function phViewAct(what, b) {
   const L = phList(V.key), i = L.findIndex(r => r.id === V.id), r = L[i];
   if (what === 'close' || !r) { phViewClose(); return; }
   if (what === 'prev' || what === 'next') { const n = L[i + (what === 'prev' ? -1 : 1)]; if (n) { V.id = n.id; phViewDraw(); } return; }
+  if (!phCan(r)) return;
   if (what === 'edit') { phViewClose(); phFormPop(document.querySelector(`[data-phid="${r.id}"]`) || $('topnav'), { edit: r }); return; }
   if (what === 'remove') {
     if (S.me && S.me.preview) { $('phv-msg').textContent = 'Grower view: nothing is saved.'; return; }
@@ -9954,6 +9954,7 @@ function phCombo(inp, listId) {
 // choice kept. Each photo is shrunk, uploaded (the photo and its thumbnail) and recorded in turn; a photo that fails stays
 // listed with why, and Upload again tries only those.
 function phFormPop(anchor, o) {
+  if (o.edit ? !phCan(o.edit) : !phCanAdd()) return;
   const edit = o.edit || null, today = CM.todayLA();
   const fixedRoom = !edit && o.room ? phRoom(o.room) : null;
   const spots = edit ? phSpots(edit.site) : fixedRoom ? phSpots(fixedRoom.site) : phSpots(null);
@@ -10164,7 +10165,7 @@ document.addEventListener('click', e => {
   const v = e.target.closest('[data-phv]');
   if (v) { e.stopImmediatePropagation(); phViewAct(v.dataset.phv, v); return; }
   const u = e.target.closest('[data-phundo]');
-  if (u) {
+  if (u && phCanAdd()) {
     u.disabled = true;
     sb.rpc('cult_photo_delete', { p_id: +u.dataset.phundo, p_restore: true }).then(({ error }) => {
       if (error) { u.disabled = false; u.textContent = "Couldn't undo: " + error.message; return; }
@@ -10312,6 +10313,7 @@ function renderPeople() {
       const id = r.id || '', gone = !!(r.banned || r.deleted_at), ac = r.access, tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
         + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '')
         + (r.admin || gone || r.removed_at ? '' : ac ? (ac.sites || []).map(x => `<span class="pp-tag">${esc(facShort(x))}</span>`).join('') + PP_CAN.filter(([k]) => ac[k]).map(([k]) => `<span class="pp-tag">${esc(PP_CHIP[k])}</span>`).join('') + (ac.veg_alerts ? '<span class="pp-tag">Veg alerts only</span>' : '')
+          + (ac.eval_viewer ? '<span class="pp-tag">View only</span><span class="pp-tag">Pheno evaluations</span>' : '')
           : reviewer ? (reviewer.inactive?'<span class="pp-tag w">Access inactive</span>':reviewerTags(reviewer)) : '<span class="pp-tag w">No access</span>');
       // one line about this app (Gianni, 2026-12-02: "this looks weird", of a past sign-in to another app beside "still on a
       // temporary password" and "Not signed in anywhere"): opened it, else invited and not opened yet; then the open
@@ -10608,6 +10610,7 @@ async function seenLoad(force) {
   if (sig !== was) { S.alertK = null; if (S.alerts && !S.room) alertsSoon(); else if (S.room) glRefresh(); }
 }
 function seenWant(room, sk) {
+  if (S.me?.eval_viewer) return;
   const A = S.seen;
   if (!A.want.has(room)) A.want.set(room, new Set());
   A.want.get(room).add(sk);
@@ -15925,6 +15928,8 @@ const genShow = (h, anchor, o) => { showPop(h, anchor, o); for (const c of $('po
 const GEN_ST = new Map(CM.GEN_STATUS), GEN_SG = new Map(CM.GEN_STAGE);
 const genCat = () => !!(S.me && S.me.edit && !S.me.preview);   // changes the catalog (room setup)
 const genWork = () => !!(S.me && S.me.work && !S.me.preview);   // records pheno hunts (check off, as cult_can_work)
+// Evaluation uploads and private drafts don't require permission to manage hunts.
+const canEvaluate = () => !!(S.me && !S.me.preview && (genWork() || S.me.evalOnly || (S.me.view && S.me.eval_viewer)));
 const genPg = () => {
   const h = location.hash, m = h.match(/[#&]hunt=(\d+)/);
   const hunts = h === '#strains' || !!m || /[#&]hunts\b/.test(h);
@@ -16680,13 +16685,13 @@ const evTotal = r => CM.evalScores.every(k=>+r[k]>=1 && +r[k]<=5) ? CM.evalScore
 const evRows = () => EV.pages.flatMap(p=>p.rows);
 const evReady = () => evRows().filter(r=>r.status==='ready');
 const evPage = () => EV.pages.find(p=>p.rows.includes(EV.row));
-const evLive = e => EV === e && evBox.open && !S.leaving && S.me && !S.me.preview && S.me.email === e.email && (genWork() || S.me.evalOnly);
+const evLive = e => EV === e && evBox.open && !S.leaving && canEvaluate() && S.me.email === e.email;
 const evCheck = r => EV.direct && r.decision ? CM.evalDecision(EV.ctx,r,CM.todayLA()) : CM.evalCheck(EV.ctx,r,CM.todayLA(),evRows());
 // Drafts stay private. Only the explicit Confirm button can update live samples.
 let evIndex=[], evIndexAt=0, evIndexLoading=null;
 async function evDraftIndex(force=false) {
   const el=$('ev-drafts');
-  if (!el || S.leaving || S.me?.preview || !(genWork()||S.me?.evalOnly)) return;
+  if (!el || S.leaving || !canEvaluate()) return;
   if (!evIndexLoading && (force || Date.now()-evIndexAt>30000)) {
     evIndexLoading=Promise.resolve(sb.rpc('cult_eval_draft',{op:'list'})).then(({data,error})=>{
       evIndex=error||!Array.isArray(data)?[]:data;
@@ -16806,7 +16811,7 @@ window.addEventListener('beforeunload', e=>{
   if (EV && !S.leaving && (EV.dirty || EV.writing || EV.busy)) { e.preventDefault(); e.returnValue=''; }
 });
 function evOpen(direct=null,draft=null) {
-  if (evBox.open || S.leaving || !(genWork() || S.me?.evalOnly) || S.me.preview) return;
+  if (evBox.open || S.leaving || !canEvaluate()) return;
   closePop();
   EV = {direct,email:S.me.email,pages:[],view:'upload',ctx:null,row:null,busy:'',error:'',zoom:1,
     id:draft||crypto.randomUUID(),resume:!!draft,rev:0,uploaded:new Set()};
@@ -17014,7 +17019,7 @@ function evFields() {
     +(h && Number.isInteger(+r.num) && +r.num>0 && !p ? evTick('create_number',`Create #${r.num} in ${h.name} at ${facShort(h.site)}`):'')
     +(changed && !p.linked && !(p.called>r.date) ? evTick('change_call',`Change ${call} to ${evStages[r.stage]} on #${r.num}`):'')
     +(scored?`<div class="ev-context">Existing · ${evTotal(run)}${run.starred?' · Starred':''}<br>${esc(CM.SCORE_CATS.map(([key,label])=>label+' '+(run[key]??'–')).join(' · '))}<br>${esc([run.look,run.terp_notes,run.traits].filter(Boolean).join(' · '))}</div>`+evTick('replace_score','Replace the existing evaluation for this run'):'');
-  $('ev-dry').innerHTML=S.me?.evalOnly ? '<small>Paper weights are saved in the evaluation notes only.</small>' : r.grams!=='' ? evTick('apply_weight',`Use ${r.grams} g as dry flower${run?.dry_g!=null?' instead of '+run.dry_g+' g':' for this run'} (otherwise notes only)`):'';
+  $('ev-dry').innerHTML=!genWork() ? '<small>Paper weights are saved in the evaluation notes only.</small>' : r.grams!=='' ? evTick('apply_weight',`Use ${r.grams} g as dry flower${run?.dry_g!=null?' instead of '+run.dry_g+' g':' for this run'} (otherwise notes only)`):'';
   $('ev-total').textContent=evTotal(r);
 }
 function evConfirmView() {
@@ -17898,9 +17903,10 @@ function renderStrains() {
     + (mine.length > 1 ? `<label class="ph-f">Facility<input type="text" list="gn-sites" data-genf="site" value="${esc(siteV)}" data-ok="${esc(siteV)}" placeholder="All facilities" autocomplete="off"></label>`
       + `<datalist id="gn-sites"><option value="All facilities"></option>${mine.map(s => `<option value="${esc(s.name)}"></option>`).join('')}</datalist>` : '')
     + `<label class="ph-f">Find<input type="text" data-genf="q" value="${esc(G.q)}" placeholder="${pg.hunts ? 'Cross, Metrc or notes' : 'Name, code or cross'}" autocomplete="off"></label><span class="grow"></span>`
-    + (pg.hunts ? (genWork() ? '<button class="btn ev-open" type="button" data-gact="evopen">Upload evaluations</button><button class="btn" type="button" data-gact="newhunt">New pheno hunt</button>' : '') : (genCat() ? '<button class="btn" type="button" data-gact="addstrain">Add a strain</button>' : ''))
-    + `</div>${pg.hunts && genWork()?'<div id="ev-drafts"></div>':''}<div class="pickmsg" id="gn-msg"></div><div id="gn-list">${P.list}</div></div></div><div id="gn-more">${P.more}</div>`;
-  if (pg.hunts && genWork()) evDraftIndex();
+    + (pg.hunts && canEvaluate() ? '<button class="btn ev-open" type="button" data-gact="evopen">Upload evaluations</button>' : '')
+    + (pg.hunts ? (genWork() ? '<button class="btn" type="button" data-gact="newhunt">New pheno hunt</button>' : '') : (genCat() ? '<button class="btn" type="button" data-gact="addstrain">Add a strain</button>' : ''))
+    + `</div>${pg.hunts && canEvaluate()?'<div id="ev-drafts"></div>':''}<div class="pickmsg" id="gn-msg"></div><div id="gn-list">${P.list}</div></div></div><div id="gn-more">${P.more}</div>`;
+  if (pg.hunts && canEvaluate()) evDraftIndex();
   if (pg.calendar) hcPlace();
 }
 // what Find or a save changed, without drawing the filters again (the search box keeps its place)
@@ -19551,7 +19557,7 @@ document.addEventListener('click', async e => {
   }
   if (a === 'handoff') { e.stopPropagation(); genHandoffPop(id, t); return; }
   if (a === 'addstrain') { e.stopPropagation(); genStrainForm(null, null, t); }
-  else if (a === 'evopen' && genWork()) { e.stopPropagation(); evOpen(); }
+  else if (a === 'evopen' && canEvaluate()) { e.stopPropagation(); evOpen(); }
   else if (a === 'newhunt') { e.stopPropagation(); genHuntForm(null, { site: G.site }, t); }
   else if (a === 'track') { e.stopPropagation(); const R = genRows().find(x => x.key === t.dataset.key); if (R) genHuntForm(null, genTrackPre(R), t); }
   else if (a === 'editStep') { e.stopPropagation(); genStepEdit(t); }

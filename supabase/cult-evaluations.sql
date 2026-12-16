@@ -22,7 +22,12 @@ begin
       or exists (select 1 from public.profiles p where p.id = caller and p.must_change_password)
       then return '{}'; end if;
   if public.cult_can_work() then return public.cult_my_sites(); end if;
-  if public.cult_can_view() then return '{}'; end if;
+  if public.cult_can_view() then
+    if public.cult_eval_viewer() and exists (select 1 from public.profiles p join auth.users u on u.id=p.id
+        where p.id=caller and p.active is not false and coalesce(u.banned_until<=now(),true))
+      then return public.cult_my_sites(); end if;
+    return '{}';
+  end if;
   return coalesce((select x.sites from public.cult_eval_reviewers x
     join public.profiles p on p.id=x.user_id join auth.users u on u.id=x.user_id
     where x.user_id=caller and p.active is not false and coalesce(u.banned_until<=now(),true)), '{}');
