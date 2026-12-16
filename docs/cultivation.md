@@ -1661,6 +1661,11 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Keep linked cleaning, drying and trim together and respect pinned dates. Try holds at multiple
     turnovers in the same room. Compare each candidate against the original calendar for new overlaps.
     Keep manual date corrections available to room editors. Suggestions stay preview-only.
+  - **23rd St renovation** (2026-12-16). Schedule defaults to Skip 23rd. Optimize 25th, 15th and
+    Olympic while reserving crew time for existing 23rd work, including pulls and post-harvest tasks.
+    Keep explicitly dated 23rd starts fixed. Omit automatic starts and later projections there from
+    the timeline, conflict totals and suggestions. All sites restores the full forecast. Keep each
+    mode's preview and Undo separate in this tab. Switching modes never saves or deletes room plans.
   - Apply suggested schedule (2026-12-12) opens a review for room setup editors. Refresh the inputs and show
     each start, its downstream dates, leaf pull changes and remaining conflicts. Only Confirm and save writes.
     Save the original run key with the new flower date and each adjusted pull's calendar key with the approved

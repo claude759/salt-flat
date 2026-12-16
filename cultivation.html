@@ -4240,7 +4240,7 @@ const CM = (() => {
     return iso(Date.UTC(+today.slice(0,4) + 1, +today.slice(5,7) - 1, +today.slice(8,10)) - DAY);
   }
   function crewRoom(x, today, days = 0, pullsByKey = {}, timing = {}) {
-    const { room, V, RN } = x, id = room.id, site = room.site;
+    const { room, V, RN, existingOnly } = x, id = room.id, site = room.site;
     const flex = Math.min(PULL_PREVIEW, timing.flex ?? PULL_LIMIT);
     const recent = RN.runs.filter(r => r.crop && r.crop.state === 'trimmed' && !r.crop.double && r.crop.mainTab?.full
       && r.trim?.src === 'sheet' && r.crop.mainTab.end && r.trim.z < today)
@@ -4251,7 +4251,7 @@ const CM = (() => {
     const calendar = flip => crewCalendar(room, flip, x.done, today, flip === V.C.flip ? cal : null);
     const harvest = live && calendar(V.C.flip).harvest;
     const C = live && (harvest.moved || harvest.pinned) ? { ...V.C, harvestDate: harvest.date, daysLeft: diff(today, harvest.date) } : V.C;
-    const nx = RN.next[0], prior = RN.cur || RN.past[RN.past.length - 1];
+    const nx = existingOnly ? null : RN.next[0], prior = RN.cur || RN.past[RN.past.length - 1];
     const last = live ? (C.harvestDate < today ? today : C.harvestDate) : prior?.harvest?.last;
     const cleaning = prior?.flip && calendar(prior.flip.d).clean.date;
     const earliest = last && [addDays(last, Math.max(2, RN.usual.turn)), cleaning && addDays(cleaning,1)].filter(Boolean).sort().pop();
@@ -4300,7 +4300,7 @@ const CM = (() => {
         for (const t of dates.pulls) {
           if (t.status === 'skipped' || t.date >= hv || t.date < r.flip.d) continue;
           const end = (site === 'S' || site === 'O') && addDays(t.date, 1) < hv ? addDays(t.date, 1) : t.date;
-          const flexible = (!through || end <= through) && t.key && !t.estimate && (move || current || r.forecast) && !t.moved && !t.pinned && t.date > today && !['progress','done'].includes(t.status);
+          const flexible = !existingOnly && (!through || end <= through) && t.key && !t.estimate && (move || current || r.forecast) && !t.moved && !t.pinned && t.date > today && !['progress','done'].includes(t.status);
           const pull = flexible ? { key: id + ':' + ri + ':' + leaves.length,
             min: Math.max(-flex, diff(t.date, today) + 1, diff(t.date, r.flip.d)), max: Math.min(flex, diff(end, hv) - 1, through ? diff(end,through) : flex) } : null;
           const offset = pull ? Math.max(pull.min, Math.min(pull.max, pullsByKey[pull.key] || 0)) : 0;
@@ -4324,11 +4324,14 @@ const CM = (() => {
       if (r.forecast) for (let i=firstJob; i<jobs.length; i++) jobs[i].forecast = true;
       return r;
     }
-    const runs = RN.runs.map(project);
+    // The room queue already includes a guessed turnover before Schedule extends it.
+    // Keep current work and explicitly dated commitments, including pending post-harvest work.
+    const queue = existingOnly ? RN.runs.filter(r => r.kind !== 'next' || r.flip?.src === 'plan') : RN.runs;
+    const runs = queue.map(project);
     // Only Schedule extends the queue. Never guess a date for an empty room
     // or fill an intentional gap before an existing plan.
     const { H, turn } = RN.usual;
-    while (through && H > 0) {
+    while (!existingOnly && through && H > 0) {
       const prev = runs.at(-1);
       if (prev?.kind !== 'next' || !prev.flip || !prev.harvest || !prev.cleaning) break;
       const ri = runs.length, key = id + ':' + ri;
@@ -12081,7 +12084,12 @@ const OT_ICON = {
   trim: '<svg class="ot-icon trim" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3.5"/><circle cx="6" cy="18" r="3.5"/><path d="M9 8.5 21 21M9 15.5 21 3"/></svg>'
 };
 // Session-only previews. Recalculate from source runs, including fixed work from earlier harvests.
-const sched = { search:null, proof:null, limits:null, cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, protect: true, overlap: null, collision: null, delays: {}, pulls: {}, manual: [], undo: [], signature: '', message: '', drag: null, panels: new Set(), stages: [] };
+// Separate drafts keep edits, suggestions and Undo in the forecast that produced them.
+function scheduleScenario(skip23rd) {
+  return { skip23rd, search:null, proof:null, limits:null, cap: CM.CREW_LIMIT, flex: CM.PULL_LIMIT, protect: true,
+    overlap:null, collision:null, delays:{}, pulls:{}, manual:[], undo:[], signature:'', message:'', drag:null, panels:new Set(), stages:[] };
+}
+let sched = scheduleScenario(true), otherSchedule = scheduleScenario(false);
 let scheduleTimer;
 function scheduleRollover() {
   if (!S.schedule || document.hidden) return;
@@ -12168,12 +12176,12 @@ function scheduleLoad(force) {
 function scheduleData(today) {
   const through = CM.forecastThrough(today);
   const inputs = ovRooms(today).map(g => ({ site: g.site, rooms: g.rooms.filter(x => x.room.active !== false)
-    .map(x => ({ ...x, done: S.done, through })) })).filter(g => g.rooms.length);
+    .map(x => ({ ...x, done: S.done, through, existingOnly: sched.skip23rd && x.room.site === 'S' })) })).filter(g => g.rooms.length);
   const baseline = inputs.flatMap(g => g.rooms.map(x => CM.crewRoom(x, today)));
   const pending = baseline.some(x => [S.hist[x.id], S.runsBy[x.id]].some(e => !e || e.busy || !e.at));
   const failed = baseline.filter(x => S.hist[x.id]?.err || S.runsBy[x.id]?.err);
   const ready = !pending && !failed.length;
-  const signature = JSON.stringify([today, baseline.map(x => [x.id, x.base, x.movable, x.jobs, x.leaves, x.room.flip_date,
+  const signature = JSON.stringify([today, sched.skip23rd, baseline.map(x => [x.id, x.base, x.movable, x.jobs, x.leaves, x.room.flip_date,
     x.RN.runs.map(r => [r.key,r.flip?.d,r.harvest?.last,r.cleaning,r.dryStart,r.trim?.a,r.trim?.z,r.trim?.src,r.plan?.updated_at,r.calendar])])]);
   return { inputs, baseline, pending, failed, ready, signature };
 }
@@ -12358,7 +12366,8 @@ function renderSchedule() {
   const cleared = dates.filter(d => !after.has(d)).length, added = dates.filter(d => !before.has(d)).length;
   const shared = [...fixed.keys()].filter(d => after.get(d).some(canMove));
   const finish = CM.forecastThrough(today);
-  const missing = rows.filter(x => !x.RN.next.some(r => r.flip));
+  const has23rd = rows.some(x => x.room.site === 'S');
+  const missing = rows.filter(x => !x.existingOnly && !x.RN.next.some(r => r.flip));
   const any = jobs.some(canMove);
   const info = failed.length ? `Incomplete data · ${failed.map(x => x.room.name).join(', ')} · Refresh to retry` : pending ? 'Loading room history and plans…'
     : `${preview ? before.size + ' → ' : ''}${after.size} conflict day${after.size === 1 ? '' : 's'}`;
@@ -12369,7 +12378,7 @@ function renderSchedule() {
     const d = r.flip.d, ri = x.RN.runs.indexOf(r);
     const original = baseline.find(y => y.id === x.id).RN.runs[ri]?.flip?.d;
     const days = original ? CM.diff(original,d) : 0;
-    const manual = scheduleEditor() && d > today;
+    const manual = !x.existingOnly && scheduleEditor() && d > today;
     const start = scheduleStart(x,ri), label = x.room.name + ' · ' + (r.forecast ? 'Forecast · ' : '') + runName(r);
     const canDelay = r.forecast ? r.movable : r === x.RN.next[0] && x.movable;
     const plan = manual || canDelay ? `<input type="date" data-start="${esc(x.id)}" data-ri="${ri}" aria-label="${esc(label)} preview start" min="${manual ? CM.addDays(today,1) : start.base}" max="${manual ? finish : [finish,CM.addDays(start.base,CM.CREW_LIMIT)].sort()[0]}" value="${d}"${ready ? '' : ' disabled'}>` : 'Fixed';
@@ -12389,12 +12398,16 @@ function renderSchedule() {
     <button class="btn" type="button" id="sc-reset" title="Clear unsaved changes and show saved dates"${preview ? '' : ' disabled'}>Reset preview</button>
     ${scheduleEditor() ? '<button class="btn" id="sc-history" type="button">History &amp; restore</button>' : ''}</div>
     <div class="sc-limits">
+      ${has23rd ? `<div class="sc-limit"><span>Optimize runs</span><div class="seg" role="group" aria-label="Optimize runs">
+        <button type="button" data-scope="skip" aria-pressed="${sched.skip23rd}" title="Keep existing 23rd St work fixed and skip projected starts">Skip 23rd</button>
+        <button type="button" data-scope="all" aria-pressed="${!sched.skip23rd}" title="Include 23rd St in the forecast and suggestions">All sites</button>
+      </div></div>` : ''}
       ${scheduleLimit('Max run start delay','cap',CM.CREW_LIMIT,'+')}
       ${scheduleLimit('Leaf pull window','flex',CM.PULL_PREVIEW,'±')}
       <div class="sc-timing"><b>Harvest timing</b><span>Fixed to the flower cycle</span></div>
       <div class="sc-actions">
         <label class="sc-cap"><input type="checkbox" id="sc-protect"${sched.protect ? ' checked' : ''}>No new overlap days</label>
-        <button class="btn primary" type="button" id="sc-suggest" title="Preview coordinated date changes across all rooms"${ready && !sched.search && (any || preview) ? '' : ' disabled'}>${sched.search ? 'Comparing rooms…' : 'Suggest delays'}</button>
+        <button class="btn primary" type="button" id="sc-suggest" title="Preview coordinated date changes${has23rd && sched.skip23rd ? ' outside 23rd St' : ' across all rooms'}"${ready && !sched.search && (any || preview) ? '' : ' disabled'}>${sched.search ? 'Comparing rooms…' : 'Suggest delays'}</button>
       </div>
     </div>
     <div class="sc-key"><strong aria-live="polite" title="Conflicts include all tasks. Select a red dot to see the work involved.">${esc(info)}</strong>
@@ -12414,6 +12427,7 @@ function renderSchedule() {
       }).join('')}
       <span>A day can count in several groups.</span>
     </div>` : ''}
+    ${has23rd && sched.skip23rd ? '<div class="sc-msg">23rd St is under renovation. Existing work stays fixed and counts toward conflicts. No new runs are projected there.</div>' : ''}
     ${ready && missing.length ? `<div class="sc-msg">No next start for ${missing.map(x => esc(x.room.name)).join(', ')}. Set a start to forecast later runs.</div>` : ''}
     ${sched.flex > CM.PULL_LIMIT ? `<div class="sc-msg sc-try">What-if only · The selected leaf pull window exceeds ±${CM.PULL_LIMIT} days.</div>` : ''}
     ${!trial ? '<div class="sc-msg">Preview only. Delaying a room load shifts the entire run. Harvest dates stay fixed once flower starts.</div>' : ''}
@@ -12505,6 +12519,7 @@ function renderSchedule() {
     return { error, edits, run:next.RN.runs[field.ri] };
   }
   if (ready && scheduleEditor()) for (const x of S.otCtx.values()) {
+    if (x.existingOnly) continue;
     x.tryDate = (field, to, linked) => tryDate(x,field,to,linked);
     x.moveDate = (field, to, linked) => {
       const { error, edits } = x.tryDate(field,to,linked);
@@ -12574,7 +12589,21 @@ function renderSchedule() {
     $(id).hidden = !show;
     b.setAttribute('aria-expanded', String(show));
   };
-  for (const b of el.querySelectorAll('.sc-limit button')) b.onclick = () => {
+  for (const b of el.querySelectorAll('.sc-limit [data-scope]')) b.onclick = () => {
+    if ((b.dataset.scope === 'skip') === sched.skip23rd) return;
+    closePop();
+    sched.search = null;
+    sched.drag = null;
+    if (!otherSchedule.signature) {
+      const { cap, flex, protect } = sched;
+      Object.assign(otherSchedule, { cap, flex, protect });
+    }
+    otherSchedule.stages = sched.stages;
+    [sched,otherSchedule] = [otherSchedule,sched];
+    renderSchedule();
+    el.querySelector('.sc-limit [data-scope][aria-pressed=true]').focus({ preventScroll:true });
+  };
+  for (const b of el.querySelectorAll('.sc-limit [data-cap],.sc-limit [data-flex]')) b.onclick = () => {
     const field = Object.keys(b.dataset)[0];
     sched.search = null; sched[field] = +b.dataset[field];
     sched.message = preview ? 'Choose Suggest delays to update this preview.' : '';

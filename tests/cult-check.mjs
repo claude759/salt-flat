@@ -1644,6 +1644,28 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual(CM.crewRoom(local,today).leaves.filter(l => l.ri === R.runs.indexOf(nx)).map(l => l.day),[30,42], 'the next cycle uses the actual recurring room calendar'); n++;
     const now = { ...local, V: { C, T: CM.tasks(local.room,C,[],today) } };
     const currentKey = CM.crewRoom(now,today).jobs.find(j => !j.move && j.pull).pull.key;
+    {
+      const through = CM.forecastThrough(today);
+      const renovation = { ...now, through, existingOnly:true };
+      const all = CM.crewRoom({ ...now, through },today);
+      const held = CM.crewRoom(renovation,today,3,{ [currentKey]:-2 },{ flex:5 });
+      ok(!held.movable && !held.RN.next.length && all.RN.next.length > 1 && !held.jobs.some(j => j.move || j.pull || j.forecast),
+        'renovation omits the initial automatic load and every later forecast, even with stale suggestions');
+      assert.deepEqual(held.jobs.map(j => [j.k,j.d]),all.jobs.filter(j => !j.forecast && !j.move).map(j => [j.k,j.d]),
+        'existing pulls and the entire harvest, cleaning, dry room and trim reservations stay fixed'); n++;
+      assert.deepEqual(CM.crewChanges([held]),[], 'fixed work cannot produce writes'); n++;
+      const booked = CM.crewRoom({ ...renovation, RN:run({plans:[{ run_key:nx.key, flip_on:nx.flip.d }]}) },today,3);
+      ok(booked.RN.next.length === 1 && booked.RN.next[0].flip.d === nx.flip.d && !booked.jobs.some(j => j.move || j.pull),
+        'an explicitly dated commitment stays on the board without starting a new forecast chain');
+      const active = { ...now, through, room:{...now.room,id:'I9',site:'I'} };
+      const suggestion = CM.crewPlan([renovation,active],today,3,true,2);
+      const moved = CM.crewRoom(active,today,suggestion.delays.I9,suggestion.pulls,suggestion);
+      const before = CM.crewConflicts(held.jobs.concat(CM.crewRoom(active,today).jobs));
+      const after = CM.crewConflicts(held.jobs.concat(moved.jobs));
+      ok(before.has('2026-11-27') && !after.has('2026-11-27') && [...after.keys()].every(d=>before.has(d)) &&
+        Object.keys({...suggestion.delays,...suggestion.pulls}).every(k=>k==='I9' || k.startsWith('I9:')),
+        'other rooms can work around existing 23rd crew reservations without moving 23rd or creating new overlaps');
+    }
     assert.deepEqual(CM.crewChanges([CM.crewRoom(now,today,0,{ [currentKey]: -1 })]), [
       { kind:'pull', room:room.id, key:'30|LIGHT LEAF PULL', cycle:C.flip, from:'2026-11-27', to:'2026-11-26' }
     ], 'a current-cycle leaf move can be approved without creating a future plan'); n++;
@@ -2332,6 +2354,11 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     !scheduleUI.includes('Max harvest delay') && !scheduleUI.includes('sched.harvest') && !html.includes('harvestFlex') &&
     scheduleUI.includes('flex: CM.PULL_LIMIT, protect: true') && scheduleUI.includes('CM.crewPlan('),
     'suggestions use future room loads and flexible leaf pulls, with fixed harvest timing');
+  ok(scheduleUI.includes("existingOnly: sched.skip23rd && x.room.site === 'S'") &&
+    scheduleUI.includes('let sched = scheduleScenario(true), otherSchedule = scheduleScenario(false)') &&
+    scheduleUI.includes('[sched,otherSchedule] = [otherSchedule,sched]') && scheduleUI.includes('if (x.existingOnly) continue;') &&
+    scheduleUI.includes('data-scope="skip"') && scheduleUI.includes('data-scope="all"') && scheduleUI.includes('!x.existingOnly && !x.RN.next.some'),
+    'Schedule defaults to skipping 23rd with separate drafts, no hidden edits and no missing-start prompts for held rooms');
   ok(scheduleUI.includes('!scheduleEditor() || scheduleTrial(rows)') && scheduleUI.includes('!!sched.limits || sched.manual.some(e => e.trial || e.suggested)') &&
     scheduleUI.includes('Math.abs(l.offset) > CM.PULL_LIMIT') && scheduleUI.includes('limits: sched.limits, ...sched.limits'),
     'all optimizer suggestions stay in preview even after other edits and undo restores the prior limits');
