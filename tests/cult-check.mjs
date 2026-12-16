@@ -3004,6 +3004,17 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(/<button type="button" data-pg="strains">Strains<\/button>/.test(html) && /S\.strainsPg = !S\.room && [^\n]*\/\^#strains\\b\/\.test\(location\.hash\);/.test(html)
     && /strains \? 'Strains · Cultivation'/.test(html) && /else if \(strains\) renderStrains\(\);/.test(html) && /S\.strainsPg \? 'strains' :/.test(html),
     "Strains is a page at the top (#strains; a room's own #room=..&strains link still opens the room's panel)");
+  const pageAt = new Function('location', html.slice(html.indexOf('const genPg ='), html.indexOf('const genSites =')) + 'return genPg();');
+  const strainsPage = hash => pageAt({ hash });
+  ok(html.includes("b.dataset.pg === 'strains' ? (location.hash = 'strains&hunts')")
+    && ['#strains', '#strains&hunts'].every(hash => {
+      const pg = strainsPage(hash);
+      return pg.hunts && !pg.hunt && !pg.calendar && !pg.vegTeam;
+    }), 'Strains in the top bar and plain Strains links open All hunts');
+  ok(html.includes(" : 'strains&catalog';") && !strainsPage('#strains&catalog').hunts
+    && !strainsPage('#room=F1&strains').hunts && strainsPage('#strains&hunts&calendar').calendar
+    && strainsPage('#strains&hunts&vegTeam').vegTeam && strainsPage('#strains&hunt=12').hunt === 12,
+    'The catalog, room panel, hunt calendar, team tab and individual hunts keep their own destinations');
   const sql = readFileSync(new URL('../supabase/cult-strains.sql', import.meta.url), 'utf8');
   for (const f of ['cult_strain_save', 'cult_strain_delete', 'cult_hunt_save', 'cult_hunt_delete', 'cult_pheno_save', 'cult_pheno_number', 'cult_pheno_delete']) {
     ok(new RegExp(`'${f}'`).test(html) && new RegExp(`grant execute on function public\\.${f}\\(`).test(sql) && !new RegExp(`GV_READ = new Set\\([^\\n]*'${f}'`).test(html),

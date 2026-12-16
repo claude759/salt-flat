@@ -1292,8 +1292,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   drops the facility's first word, so "15th 6 Lighter" reads 6 Lighter and fits the timeline's column with its lights.
 - **Strains and Pheno hunts** (Gianni, 2026-12-10, of Scotti's "Can we have a area for strain catalog and pheno hunts
   that are actively going on": "add a page called strains (it should show all strains currently growing whether that's in
-  flower or veg). But we also need to do something to track pheno hunts [sub page on strain page]"): a Strains button at
-  the top (`#strains`; a room's own `#room=..&strains` link still opens its Strains panel). **Strains** lists every strain
+  flower or veg). But we also need to do something to track pheno hunts [sub page on strain page]").
+  Since 2026-12-15, the top **Strains** button and `#strains` open **Pheno hunts → All hunts** by default.
+  The **Strains** subtab opens the catalog (`#strains&catalog`). A room's own `#room=..&strains` link still opens
+  that room's Strains panel. The catalog lists every strain
   growing now at the reader's facilities from Metrc (`CM.strainsNow`): flowering plants in a room's Metrc location are in
   flower there, in a location named for moms they are moms (as on the Veg pages), and `cult_metrc_veg` is veg. One row a
   catalog strain (matched by Metrc code, else by its name or other names), else a hunt (a cross whose Metrc name a hunt
