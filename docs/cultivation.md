@@ -131,6 +131,26 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 
 ## Decisions already made (add new ones here)
 
+- **Evaluations and rerun follow-ups (2026-12-15).** On the reviewer screen, show ready samples,
+  scores that need a decision, finished decisions and other samples. Use a recorded harvest on
+  an individual run for readiness. Never infer a sample from a room total or a planned date.
+  Evaluate opens the score sheet or a decision-only review. Keep each run's scores separate.
+  A score can be corrected after explicit replacement approval. Choosing another run clears
+  prefilled scores. A decision alone preserves the scores and original sheet.
+  - Apply `supabase/cult-eval-drafts.sql` after `cult-eval-sheets.sql`. Unconfirmed reviews,
+    photos and holds autosave privately. Limit access to the same signed-in owner with the same
+    role and coverage of the original sites. Reject stale revisions. On resume check live versions
+    and renew approval for replacements, changed decisions, new numbers and dry weights.
+    `cult_eval_finish` uses the existing audited saves and retires the confirmed part in the same
+    transaction. A failure leaves the draft intact. Show a receipt and keep held samples available.
+  - A dated Rerun or Fast track with a missing mom tag appears at the top of Nick & Liz by stage,
+    even when the same hunt has a different next step for someone else. Keep pending checks separate.
+    Show linked reruns in a collapsed section. Refresh the visible team list every 30 seconds and
+    on return when idle. No messages, reservations or automatic tag assignments.
+  - Save & next and Skip walk the visible tag requests at the selected facility. Keep skipped and
+    incomplete requests open. Only update the selected label's missing fields after checking the
+    current hunt, number, site and version under lock. Use the usual pheno save and history.
+
 - **Nick & Liz (2026-12-15).** On Pheno hunts, the Nick & Liz tab (`#strains&hunts&vegTeam`) shows
   the current start, number and tag requests for visible active hunts using the same checks as Drafts.
   Keep pending data checks separate. The actions open the fields directly. Review a possible rerun
@@ -1708,8 +1728,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     `called` for decisions and `scored_at` for scores. Unconfirmed uploads stay out of the list.
 - **Pheno evaluation photos** (2026-12-14). Open Strains → Pheno hunts → Upload evaluations or
   `#strains&hunts&upload`. The camera and file picker accept up to six sheets. Read sheets sends resized JPEGs to
-  `cult-read-evaluation` for transcription using the existing Anthropic setup. Unconfirmed drafts remain
-  in the tab. Confirming one or more samples saves a private copy of the full reviewed sheet. Any held
+  `cult-read-evaluation` for transcription using the existing Anthropic setup. A reviewer can resume a
+  private draft after closing the tab. Confirming samples attaches the full reviewed sheet. Any held
   entries visible on the photo stay out of the sample records. The photos stay out of the room gallery,
   email and alerts. Enter by hand also works.
   Check each sample against the photo, choose the right run, then review the batch and explicitly confirm. Hold skips

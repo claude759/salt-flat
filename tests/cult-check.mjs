@@ -3157,7 +3157,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
      model.genTagIn(field,tags,message,'mom')===null,'ambiguous tag remains unresolved through blur and save');
   field.value='1321';
   ok(model.genTagIn(field,tags,message,'mom')===tags[1].tag && field.value===tags[1].tag,'more characters resolve the correct full tag');
-  ok(html.includes('n.sampleIds.includes(p.id)') && html.includes("genRpc('cult_pheno_save', {p:update}, msg)") &&
+  ok(html.includes('n.sampleIds.includes(p.id)') && html.includes("genRpc('cult_pheno_missing_tags',{p:update,expected},msg)") &&
     html.includes('if (!item || n.key !== t.dataset.request)') && html.includes("genFold('vegChecks'"),
     'tag requests are scoped to the missing numbers, rechecked and saved separately from evaluation fields');
 }
@@ -3608,13 +3608,14 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   assert.deepEqual(CM.evalPages(pages,[a,b],hunts).numbers,[1,1]);n++;
   assert.deepEqual(CM.evalPages([{blob:'one',rows:[a,{}]}],[a],hunts).sheets[0].sites,['F','I','O','S']);n++;
   assert.deepEqual(CM.evalPages([{rows:[c]}],[c],hunts),{sheets:[],numbers:[0]});n++;
+  const draftSql=readFileSync(new URL('../supabase/cult-eval-drafts.sql',import.meta.url),'utf8');
   const sql=readFileSync(new URL('../supabase/cult-eval-sheets.sql',import.meta.url),'utf8');
   ok(sql.includes('s.sites <@ allowed_sites') && sql.includes('r.site=any(allowed_sites)') &&
     sql.includes('x.run_id=p_run and x.sheet_id=s.id') && sql.includes('revoke all on public.cult_eval_sheets,public.cult_eval_links from public, anon, authenticated;') &&
     sql.includes('l.score_hash<>public.cult_eval_hash(r)'),'sheet links check every facility, the exact run, and subsequent changes');
   ok(sql.includes('result := public.cult_eval_confirm(p)') && sql.includes('r.run=(j->>') &&
     sql.includes('insert into public.cult_eval_links') && sql.includes('if n=0 or n<>') &&
-    html.includes("sb.rpc('cult_eval_confirm_sheets'") && html.includes("sb.rpc('cult_eval_confirm',{p})"),
+    html.includes("sb.rpc('cult_eval_finish'") && draftSql.includes('public.cult_eval_confirm_sheets(entries,pages)') && draftSql.includes('public.cult_eval_confirm(entries)'),
     'photo approvals attach the exact run atomically while manual scores still work without a photo');
   for(const sig of ['cult_eval_confirm_sheets(jsonb,jsonb)','cult_eval_photo(bigint,bigint)','cult_eval_sources()']) {
     ok(sql.includes('revoke all on function public.'+sig+' from public, anon;') &&
@@ -4304,4 +4305,57 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /from public\.cult_notes_growers\(public\.cult_my_sites\(\)\) g/.test(dg) && dg.includes('grant execute on function public.cult_alert_owners() to authenticated;')
     && !/'email',|lower\(a\.email\)\)/.test(dg.slice(dg.indexOf('cult_alert_owners'))), "Alerts: a For column, the facility's growers by name, room setup's people, the app's own to Gianni; names only");
 }
+// Work queues and private drafts use invented samples and keep authorization
+// separate from saved scores. A rerun request must survive another owner's task.
+{
+  const today='2026-11-27', h={id:2,site:'F',name:'A x B',version:'v1',status:'active'};
+  const sample={id:3,num:12,hunt_id:2,stage:'growing',version:'p1'};
+  const run={id:5,hunt_id:2,pheno_id:3,run:1,harvested:'2026-11-22',version:'r1'};
+  const scores={nose:3,grind:3,taste:4,smooth:4,uniq:4};
+  const ctx={hunts:[h],phenos:[sample],runs:[run]};
+  const queue=(p,runs)=>CM.evalQueue({...ctx,phenos:[{...sample,...p}],runs},['F'],today)[0].bucket;
+  ok(queue({},[])==='waiting' && queue({},[{...run,harvested:'2027-02-01'}])==='waiting' &&
+    queue({},[run])==='ready' && !CM.evalQueue(ctx,['I'],today).length,'only in-scope harvested samples are ready');
+  const scored={...run,...scores};
+  const file={...ctx,runs:[{...scored,terp_notes:'note',traits:'details\nSheet 2026-11-24 · BLIC YN-- · 8.5 g on paper',starred:true}]};
+  const edit=CM.evalDirect(file,h,sample,1,today), fresh=CM.evalDirect(file,h,sample,null,today);
+  ok(edit.editing && edit.nose===3 && edit.aroma==='note' && edit.flavor==='details' && edit.date==='2026-11-24' &&
+    edit.starred && edit.grams==='8.5' && edit.blic==='YN--' && !CM.evalCheck(file,edit,today).payload &&
+    !fresh.editing && !fresh.nose && !fresh.flavor && !fresh.run,'review preloads exactly one score without replacement consent or transferring it to another run');
+  const rerun={...sample,stage:'rerun',called:'2026-11-23'};
+  ok(queue({},[scored])==='decision' && queue(rerun,[scored])==='finished' &&
+    queue(rerun,[scored,{...run,run:2,harvested:'2026-11-26'}])==='ready' &&
+    queue(rerun,[scored,{...scored,run:2,harvested:'2026-11-26'}])==='decision','one evaluation stays with its run and a later harvest can return to the queue');
+  ok(queue(rerun,[scored,{...scored,run:2,harvested:null,traits:'Sheet 2026-11-26 · BLIC ----'}])==='decision',
+    'newer paper on a later run does not inherit a previous rerun decision');
+  const row={...CM.evalRow(ctx,{cross:h.name,num:12,blic:'----'},today),...scores,stage:'same',status:'ready',apply_weight:true};
+  const decision={...row,decision:true,verdict:'rerun'};
+  ok(CM.evalDecision(ctx,decision,today).payload.stage==='rerun' && !CM.evalDecision({...ctx,phenos:[{...sample,linked:true}]},decision,today).payload &&
+    !CM.evalDecision(ctx,{...decision,date:'2026-01-01'},today).payload,'decision-only review checks date and linked keepers');
+  const other={...row,num:14,status:'held',look:'verify',create_number:true};
+  const e={ctx,email:'private',row,pages:[{photo:'photo-id',blob:'image',url:'secret',rows:[row,other]}]};
+  const d=CM.evalDraft(e,[row]);
+  ok(d.held===1 && d.remaining===1 && d.cursor===1 && d.pages[0].rows[0].status==='saved' && d.pages[0].rows[1].look==='verify' &&
+    !/private|secret|image|create_number|apply_weight/.test(JSON.stringify(d)) && !CM.evalDraft(e,[row,other]),'partial confirmations preserve held work without credentials, cached URLs or confirmations');
+  ok(CM.evalDraft(e).pages[0].rows[0].status==='open','dry weight permission needs fresh review after reopening');
+  row.apply_weight=false;
+  const saved=CM.evalDraft(e).pages[0].rows[0];
+  ok(CM.evalRestore(ctx,saved,today).status==='ready' && CM.evalRestore({...ctx,runs:[{...run,version:'new'}]},saved,today).status==='open',
+    'unchanged reviews can resume but changed records require review');
+  const n={code:'decision',kind:'draft',owner:'Decision lead',sampleIds:[9]}, team=p=>CM.vegHandoff(h,{phenos:p},n);
+  ok(team([rerun]).code==='mothers' && team([rerun]).sampleIds.join()==='3' && n.owner==='Decision lead' &&
+    team([{...rerun,mom_tag:'tag'}])===n && team([{...rerun,called:null}])===n && team([{...rerun,stage:'kill'}])===n,
+    'saved dated rerun opens a parallel missing-tag request and completing or revising it removes the request');
+  const hold={...n,kind:'hold'};
+  ok(CM.vegHandoff(h,{phenos:[rerun]},hold)===hold && CM.vegHandoff({...h,status:'done'},{phenos:[rerun]},n)===n,
+    'pending data checks and closed hunts cannot create team work');
+  ok(html.includes('Save &amp; next') && html.includes('data-rveval') && !html.includes('data-rvscore=') &&
+    html.includes('genWalkNext(walk,anchor)') && html.includes('Private draft saved'),'one evaluate action, tag walk and private autosave');
+  const db=readFileSync(new URL('../supabase/cult-eval-drafts.sql',import.meta.url),'utf8');
+  ok(db.includes('enable row level security') && db.includes('x.owner_id=me and x.sites <@ allowed and x.worker=staff') &&
+    db.includes('revision is distinct from d.rev') && db.includes("public.cult_eval_draft(case when remaining is null") &&
+    db.includes('x.updated_at is distinct from') && db.includes('return public.cult_pheno_save(p)'),
+    'private rescoped and versioned drafts, atomic retirement, guarded tag-only saves');
+}
+
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);
