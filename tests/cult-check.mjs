@@ -2264,17 +2264,23 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const cur = {kind:'cur',flip:{d:'2026-12-11'},harvest:{d:C.harvestDate},trim:{a:'2027-02-14',z:'2027-02-16'}};
     const next = {kind:'next',flip:{d:'2027-02-06'},harvest:{d:'2027-04-02'},trim:null};
     const row = summary(C,{cur,next:[next]});
-    ok(row.includes('Day 5') && row.includes('>12/11<') && row.includes('>2/4<') && row.includes('>2/14–16<') &&
-      !row.includes('Week') && !row.includes('>2/6<'), 'the pinned room shows the flower day and dates from one run');
+    const visible = s => s.replace(/<[^>]*>/g,' ').trim().replace(/\s+/g,' ');
+    ok(visible(row) === '5 02/04 02/14', 'one current day and two MM/DD dates, without the flip or the end of trim');
+    ok(row.includes('Trim start') && !row.includes('2027-02-16'), 'the trim cell describes only the start of a multi-day trim');
+    const soon = summary({...C,day:55,daysLeft:1,harvestDate:'2027-12-21'},{cur:{...cur,trim:{a:'2027-12-31',z:'2028-01-02'}}});
+    ok(soon.includes('hv due') && soon.includes('Harvest in 1 day') && visible(soon) === '55 12/21 12/31',
+      'an imminent harvest stands out without an extra countdown line, even when trim spans New Year');
     const late = summary({...C,day:57,daysLeft:-1},{cur:{...cur,harvest:{d:'2027-02-05'}}},{label:'Check Metrc'});
-    ok(late.includes('Check Metrc') && late.includes('>2/4<') && !late.includes('>2/5<'),
+    ok(late.includes('Check Metrc') && late.includes('>02/04<') && !late.includes('>02/05<'),
       'checked harvest retains its target instead of the booking date');
     const past = summary({state:'harvested'},{cur:{...cur,state:'drying',harvest:{d:'2027-02-01',last:'2027-02-02',src:'metrc'},
       trim:{a:'2027-02-12',z:'2027-02-12',src:'sheet'}}});
-    ok(past.includes('Drying') && past.includes('>2/2<') && past.includes('>2/12<'), 'harvested rooms use recorded dates and one-day trims');
+    ok(visible(past) === '— 02/02 02/12 Drying', 'harvested rooms use recorded dates and one-day trims');
     const planned = summary({state:'empty'},{next:[next]});
-    ok(planned.includes('Planned') && planned.includes('>2/6<') && planned.includes('>4/2<') && planned.includes('>—<') &&
-      summary({state:'empty'},{next:[]}).includes('Empty'), 'show a dated plan when available and leave missing dates unset');
+    ok(visible(planned) === '— 04/02 — Planned', 'a planned run has no current day and a missing trim stays blank');
+    ok(visible(summary({state:'empty'},{next:[]})) === 'Empty', 'no run shows only the empty status');
+    const headings = scheduleUI.match(/<div class="ot-labels">([\s\S]*?)<\/div>/);
+    ok(headings && visible(headings[1]) === 'Facility Room Day Harvest Trim', 'pinned headings identify the current day, harvest and trim start');
   }
   ok(scheduleUI.includes('data-collision=') && scheduleUI.includes("byType.set('Fixed',fixed)") &&
     scheduleUI.includes('data-step="-1"') && scheduleUI.includes('data-step="1"') && scheduleUI.includes('phCombo(picker, options.id)') &&
@@ -2471,7 +2477,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && html.includes('otFacilityFocus();') && html.includes('.ot-ln:not(:has(.ot-hit))'),
     'Schedule budgets space between facilities, highlights the open site and keeps conflicting work visible');
   // (2026-12-10, Gianni: "a today button right here to center things")
-  ok(/<div class="ot-c ot-rh"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><span><span>Facility<\/span>Room<\/span><button type="button" class="ot-clear"/.test(html)
+  ok(/<div class="ot-c ot-rh"><div class="ot-actions"><button class="ot-today" type="button" data-ottoday title="Center the timeline on today">Today<\/button><button type="button" class="ot-clear"/.test(html)
     && /const view = w\.clientWidth - \(c \? c\.getBoundingClientRect\(\)\.width : 0\), mid = CM\.diff\(g\.dataset\.w0, day\) \* OT_DW \+ OT_DW \/ 2;/.test(html)
     && /w\.scrollTo\(\{ left: Math\.max\(0, Math\.round\(mid - view \/ 2\)\), behavior: calm \? 'auto' : 'smooth' \}\);/.test(html)
     && /if \(e\.target\.closest\('\[data-ottoday\]'\)\) \{ otToday\(\); return; \}/.test(html) && /\.ot-today\{all:unset;cursor:pointer;/.test(html),
