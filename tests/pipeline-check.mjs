@@ -3267,10 +3267,21 @@ if (realPipe) {
           // of free floating space where the user can scroll in any direction", then "Yes, build it"): the Stages rows, each on its day
           {
             const w = new Map(V.nodes.map(n => [n.id, n.kind === 'l' ? [50, 110] : 120])), C = BT2.canvasLay(V, { w, today: T, top: 46 }), X = d => BT2.gap(C.d0, d) * 30, at = id => C.pos.get(id);
-            assert.deepEqual([C.d0, C.px, C.W === C.days * 30, C.sites.map(s => s.site)], ['2026-04-13', 30, true, ['GROW', 'HUB']], 'the days start on a Monday before the first lot, 30px each; two sections: the Grows, then the 25th distro');
+            assert.deepEqual([C.d0, C.px, C.W === C.days * 30, C.sites.map(s => s.site)], ['2026-04-13', 30, true, ['HUB', 'GROW']], 'the 25th distro opens above Grows on the same 30px calendar');
+            const [hub, grows] = C.sites;
+            assert.equal(hub.top, 46, 'the distro starts immediately below the calendar');
+            assert.equal(hub.top + hub.h, grows.top, 'the blue distro region ends at the grow section');
+            for (const pos of C.pos.values()) {
+              const region = pos.band === 'HUB' ? hub : grows;
+              assert.ok(pos.y >= region.top && pos.y + (pos.h || 28) <= region.top + region.h, 'the entire node stays in its section');
+            }
+            for (const [site, lot] of [['HUB', { groups: [], inn: { id: 'in', d: T } }], ['GROW', { groups: [], t: { id: 'trim', d: T } }]]) {
+              const only = BT2.canvasLay({ lots: [lot] }, { top: 46 });
+              assert.deepEqual(only.sites.map(s => [s.site, s.top]), [[site, 46]], 'no empty band above a lone section');
+            }
             const gh = at(`s:h|${K}`), gt = at(`s:t|${K}`), inn = at(`s:i|${K}`);
             assert.deepEqual([gh.x, gt.x, gh.y === gt.y, gh.band, gt.band], [X('2026-10-29'), X('2026-11-08'), true, 'GROW', 'GROW'], "a lot's harvest and trim sit on their days, on one row of the Grows section");
-            assert.deepEqual([inn.x, inn.band, inn.y > gt.y, inn.y >= C.sites[1].top], [X('2026-11-08'), 'HUB', true, true], "its move in starts its row in the 25th distro's section, on the day it moved");
+            assert.deepEqual([inn.x, inn.band, inn.y < gt.y, inn.y >= hub.top], [X('2026-11-08'), 'HUB', true, true], 'the transfer goes up from trim into distro on its actual day');
             assert.deepEqual([BT2.canvasLab({ sent: '2026-11-12', at: '2026-11-18' }), BT2.canvasLab({ sent: '2026-11-12' }), BT2.canvasLab({ back: '2026-11-18' })], [['2026-11-12', '2026-11-18'], ['2026-11-12'], ['2026-11-18']], 'a test is two rows (sent, result) when both days are known');
             const lab = at(`s:l|${K}`);
             assert.deepEqual([lab.d, lab.x, lab.d2, lab.x2, lab.y > inn.y, lab.band], ['2026-11-12', X('2026-11-12'), '2026-11-18', X('2026-11-18'), true, 'HUB'], 'the Test row sits on its real day: where the move in is in the way it drops to the line under it, never to a later day; the COA row sits on the expected day');

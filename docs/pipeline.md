@@ -350,11 +350,11 @@ launch. The check fails if one of the three pieces is missing.
     stack of product rows (a strain and a unit type) under a heading at each packing day. **Two sections, not a strip per
     facility** (Gianni, 2026-11-18: "doesn't this get transferred to 25th first before being packaged?", then "instead
     of having rows dedicated to specific facilities there's one row for the harvest/trim grow section and one for the
-    distro", then "Yes, build it" to the mockup): **Grows** on top, every facility together (Olympic too; the harvest's
-    square is its grow's colour, the strip's label is the key), holding only each lot's harvest and trim; under it the
-    **25th distro**, framed in blue down to the pickups' row, holding each lot's move in ("23rd RM2 · in · 85 lb", the
+    distro", then "Yes, build it" to the mockup). **Grows** groups every facility together (Olympic too; the harvest's
+    square is its grow's colour, the strip's label is the key). Above it is the
+    **25th distro**, framed in blue, holding each lot's move in ("23rd RM2 · in · 85 lb", the
     model's `L.inn`, kind 'i': one per lot, its first move day to its last, flowView's pounds), then its Test, COA and
-    product stacks, because every lot is tested, packed and shipped from there. The line from a trim down into its move
+    product stacks, because every lot is tested, packed and shipped from there. The line from a trim up into its move
     is the one link with its own colour at rest (`path.mv`, `--s-mv`). In the model the test and the products hang off
     the move, not the trim; bulk buyers and flower left at the grow leave from the trim, flower left at the distro from
     the move. A move in or a pickup Metrc hasn't marked received throbs (`waitIn`, `waitPick`, the flow job's
@@ -640,3 +640,6 @@ launch. The check fails if one of the three pieces is missing.
     pre-roll quantity is assumed staged for a near-term run and can be excluded in What if. It never
     proves the packaging task is complete. Missing counts and unmapped orders are disclosed. Dates
     beyond the schedule carry forward stock and known deliveries without inventing packaging work.
+- **Batch V2 lot canvas order** (2026-12-15). The distro crew sees 25th Distro immediately under the
+  date header. Grows follows below. Transfers still trace from trim to receipt, with the original
+  event dates and the Nabis pickup row docked at the bottom.
