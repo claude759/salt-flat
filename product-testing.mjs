@@ -33,8 +33,8 @@ export function summary(r){
     top(l).map(([name,value])=>name+' '+pct(value,3)).join(' · '),
     `Excelbis Labs · ${day(l.date)}${r.past?' · Historical batch':''}`].join('\n');
 }
-function link(l){
-  return `<a href="https://drive.google.com/file/d/${encodeURIComponent(l.file)}/view" target="_blank" rel="noopener noreferrer">Open COA ↗</a>`;
+function link(l,text='Open COA',label='Open COA'){
+  return `<a aria-label="${esc(label)}" href="https://drive.google.com/file/d/${encodeURIComponent(l.file)}/view" target="_blank" rel="noopener noreferrer">${esc(text)} ↗</a>`;
 }
 function heading(r){
   return `<div class="row"><strong class="name">${esc(r.name)}</strong><span class="fmt">${esc(r.fmt)}</span></div><code>${esc(r.b)}</code>`;
@@ -70,6 +70,72 @@ function card(r,expired){
       ${l?link(l):'<span>Results withheld</span>'}</div>
   </article>`;
 }
+// Keep one row per format and batch. An absent quantity sorts after a reported zero.
+const sortValue={
+  az:r=>r.name, batch:r=>r.b, hi:r=>r.lab?.total==null?null:Number(r.lab.total),
+  thc:r=>r.lab?.thc, nabis:r=>!r.past && r.n?Math.max(0,r.n.avail):null,
+  distru:r=>!r.past && r.d.length?sum(r.d):null, last:r=>r.last, new:r=>r.lab?.date
+};
+const descending=key=>!['az','batch'].includes(key);
+export function compareBatches(a,b,key,reverse=false,expired=false){
+  const value=sortValue[key];
+  const x=value(a),y=value(b);
+  if(!(expired && (key==='nabis'||key==='distru'))){
+    if((x==null)!==(y==null))return x==null?1:-1;
+    if(x!=null && x!==y){
+      const diff=typeof x==='number'?x-y:x.localeCompare(y,undefined,{numeric:true});
+      if(diff)return descending(key)!==reverse?-diff:diff;
+    }
+  }
+  return Number(!!a.past)-Number(!!b.past)||a.name.localeCompare(b.name)
+    ||Number(b.fmt.includes('Jar'))-Number(a.fmt.includes('Jar'))||a.fmt.localeCompare(b.fmt)
+    ||(b.lab?.date||'').localeCompare(a.lab?.date||'')||a.b.localeCompare(b.b);
+}
+function quantities(r,expired){
+  if(r.past)return `<td colspan="2" class="archive">History<small>Last stocked ${day(r.last)}</small></td>`;
+  if(expired)return '<td colspan="2" class="notice">Update overdue</td>';
+  const n=r.n,d=sum(r.d);
+  let nabis=n?`<b>${qty(Math.max(0,n.avail))}</b><small>${qty(n.qty)} counted</small>`:'';
+  if(n?.avail<0)nabis+='<small class="notice">Check allocations</small>';
+  if(r.q)nabis+=`<small class="notice">${qty(r.q)} on hold</small>`;
+  let distru=r.d.length?`<b>${qty(d)}</b>`:'';
+  if(d && (r.res || r.res==null))distru+=`<small class="notice">${r.res?'Reservations':'Check holds'}</small>`;
+  if(r.hold.length)distru+=`<small class="notice">${qty(sum(r.hold))} on hold</small>`;
+  return `<td class="num">${nabis||'–'}</td><td class="num">${distru||'–'}</td>`;
+}
+export function batchTable(rows,{group,sort,reverse},expired){
+  const history=group==='History',review=group==='Review';
+  function header(key,label,cls=''){
+    const active=sort===key;
+    const down=descending(key)!==reverse;
+    return `<th scope="col" class="${cls}"${active?' aria-sort="'+(down?'descending':'ascending')+'"':''}>
+      <button data-sort="${key}"><span>${label}</span><span aria-hidden="true">${active?(down?'↓':'↑'):'↕'}</span></button></th>`;
+  }
+  const labHeads=review?'<th scope="col">Status</th>':
+    header('hi','<span class="wide">Total </span>Terps','num')+'<th scope="col">Top terpene</th><th scope="col">2nd terpene</th><th scope="col">3rd terpene</th>'+header('thc','THC','num');
+  const stockHeads=history?header('last','Last in stock')+header('new','COA date'):
+    expired?'<th scope="col" colspan="2">Inventory</th>':
+    header('nabis','Nabis<small>Available</small>','num')+header('distru','Distru<small>Active</small>','num');
+  const head=header('az','Product','product')+header('batch','Batch','batch')+labHeads+stockHeads+
+    (review?'':'<th scope="col" class="report">Report</th>');
+  function row(r){
+    const l=r.group==='Review'?null:r.lab,lead=l?top(l):[];
+    const product=`<th scope="row" class="product"><button data-open="${r.i}" aria-haspopup="dialog" aria-label="${esc([r.name,r.fmt,r.b,'details'].join(' '))}">
+      <strong>${esc(r.name)}</strong><small>${esc(r.fmt)}</small><code>${esc(r.b)}</code></button></th>
+      <td class="batch"><code>${esc(r.b)}</code></td>`;
+    const lab=l?`<td class="num amount">${pct(l.total)}</td>${[0,1,2].map(i=>lead[i]?
+      `<td>${esc(lead[i][0])}<small>${pct(lead[i][1],3)}</small></td>`:'<td>–</td>').join('')}
+      <td class="num">${l.thc==null?'–':pct(l.thc)}</td>`:
+      `<td class="notice reason" colspan="${review?1:5}">${esc(r.note)}</td>`;
+    const supply=history?`<td class="archive">${day(r.last)}</td><td>${l?.date?day(l.date):'–'}</td>`:quantities(r,expired);
+    const report=review?'':`<td class="report">${l?link(l,'COA','Open COA for batch '+r.b):'–'}</td>`;
+    return `<tr data-index="${r.i}">${product}${lab}${supply}${report}</tr>`;
+  }
+  return `<div class="scroll" role="region" aria-label="Batch results" tabindex="0"><table class="batches" aria-label="${labels[group]}">
+    <thead><tr>${head}</tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
+}
+
+
 function trace(r){
   const path=x=>`<div class="ref">${x.manifest?'Manifest '+esc(x.manifest)+'<br>':''}${x.path.map(esc).join('<br>↳ ')}</div>`;
   let s='';
@@ -111,7 +177,7 @@ h2,h3,p{margin:0}h2{font-size:23px;letter-spacing:-.55px}h3{font-size:17px;margi
 input::placeholder{color:var(--sub)}.choices{gap:5px;flex-wrap:wrap}.choices button,.tools button{padding:8px 11px;font-size:13px;font-weight:600;border-radius:8px;background:var(--panel2);color:var(--sub);border:1px solid var(--line)}
 .choices button[aria-pressed=true],.tools button[aria-pressed=true]{background:#403774;border-color:#8970e4;color:#fff}
 .choices span{font-size:11px;margin-left:5px;opacity:.9}.filters{margin:12px 0;display:grid;gap:8px}.filters[hidden]{display:none}
-#results{margin:13px 0;font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;padding-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;padding-bottom:16px}
 article,dialog{background:var(--panel);border:1px solid var(--line);border-radius:14px;min-width:0}
 article{display:flex;flex-direction:column;max-width:650px}article:hover{border-color:#565270}
 .card{padding:16px;flex:1;display:flex;flex-direction:column;align-items:stretch}.name{font-size:20px;letter-spacing:-.4px;overflow-wrap:anywhere}
@@ -134,6 +200,45 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
 @container (max-width:510px){.choices button,.tools button{padding:8px;font-size:12px}.choices{gap:4px}.choices span{margin-left:3px}.head p{font-size:11px}.head h2{font-size:21px}.tools{gap:6px}.tools input{padding:11px 9px}.tools input::placeholder{font-size:13px}.tools button{min-height:43px}.card{padding:14px}.name{font-size:19px}}
 @container (max-width:350px){.head p{max-width:180px}#groups{display:grid;grid-template-columns:1fr 1fr}#groups button{text-align:center}}
 @media(max-width:400px){.stats b{font-size:16px}.stats{gap:4px;padding:10px}#detail{padding:13px}.total strong{font-size:24px}.top,.stock,table{font-size:12px}.fmt{font-size:11px}.stock .row{gap:4px}}
+#results{margin:11px 0;font-size:13px;gap:7px;flex-wrap:wrap}#results #reset{margin-right:5px;padding:6px 0}
+#layouts{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px}
+#layouts button{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:6px;font-weight:600;font-size:12px}
+#layouts button[aria-pressed=true]{color:#e3dbff;background:#393358}
+#layouts svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.45}
+.scroll{overflow:auto;max-height:max(340px,72dvh);border:1px solid var(--line);border-radius:12px;background:var(--panel);scroll-padding-top:48px}
+.scroll:focus-visible{outline:2px solid var(--soft);outline-offset:2px}
+.batches{border-collapse:separate;border-spacing:0;line-height:1.3}
+.batches td,.batches th{text-align:left;padding:9px 12px;vertical-align:middle;white-space:nowrap}
+.batches thead th{position:sticky;top:0;z-index:2;background:var(--panel2);font-size:12px;color:var(--sub);font-weight:600;height:48px}
+.batches thead button{display:inline-flex;gap:5px;align-items:center;min-height:35px;margin:-5px 0}
+.batches thead button>span:last-child{opacity:.6}
+.batches thead th[aria-sort]{color:var(--soft)}.batches thead th[aria-sort] span{opacity:1}
+.batches .product{position:sticky;left:0;z-index:1;background:var(--panel);padding-left:16px}
+.batches thead .product{z-index:3;background:var(--panel2)}
+.batches tbody tr{cursor:pointer}.batches tbody tr:last-child>*{border-bottom:0}
+.batches tbody tr:is(:hover,:focus-within)>*{background:#222537}
+.batches tbody tr:is(:hover,:focus-within) strong{color:var(--soft)}
+.batches strong{font-size:14px;letter-spacing:-.2px}
+.batches small{display:block;color:var(--sub);font-size:12px;font-weight:400;margin-top:2px}
+.batches thead small{font-size:11px;margin:0}.batches thead .num button{text-align:right}
+.batches code{font-size:12px;letter-spacing:0;margin:0}.batches .product code{display:none}
+.batches .num{text-align:right}.batches .amount{color:var(--mint);font-weight:700;font-size:16px}
+.batches .notice{color:#ffca86}.batches .archive{color:#d3caff}
+.batches .report{text-align:center;padding-right:16px}.batches a{display:inline-block;padding:8px 0}
+.batches .reason{white-space:normal;min-width:200px;max-width:520px}
+@container (max-width:1240px){.batches td,.batches th{padding-inline:8px}.batches .product{padding-left:12px}.batches .report{padding-right:12px}}
+@container (max-width:1060px){
+  .batches .batch,.batches .wide{display:none}.batches .product code{display:block;color:#d5cefb;margin-top:2px;font-size:11px}
+  .batches .product{box-shadow:1px 0 var(--line)}.scroll{scroll-padding-left:160px}
+  .batches tbody .product{white-space:normal}.batches .product button{width:135px}
+}
+@container (max-width:550px){
+  #results{font-size:12px}#results .row{gap:4px}#layouts button{padding:6px 8px;gap:4px}
+  .batches td,.batches th{padding:8px 7px}.batches .product{padding-left:10px}
+  .batches .product button{width:114px}.batches .product small{font-size:11px}
+  .scroll{scroll-padding-left:135px}.batches .amount{font-size:15px}
+}
+@container (max-width:370px){#layouts svg{display:none}#layouts button{padding:6px}#results #reset{margin-right:3px}.batches .product button{width:101px}}
 `;
 
 function choices(field,options,active){
@@ -146,13 +251,28 @@ function render(root,client,signal){
     <div class="tools"><input type="search" placeholder="Strain, batch, Metrc tag or terpene" aria-label="Search all batches" autocomplete="off" id="query">
       <button id="filter" aria-expanded="false">Filters</button></div>
     <div class="choices" id="groups"></div><div class="filters" id="options" hidden></div>
-    <div class="row muted" id="results"><span role="status" id="count">Loading batches…</span><button id="reset">Reset</button></div>
+    <div class="row muted" id="results">
+      <span role="status" id="count">Loading batches…</span>
+      <div class="row"><button id="reset">Reset</button>
+        <div id="layouts" role="group" aria-label="Results layout">
+          <button data-layout="table"><svg aria-hidden="true" viewBox="0 0 16 16"><rect x="1" y="2" width="14" height="12" rx="1.5"/><path d="M1 6h14M1 10h14M6 2v12"/></svg>Table</button>
+          <button data-layout="cards"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5H14V14H9.5z"/></svg>Cards</button>
+        </div>
+      </div>
+    </div>
     <div class="grid" id="list"></div>
     <dialog aria-labelledby="title" id="modal"><div class="row sticky"><strong id="title">Batch details</strong><button id="close" aria-label="Close">×</button></div><div id="detail"></div></dialog>`;
   const $=id=>root.getElementById(id);
-  const initial={group:'Retail',place:'',format:'',sort:'az'};
+  const initial={group:'Retail',place:'',format:'',sort:'az',reverse:false};
+  const pref='wtProductTestLayout';
+  let layout='table';
+  try{if(localStorage.getItem(pref)==='cards')layout='cards'}catch{}
+  function markLayout(){
+    for(const b of $('layouts').children)b.setAttribute('aria-pressed',String(b.dataset.layout===layout));
+  }
+  markLayout();
   let state={...initial}, rows=[], revision=null, busy=false, lastCheck=0, expired=false, inventory;
-  function draw(){
+  function draw(preserve=false){
     if(!inventory)return;
     const term=$('query').value.trim();
     const list=rows.filter(r=>{
@@ -166,20 +286,27 @@ function render(root,client,signal){
     if(!term && state.group==='all')state.group='Retail';
     $('groups').innerHTML=choices('group',Object.entries(tabs).map(([g,title])=>[g,title,
       g==='all'?list.length:list.filter(r=>r.group===g).length]),state.group);
+    if((state.sort==='last' && state.group!=='History') ||
+       ((expired || state.group==='History') && ['nabis','distru'].includes(state.sort)) ||
+       (state.group==='Review' && ['hi','thc','new'].includes(state.sort))){
+      state.sort='az';state.reverse=false;
+    }
     const filters=[
       ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru']]],
       ['format',[['','All formats'],...Array.from(new Set(rows.map(r=>r.fmt))).sort().map(k=>[k,aliases[k]||k])]],
       ['sort',[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
-    $('options').innerHTML=filters.map(([k,options])=>`<div class="choices">${choices(k,options,state[k])}</div>`).join('');
-    const n=filters.filter(([key])=>state[key]!==initial[key]).length;
+    $('options').innerHTML=filters.map(([k,options])=>`<div class="choices">${choices(k,options,k==='sort' && state.reverse?null:state[k])}</div>`).join('');
+    const n=filters.filter(([key])=>state[key]!==initial[key] || (key==='sort' && state.reverse)).length;
     $('filter').textContent='Filters'+(n?' ('+n+')':'');
     const selected=list.filter(r=>state.group==='all'||state.group===r.group);
-    const newest=(a,b)=>(b.lab?.date||'').localeCompare(a.lab?.date||'');
-    selected.sort((a,b)=>(state.sort==='hi'?Number(b.lab?.total||0)-Number(a.lab?.total||0):state.sort==='new'?newest(a,b):0)
-      ||Number(!!a.past)-Number(!!b.past)||a.name.localeCompare(b.name)||Number(b.fmt.includes('Jar'))-Number(a.fmt.includes('Jar'))
-      ||a.fmt.localeCompare(b.fmt)||newest(a,b)||a.b.localeCompare(b.b));
+    selected.sort((a,b)=>compareBatches(a,b,state.sort,state.reverse,expired));
     $('count').textContent=selected.length+' '+(selected.length===1?'batch':'batches')+' · '+labels[state.group];
-    $('list').innerHTML=selected.map(r=>card(r,expired)).join('')||'<div class="empty">No matching batches in this view.</div>';
+    const previous=preserve && $('list').querySelector('.scroll');
+    const left=previous?.scrollLeft,top=previous?.scrollTop;
+    $('list').classList.toggle('grid',layout==='cards');
+    $('list').innerHTML=!selected.length?'<div class="empty">No matching batches in this view.</div>':
+      layout==='cards'?selected.map(r=>card(r,expired)).join(''):batchTable(selected,state,expired);
+    if(previous)$('list').querySelector('.scroll')?.scrollTo(left,top);
   }
   function open(r){
     $('title').textContent=r.past?'Historical batch':r.lab?'Batch details':'Review required';
@@ -207,18 +334,20 @@ function render(root,client,signal){
       const {data,error}=await client.rpc('product_tests_read',{p_revision:revision}).abortSignal(abort.signal);
       if(signal.aborted)return;
       if(error || !data?.revision) throw error||Error('No data');
-      if(data.revision!==revision){
+      const changed=data.revision!==revision;
+      if(changed){
         if(!Array.isArray(data.catalog?.rows))throw Error('Invalid data');
         const batchRows=data.catalog.rows.map((r,i)=>({...r,i,index:searchIndex(r)}));
         close();rows=batchRows;inventory=data.catalog;revision=data.revision;
       }
       lastCheck=Date.now();
       const overdue=[data.synced,inventory.distru,inventory.nabis].some(d=>!(Date.now()-Date.parse(d)<26*3600000));
+      const redraw=changed || overdue!==expired;
       if(overdue!==expired)close();
       expired=overdue;
       $('message').textContent=expired?'Inventory update overdue. Confirm stock before quoting availability.':'';
       $('stamp').textContent='Distru '+stamp(inventory.distru)+' · Nabis '+stamp(inventory.nabis)+' PT';
-      draw();
+      if(redraw)draw(true);
     }catch(e){
       if(signal.aborted)return;
       clear();$('message').textContent=e?.code==='42501'?'California access required.':'Could not load testing results. Check your connection and refresh.';
@@ -234,9 +363,29 @@ function render(root,client,signal){
   $('reset').onclick=()=>{state={...initial};$('query').value='';draw()};
   $('filter').onclick=()=>{$('options').hidden=!$('options').hidden;$('filter').setAttribute('aria-expanded',String(!$('options').hidden))};
   root.addEventListener('click',event=>{
+    if(event.target.closest('a'))return;
     const b=event.target.closest('button');
-    if(b?.dataset.field){state[b.dataset.field]=b.dataset.val;draw()}
-    if(b?.dataset.open!=null)open(rows[Number(b.dataset.open)]);
+    if(b?.dataset.layout){
+      if(layout===b.dataset.layout)return;
+      layout=b.dataset.layout;
+      try{localStorage.setItem(pref,layout)}catch{}
+      markLayout();draw();return;
+    }
+    if(b?.dataset.field){
+      if(b.dataset.field==='sort')state.reverse=false;
+      state[b.dataset.field]=b.dataset.val;draw();return;
+    }
+    if(b?.dataset.sort){
+      state.reverse=state.sort===b.dataset.sort && !state.reverse;
+      state.sort=b.dataset.sort;
+      const left=b.closest('.scroll').scrollLeft;
+      draw();
+      $('list').querySelector('.scroll').scrollLeft=left;
+      $('list').querySelector('[aria-sort] button').focus({preventScroll:true});
+      return;
+    }
+    const index=b?.dataset.open ?? event.target.closest('tr[data-index]')?.dataset.index;
+    if(index!=null && (b || !window.getSelection()?.toString()))open(rows[Number(index)]);
   },{signal});
   $('close').onclick=close;
   $('refresh').onclick=refresh;
