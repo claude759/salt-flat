@@ -40,22 +40,56 @@ function heading(r){
   return `<div class="row"><strong class="name">${esc(r.name)}</strong><span class="fmt">${esc(r.fmt)}</span></div><code>${esc(r.b)}</code>`;
 }
 const line=(k,v)=>`<div class="row"><span>${k}</span><span>${v}</span></div>`;
-function stock(r,detail,expired){
-  if(r.past) return `<div class="past">History · Last in stock ${day(r.last)}</div>`;
-  if(expired) return '<div class="warning">Stock update overdue</div>';
-  let s='';
-  if(r.n){
-    s+=line('Nabis',`${qty(r.n.qty)} counted · <b>${qty(Math.max(0,r.n.avail))} available</b>`);
-    if(r.n.avail<0)s+=`<div class="warning">Check allocations · Nabis shows ${qty(r.n.avail)}</div>`;
+// Nabis reports a batch balance. Distru reservations are reconciled against
+// released packages and open order lines by the feed. Never split them pro rata.
+const interval=(lo,hi)=>lo===hi?qty(lo):qty(lo)+'–'+qty(hi);
+function balance(r,source){
+  if(r.past)return null;
+  if(source==='nabis'){
+    if(!r.n)return null;
+    const {qty:count,avail}=r.n;
+    return {count,low:Math.max(0,avail),high:Math.max(0,avail),short:Math.max(0,-avail)};
   }
-  if(r.d.length){
-    s+=line('Distru',`<b>${qty(sum(r.d))} active</b>${r.res?' · reservations':r.res==null?' · check holds':''}`);
-    if(detail && r.res)s+=`<p class="warning">${qty(r.res)} reserved across this SKU. Confirm which batch is available.</p>`;
+  if(!r.d.length)return null;
+  const count=sum(r.d),a=r.allocation;
+  if(a && Number.isInteger(a.low) && Number.isInteger(a.high) && a.low>=0 && a.low<=a.high && a.high<=count){
+    return {count,low:a.low,high:a.high};
   }
-  if(r.hold.length)s+=line('Distru',qty(sum(r.hold))+' on hold');
-  if(r.q)s+=line('Nabis hold',qty(r.q)+' quarantined');
-  return `<div class="stock">${s}</div>`;
+  return {count,low:null,high:null};
 }
+function stockNote(r,d){
+  if(!d)return '';
+  const a=r.allocation;
+  if(d.low==null)return 'Distru’s order and inventory records don’t reconcile. Only the on-hand count is confirmed.';
+  if(d.low!==d.high){
+    const units=a.unassigned===1?'1 reserved unit has':qty(a.unassigned)+' reserved units have';
+    return `Distru has <b>${qty(r.skuActive-r.res)} of ${qty(r.skuActive)} available</b> across ${qty(a.batches)} batches. ${units} no batch assigned yet.`;
+  }
+  if(a.held && r.res)return `Distru has ${qty(a.held)} more units of this product on hold. They’re excluded from availability.`;
+  return '';
+}
+export function stock(r,detail,expired){
+  if(r.past)return `<div class="past">History · Last in stock ${day(r.last)}</div>`;
+  if(expired)return '<div class="warning">Stock update overdue</div>';
+  const n=balance(r,'nabis'),d=balance(r,'distru');
+  function row(label,value){
+    if(!value)return '';
+    const {count,low,high,short}=value;
+    const reserved=low==null || high>count?'–':short?qty(count+short):interval(count-high,count-low);
+    const available=low==null?'–':interval(low,high);
+    return `<tr><th scope="row">${label}</th><td>${qty(count)}</td><td>${reserved}</td><td>${available}</td></tr>`;
+  }
+  const table=n||d?`<table aria-label="Batch inventory"><thead><tr><th>Source</th><th>On hand</th><th>Reserved</th><th>Available</th></tr></thead>
+    <tbody>${row('Nabis',n)}${row('Distru',d)}</tbody></table>`:'';
+  const notes=[];
+  if(r.n?.avail<0)notes.push(`Nabis reports ${qty(-r.n.avail)} more units committed than on hand.`);
+  else if(r.n?.avail>r.n?.qty)notes.push('Nabis reports more available than on hand. The reserved count is unknown.');
+  if(r.q)notes.push(`Nabis · ${qty(r.q)} quarantined`);
+  if(r.hold.length)notes.push(`Distru · ${qty(sum(r.hold))} on hold`);
+  if(d && (detail || d.low==null || d.low!==d.high))notes.push(stockNote(r,d));
+  return `<div class="stock">${table}${notes.filter(Boolean).map(note=>`<div class="supplyNote">${note}</div>`).join('')}</div>`;
+}
+
 const reasonLabels={
   untested:'Not tested',quarantine:'Quarantined',license:'License mismatch',
   hold:'Inventory hold',verification:'Unverified records'
@@ -128,7 +162,7 @@ const sortValue={
   az:r=>r.name, batch:r=>r.b, hi:r=>r.lab?.total==null?null:Number(r.lab.total),
   thc:r=>r.lab?.thc, last:r=>r.last, new:r=>r.lab?.date,
   nabis:(r,review)=>!r.past && r.n?Math.max(0,r.n.avail):review && r.q?r.q:null,
-  distru:(r,review)=>!r.past && r.d.length?sum(r.d):review && r.hold.length?sum(r.hold):null
+  distru:(r,review)=>balance(r,'distru')?.low ?? (review && r.hold.length?sum(r.hold):null)
 };
 const descending=key=>!['az','batch'].includes(key);
 export function compareBatches(a,b,key,reverse=false,expired=false,review=false){
@@ -148,14 +182,17 @@ export function compareBatches(a,b,key,reverse=false,expired=false,review=false)
 function quantities(r,expired,review){
   if(r.past)return `<td colspan="2" class="archive">History<small>Last stocked ${day(r.last)}</small></td>`;
   if(expired)return '<td colspan="2" class="notice">Update overdue</td>';
-  const n=r.n,d=sum(r.d);
-  let nabis=n?`<b>${qty(Math.max(0,n.avail))}${review?' available':''}</b><small>${qty(n.qty)} counted</small>`:'';
-  if(n?.avail<0)nabis+='<small class="notice">Check allocations</small>';
-  if(r.q)nabis+=`<small class="notice">${qty(r.q)} on hold</small>`;
-  let distru=r.d.length?`<b>${qty(d)}${review?' active':''}</b>`:'';
-  if(d && (r.res || r.res==null))distru+=`<small class="notice">${r.res?'Reservations':'Check holds'}</small>`;
-  if(r.hold.length)distru+=`<small class="notice">${qty(sum(r.hold))} on hold</small>`;
-  return `<td class="num">${nabis||'–'}</td><td class="num">${distru||'–'}</td>`;
+  function cell(value,held){
+    let html='';
+    if(value){
+      const {count,low,high}=value;
+      const available=low==null?'Unknown':interval(low,high);
+      html=`<b>${available}${review && low!=null?' available':''}</b><small>${qty(count)} on hand</small>`;
+    }
+    if(held)html+=`<small class="notice">${qty(held)} on hold</small>`;
+    return `<td class="num">${html||'–'}</td>`;
+  }
+  return cell(balance(r,'nabis'),r.q)+cell(balance(r,'distru'),sum(r.hold));
 }
 export function batchTable(rows,{group,sort,reverse},expired){
   const history=group==='History',review=group==='Review';
@@ -170,7 +207,7 @@ export function batchTable(rows,{group,sort,reverse},expired){
   const stockHeads=history?header('last','Last in stock')+header('new','COA date'):
     expired?'<th scope="col" colspan="2">Inventory</th>':
     header('nabis',review?'Nabis':'Nabis<small>Available</small>','num')+
-    header('distru',review?'Distru':'Distru<small>Active</small>','num');
+    header('distru',review?'Distru':'Distru<small>Available</small>','num');
   const head=header('az','Product','product')+header('batch','Batch','batch')+labHeads+stockHeads+
     (review?'':'<th scope="col" class="report">Report</th>');
   function row(r){
@@ -241,7 +278,15 @@ code{display:block;font:600 14px/1.5 ui-monospace,Menlo,monospace;letter-spacing
 .panel{border-block:1px solid var(--line);padding:12px 0}.total{min-width:32%;color:var(--mint);font-size:12px}
 .total strong{display:block;font-size:27px;letter-spacing:-.7px;line-height:1.2}.top{flex:1;font-size:13px;line-height:1.85}
 .top .row span:last-child{font-variant-numeric:tabular-nums;font-size:12px;font-weight:650}.top .row{gap:4px}
-.stock,.past{margin-top:12px;color:var(--sub);font-size:13px}.stock .row{margin:3px 0}.stock b{color:var(--text)}.past{color:#d3caff}
+.stock,.past{margin-top:12px;color:var(--sub);font-size:13px}.stock table{color:var(--text);line-height:1.3}.stock th,.stock td{white-space:nowrap;padding:7px 0}
+.stock thead th{color:var(--sub);font-weight:500;font-size:12px}.stock tbody th{font-weight:600}
+.stock td:last-child{font-weight:700;color:var(--mint)}.stock b{color:var(--text)}
+.supplyNote{margin-top:8px;font-size:12px;line-height:1.5}
+#detail .stock{margin-top:15px;padding:6px 12px 11px;background:var(--panel2);border-radius:10px}
+#detail .stock table{font-size:14px}#detail .supplyNote{font-size:13px}
+.card .stock table{font-size:12px}.card .stock thead th{font-size:11px}
+@media(max-width:410px){#detail .stock{padding:4px 8px 9px}#detail .stock table{font-size:12px}#detail .stock thead th{font-size:11px}}
+.past{color:#d3caff}
 .foot{border-top:1px solid var(--line);padding:0 16px;font-size:13px;color:var(--sub)}.foot>*{padding:12px 0}
 dialog{margin:auto;padding:0;width:min(94vw,565px);max-width:none;max-height:90dvh;overscroll-behavior:contain;color:var(--text);box-shadow:0 25px 100px #0008}
 dialog::backdrop{background:#06070ac9}.sticky{position:sticky;top:0;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
@@ -254,7 +299,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
 .empty{padding:35px 0;text-align:center;color:var(--sub)}
 @container (max-width:510px){.choices button,.tools button{padding:8px;font-size:12px}.choices{gap:4px}.choices span{margin-left:3px}.head p{font-size:11px}.head h2{font-size:21px}.tools{gap:6px}.tools input{padding:11px 9px}.tools input::placeholder{font-size:13px}.tools button{min-height:43px}.card{padding:14px}.name{font-size:19px}}
 @container (max-width:350px){.head p{max-width:180px}#groups{display:grid;grid-template-columns:1fr 1fr}#groups button{text-align:center}}
-@media(max-width:400px){.stats b{font-size:16px}.stats{gap:4px;padding:10px}#detail{padding:13px}.total strong{font-size:24px}.top,.stock,table{font-size:12px}.fmt{font-size:11px}.stock .row{gap:4px}}
+@media(max-width:400px){.stats b{font-size:16px}.stats{gap:4px;padding:10px}#detail{padding:13px}.total strong{font-size:24px}.top,.stock,table{font-size:12px}.fmt{font-size:11px}}
 #results{margin:11px 0;font-size:13px;gap:7px;flex-wrap:wrap}#results #reset{margin-right:5px;padding:6px 0}
 #layouts{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px}
 #layouts button{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:6px;font-weight:600;font-size:12px}
@@ -294,6 +339,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
   .scroll{scroll-padding-left:135px}.batches .amount{font-size:15px}
 }
 @container (max-width:370px){#layouts svg{display:none}#layouts button{padding:6px}#results #reset{margin-right:3px}.batches .product button{width:101px}}
+#ranges{font-size:12px;margin:-2px 0 12px}
 #unavailable:not(:empty){margin-top:14px;border:1px solid #363f50;border-radius:12px;padding:14px 16px;background:var(--panel)}
 .help strong{font-size:14px}.help p{margin-top:4px;line-height:1.55}
 #unavailable .choices{margin-top:12px;gap:7px}
@@ -331,6 +377,7 @@ function render(root,client,signal){
         </div>
       </div>
     </div>
+    <p id="ranges" hidden>A range means Distru hasn’t assigned all reserved units to batches. Open a row for the product total.</p>
     <div class="grid" id="list"></div>
     <dialog aria-labelledby="title" id="modal"><div class="row sticky"><strong id="title">Batch details</strong><button id="close" aria-label="Close">×</button></div><div id="detail"></div></dialog>`;
   const $=id=>root.getElementById(id);
@@ -349,6 +396,7 @@ function render(root,client,signal){
     const list=rows.filter(r=>{
       if(!matches(r.index,term) || (state.format && state.format!==r.fmt)) return false;
       if(state.place==='available') return !expired && r.n?.avail>0;
+      if(state.place==='dAvailable') return !expired && balance(r,'distru')?.low>0;
       if(!state.place) return true;
       if(r.past) return r.history.some(v=>v.src===state.place);
       return state.place==='nabis' ? !!(r.n||r.q) : !!(r.d.length||r.hold.length);
@@ -364,7 +412,7 @@ function render(root,client,signal){
     }
     const review=state.group==='Review';
     const filters=[
-      ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru']]],
+      ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru'],['dAvailable','Distru available']]],
       ['format',[['','All formats'],...Array.from(new Set(rows.map(r=>r.fmt))).sort().map(k=>[k,aliases[k]||k])]],
       ['sort',review?[['az','Name A–Z'],['batch','Batch']]:[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
     $('options').innerHTML=filters.map(([k,options])=>`<div class="choices">${choices(k,options,k==='sort' && state.reverse?null:state[k])}</div>`).join('');
@@ -377,6 +425,7 @@ function render(root,client,signal){
     selected.sort((a,b)=>compareBatches(a,b,state.sort,state.reverse,expired,review));
     const caption=review?reasonLabels[state.reason]:labels[state.group];
     $('count').textContent=selected.length+' '+(selected.length===1?'batch':'batches')+(caption?' · '+caption:'');
+    $('ranges').hidden=expired || layout!=='table' || !selected.some(r=>r.allocation && r.allocation.low!==r.allocation.high);
     const previous=preserve && $('list').querySelector('.scroll');
     const left=previous?.scrollLeft,top=previous?.scrollTop;
     $('list').classList.toggle('grid',layout==='cards');
@@ -399,7 +448,7 @@ function render(root,client,signal){
   }
   function clear(){
     close();rows=[];inventory=null;revision=null;$('list').replaceChildren();$('stamp').textContent='';
-    $('unavailable').replaceChildren();$('groups').replaceChildren();$('options').replaceChildren();$('count').textContent='';
+    $('ranges').hidden=true; $('unavailable').replaceChildren();$('groups').replaceChildren();$('options').replaceChildren();$('count').textContent='';
   }
   async function refresh(){
     if(signal.aborted || busy)return;

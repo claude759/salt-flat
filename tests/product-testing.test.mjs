@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {searchIndex,matches,summary,batchTable,compareBatches,reasonChoices} from '../product-testing.mjs';
+import {searchIndex,matches,summary,batchTable,compareBatches,reasonChoices,stock} from '../product-testing.mjs';
 const row={name:'Example',fmt:'3.5g Jar',b:'ABC-123',group:'History',past:true,history:[{path:['TAG000123','TAG000001']}],
   hold:[],d:[],lab:{file:'not-for-copy',date:'2026-01-01',thc:19.1,total:1.234,items:[['β-Pinene','0.6'],['Linalool','0.4'],['α-Ocimene','<LOQ'],['Camphene','ND']]}};
 test('shelf lookup finds prior tags, printed batches and quantified terpenes',()=>{
@@ -16,7 +16,7 @@ test('copy carries product, format, batch, measured values and historical status
   assert.equal(summary({...row,group:'Review'}),'');
 });
 
-const active={...row,group:'Retail',past:false,i:0,n:{avail:0,qty:5},d:[{qty:3}],res:1,history:[]};
+const active={...row,group:'Retail',past:false,i:0,n:{avail:0,qty:5},d:[{qty:3}],res:1,skuActive:3,allocation:{low:2,high:2,batches:1,unassigned:1},history:[]};
 const prior={...row,i:1,last:'2026-01-15'};
 const view={group:'Retail',sort:'az',reverse:false};
 test('each batch has its own row, measured values, stock and report',()=>{
@@ -26,7 +26,7 @@ test('each batch has its own row, measured values, stock and report',()=>{
   const [first,second]=html.split('<tr data-index=').slice(1);
   assert.match(first,/data-open="0".*ABC-123/s);
   assert.match(first,/1\.23%.*β-Pinene.*0\.600%.*19\.10%/s);
-  assert.match(first,/<b>0<\/b>.*5 counted.*<b>3<\/b>.*Reservations.*not-for-copy\/view/s);
+  assert.match(first,/<b>0<\/b>.*5 on hand.*<b>2<\/b>.*3 on hand.*not-for-copy\/view/s);
   assert.doesNotMatch(first,/ABC-456|Camphene|Ocimene|other\/view/);
   assert.match(second,/data-open="2".*ABC-456.*2\.40%.*other\/view/s);
 });
@@ -36,7 +36,7 @@ test('shelf lookup identifies history, while overdue stock and unverified lab re
   assert.doesNotMatch(historical,/Nabis|Distru/);
   const mixed=batchTable([active,prior],{...view,group:'all'},true);
   assert.match(mixed,/Update overdue.*Last stocked Jan 15, 2026/s);
-  assert.doesNotMatch(mixed,/5 counted|Reservations/);
+  assert.doesNotMatch(mixed,/5 on hand|3 on hand/);
   const review=batchTable([{...active,group:'Review',name:'<brand>',note:'Check & verify'}],{...view,group:'Review'},false);
   assert.match(review,/&lt;brand&gt;.*Check &amp; verify/s);
   assert.doesNotMatch(review,/drive\.google|<brand>|1\.23%|19\.10%/);
@@ -76,4 +76,27 @@ test('reason counts follow the visible batch set and sorting uses the displayed 
   assert.ok(compareBatches(more,unavailable,'distru',false,false,true)<0);
   assert.equal(compareBatches(more,unavailable,'distru'),0);
   assert.equal(compareBatches(more,unavailable,'distru',false,true,true),0);
+});
+
+test('batch inventory aligns both sources and shows ranges for unassigned orders',()=>{
+  const split={...active,n:{qty:42,avail:29},d:[{qty:11},{qty:4}],res:9,skuActive:20,
+    allocation:{low:6,high:11,batches:3,unassigned:9}};
+  const html=stock(split,true,false);
+  assert.match(html,/On hand.*Reserved.*Available/s);
+  assert.match(html,/Nabis<\/th><td>42<\/td><td>13<\/td><td>29<\/td>/);
+  assert.match(html,/Distru<\/th><td>15<\/td><td>4–9<\/td><td>6–11<\/td>/);
+  assert.match(html,/11 of 20 available.*3 batches.*9 reserved units have no batch assigned/s);
+  assert.doesNotMatch(html,/confirm which|SKU/i);
+  assert.match(stock(split,false,false),/6–11/);
+  assert.match(batchTable([split],view,false),/29<\/b>.*42 on hand.*6–11<\/b>.*15 on hand/s);
+  assert.ok(compareBatches(split,{...active,d:[{qty:7}],allocation:{low:7,high:7}},'distru')>0);
+});
+test('availability stays distinct from zero, holds, stale counts and history',()=>{
+  assert.match(stock(active,true,false),/Distru<\/th><td>3<\/td><td>1<\/td><td>2<\/td>/);
+  assert.match(stock({...active,allocation:null},true,false),/3<\/td><td>–<\/td><td>–.*Only the on-hand/s);
+  assert.match(stock({...active,n:{qty:4,avail:-3}},true,false),/4<\/td><td>7<\/td><td>0.*3 more units committed/s);
+  assert.match(stock({...active,n:{qty:2,avail:3}},true,false),/2<\/td><td>–<\/td><td>3/);
+  assert.match(stock(unavailable,true,false),/6 on hold/);
+  assert.doesNotMatch(stock(active,true,true),/<table|on hand/i);
+  assert.doesNotMatch(stock(prior,true,false),/<table|on hand/i);
 });
