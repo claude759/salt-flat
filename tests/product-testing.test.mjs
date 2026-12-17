@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {searchIndex,matches,summary,batchTable,compareBatches,reasonChoices,stock} from '../product-testing.mjs';
+import {searchIndex,matches,summary,batchTable,compareBatches,reasonChoices,stock,inventoryStatus} from '../product-testing.mjs';
 const row={name:'Example',fmt:'3.5g Jar',b:'ABC-123',group:'History',past:true,history:[{path:['TAG000123','TAG000001']}],
   hold:[],d:[],lab:{file:'not-for-copy',date:'2026-01-01',thc:19.1,total:1.234,items:[['β-Pinene','0.6'],['Linalool','0.4'],['α-Ocimene','<LOQ'],['Camphene','ND']]}};
 test('shelf lookup finds prior tags, printed batches and quantified terpenes',()=>{
@@ -85,7 +85,7 @@ test('batch inventory aligns both sources and shows ranges for unassigned orders
   assert.match(html,/On hand.*Reserved.*Available/s);
   assert.match(html,/Nabis<\/th><td>42<\/td><td>13<\/td><td>29<\/td>/);
   assert.match(html,/Distru<\/th><td>15<\/td><td>4–9<\/td><td>6–11<\/td>/);
-  assert.match(html,/Why 4–9 reserved\?.*9 reserved jars.*supplies 4, 11 remain.*supplies all 9, 6 remain.*11 of 20 available.*3 batches/s);
+  assert.match(html,/This batch only.*At least 6 jars.*Any of the 3 batches.*11 jars total.*20 jars across all 3 batches.*9 are reserved in total.*4 to 9 could come from this batch/s);
   assert.doesNotMatch(html,/confirm which|SKU/i);
   assert.match(stock(split,false,false),/6–11/);
   assert.match(batchTable([split],view,false),/29<\/b>.*42 on hand.*6–11<\/b>.*15 on hand/s);
@@ -94,14 +94,43 @@ test('batch inventory aligns both sources and shows ranges for unassigned orders
 test('reservation explanations use the batch bounds and appear only for ranges',()=>{
   const split={...active,n:null,res:2,skuActive:7,allocation:{low:1,high:3,batches:2,unassigned:2}};
   for(const detail of [true,false]){
-    assert.match(stock(split,detail,false),/Why 0–2 reserved\?.*supplies none, 3 remain.*supplies both, 1 remains/s);
-    assert.doesNotMatch(stock(active,detail,false),/Why |supplies/);
-    assert.doesNotMatch(stock(split,detail,true),/Why |supplies/);
+    assert.match(stock(split,detail,false),/This batch only.*At least 1 jar<.*5 jars total.*2 are reserved in total.*0 to 2 could come from this batch/s);
+    assert.doesNotMatch(stock(active,detail,false),/This batch only|reserved in total/);
+    assert.doesNotMatch(stock(split,detail,true),/This batch only|reserved in total/);
   }
   const small={...split,fmt:'1g Pre-roll',res:5,allocation:{low:0,high:1,batches:2,unassigned:1}};
   const html=stock(small,true,false);
-  assert.match(html,/1 reserved unit to a batch.*supplies 2, 1 remains.*supplies 3, none remain/s);
-  assert.doesNotMatch(html,/supplies all|reserved jars/);
+  assert.match(html,/None guaranteed.*2 units total.*5 are reserved in total.*1 unit still needs a batch.*2 to 3 could come from this batch/s);
+  assert.doesNotMatch(html,/At least|jars/);
+  const single={...split,res:1,allocation:{low:2,high:3,batches:2,unassigned:1}};
+  assert.match(stock(single,true,false),/1 is reserved in total.*0 to 1 could come/s);
+});
+test('a recent sync cannot disguise a missed inventory import, and vice versa',()=>{
+  const time=hm=>'2026-02-10T'+hm+':00-08:00';
+  const inventory={distru:time('10:52'),nabis:time('09:54')};
+  assert.deepEqual(inventoryStatus(inventory,time('10:58'),Date.parse(time('11:09'))),{expired:false,late:[],overnight:false});
+  const now=Date.parse(time('11:10'));
+  assert.deepEqual(inventoryStatus(inventory,time('10:58'),now).late,['Nabis']);
+  inventory.nabis=time('10:54');
+  assert.deepEqual(inventoryStatus(inventory,time('09:55'),now).late,['Terps sync']);
+  assert.equal(inventoryStatus(inventory,time('10:58'),now).expired,false);
+  assert.equal(inventoryStatus(inventory,undefined,now).expired,true);
+  assert.deepEqual(inventoryStatus({distru:null,nabis:time('12:54')},time('10:58'),now).late,['Distru','Nabis']);
+});
+test('the previous evening is expected overnight until the first import is due in Pacific time',()=>{
+  for(const [evening,morning,offset] of [
+    ['2026-03-07T17:52:00-08:00','2026-03-08','-07:00'],
+    ['2026-10-31T17:52:00-07:00','2026-11-01','-08:00'],
+    ['2026-12-31T17:52:00-08:00','2027-01-01','-08:00']]){
+    const inventory={distru:evening,nabis:evening};
+    const time=hm=>morning+'T'+hm+':00'+offset;
+    const before=Date.parse(time('05:09'));
+    assert.deepEqual(inventoryStatus(inventory,time('04:28'),Date.parse(time('04:51'))),{expired:false,overnight:true,late:[]});
+    assert.deepEqual(inventoryStatus(inventory,time('04:58'),before),{expired:false,overnight:false,late:[]});
+    assert.equal(inventoryStatus({...inventory,nabis:evening.replace('17:52','16:54')},time('04:58'),before).expired,true);
+    assert.deepEqual(inventoryStatus(inventory,time('04:58'),Date.parse(time('05:10'))).late,['Distru','Nabis']);
+    assert.equal(inventoryStatus({nabis:time('04:54'),distru:time('04:52')},time('04:58'),Date.parse(time('05:10'))).expired,false);
+  }
 });
 test('availability stays distinct from zero, holds, stale counts and history',()=>{
   assert.match(stock(active,true,false),/Distru<\/th><td>3<\/td><td>1<\/td><td>2<\/td>/);

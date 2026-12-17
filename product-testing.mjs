@@ -4,7 +4,32 @@ const qty = x=>Number(x).toLocaleString('en-US');
 const sum = rows=>rows.reduce((n,x)=>n+x.qty,0);
 const pct = (n,d=2)=>Number(n).toFixed(d)+'%';
 const day = date=>new Date(date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
-const stamp = date=>new Date(date).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const zone='America/Los_Angeles';
+const stamp = date=>Number.isFinite(Date.parse(date))?new Date(date).toLocaleString('en-US',{timeZone:zone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Unknown';
+const pacific=new Intl.DateTimeFormat('en-US',{timeZone:zone,year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'});
+// Compare calendar slots in Pacific time, even for a viewer in another time
+// zone or when the overnight pause crosses a daylight saving change.
+function calendarMinute(time){
+  const p=Object.fromEntries(pacific.formatToParts(time).map(({type,value})=>[type,Number(value)]));
+  return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)/60000;
+}
+export function inventoryStatus(inventory,synced,now=Date.now()){
+  const local=calendarMinute(now),midnight=local-local%1440;
+  // Daily imports start at :52 from 4 AM through 5 PM. Allow 18 minutes
+  // for both downloads and publication before requiring that snapshot.
+  const minute=local-midnight;
+  const hour=Math.floor((minute-52-18)/60);
+  const due=hour<4 ? midnight-1440+17*60+52 : midnight+Math.min(hour,17)*60+52;
+  const overnight=minute<4*60+52 || minute>=18*60+10;
+  const late=[];
+  for(const [name,date] of [['Distru',inventory.distru],['Nabis',inventory.nabis]]){
+    const time=Date.parse(date);
+    if(!Number.isFinite(time) || time>now+300000 || calendarMinute(time)<due)late.push(name);
+  }
+  const age=now-Date.parse(synced);
+  if(!(age>=-300000 && age<75*60000))late.push('Terps sync');
+  return {expired:late.length>0,overnight,late};
+}
 const measured = item=>/^\d/.test(item[1]);
 const top = lab=>lab.items.filter(measured).slice(0,3);
 const groups = {Retail:'On hand',Samples:'Samples',History:'History',Review:'Results unavailable'};
@@ -64,12 +89,14 @@ function stockNote(r,d){
   if(d.low!==d.high){
     const min=d.count-d.high,max=d.count-d.low;
     const unit=r.fmt.includes('Jar')?'jar':'unit';
-    const pending=qty(a.unassigned)+' reserved '+unit+(a.unassigned===1?'':'s');
-    const most=max!==r.res || max===1?qty(max):max===2?'both':'all '+qty(max);
-    const left=n=>n===0?'none remain':qty(n)+(n===1?' remains':' remain');
-    return `<b>Why ${interval(min,max)} reserved?</b> Distru hasn’t assigned ${pending} to a batch yet.
-      If this batch supplies ${min?qty(min):'none'}, ${left(d.high)}. If it supplies ${most}, ${left(d.low)}.
-      <span class="stockTotal"><b>${qty(r.skuActive-r.res)} of ${qty(r.skuActive)} available</b> across ${qty(a.batches)} batches.</span>`;
+    const units=n=>qty(n)+' '+unit+(n===1?'':'s');
+    const pending=a.unassigned===r.res?`Distru hasn’t assigned ${r.res===1?'it':'them'} to a batch yet`:
+      `${units(a.unassigned)} still ${a.unassigned===1?'needs':'need'} a batch`;
+    return `<div class="offer"><b>Distru availability</b>
+      ${line('This batch only',d.low?'At least '+units(d.low):'None guaranteed')}
+      ${line('Any of the '+qty(a.batches)+' batches',units(r.skuActive-r.res)+' total')}
+      </div>Of the ${units(r.skuActive)} across all ${qty(a.batches)} batches, <b>${qty(r.res)} ${r.res===1?'is':'are'} reserved in total</b>.
+      ${pending}, so ${qty(min)} to ${qty(max)} could come from this batch.`;
   }
   if(a.held && r.res)return `Distru has ${qty(a.held)} more units of this product on hold. They’re excluded from availability.`;
   return '';
@@ -302,6 +329,8 @@ h2,h3,p{margin:0}h2{font-size:23px;letter-spacing:-.55px}h3{font-size:17px;margi
 .row,.tools,.actions,.panel,.stats,.choices{display:flex;gap:10px;align-items:center}
 .row,.stats{justify-content:space-between}.head{margin:4px 0 14px}.head button,.foot button,a,summary{color:var(--soft);font-weight:650;text-decoration:none}
 .head button{padding:9px 0}.head p{font-size:12px;margin-top:3px}.warning{color:#ffca86;font-size:13px;margin:8px 0}
+.head details{margin:4px 0 0;padding:0;border:0;font-size:12px}.head details p{max-width:62ch}
+#stamp{display:flex;flex-wrap:wrap;gap:2px 16px}#stamp b{font-weight:600;color:var(--text)}
 .tools{flex-wrap:wrap;margin-bottom:10px}.tools input,textarea{min-width:0;background:var(--panel);border:1px solid #424a5b;border-radius:10px;padding:11px 13px;font-size:16px;flex:1}
 input::placeholder{color:var(--sub)}.choices{gap:5px;flex-wrap:wrap}.choices button,.tools button{padding:8px 11px;font-size:13px;font-weight:600;border-radius:8px;background:var(--panel2);color:var(--sub);border:1px solid var(--line)}
 .choices button[aria-pressed=true],.tools button[aria-pressed=true]{background:#403774;border-color:#8970e4;color:#fff}
@@ -319,7 +348,8 @@ code{display:block;font:600 14px/1.5 ui-monospace,Menlo,monospace;letter-spacing
 .stock thead th{color:var(--sub);font-weight:500;font-size:12px}.stock tbody th{font-weight:600}
 .stock td:last-child{font-weight:700;color:var(--mint)}.stock b{color:var(--text)}
 .supplyNote{margin-top:8px;font-size:12px;line-height:1.5}
-.stockTotal{display:block;margin-top:5px}
+.offer{margin:10px 0 6px}.offer .row{margin-top:3px;align-items:baseline}
+.offer .row span:last-child{font-weight:650;color:var(--mint);text-align:right}
 #detail .stock{margin-top:15px;padding:6px 12px 11px;background:var(--panel2);border-radius:10px}
 #detail .stock table{font-size:14px}#detail .supplyNote{font-size:13px}
 .card .stock table{font-size:12px}.card .stock thead th{font-size:11px}
@@ -336,7 +366,7 @@ details{margin:14px 0 0;border-top:1px solid var(--line);padding-top:12px}.refs{
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:8px 0;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}.bar{height:3px;background:#60b994;margin-top:3px;border-radius:4px}
 .empty{padding:35px 0;text-align:center;color:var(--sub)}
 @container (max-width:510px){.choices button,.tools button{padding:8px;font-size:12px}.choices{gap:4px}.choices span{margin-left:3px}.head p{font-size:11px}.head h2{font-size:21px}.tools{gap:6px}.tools input{padding:11px 9px}.tools input::placeholder{font-size:13px}.tools button{min-height:43px}.card{padding:14px}.name{font-size:19px}}
-@container (max-width:350px){.head p{max-width:180px}#groups{display:grid;grid-template-columns:1fr 1fr}#groups button{text-align:center}}
+@container (max-width:350px){#groups{display:grid;grid-template-columns:1fr 1fr}#groups button{text-align:center}}
 @media(max-width:400px){.stats b{font-size:16px}.stats{gap:4px;padding:10px}#detail{padding:13px}.total strong{font-size:24px}.top,.stock,table{font-size:12px}.fmt{font-size:11px}}
 #results{margin:11px 0;font-size:13px;gap:7px;flex-wrap:wrap}#results #reset{margin-right:5px;padding:6px 0}
 #layouts{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px}
@@ -404,7 +434,11 @@ function choices(field,options,active){
 }
 function render(root,client,signal){
   root.innerHTML=`<style>${css}</style>
-    <div class="row head"><div><h2>Testing &amp; Terps</h2><p id="stamp"></p></div><button id="refresh">Refresh</button></div>
+    <div class="row head"><div><h2>Testing &amp; Terps</h2><p id="stamp"></p>
+      <details><summary>How updates work</summary>
+        <p>Inventory imports run hourly from 4:52 AM to 5:52 PM Pacific. Overnight, you’ll see the last inventory snapshot. We check for new lab reports every 30 minutes.</p>
+        <p>This page checks for published updates every minute while visible. Refresh checks now without starting a new import.</p>
+      </details></div><button id="refresh" title="Check for published updates">Refresh</button></div>
     <div class="warning" role="alert" id="message"></div>
     <div class="tools"><input type="search" placeholder="Strain, batch, Metrc tag or terpene" aria-label="Search all batches" autocomplete="off" id="query">
       <button id="filter" aria-expanded="false">Filters</button></div>
@@ -419,7 +453,7 @@ function render(root,client,signal){
         </div>
       </div>
     </div>
-    <p id="ranges" hidden>A range means Distru hasn’t assigned all reserved units to batches. Open a row for the product total.</p>
+    <p id="ranges" hidden>Distru reserves some orders by product before picking a batch. For a specific batch, use the lower number. Open a row for the total across batches.</p>
     <div class="grid" id="list"></div>
     <dialog aria-labelledby="title" id="modal"><div class="row sticky"><strong id="title">Batch details</strong><button id="close" aria-label="Close">×</button></div><div id="detail"></div></dialog>`;
   const $=id=>root.getElementById(id);
@@ -434,6 +468,7 @@ function render(root,client,signal){
   let state={...initial}, rows=[], revision=null, busy=false, lastCheck=0, expired=false, inventory;
   function draw(preserve=false){
     if(!inventory)return;
+    if(expired && ['available','dAvailable'].includes(state.place))state.place='';
     const term=$('query').value.trim();
     const list=rows.filter(r=>{
       if(!matches(r.index,term) || (state.format && state.format!==r.fmt)) return false;
@@ -454,7 +489,8 @@ function render(root,client,signal){
     }
     const review=state.group==='Review';
     const filters=[
-      ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru'],['dAvailable','Distru available']]],
+      ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru'],['dAvailable','Distru available']]
+        .filter(([key])=>!expired || !['available','dAvailable'].includes(key))],
       ['format',[['','All formats'],...Array.from(new Set(rows.map(r=>r.fmt))).sort().map(k=>[k,aliases[k]||k])]],
       ['sort',review?[['az','Name A–Z'],['batch','Batch'],['seen','Oldest first']]:[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
     $('options').innerHTML=filters.map(([k,options])=>`<div class="choices">${choices(k,options,k==='sort' && state.reverse?null:state[k])}</div>`).join('');
@@ -492,9 +528,10 @@ function render(root,client,signal){
     close();rows=[];inventory=null;revision=null;$('list').replaceChildren();$('stamp').textContent='';
     $('ranges').hidden=true; $('unavailable').replaceChildren();$('groups').replaceChildren();$('options').replaceChildren();$('count').textContent='';
   }
-  async function refresh(){
+  async function refresh(quiet=false){
     if(signal.aborted || busy)return;
-    busy=true;$('refresh').disabled=true;$('refresh').textContent='Loading…';
+    busy=true;
+    if(!quiet){$('refresh').disabled=true;$('refresh').textContent='Loading…'}
     const abort=new AbortController(),stop=()=>abort.abort(),timeout=setTimeout(stop,20000);
     signal.addEventListener('abort',stop,{once:true});
     try{
@@ -508,12 +545,14 @@ function render(root,client,signal){
         close();rows=batchRows;inventory=data.catalog;revision=data.revision;
       }
       lastCheck=Date.now();
-      const overdue=[data.synced,inventory.distru,inventory.nabis].some(d=>!(Date.now()-Date.parse(d)<26*3600000));
+      const {expired:overdue,overnight,late}=inventoryStatus(inventory,data.synced,lastCheck);
       const redraw=changed || overdue!==expired;
       if(overdue!==expired)close();
       expired=overdue;
-      $('message').textContent=expired?'Inventory update overdue. Confirm stock before quoting availability.':'';
-      $('stamp').textContent='Distru '+stamp(inventory.distru)+' · Nabis '+stamp(inventory.nabis)+' PT';
+      $('message').textContent=expired?`Update overdue (${late.join(', ')}). The batches shown are from the last snapshot. Stock counts are hidden until updates resume.`:'';
+      const stamps=[['Distru',inventory.distru],['Nabis',inventory.nabis],['Last sync',data.synced]];
+      $('stamp').innerHTML=stamps.map(([label,date])=>`<span><b>${label}</b> ${stamp(date)} PT</span>`).join('')+
+        (overnight && !expired?'<span>Overnight snapshot · Hourly imports resume at 4:52 AM PT</span>':'');
       if(redraw)draw(true);
     }catch(e){
       if(signal.aborted)return;
@@ -557,11 +596,13 @@ function render(root,client,signal){
     if(index!=null && (b || !window.getSelection()?.toString()))open(rows[Number(index)]);
   },{signal});
   $('close').onclick=close;
-  $('refresh').onclick=refresh;
-  const check=()=>{if(!document.hidden && Date.now()-lastCheck>60000)refresh()};
-  const timer=setInterval(check,600000);
+  $('refresh').onclick=()=>refresh();
+  const check=()=>{if(!document.hidden && Date.now()-lastCheck>15000)refresh(true)};
+  const timer=setInterval(()=>{if(!document.hidden)refresh(true)},60000);
   document.addEventListener('visibilitychange',check,{signal});
   window.addEventListener('pageshow',check,{signal});
+  window.addEventListener('focus',check,{signal});
+  window.addEventListener('online',check,{signal});
   let owner=null;
   const auth=client.auth.onAuthStateChange((event,session)=>{
     const id=session?.user?.id;
