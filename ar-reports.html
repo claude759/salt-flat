@@ -125,7 +125,8 @@
   .aging-bar i{display:block;height:100%}
 
   /* Tabs */
-  .tabs{display:flex;gap:6px;margin:20px 0 14px}
+  #reports.hidden:has(#view-terps:not(.hidden) > section){display:block!important}
+  .tabs{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0 14px}
   .tab{background:var(--panel);border:1px solid var(--line);color:var(--muted);padding:9px 16px;border-radius:10px;cursor:pointer;font-weight:600;font-size:13px}
   .tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
 
@@ -787,6 +788,7 @@
       <div class="tab hidden" data-tab="hmops">HM OPS Tracker</div>
       <div class="tab" data-tab="cd">Credits/Discounts</div>
       <div class="tab" data-tab="sku">Sales by Type</div>
+      <div class="tab" data-tab="terps" role="button" tabindex="0">Testing &amp; Terps</div>
       <div class="tab" data-tab="scorecard">Sales Scorecard</div>
       <div class="tab" data-tab="tiers">Customer Tiers</div>
       <div class="tab" data-tab="reports">Reports</div>
@@ -794,6 +796,7 @@
       <div class="tab hidden" data-tab="credits">Credits/Discount Tracker</div>
     </div>
 
+    <div id="view-terps" class="hidden"></div>
     <!-- shared concessions controls (date range + assumptions), shown only for the two Credits/Discounts tabs -->
     <div id="conc-controls" class="hidden">
       <div class="toolbar">
@@ -11375,7 +11378,25 @@ document.querySelectorAll('#all-sub button').forEach(b=>b.onclick=()=>{ if(allSu
     const out=[]; ALL_CSV.forEach(b=>{ b.forEach(r=>out.push(r)); out.push([]); });
     const r=allRangeNow(); downloadCSV(`all-states_${r.s}_to_${r.e}.csv`, out); };
 }
+function showProductTests(enabled){
+  const host=$('#view-terps');
+  if(!host) return;
+  host.classList.toggle('hidden',!enabled);
+  if(!enabled){ if(host.childElementCount) host.replaceChildren(); return; }
+  if(!AUTH_USER || AUTH_USER.email==='agent' || !stateAllowed('CA') || APP_STATE!=='CA') return;
+  if(host.querySelector('wt-product-tests')) return;
+  const slot=document.createElement('section');
+  slot.textContent='Loading testing results…';
+  host.replaceChildren(slot);
+  import('./product-testing.mjs?v=20261217.1').then(({mount})=>mount(slot,sbAuth())).catch(()=>{
+    slot.textContent='Could not load testing results. Refresh to try again.';
+  });
+}
 function activateTab(tab, fromHash){
+  if(tab==='terps' && fromHash && APP_STATE!=='CA' && stateAllowed('CA')){
+    const hash=location.hash; setAppState('CA');
+    try{ history.replaceState(null,'',hash); }catch(e){}
+  }
   if(tab==='all') return allOpen(fromHash);   // #all[~period]: the All page
   if(ALL_ON) allClose();
   if(tab==='mi') tab='ar';   // the Michigan landing tab was removed 2026-11-17 (Gianni): old #mi links open Accounts Receivable
@@ -11409,6 +11430,7 @@ function activateTab(tab, fromHash){
   $('#view-ar-ny').classList.toggle('hidden',tab!=='ar'||APP_STATE!=='NY');
   if(tab==='ar'&&APP_STATE==='NY') renderArNY();
   else if(tab==='ar'){ if(fromHash){ const h=(location.hash||'').replace(/^#/,''); if(h==='invoice'||h==='dispensary'||h==='brand') setArMode(h); } freezeInvCols(); }   // honor legacy #invoice/#dispensary/#brand; measure sticky cols if Invoice mode visible
+  showProductTests(tab==='terps' && APP_STATE==='CA' && stateAllowed('CA'));
   $('#view-emails').classList.toggle('hidden',tab!=='emails');
   if(tab==='emails'){
     if(fromHash && (location.hash||'').replace(/^#/,'')==='reminders'){ emPage='reminders';
@@ -11470,6 +11492,9 @@ function setArMode(mode){
 }
 document.querySelectorAll('#ar-toggle button').forEach(b=>b.onclick=()=>setArMode(b.dataset.ar));
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>activateTab(t.dataset.tab));
+document.querySelector('[data-tab="terps"]').onkeydown=e=>{
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();activateTab('terps');}
+};
 window.addEventListener('resize',freezeInvCols);   // keep frozen-column offsets aligned on viewport changes
 // Deep-link support: a URL hash opens that tab directly, e.g. …/ar-reports.html#sku #cd #scorecard.
 // Legacy hashes map to merged tabs with the right mode preselected: #invoice/#dispensary/#brand → #ar,

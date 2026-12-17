@@ -1,0 +1,270 @@
+// A shared read-only component for Sales and Field. Keep all inventory and lab data in memory only.
+const esc = value => String(value).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const qty = x=>Number(x).toLocaleString('en-US');
+const sum = rows=>rows.reduce((n,x)=>n+x.qty,0);
+const pct = (n,d=2)=>Number(n).toFixed(d)+'%';
+const day = date=>new Date(date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+const stamp = date=>new Date(date).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const measured = item=>/^\d/.test(item[1]);
+const top = lab=>lab.items.filter(measured).slice(0,3);
+const groups = {Retail:'On hand',Samples:'Samples',History:'History',Review:'Review'};
+const labels = {all:'All results',...groups};
+const norm = value=>String(value).toLowerCase().replace(/α/g,'alpha').replace(/β/g,'beta').replace(/δ/g,'delta')
+  .replace(/γ/g,'gamma').replace(/[^a-z0-9]/g,'');
+const aliases = {'3.5g Jar':'Jar','1.5g Sample':'Pouch','1g Pre-roll':'1g single','5 × 0.7g Pre-roll':'5-pack','1g Vape':'Vape'};
+
+export function searchIndex(r){
+  const l=r.lab;
+  const terms=[r.name,r.fmt,r.b,r.name+' '+r.fmt,r.n?.sku,aliases[r.fmt],...r.hold.map(x=>x.tag),
+    ...[...r.d,...(r.n?.refs||[]),...r.history].flatMap(x=>[x.manifest,...x.path])];
+  if(r.fmt.startsWith('5')) terms.push('5pk','pre-roll');
+  if(r.fmt.includes('Sample')) terms.push('Budtender sample pouch');
+  if(l) terms.push(l.source,l.sample,l.id,l.manifest,...l.items.filter(measured).map(x=>x[0]));
+  return terms.filter(Boolean).map(norm);
+}
+export function matches(index,query){
+  return query.split(/\s+/).map(norm).filter(Boolean).every(term=>index.some(value=>value.includes(term)));
+}
+export function summary(r){
+  if(!r.lab || r.group==='Review') return '';
+  const l=r.lab;
+  return [`${r.name} · ${r.fmt} · Batch ${r.b}`,
+    `Total terpenes ${pct(l.total)} · Total THC ${pct(l.thc)}`,
+    top(l).map(([name,value])=>name+' '+pct(value,3)).join(' · '),
+    `Excelbis Labs · ${day(l.date)}${r.past?' · Historical batch':''}`].join('\n');
+}
+function link(l){
+  return `<a href="https://drive.google.com/file/d/${encodeURIComponent(l.file)}/view" target="_blank" rel="noopener noreferrer">Open COA ↗</a>`;
+}
+function heading(r){
+  return `<div class="row"><strong class="name">${esc(r.name)}</strong><span class="fmt">${esc(r.fmt)}</span></div><code>${esc(r.b)}</code>`;
+}
+const line=(k,v)=>`<div class="row"><span>${k}</span><span>${v}</span></div>`;
+function stock(r,detail,expired){
+  if(r.past) return `<div class="past">History · Last in stock ${day(r.last)}</div>`;
+  if(expired) return '<div class="warning">Stock update overdue</div>';
+  let s='';
+  if(r.n){
+    s+=line('Nabis',`${qty(r.n.qty)} counted · <b>${qty(Math.max(0,r.n.avail))} available</b>`);
+    if(r.n.avail<0)s+=`<div class="warning">Check allocations · Nabis shows ${qty(r.n.avail)}</div>`;
+  }
+  if(r.d.length){
+    s+=line('Distru',`<b>${qty(sum(r.d))} active</b>${r.res?' · reservations':r.res==null?' · check holds':''}`);
+    if(detail && r.res)s+=`<p class="warning">${qty(r.res)} reserved across this SKU. Confirm which batch is available.</p>`;
+  }
+  if(r.hold.length)s+=line('Distru',qty(sum(r.hold))+' on hold');
+  if(r.q)s+=line('Nabis hold',qty(r.q)+' quarantined');
+  return `<div class="stock">${s}</div>`;
+}
+function card(r,expired){
+  const l=r.lab;
+  const result=l?`<div class="panel">
+    <div class="total"><strong>${pct(l.total)}</strong>Total terpenes</div>
+    <div class="top">${top(l).map(([k,v])=>line(esc(k),pct(v,3))).join('')}</div>
+  </div>`:`<div class="warning">${esc(r.note)}</div>`;
+  return `<article>
+    <button class="card" data-open="${r.i}" aria-label="${esc([r.name,r.fmt,r.b].join(' '))}">
+      ${heading(r)}${result}${stock(r,false,expired)}
+    </button>
+    <div class="row foot"><button data-open="${r.i}">${l?'Batch details':'Review details'} →</button>
+      ${l?link(l):'<span>Results withheld</span>'}</div>
+  </article>`;
+}
+function trace(r){
+  const path=x=>`<div class="ref">${x.manifest?'Manifest '+esc(x.manifest)+'<br>':''}${x.path.map(esc).join('<br>↳ ')}</div>`;
+  let s='';
+  if(r.n)s+=`<b>Nabis · ${esc(r.n.sku)}</b>${r.n.refs.map(path).join('')}`;
+  if(r.d.length)s+='<b>Distru</b>'+r.d.map(path).join('');
+  for(const h of r.hold)s+='<div class="ref">Distru hold<br>'+esc(h.tag)+'</div>';
+  for(const h of r.history)s+=`<b>${h.src==='nabis'?'Nabis':'Distru'} · ${day(h.date)}</b>${path(h)}`;
+  if(r.lab)s+=`<b>Lab sample · ${esc(r.lab.manifest)}</b><div class="ref">${esc(r.lab.sample)}<br>${esc(r.lab.id)}</div>`;
+  return s?`<details><summary>Metrc tags and manifests</summary><div class="refs">${s}</div></details>`:'';
+}
+function details(r,expired){
+  const l=r.lab;
+  if(!l) return heading(r)+`<p class="warning">${esc(r.note)}</p>`+stock(r,true,expired)+trace(r);
+  const quantified=l.items.filter(measured),others=l.items.filter(x=>!measured(x));
+  const rows=quantified.map(([k,v,mg])=>`<tr><td>${esc(k)}<div class="bar" style="width:${100*v/quantified[0][1]}%"></div></td><td>${esc(v)}</td><td>${esc(mg)}</td></tr>`).join('');
+  const other=others.length?`<details><summary>Other analytes (${others.length})</summary>
+    ${[['<LOQ','Below quantitation limit'],['ND','Not detected']].map(([v,label])=>{
+      const names=others.filter(x=>x[1]===v).map(x=>esc(x[0]));
+      return names.length?`<p><b>${label}</b><br>${names.join(', ')}</p>`:'';
+    }).join('')}</details>`:'';
+  return heading(r)+`<p>Excelbis · ${day(l.date)} · ${esc(l.type)} · Pass</p>
+    <div class="stats"><div>Terpenes<b>${pct(l.total)}</b></div><div>Total THC<b>${pct(l.thc)}</b></div>
+    <div>Terpenes<b>${Number(l.mg).toFixed(2)} <small>mg/g</small></b></div></div>
+    <div class="actions"><button id="copy">Copy results</button>${link(l)}</div>
+    <div id="copyText" role="status"></div>${stock(r,true,expired)}${trace(r)}
+    <h3>Terpene panel</h3><table><thead><tr><th>Terpene</th><th>%</th><th>mg/g</th></tr></thead>
+    <tbody>${rows}<tr><th>Total</th><th>${esc(l.total)}</th><th>${esc(l.mg)}</th></tr></tbody></table>${other}`;
+}
+const css=`
+:host{display:block;container-type:inline-size;color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--mint:#77dfb2;--soft:#c1b4ff;--sub:#b0b9c7}
+*{box-sizing:border-box}button,input,textarea,a{color:inherit;font:inherit}button,a,summary{cursor:pointer}
+button{background:none;border:0;padding:0;text-align:left}button:hover,a:hover,summary:hover{color:white}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--soft);outline-offset:2px}
+h2,h3,p{margin:0}h2{font-size:23px;letter-spacing:-.55px}h3{font-size:17px;margin-top:18px}p,.muted{color:var(--sub);font-size:13px}
+.row,.tools,.actions,.panel,.stats,.choices{display:flex;gap:10px;align-items:center}
+.row,.stats{justify-content:space-between}.head{margin:4px 0 14px}.head button,.foot button,a,summary{color:var(--soft);font-weight:650;text-decoration:none}
+.head button{padding:9px 0}.head p{font-size:12px;margin-top:3px}.warning{color:#ffca86;font-size:13px;margin:8px 0}
+.tools{flex-wrap:wrap;margin-bottom:10px}.tools input,textarea{min-width:0;background:var(--panel);border:1px solid #424a5b;border-radius:10px;padding:11px 13px;font-size:16px;flex:1}
+input::placeholder{color:var(--sub)}.choices{gap:5px;flex-wrap:wrap}.choices button,.tools button{padding:8px 11px;font-size:13px;font-weight:600;border-radius:8px;background:var(--panel2);color:var(--sub);border:1px solid var(--line)}
+.choices button[aria-pressed=true],.tools button[aria-pressed=true]{background:#403774;border-color:#8970e4;color:#fff}
+.choices span{font-size:11px;margin-left:5px;opacity:.9}.filters{margin:12px 0;display:grid;gap:8px}.filters[hidden]{display:none}
+#results{margin:13px 0;font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;padding-bottom:16px}
+article,dialog{background:var(--panel);border:1px solid var(--line);border-radius:14px;min-width:0}
+article{display:flex;flex-direction:column;max-width:650px}article:hover{border-color:#565270}
+.card{padding:16px;flex:1;display:flex;flex-direction:column;align-items:stretch}.name{font-size:20px;letter-spacing:-.4px;overflow-wrap:anywhere}
+.fmt{color:#d9d7ff;background:#2e2a46;flex-shrink:0;font-weight:600;border-radius:6px;padding:4px 7px;font-size:12px}
+code{display:block;font:600 14px/1.5 ui-monospace,Menlo,monospace;letter-spacing:.3px;color:#c7cfda;margin:2px 0 11px;overflow-wrap:anywhere}
+.panel{border-block:1px solid var(--line);padding:12px 0}.total{min-width:32%;color:var(--mint);font-size:12px}
+.total strong{display:block;font-size:27px;letter-spacing:-.7px;line-height:1.2}.top{flex:1;font-size:13px;line-height:1.85}
+.top .row span:last-child{font-variant-numeric:tabular-nums;font-size:12px;font-weight:650}.top .row{gap:4px}
+.stock,.past{margin-top:12px;color:var(--sub);font-size:13px}.stock .row{margin:3px 0}.stock b{color:var(--text)}.past{color:#d3caff}
+.foot{border-top:1px solid var(--line);padding:0 16px;font-size:13px;color:var(--sub)}.foot>*{padding:12px 0}
+dialog{margin:auto;padding:0;width:min(94vw,565px);max-width:none;max-height:90dvh;overscroll-behavior:contain;color:var(--text);box-shadow:0 25px 100px #0008}
+dialog::backdrop{background:#06070ac9}.sticky{position:sticky;top:0;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+#close{border-radius:50%;width:34px;height:34px;text-align:center;font-size:23px;background:var(--panel2)}
+#detail{padding:16px 19px 24px}#detail .name{font-size:24px}#detail p{margin:7px 0}.stats{background:#202f31;border-radius:10px;padding:13px;margin:14px 0;font-size:12px;color:#c9ded8}.stats b{display:block;color:var(--mint);font-size:19px}.stats small{font-size:12px}
+.actions>*{flex:1;text-align:center;background:var(--panel2);font-weight:650;border-radius:9px;padding:11px 0}
+.actions button{background:#6848d6;color:white}textarea{display:block;width:100%;height:155px;margin-top:10px}
+details{margin:14px 0 0;border-top:1px solid var(--line);padding-top:12px}.refs{font-size:13px;margin-top:10px}.ref{margin:6px 0 13px;font:12px/1.65 ui-monospace,monospace;color:#cad3df;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:8px 0;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}.bar{height:3px;background:#60b994;margin-top:3px;border-radius:4px}
+.empty{padding:35px 0;text-align:center;color:var(--sub)}
+@container (max-width:510px){.choices button,.tools button{padding:8px;font-size:12px}.choices{gap:4px}.choices span{margin-left:3px}.head p{font-size:11px}.head h2{font-size:21px}.tools{gap:6px}.tools input{padding:11px 9px}.tools input::placeholder{font-size:13px}.tools button{min-height:43px}.card{padding:14px}.name{font-size:19px}}
+@container (max-width:350px){.head p{max-width:180px}#groups{display:grid;grid-template-columns:1fr 1fr}#groups button{text-align:center}}
+@media(max-width:400px){.stats b{font-size:16px}.stats{gap:4px;padding:10px}#detail{padding:13px}.total strong{font-size:24px}.top,.stock,table{font-size:12px}.fmt{font-size:11px}.stock .row{gap:4px}}
+`;
+
+function choices(field,options,active){
+  return options.map(([key,label,count])=>`<button data-field="${field}" data-val="${esc(key)}" aria-pressed="${key===active}">${esc(label)}${count==null?'':'<span>'+count+'</span>'}</button>`).join('');
+}
+function render(root,client,signal){
+  root.innerHTML=`<style>${css}</style>
+    <div class="row head"><div><h2>Testing &amp; Terps</h2><p id="stamp"></p></div><button id="refresh">Refresh</button></div>
+    <div class="warning" role="alert" id="message"></div>
+    <div class="tools"><input type="search" placeholder="Strain, batch, Metrc tag or terpene" aria-label="Search all batches" autocomplete="off" id="query">
+      <button id="filter" aria-expanded="false">Filters</button></div>
+    <div class="choices" id="groups"></div><div class="filters" id="options" hidden></div>
+    <div class="row muted" id="results"><span role="status" id="count">Loading batches…</span><button id="reset">Reset</button></div>
+    <div class="grid" id="list"></div>
+    <dialog aria-labelledby="title" id="modal"><div class="row sticky"><strong id="title">Batch details</strong><button id="close" aria-label="Close">×</button></div><div id="detail"></div></dialog>`;
+  const $=id=>root.getElementById(id);
+  const initial={group:'Retail',place:'',format:'',sort:'az'};
+  let state={...initial}, rows=[], revision=null, busy=false, lastCheck=0, expired=false, inventory;
+  function draw(){
+    if(!inventory)return;
+    const term=$('query').value.trim();
+    const list=rows.filter(r=>{
+      if(!matches(r.index,term) || (state.format && state.format!==r.fmt)) return false;
+      if(state.place==='available') return !expired && r.n?.avail>0;
+      if(!state.place) return true;
+      if(r.past) return r.history.some(v=>v.src===state.place);
+      return state.place==='nabis' ? !!(r.n||r.q) : !!(r.d.length||r.hold.length);
+    });
+    const tabs=term?labels:groups;
+    if(!term && state.group==='all')state.group='Retail';
+    $('groups').innerHTML=choices('group',Object.entries(tabs).map(([g,title])=>[g,title,
+      g==='all'?list.length:list.filter(r=>r.group===g).length]),state.group);
+    const filters=[
+      ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru']]],
+      ['format',[['','All formats'],...Array.from(new Set(rows.map(r=>r.fmt))).sort().map(k=>[k,aliases[k]||k])]],
+      ['sort',[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
+    $('options').innerHTML=filters.map(([k,options])=>`<div class="choices">${choices(k,options,state[k])}</div>`).join('');
+    const n=filters.filter(([key])=>state[key]!==initial[key]).length;
+    $('filter').textContent='Filters'+(n?' ('+n+')':'');
+    const selected=list.filter(r=>state.group==='all'||state.group===r.group);
+    const newest=(a,b)=>(b.lab?.date||'').localeCompare(a.lab?.date||'');
+    selected.sort((a,b)=>(state.sort==='hi'?Number(b.lab?.total||0)-Number(a.lab?.total||0):state.sort==='new'?newest(a,b):0)
+      ||Number(!!a.past)-Number(!!b.past)||a.name.localeCompare(b.name)||Number(b.fmt.includes('Jar'))-Number(a.fmt.includes('Jar'))
+      ||a.fmt.localeCompare(b.fmt)||newest(a,b)||a.b.localeCompare(b.b));
+    $('count').textContent=selected.length+' '+(selected.length===1?'batch':'batches')+' · '+labels[state.group];
+    $('list').innerHTML=selected.map(r=>card(r,expired)).join('')||'<div class="empty">No matching batches in this view.</div>';
+  }
+  function open(r){
+    $('title').textContent=r.past?'Historical batch':r.lab?'Batch details':'Review required';
+    $('detail').innerHTML=details(r,expired);
+    if(r.lab) $('copy').onclick=async()=>{
+      const text=summary(r),host=$('copyText');
+      try{ await navigator.clipboard.writeText(text); host.textContent='Results copied'; }
+      catch{const box=document.createElement('textarea');box.readOnly=true;box.value=text;host.replaceChildren(box);box.select()}
+    };
+    $('modal').showModal();$('modal').scrollTop=0;
+  }
+  function close(){
+    $('modal').close();$('detail').replaceChildren();
+  }
+  function clear(){
+    close();rows=[];inventory=null;revision=null;$('list').replaceChildren();$('stamp').textContent='';
+    $('groups').replaceChildren();$('options').replaceChildren();$('count').textContent='';
+  }
+  async function refresh(){
+    if(signal.aborted || busy)return;
+    busy=true;$('refresh').disabled=true;$('refresh').textContent='Loading…';
+    const abort=new AbortController(),stop=()=>abort.abort(),timeout=setTimeout(stop,20000);
+    signal.addEventListener('abort',stop,{once:true});
+    try{
+      const {data,error}=await client.rpc('product_tests_read',{p_revision:revision}).abortSignal(abort.signal);
+      if(signal.aborted)return;
+      if(error || !data?.revision) throw error||Error('No data');
+      if(data.revision!==revision){
+        if(!Array.isArray(data.catalog?.rows))throw Error('Invalid data');
+        const batchRows=data.catalog.rows.map((r,i)=>({...r,i,index:searchIndex(r)}));
+        close();rows=batchRows;inventory=data.catalog;revision=data.revision;
+      }
+      lastCheck=Date.now();
+      const overdue=[data.synced,inventory.distru,inventory.nabis].some(d=>!(Date.now()-Date.parse(d)<26*3600000));
+      if(overdue!==expired)close();
+      expired=overdue;
+      $('message').textContent=expired?'Inventory update overdue. Confirm stock before quoting availability.':'';
+      $('stamp').textContent='Distru '+stamp(inventory.distru)+' · Nabis '+stamp(inventory.nabis)+' PT';
+      draw();
+    }catch(e){
+      if(signal.aborted)return;
+      clear();$('message').textContent=e?.code==='42501'?'California access required.':'Could not load testing results. Check your connection and refresh.';
+    }finally{
+      signal.removeEventListener('abort',stop);clearTimeout(timeout);busy=false;
+      if(!signal.aborted){$('refresh').disabled=false;$('refresh').textContent='Refresh'}
+    }
+  }
+  $('query').oninput=()=>{
+    state.group=$('query').value.trim()?'all':'Retail';
+    draw();
+  };
+  $('reset').onclick=()=>{state={...initial};$('query').value='';draw()};
+  $('filter').onclick=()=>{$('options').hidden=!$('options').hidden;$('filter').setAttribute('aria-expanded',String(!$('options').hidden))};
+  root.addEventListener('click',event=>{
+    const b=event.target.closest('button');
+    if(b?.dataset.field){state[b.dataset.field]=b.dataset.val;draw()}
+    if(b?.dataset.open!=null)open(rows[Number(b.dataset.open)]);
+  },{signal});
+  $('close').onclick=close;
+  $('refresh').onclick=refresh;
+  const check=()=>{if(!document.hidden && Date.now()-lastCheck>60000)refresh()};
+  const timer=setInterval(check,600000);
+  document.addEventListener('visibilitychange',check,{signal});
+  window.addEventListener('pageshow',check,{signal});
+  let owner=null;
+  const auth=client.auth.onAuthStateChange((event,session)=>{
+    const id=session?.user?.id;
+    if(event==='SIGNED_OUT' || (owner && owner!==id)) {
+      root.host.controller.abort();
+      root.textContent='Session changed. Reopen Testing & Terps.';
+    } else if(id) owner=id;
+  });
+  function stopView(){clearInterval(timer);auth.data.subscription.unsubscribe()}
+  signal.addEventListener('abort',()=>{stopView();clear()},{once:true});
+  refresh();
+}
+export function mount(host,client){
+  if(!host.isConnected)return;
+  if(!customElements.get('wt-product-tests')){
+    customElements.define('wt-product-tests',class extends HTMLElement{
+      disconnectedCallback(){this.controller?.abort()}
+    });
+  }
+  const view=document.createElement('wt-product-tests');
+  view.controller=new AbortController();
+  host.replaceChildren(view);
+  render(view.attachShadow({mode:'open'}),client,view.controller.signal);
+}

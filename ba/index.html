@@ -229,6 +229,10 @@ if(new URLSearchParams(location.search).get('embed')==='schedule')document.docum
     font-weight:650;padding:9px 0 8px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px}
   .tabbar button .ic{font-size:20px}
   .tabbar button.on{color:var(--accent2)}
+  @media(max-width:430px){
+    .tabbar:has(#tab-terps) button{min-width:0;font-size:clamp(9px,2.55vw,11px)}
+    .tabbar:has(#tab-terps) :is(#tab-loc,#tab-sched){flex:1.23}
+  }
 
   /* modal */
   .backdrop{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:flex-end;
@@ -471,7 +475,7 @@ const state = {
   period: null, periods: [], dispensaries: [],
   baTab: 'home', adminTab: 'dash', adminRegion: 'all', dispOpen: {}, preview: null, gridMode: 'miles', recentPlaces: [],
 };
-const APP_VERSION = '2026-12-14.1';   // shown top-left; bump on each deploy so we can confirm the live build
+const APP_VERSION = '2026-12-17.1';   // shown top-left; bump on each deploy so we can confirm the live build
 const REGIONS = ['CA','FL','NY'];
 // profile types map to role|region: Universal Admin = admin|, {R} Admin = admin|{R}, {R} BA = ba|{R}
 const isRegionalAdmin = ()=> state.profile?.role==='admin' && !!state.profile?.region;   // admin scoped to one state
@@ -1134,6 +1138,10 @@ function render(){
   if(state.loadError) return renderLoadError();
   if(!state.profile) { app.innerHTML = '<div class="loading"><span class="spin"></span> Loading your profile…</div>'; return; }
   if(state.profile.must_change_password) return renderChangePw(true);
+  if(location.hash==='#terps' && fieldTesting()){
+    if(state.profile.role==='admin' && !state.preview) state.adminTab='terps'; else state.baTab='terps';
+    history.replaceState(null,'',location.pathname+location.search);
+  }
   if(state.profile.role === 'admin' && !state.preview) return renderAdmin();
   return renderBA();
 }
@@ -1495,6 +1503,22 @@ function wireRangeControls(rerender){
 function rangeLabel(){ const r=ensureRepRange(); return `${fmtDate(r.start)} – ${fmtDate(r.end)}`; }
 
 /* ═══════════════════════════ BA SURFACE ═══════════════════════════ */
+// Use the signed-in Field profile. Previewing another region must not expose CA product data.
+function fieldTesting(){
+  const p=state.profile;
+  if(!p?.active || p.must_change_password || EMBED) return false;
+  if(p.role==='admin') return (!p.region || p.region==='CA') && (!state.preview || state.preview==='CA');
+  return p.role==='ba' && !p.non_ba && p.region==='CA';
+}
+function openFieldTesting(main){
+  // Detach the previous screen so pending dashboard requests cannot replace this one.
+  const fresh=main.cloneNode(false),slot=document.createElement('section');
+  main.replaceWith(fresh); fresh.append(slot);
+  slot.textContent='Loading testing results…';
+  import('../product-testing.mjs?v=20261217.1').then(({mount})=>mount(slot,supabase)).catch(()=>{
+    slot.textContent='Could not load testing results. Refresh to try again.';
+  });
+}
 function renderBA(){
   app.innerHTML = topbar() + viewSwitcher() + `<main id="main"></main>` + baTabs();
   wireTop(); wireSwitcher();
@@ -1504,6 +1528,11 @@ function renderBA(){
   $('#tab-report').onclick=()=>{state.baTab='report';drawBA();};
   const _ts=$('#tab-sched'); if(_ts) _ts.onclick=()=>{state.baTab='sched';drawBA();};
   $('#tab-loc').onclick =()=>{state.baTab='loc';drawBA();};
+  const tests=$('#tab-terps');
+  if(tests) tests.onclick=async()=>{
+    await flushGrid();
+    if(tests.isConnected && fieldTesting()){state.baTab='terps';drawBA();window.scrollTo(0,0);}
+  };
   drawBA();
 }
 function baTabs(){
@@ -1514,18 +1543,22 @@ function baTabs(){
     <button id="tab-exp"><span class="ic">🧾</span>Expense</button>
     <button id="tab-report" class="${on('report')}"><span class="ic">📊</span>Report</button>
     ${state.scheduleWb?`<button id="tab-sched" class="${on('sched')}"><span class="ic">🗓️</span>Schedule</button>`:''}
+    ${fieldTesting()?`<button id="tab-terps" class="${on('terps')}" aria-label="Testing and Terps"><span class="ic">🧪</span>Terps</button>`:''}
     <button id="tab-loc" class="${on('loc')}"><span class="ic">📍</span>Locations</button>
   </div>`;
 }
 async function drawBA(){
   document.querySelectorAll('.tabbar button').forEach(b=>b.classList.remove('on'));
-  const activeTab = ['home','loc','report','sched'].includes(state.baTab) ? state.baTab : 'home';
+  if(state.baTab==='terps' && !fieldTesting()) state.baTab='home';
+  const activeTab = ['home','loc','report','sched','terps'].includes(state.baTab) ? state.baTab : 'home';
   $(`#tab-${activeTab}`)?.classList.add('on');
   const m=$('#main');
+  if(state.baTab==='terps'){ state._drawSeq=(state._drawSeq||0)+1; return openFieldTesting(m); }
   if(state.baTab==='loc') return drawLocations(m);
   if(state.baTab==='report') return baReport(m);
   if(state.baTab==='sched') return drawSchedule(m);
   await flushGrid();                                  // commit pending grid edits before reading
+  if(!m.isConnected || state.baTab==='terps') return;
   const seq = state._drawSeq = (state._drawSeq||0)+1; // latest render wins
   const myTasksP = myTasksLoad().catch(()=>null);     // read alongside the rest, drawn with the page (no jump)
   m.innerHTML = `<div class="loading"><span class="spin"></span></div>`;
@@ -3602,6 +3635,7 @@ function renderAdmin(){
         <button data-t="dash" class="${state.adminTab==='dash'?'on':''}">Dashboard</button>
         <button data-t="review" class="${state.adminTab==='review'?'on':''}">Review</button>
         ${state.qboCanBook?`<button data-t="payroll" class="${state.adminTab==='payroll'?'on':''}">Payroll</button>`:''}
+        ${fieldTesting()?`<button data-t="terps" class="${state.adminTab==='terps'?'on':''}">Terps</button>`:''}
         <button data-t="report" class="${state.adminTab==='report'?'on':''}">Report</button>
         ${state.scheduleWb?`<button data-t="sched" class="${state.adminTab==='sched'?'on':''}">Schedule</button>`:''}
         <button data-t="settings" class="${state.adminTab==='settings'?'on':''}">Settings</button>
@@ -3627,7 +3661,8 @@ function wireRegionButtons(id, redraw){
 function drawAdmin(){
   const m=$('#main');
   if(isRegionalAdmin()) state.adminRegion = state.profile.region;   // scoped admins can't leave their state
-  if(state.adminTab==='dash') return adminDash(m);
+  if(state.adminTab==='terps' && fieldTesting()) return openFieldTesting(m);
+  if(state.adminTab==='dash' || state.adminTab==='terps') return adminDash(m);
   if(state.adminTab==='review') return adminReview(m);
   if(state.adminTab==='payroll') return state.qboCanBook ? adminPayroll(m) : adminDash(m);   // bookers only
   if(state.adminTab==='report') return adminReport(m);
