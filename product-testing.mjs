@@ -1,4 +1,4 @@
-// A shared read-only component for Sales and Field. Keep all inventory and lab data in memory only.
+// Read-only product testing for Sales. Keep all inventory and lab data in memory only.
 const esc = value => String(value).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const qty = x=>Number(x).toLocaleString('en-US');
 const sum = rows=>rows.reduce((n,x)=>n+x.qty,0);
@@ -7,7 +7,7 @@ const day = date=>new Date(date+'T12:00:00').toLocaleDateString('en-US',{month:'
 const stamp = date=>new Date(date).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const measured = item=>/^\d/.test(item[1]);
 const top = lab=>lab.items.filter(measured).slice(0,3);
-const groups = {Retail:'On hand',Samples:'Samples',History:'History',Review:'Review'};
+const groups = {Retail:'On hand',Samples:'Samples',History:'History',Review:'Results unavailable'};
 const labels = {all:'All results',...groups};
 const norm = value=>String(value).toLowerCase().replace(/α/g,'alpha').replace(/β/g,'beta').replace(/δ/g,'delta')
   .replace(/γ/g,'gamma').replace(/[^a-z0-9]/g,'');
@@ -56,30 +56,84 @@ function stock(r,detail,expired){
   if(r.q)s+=line('Nabis hold',qty(r.q)+' quarantined');
   return `<div class="stock">${s}</div>`;
 }
+const reasonLabels={
+  untested:'Not tested',quarantine:'Quarantined',license:'License mismatch',
+  hold:'Inventory hold',verification:'Unverified records'
+};
+const explanations={
+  untested:'Distru lists this batch as “Not tested.”',
+  quarantine:'Nabis has this batch in quarantine.',
+  license:'The license for this batch in Nabis doesn’t match our distribution license.',
+  hold:'Distru has inventory on hold for testing or quarantine.'
+};
+const verificationNotes={
+  'Receiving package unverified':'We can’t verify which package Nabis received.',
+  'Awaiting Metrc package check':'The package details still need to be confirmed in Metrc.',
+  'No unique passing COA with lab manifest':'We can’t match this batch to a single passing lab report and manifest.',
+  'Test type or size mismatch':'The product type or size differs from the lab report.',
+  'Transfer not confirmed':'We can’t confirm the transfer to Nabis.',
+  'Transfer mismatch':'The transfer records for this package don’t match.',
+  'Multiple inventory records. Verify the SKU and batch':'Multiple inventory records match this product and batch.',
+  'Package status needs review':'The package status could not be verified in Metrc.',
+  'Package identity missing':'The package ID or license could not be verified.',
+  'Historical tag unconfirmed':'The original package tag could not be verified.',
+  'Missing or mixed parent tags':'We can’t trace this package to a single source batch.',
+  'Invalid lineage':'We can’t trace this package back to the tested batch.',
+  'Changed lineage':'The package history has changed since the last check.',
+  'Conflicting package lineage':'The package history points to a different tested batch.',
+  'Different tested source':'The package history points to a different tested batch.',
+  'Conflicting tested batches':'This batch has conflicting lab records.',
+  'Multiple tested batches':'This package matches more than one tested batch.'
+};
+function reasonKey(r){
+  if(Object.hasOwn(reasonLabels,r.reason))return r.reason;
+  // Older snapshots only identify a general hold. Do not infer a test outcome.
+  if(r.note==='Testing or quarantined. Results withheld.')return 'hold';
+  if(r.q && r.note==='Quarantined. Results withheld.')return 'quarantine';
+  return 'verification';
+}
+function explanation(r){
+  const note=(r.note||'').replace(/(?:\. Results withheld\.|\.)$/,'');
+  return explanations[reasonKey(r)] || verificationNotes[note] || note || 'We can’t verify a lab report for this package.';
+}
+const reviewHelp=`<div class="help"><strong>No action needed from Sales or BAs</strong>
+  <p>Operations tracks inventory holds and unverified lab reports here. This status alone doesn’t mean a batch failed testing. The list updates automatically.</p></div>`;
+export function reasonChoices(rows,active){
+  const counts=new Map();
+  for(const r of rows){
+    const key=reasonKey(r);
+    counts.set(key,(counts.get(key)||0)+1);
+  }
+  const options=[['','All reasons',rows.length],...Object.entries(reasonLabels)
+    .filter(([k])=>counts.has(k)).map(([k,v])=>[k,v,counts.get(k)])];
+  return counts.size>1?`<div class="choices" role="group" aria-label="Filter by reason">${choices('reason',options,active)}</div>`:'';
+}
+
 function card(r,expired){
-  const l=r.lab;
+  const l=r.group==='Review'?null:r.lab;
   const result=l?`<div class="panel">
     <div class="total"><strong>${pct(l.total)}</strong>Total terpenes</div>
     <div class="top">${top(l).map(([k,v])=>line(esc(k),pct(v,3))).join('')}</div>
-  </div>`:`<div class="warning">${esc(r.note)}</div>`;
+  </div>`:`<div class="warning">${esc(explanation(r))}</div>`;
   return `<article>
     <button class="card" data-open="${r.i}" aria-label="${esc([r.name,r.fmt,r.b].join(' '))}">
       ${heading(r)}${result}${stock(r,false,expired)}
     </button>
-    <div class="row foot"><button data-open="${r.i}">${l?'Batch details':'Review details'} →</button>
-      ${l?link(l):'<span>Results withheld</span>'}</div>
+    <div class="row foot"><button data-open="${r.i}">Batch details →</button>
+      ${l?link(l):'<span>Results unavailable</span>'}</div>
   </article>`;
 }
 // Keep one row per format and batch. An absent quantity sorts after a reported zero.
 const sortValue={
   az:r=>r.name, batch:r=>r.b, hi:r=>r.lab?.total==null?null:Number(r.lab.total),
-  thc:r=>r.lab?.thc, nabis:r=>!r.past && r.n?Math.max(0,r.n.avail):null,
-  distru:r=>!r.past && r.d.length?sum(r.d):null, last:r=>r.last, new:r=>r.lab?.date
+  thc:r=>r.lab?.thc, last:r=>r.last, new:r=>r.lab?.date,
+  nabis:(r,review)=>!r.past && r.n?Math.max(0,r.n.avail):review && r.q?r.q:null,
+  distru:(r,review)=>!r.past && r.d.length?sum(r.d):review && r.hold.length?sum(r.hold):null
 };
 const descending=key=>!['az','batch'].includes(key);
-export function compareBatches(a,b,key,reverse=false,expired=false){
+export function compareBatches(a,b,key,reverse=false,expired=false,review=false){
   const value=sortValue[key];
-  const x=value(a),y=value(b);
+  const x=value(a,review),y=value(b,review);
   if(!(expired && (key==='nabis'||key==='distru'))){
     if((x==null)!==(y==null))return x==null?1:-1;
     if(x!=null && x!==y){
@@ -91,14 +145,14 @@ export function compareBatches(a,b,key,reverse=false,expired=false){
     ||Number(b.fmt.includes('Jar'))-Number(a.fmt.includes('Jar'))||a.fmt.localeCompare(b.fmt)
     ||(b.lab?.date||'').localeCompare(a.lab?.date||'')||a.b.localeCompare(b.b);
 }
-function quantities(r,expired){
+function quantities(r,expired,review){
   if(r.past)return `<td colspan="2" class="archive">History<small>Last stocked ${day(r.last)}</small></td>`;
   if(expired)return '<td colspan="2" class="notice">Update overdue</td>';
   const n=r.n,d=sum(r.d);
-  let nabis=n?`<b>${qty(Math.max(0,n.avail))}</b><small>${qty(n.qty)} counted</small>`:'';
+  let nabis=n?`<b>${qty(Math.max(0,n.avail))}${review?' available':''}</b><small>${qty(n.qty)} counted</small>`:'';
   if(n?.avail<0)nabis+='<small class="notice">Check allocations</small>';
   if(r.q)nabis+=`<small class="notice">${qty(r.q)} on hold</small>`;
-  let distru=r.d.length?`<b>${qty(d)}</b>`:'';
+  let distru=r.d.length?`<b>${qty(d)}${review?' active':''}</b>`:'';
   if(d && (r.res || r.res==null))distru+=`<small class="notice">${r.res?'Reservations':'Check holds'}</small>`;
   if(r.hold.length)distru+=`<small class="notice">${qty(sum(r.hold))} on hold</small>`;
   return `<td class="num">${nabis||'–'}</td><td class="num">${distru||'–'}</td>`;
@@ -111,11 +165,12 @@ export function batchTable(rows,{group,sort,reverse},expired){
     return `<th scope="col" class="${cls}"${active?' aria-sort="'+(down?'descending':'ascending')+'"':''}>
       <button data-sort="${key}"><span>${label}</span><span aria-hidden="true">${active?(down?'↓':'↑'):'↕'}</span></button></th>`;
   }
-  const labHeads=review?'<th scope="col">Status</th>':
+  const labHeads=review?'<th scope="col" class="reasonTitle">Why results are unavailable</th>':
     header('hi','<span class="wide">Total </span>Terps','num')+'<th scope="col">Top terpene</th><th scope="col">2nd terpene</th><th scope="col">3rd terpene</th>'+header('thc','THC','num');
   const stockHeads=history?header('last','Last in stock')+header('new','COA date'):
     expired?'<th scope="col" colspan="2">Inventory</th>':
-    header('nabis','Nabis<small>Available</small>','num')+header('distru','Distru<small>Active</small>','num');
+    header('nabis',review?'Nabis':'Nabis<small>Available</small>','num')+
+    header('distru',review?'Distru':'Distru<small>Active</small>','num');
   const head=header('az','Product','product')+header('batch','Batch','batch')+labHeads+stockHeads+
     (review?'':'<th scope="col" class="report">Report</th>');
   function row(r){
@@ -126,8 +181,8 @@ export function batchTable(rows,{group,sort,reverse},expired){
     const lab=l?`<td class="num amount">${pct(l.total)}</td>${[0,1,2].map(i=>lead[i]?
       `<td>${esc(lead[i][0])}<small>${pct(lead[i][1],3)}</small></td>`:'<td>–</td>').join('')}
       <td class="num">${l.thc==null?'–':pct(l.thc)}</td>`:
-      `<td class="notice reason" colspan="${review?1:5}">${esc(r.note)}</td>`;
-    const supply=history?`<td class="archive">${day(r.last)}</td><td>${l?.date?day(l.date):'–'}</td>`:quantities(r,expired);
+      `<td class="notice reason" colspan="${review?1:5}">${esc(explanation(r))}</td>`;
+    const supply=history?`<td class="archive">${day(r.last)}</td><td>${l?.date?day(l.date):'–'}</td>`:quantities(r,expired,review);
     const report=review?'':`<td class="report">${l?link(l,'COA','Open COA for batch '+r.b):'–'}</td>`;
     return `<tr data-index="${r.i}">${product}${lab}${supply}${report}</tr>`;
   }
@@ -147,8 +202,8 @@ function trace(r){
   return s?`<details><summary>Metrc tags and manifests</summary><div class="refs">${s}</div></details>`:'';
 }
 function details(r,expired){
-  const l=r.lab;
-  if(!l) return heading(r)+`<p class="warning">${esc(r.note)}</p>`+stock(r,true,expired)+trace(r);
+  const l=r.group==='Review'?null:r.lab;
+  if(!l) return heading(r)+`<p class="warning">${esc(explanation(r))}</p>`+stock(r,true,expired)+reviewHelp+trace(r);
   const quantified=l.items.filter(measured),others=l.items.filter(x=>!measured(x));
   const rows=quantified.map(([k,v,mg])=>`<tr><td>${esc(k)}<div class="bar" style="width:${100*v/quantified[0][1]}%"></div></td><td>${esc(v)}</td><td>${esc(mg)}</td></tr>`).join('');
   const other=others.length?`<details><summary>Other analytes (${others.length})</summary>
@@ -239,6 +294,21 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
   .scroll{scroll-padding-left:135px}.batches .amount{font-size:15px}
 }
 @container (max-width:370px){#layouts svg{display:none}#layouts button{padding:6px}#results #reset{margin-right:3px}.batches .product button{width:101px}}
+#unavailable:not(:empty){margin-top:14px;border:1px solid #363f50;border-radius:12px;padding:14px 16px;background:var(--panel)}
+.help strong{font-size:14px}.help p{margin-top:4px;line-height:1.55}
+#unavailable .choices{margin-top:12px;gap:7px}
+#unavailable button{padding:6px 10px;font-size:12px;border-radius:7px}
+#unavailable button span{background:#ffffff12;padding:1px 5px;border-radius:5px;font-size:12px}
+#detail .help{margin:14px 0;background:var(--panel2);border-radius:10px;padding:12px}
+#detail .help p{margin:4px 0 0}
+.batches .reason{line-height:1.45}.batches .reasonTitle{white-space:normal}
+@container (max-width:500px){
+  #groups{display:grid;grid-template-columns:1fr 1fr}#groups button{text-align:center}
+  #groups button[data-val=all]{grid-column:1/-1}
+  #unavailable:not(:empty){padding:12px}.help p{font-size:12px}.help strong{font-size:13px}
+  #unavailable .choices{gap:5px}#unavailable button{padding:6px 7px}
+  .batches .reason{min-width:clamp(144px,54cqw,210px)}.batches .reasonTitle{max-width:170px}
+}
 `;
 
 function choices(field,options,active){
@@ -251,6 +321,7 @@ function render(root,client,signal){
     <div class="tools"><input type="search" placeholder="Strain, batch, Metrc tag or terpene" aria-label="Search all batches" autocomplete="off" id="query">
       <button id="filter" aria-expanded="false">Filters</button></div>
     <div class="choices" id="groups"></div><div class="filters" id="options" hidden></div>
+    <div id="unavailable"></div>
     <div class="row muted" id="results">
       <span role="status" id="count">Loading batches…</span>
       <div class="row"><button id="reset">Reset</button>
@@ -263,7 +334,7 @@ function render(root,client,signal){
     <div class="grid" id="list"></div>
     <dialog aria-labelledby="title" id="modal"><div class="row sticky"><strong id="title">Batch details</strong><button id="close" aria-label="Close">×</button></div><div id="detail"></div></dialog>`;
   const $=id=>root.getElementById(id);
-  const initial={group:'Retail',place:'',format:'',sort:'az',reverse:false};
+  const initial={group:'Retail',place:'',format:'',sort:'az',reverse:false,reason:''};
   const pref='wtProductTestLayout';
   let layout='table';
   try{if(localStorage.getItem(pref)==='cards')layout='cards'}catch{}
@@ -291,16 +362,21 @@ function render(root,client,signal){
        (state.group==='Review' && ['hi','thc','new'].includes(state.sort))){
       state.sort='az';state.reverse=false;
     }
+    const review=state.group==='Review';
     const filters=[
       ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru']]],
       ['format',[['','All formats'],...Array.from(new Set(rows.map(r=>r.fmt))).sort().map(k=>[k,aliases[k]||k])]],
-      ['sort',[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
+      ['sort',review?[['az','Name A–Z'],['batch','Batch']]:[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
     $('options').innerHTML=filters.map(([k,options])=>`<div class="choices">${choices(k,options,k==='sort' && state.reverse?null:state[k])}</div>`).join('');
     const n=filters.filter(([key])=>state[key]!==initial[key] || (key==='sort' && state.reverse)).length;
     $('filter').textContent='Filters'+(n?' ('+n+')':'');
-    const selected=list.filter(r=>state.group==='all'||state.group===r.group);
-    selected.sort((a,b)=>compareBatches(a,b,state.sort,state.reverse,expired));
-    $('count').textContent=selected.length+' '+(selected.length===1?'batch':'batches')+' · '+labels[state.group];
+    const groupRows=list.filter(r=>state.group==='all'||state.group===r.group);
+    if(!review || (state.reason && !groupRows.some(r=>reasonKey(r)===state.reason)))state.reason='';
+    $('unavailable').innerHTML=review?reviewHelp+reasonChoices(groupRows,state.reason):'';
+    const selected=state.reason?groupRows.filter(r=>reasonKey(r)===state.reason):groupRows;
+    selected.sort((a,b)=>compareBatches(a,b,state.sort,state.reverse,expired,review));
+    const caption=review?reasonLabels[state.reason]:labels[state.group];
+    $('count').textContent=selected.length+' '+(selected.length===1?'batch':'batches')+(caption?' · '+caption:'');
     const previous=preserve && $('list').querySelector('.scroll');
     const left=previous?.scrollLeft,top=previous?.scrollTop;
     $('list').classList.toggle('grid',layout==='cards');
@@ -309,9 +385,9 @@ function render(root,client,signal){
     if(previous)$('list').querySelector('.scroll')?.scrollTo(left,top);
   }
   function open(r){
-    $('title').textContent=r.past?'Historical batch':r.lab?'Batch details':'Review required';
+    $('title').textContent=r.group==='Review'?groups.Review:r.past?'Historical batch':'Batch details';
     $('detail').innerHTML=details(r,expired);
-    if(r.lab) $('copy').onclick=async()=>{
+    if(r.lab && r.group!=='Review') $('copy').onclick=async()=>{
       const text=summary(r),host=$('copyText');
       try{ await navigator.clipboard.writeText(text); host.textContent='Results copied'; }
       catch{const box=document.createElement('textarea');box.readOnly=true;box.value=text;host.replaceChildren(box);box.select()}
@@ -323,7 +399,7 @@ function render(root,client,signal){
   }
   function clear(){
     close();rows=[];inventory=null;revision=null;$('list').replaceChildren();$('stamp').textContent='';
-    $('groups').replaceChildren();$('options').replaceChildren();$('count').textContent='';
+    $('unavailable').replaceChildren();$('groups').replaceChildren();$('options').replaceChildren();$('count').textContent='';
   }
   async function refresh(){
     if(signal.aborted || busy)return;
@@ -373,7 +449,9 @@ function render(root,client,signal){
     }
     if(b?.dataset.field){
       if(b.dataset.field==='sort')state.reverse=false;
-      state[b.dataset.field]=b.dataset.val;draw();return;
+      state[b.dataset.field]=b.dataset.val;draw();
+      if(b.dataset.field==='reason')$('unavailable').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+      return;
     }
     if(b?.dataset.sort){
       state.reverse=state.sort===b.dataset.sort && !state.reverse;

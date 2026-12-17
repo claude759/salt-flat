@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {searchIndex,matches,summary,batchTable,compareBatches} from '../product-testing.mjs';
+import {searchIndex,matches,summary,batchTable,compareBatches,reasonChoices} from '../product-testing.mjs';
 const row={name:'Example',fmt:'3.5g Jar',b:'ABC-123',group:'History',past:true,history:[{path:['TAG000123','TAG000001']}],
   hold:[],d:[],lab:{file:'not-for-copy',date:'2026-01-01',thc:19.1,total:1.234,items:[['β-Pinene','0.6'],['Linalool','0.4'],['α-Ocimene','<LOQ'],['Camphene','ND']]}};
 test('shelf lookup finds prior tags, printed batches and quantified terpenes',()=>{
@@ -51,4 +51,29 @@ test('sorting distinguishes missing stock from zero and sorts by batch or result
   assert.deepEqual(order('hi'),[2,0,1]);
   assert.deepEqual(order('thc'),[0,1,2]);
   assert.match(batchTable([active],{...view,sort:'hi'},false),/aria-sort="descending">\s*<button data-sort="hi"/);
+});
+
+const unavailable={...active,group:'Review',n:null,d:[],lab:null,hold:[{qty:6}],reason:'untested'};
+test('unavailable batches explain their status without inferring test outcomes',()=>{
+  const review={...view,group:'Review'};
+  const rows=[unavailable,{...unavailable,reason:'license'},{...unavailable,reason:'quarantine'}];
+  const html=batchTable(rows,review,false);
+  assert.match(html,/Why results are unavailable.*Not tested.*distribution license.*Nabis has this batch in quarantine/s);
+  assert.doesNotMatch(html,/Results withheld|Review required|failed|drive\.google/);
+  const old=batchTable([{...unavailable,reason:null,note:'Testing or quarantined. Results withheld.'}],view,false);
+  assert.match(old,/on hold for testing or quarantine/);
+  assert.doesNotMatch(old,/Not tested/);
+  const missing=batchTable([{...unavailable,reason:'verification',note:'Receiving package unverified. Results withheld.'}],review,false);
+  assert.match(missing,/verify which package Nabis received/);
+  assert.doesNotMatch(missing,/license/);
+});
+test('reason counts follow the visible batch set and sorting uses the displayed held units',()=>{
+  const more={...unavailable,hold:[{qty:4},{qty:5}]};
+  const choices=reasonChoices([unavailable,more,{...unavailable,reason:'license'}],'license');
+  assert.match(choices,/All reasons<span>3.*Not tested<span>2.*aria-pressed="true">License mismatch<span>1/s);
+  assert.doesNotMatch(choices,/Quarantined/);
+  assert.equal(reasonChoices([unavailable],''),'');
+  assert.ok(compareBatches(more,unavailable,'distru',false,false,true)<0);
+  assert.equal(compareBatches(more,unavailable,'distru'),0);
+  assert.equal(compareBatches(more,unavailable,'distru',false,true,true),0);
 });
