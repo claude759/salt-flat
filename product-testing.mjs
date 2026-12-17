@@ -62,8 +62,14 @@ function stockNote(r,d){
   const a=r.allocation;
   if(d.low==null)return 'Distru’s order and inventory records don’t reconcile. Only the on-hand count is confirmed.';
   if(d.low!==d.high){
-    const units=a.unassigned===1?'1 reserved unit has':qty(a.unassigned)+' reserved units have';
-    return `Distru has <b>${qty(r.skuActive-r.res)} of ${qty(r.skuActive)} available</b> across ${qty(a.batches)} batches. ${units} no batch assigned yet.`;
+    const min=d.count-d.high,max=d.count-d.low;
+    const unit=r.fmt.includes('Jar')?'jar':'unit';
+    const pending=qty(a.unassigned)+' reserved '+unit+(a.unassigned===1?'':'s');
+    const most=max!==r.res || max===1?qty(max):max===2?'both':'all '+qty(max);
+    const left=n=>n===0?'none remain':qty(n)+(n===1?' remains':' remain');
+    return `<b>Why ${interval(min,max)} reserved?</b> Distru hasn’t assigned ${pending} to a batch yet.
+      If this batch supplies ${min?qty(min):'none'}, ${left(d.high)}. If it supplies ${most}, ${left(d.low)}.
+      <span class="stockTotal"><b>${qty(r.skuActive-r.res)} of ${qty(r.skuActive)} available</b> across ${qty(a.batches)} batches.</span>`;
   }
   if(a.held && r.res)return `Distru has ${qty(a.held)} more units of this product on hold. They’re excluded from availability.`;
   return '';
@@ -313,6 +319,7 @@ code{display:block;font:600 14px/1.5 ui-monospace,Menlo,monospace;letter-spacing
 .stock thead th{color:var(--sub);font-weight:500;font-size:12px}.stock tbody th{font-weight:600}
 .stock td:last-child{font-weight:700;color:var(--mint)}.stock b{color:var(--text)}
 .supplyNote{margin-top:8px;font-size:12px;line-height:1.5}
+.stockTotal{display:block;margin-top:5px}
 #detail .stock{margin-top:15px;padding:6px 12px 11px;background:var(--panel2);border-radius:10px}
 #detail .stock table{font-size:14px}#detail .supplyNote{font-size:13px}
 .card .stock table{font-size:12px}.card .stock thead th{font-size:11px}

@@ -85,11 +85,23 @@ test('batch inventory aligns both sources and shows ranges for unassigned orders
   assert.match(html,/On hand.*Reserved.*Available/s);
   assert.match(html,/Nabis<\/th><td>42<\/td><td>13<\/td><td>29<\/td>/);
   assert.match(html,/Distru<\/th><td>15<\/td><td>4–9<\/td><td>6–11<\/td>/);
-  assert.match(html,/11 of 20 available.*3 batches.*9 reserved units have no batch assigned/s);
+  assert.match(html,/Why 4–9 reserved\?.*9 reserved jars.*supplies 4, 11 remain.*supplies all 9, 6 remain.*11 of 20 available.*3 batches/s);
   assert.doesNotMatch(html,/confirm which|SKU/i);
   assert.match(stock(split,false,false),/6–11/);
   assert.match(batchTable([split],view,false),/29<\/b>.*42 on hand.*6–11<\/b>.*15 on hand/s);
   assert.ok(compareBatches(split,{...active,d:[{qty:7}],allocation:{low:7,high:7}},'distru')>0);
+});
+test('reservation explanations use the batch bounds and appear only for ranges',()=>{
+  const split={...active,n:null,res:2,skuActive:7,allocation:{low:1,high:3,batches:2,unassigned:2}};
+  for(const detail of [true,false]){
+    assert.match(stock(split,detail,false),/Why 0–2 reserved\?.*supplies none, 3 remain.*supplies both, 1 remains/s);
+    assert.doesNotMatch(stock(active,detail,false),/Why |supplies/);
+    assert.doesNotMatch(stock(split,detail,true),/Why |supplies/);
+  }
+  const small={...split,fmt:'1g Pre-roll',res:5,allocation:{low:0,high:1,batches:2,unassigned:1}};
+  const html=stock(small,true,false);
+  assert.match(html,/1 reserved unit to a batch.*supplies 2, 1 remains.*supplies 3, none remain/s);
+  assert.doesNotMatch(html,/supplies all|reserved jars/);
 });
 test('availability stays distinct from zero, holds, stale counts and history',()=>{
   assert.match(stock(active,true,false),/Distru<\/th><td>3<\/td><td>1<\/td><td>2<\/td>/);
