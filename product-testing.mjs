@@ -90,7 +90,37 @@ export function stock(r,detail,expired){
   return `<div class="stock">${table}${notes.filter(Boolean).map(note=>`<div class="supplyNote">${note}</div>`).join('')}</div>`;
 }
 
+const labSteps={
+  unsubmitted:['Not submitted','Metrc shows no lab submission.'],
+  manifest:['Transfer created','A lab manifest exists. Receipt is unconfirmed.'],
+  submitted:['Submitted for testing','Metrc shows a test submission.'],
+  received:['Lab received sample','The lab received the sample. No verified report yet.'],
+  recorded:['Test record found','A test record exists. Release or report verification is still pending.'],
+  mixed:['Mixed statuses','Packages in this batch have different testing statuses.']
+};
+function firstSeen(r,cell=false){
+  const t=r.timeline;
+  if(!t?.first)return cell?'–':'';
+  const source=t.source==='distru'?'Distru':'Nabis';
+  const days=(Date.parse(t.asOf)-Date.parse(t.first))/86400000;
+  const age=days===0?'Today':days===1?'1 day ago':days>1?qty(days)+' days ago':'';
+  const when=day(t.first);
+  if(cell)return `${when}<small>${source}${age?' · '+age:''}</small>`;
+  return `<small class="firstDate">First seen in ${source} · ${when}${age?' · '+age:''}</small>`;
+}
+function statusInfo(r,reviewTable=false){
+  const t=r.timeline,dates=[];
+  if(t?.event && t.stage==='received')dates.push('Sample received '+day(t.event));
+  if(t?.event && t.stage==='manifest')dates.push('Manifest created '+day(t.event));
+  if(t?.packaged)dates.push('Metrc package date '+day(t.packaged)+(t.packaged>t.asOf?' (future date)':''));
+  if(t?.manufactured)dates.push('Nabis manufacture date '+day(t.manufactured));
+  const note=dates.length?`<small>${dates.join(' · ')}</small>`:'';
+  const seen=firstSeen(r);
+  return `<span class="statusText">${esc(explanation(r))}${note}${reviewTable?`<span class="narrowDate">${seen}</span>`:seen}</span>`;
+}
+
 const reasonLabels={
+  ...Object.fromEntries(Object.entries(labSteps).map(([k,v])=>[k,v[0]])),
   untested:'Not tested',quarantine:'Quarantined',license:'License mismatch',
   hold:'Inventory hold',verification:'Unverified records'
 };
@@ -120,6 +150,7 @@ const verificationNotes={
   'Multiple tested batches':'This package matches more than one tested batch.'
 };
 function reasonKey(r){
+  if(Object.hasOwn(labSteps,r.timeline?.stage))return r.timeline.stage;
   if(Object.hasOwn(reasonLabels,r.reason))return r.reason;
   // Older snapshots only identify a general hold. Do not infer a test outcome.
   if(r.note==='Testing or quarantined. Results withheld.')return 'hold';
@@ -128,10 +159,10 @@ function reasonKey(r){
 }
 function explanation(r){
   const note=(r.note||'').replace(/(?:\. Results withheld\.|\.)$/,'');
-  return explanations[reasonKey(r)] || verificationNotes[note] || note || 'We can’t verify a lab report for this package.';
+  return labSteps[reasonKey(r)]?.[1] || explanations[reasonKey(r)] || verificationNotes[note] || note || 'We can’t verify a lab report for this package.';
 }
 const reviewHelp=`<div class="help"><strong>No action needed from Sales or BAs</strong>
-  <p>Operations tracks inventory holds and unverified lab reports here. This status alone doesn’t mean a batch failed testing. The list updates automatically.</p></div>`;
+  <p>Operations tracks holds and unverified reports here. A listing alone doesn’t mean a batch failed testing. <b>First seen</b> is the earliest inventory record we have.</p></div>`;
 export function reasonChoices(rows,active){
   const counts=new Map();
   for(const r of rows){
@@ -148,7 +179,7 @@ function card(r,expired){
   const result=l?`<div class="panel">
     <div class="total"><strong>${pct(l.total)}</strong>Total terpenes</div>
     <div class="top">${top(l).map(([k,v])=>line(esc(k),pct(v,3))).join('')}</div>
-  </div>`:`<div class="warning">${esc(explanation(r))}</div>`;
+  </div>`:`<div class="warning">${statusInfo(r)}</div>`;
   return `<article>
     <button class="card" data-open="${r.i}" aria-label="${esc([r.name,r.fmt,r.b].join(' '))}">
       ${heading(r)}${result}${stock(r,false,expired)}
@@ -159,12 +190,12 @@ function card(r,expired){
 }
 // Keep one row per format and batch. An absent quantity sorts after a reported zero.
 const sortValue={
-  az:r=>r.name, batch:r=>r.b, hi:r=>r.lab?.total==null?null:Number(r.lab.total),
+  az:r=>r.name, batch:r=>r.b, seen:r=>r.timeline?.first, hi:r=>r.lab?.total==null?null:Number(r.lab.total),
   thc:r=>r.lab?.thc, last:r=>r.last, new:r=>r.lab?.date,
   nabis:(r,review)=>!r.past && r.n?Math.max(0,r.n.avail):review && r.q?r.q:null,
   distru:(r,review)=>balance(r,'distru')?.low ?? (review && r.hold.length?sum(r.hold):null)
 };
-const descending=key=>!['az','batch'].includes(key);
+const descending=key=>!['az','batch','seen'].includes(key);
 export function compareBatches(a,b,key,reverse=false,expired=false,review=false){
   const value=sortValue[key];
   const x=value(a,review),y=value(b,review);
@@ -202,7 +233,7 @@ export function batchTable(rows,{group,sort,reverse},expired){
     return `<th scope="col" class="${cls}"${active?' aria-sort="'+(down?'descending':'ascending')+'"':''}>
       <button data-sort="${key}"><span>${label}</span><span aria-hidden="true">${active?(down?'↓':'↑'):'↕'}</span></button></th>`;
   }
-  const labHeads=review?'<th scope="col" class="reasonTitle">Why results are unavailable</th>':
+  const labHeads=review?header('seen','First seen','seen')+'<th scope="col" class="reasonTitle">Why results are unavailable</th>':
     header('hi','<span class="wide">Total </span>Terps','num')+'<th scope="col">Top terpene</th><th scope="col">2nd terpene</th><th scope="col">3rd terpene</th>'+header('thc','THC','num');
   const stockHeads=history?header('last','Last in stock')+header('new','COA date'):
     expired?'<th scope="col" colspan="2">Inventory</th>':
@@ -214,11 +245,11 @@ export function batchTable(rows,{group,sort,reverse},expired){
     const l=r.group==='Review'?null:r.lab,lead=l?top(l):[];
     const product=`<th scope="row" class="product"><button data-open="${r.i}" aria-haspopup="dialog" aria-label="${esc([r.name,r.fmt,r.b,'details'].join(' '))}">
       <strong>${esc(r.name)}</strong><small>${esc(r.fmt)}</small><code>${esc(r.b)}</code></button></th>
-      <td class="batch"><code>${esc(r.b)}</code></td>`;
+      <td class="batch"><code>${esc(r.b)}</code></td>${review?`<td class="seen">${firstSeen(r,true)}</td>`:''}`;
     const lab=l?`<td class="num amount">${pct(l.total)}</td>${[0,1,2].map(i=>lead[i]?
       `<td>${esc(lead[i][0])}<small>${pct(lead[i][1],3)}</small></td>`:'<td>–</td>').join('')}
       <td class="num">${l.thc==null?'–':pct(l.thc)}</td>`:
-      `<td class="notice reason" colspan="${review?1:5}">${esc(explanation(r))}</td>`;
+      `<td class="notice reason" colspan="${review?1:5}">${statusInfo(r,review)}</td>`;
     const supply=history?`<td class="archive">${day(r.last)}</td><td>${l?.date?day(l.date):'–'}</td>`:quantities(r,expired,review);
     const report=review?'':`<td class="report">${l?link(l,'COA','Open COA for batch '+r.b):'–'}</td>`;
     return `<tr data-index="${r.i}">${product}${lab}${supply}${report}</tr>`;
@@ -240,7 +271,7 @@ function trace(r){
 }
 function details(r,expired){
   const l=r.group==='Review'?null:r.lab;
-  if(!l) return heading(r)+`<p class="warning">${esc(explanation(r))}</p>`+stock(r,true,expired)+reviewHelp+trace(r);
+  if(!l) return heading(r)+`<p class="warning">${statusInfo(r)}</p>`+stock(r,true,expired)+reviewHelp+trace(r);
   const quantified=l.items.filter(measured),others=l.items.filter(x=>!measured(x));
   const rows=quantified.map(([k,v,mg])=>`<tr><td>${esc(k)}<div class="bar" style="width:${100*v/quantified[0][1]}%"></div></td><td>${esc(v)}</td><td>${esc(mg)}</td></tr>`).join('');
   const other=others.length?`<details><summary>Other analytes (${others.length})</summary>
@@ -339,6 +370,10 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
   .scroll{scroll-padding-left:135px}.batches .amount{font-size:15px}
 }
 @container (max-width:370px){#layouts svg{display:none}#layouts button{padding:6px}#results #reset{margin-right:3px}.batches .product button{width:101px}}
+.statusText,.statusText small{display:block}.statusText small{color:var(--sub);font-size:12px;margin-top:3px;line-height:1.45}
+.statusText .firstDate{color:#cbc2f8}.statusText .narrowDate{display:none}
+.batches .seen{font-variant-numeric:tabular-nums}
+@container(max-width:790px){.batches .seen{display:none}.statusText .narrowDate{display:block}}
 #ranges{font-size:12px;margin:-2px 0 12px}
 #unavailable:not(:empty){margin-top:14px;border:1px solid #363f50;border-radius:12px;padding:14px 16px;background:var(--panel)}
 .help strong{font-size:14px}.help p{margin-top:4px;line-height:1.55}
@@ -405,7 +440,7 @@ function render(root,client,signal){
     if(!term && state.group==='all')state.group='Retail';
     $('groups').innerHTML=choices('group',Object.entries(tabs).map(([g,title])=>[g,title,
       g==='all'?list.length:list.filter(r=>r.group===g).length]),state.group);
-    if((state.sort==='last' && state.group!=='History') ||
+    if((state.sort==='seen' && state.group!=='Review') || (state.sort==='last' && state.group!=='History') ||
        ((expired || state.group==='History') && ['nabis','distru'].includes(state.sort)) ||
        (state.group==='Review' && ['hi','thc','new'].includes(state.sort))){
       state.sort='az';state.reverse=false;
@@ -414,7 +449,7 @@ function render(root,client,signal){
     const filters=[
       ['place',[['','All sources'],['nabis','Nabis'],['available','Nabis available'],['distru','Distru'],['dAvailable','Distru available']]],
       ['format',[['','All formats'],...Array.from(new Set(rows.map(r=>r.fmt))).sort().map(k=>[k,aliases[k]||k])]],
-      ['sort',review?[['az','Name A–Z'],['batch','Batch']]:[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
+      ['sort',review?[['az','Name A–Z'],['batch','Batch'],['seen','Oldest first']]:[['az','Name A–Z'],['hi','Most terps'],['new','Latest COA']]]];
     $('options').innerHTML=filters.map(([k,options])=>`<div class="choices">${choices(k,options,k==='sort' && state.reverse?null:state[k])}</div>`).join('');
     const n=filters.filter(([key])=>state[key]!==initial[key] || (key==='sort' && state.reverse)).length;
     $('filter').textContent='Filters'+(n?' ('+n+')':'');

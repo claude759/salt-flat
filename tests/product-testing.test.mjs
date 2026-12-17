@@ -100,3 +100,24 @@ test('availability stays distinct from zero, holds, stale counts and history',()
   assert.doesNotMatch(stock(active,true,true),/<table|on hand/i);
   assert.doesNotMatch(stock(prior,true,false),/<table|on hand/i);
 });
+
+test('unavailable batches separate first observation from a future package date',()=>{
+  const r={...unavailable,timeline:{source:'distru',first:'2026-05-01',asOf:'2026-05-04',packaged:'2026-05-11',stage:'unsubmitted'}};
+  const html=batchTable([r],{...view,group:'Review',sort:'seen'},false);
+  assert.match(html,/First seen.*May 1, 2026.*Distru · 3 days ago.*no lab submission.*May 11, 2026 \(future date\)/s);
+  assert.doesNotMatch(html,/Lab received|drive\.google|Invalid Date/);
+  const earlier={...unavailable,timeline:{source:'nabis',first:'2026-04-03',asOf:'2026-05-04',manufactured:'2026-03-20'}};
+  assert.ok(compareBatches(earlier,r,'seen')<0);
+  assert.ok(compareBatches(earlier,r,'seen',true)>0);
+  assert.ok(compareBatches(earlier,unavailable,'seen',true)<0);
+  const mixed=batchTable([earlier],{...view,group:'all'},false);
+  assert.match(mixed,/manufacture date Mar 20, 2026.*First seen in Nabis · Apr 3, 2026/s);
+  assert.doesNotMatch(mixed,/future date/);
+});
+test('lab status filters distinguish transfer paperwork, submission and receipt',()=>{
+  const rows=['manifest','submitted','received'].map((stage,i)=>({...unavailable,i,timeline:{stage,event:'2026-04-15'}}));
+  const html=batchTable(rows,{...view,group:'Review'},false);
+  assert.match(html,/Receipt is unconfirmed.*Manifest created Apr 15, 2026.*test submission.*Sample received Apr 15, 2026/s);
+  assert.doesNotMatch(html,/Not tested|drive\.google/);
+  assert.match(reasonChoices(rows,''),/Transfer created.*Submitted for testing.*Lab received sample/s);
+});
