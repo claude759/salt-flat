@@ -246,18 +246,23 @@ say(/<select id="reportSel">[\s\S]*?<option value="billing">[\s\S]*?<\/select>/.
 {
   const cut = (from, to) => { const i = src.indexOf(from), j = src.indexOf(to, i); return i < 0 || j < 0 ? '' : src.slice(i, j); };
   const code = ['const LP_UNIT_COLS', 'const PRODUCTS = ['].map((f, i) => cut(f, ['const PRODUCTS = [', '/* ---- size corrections'][i])).join('\n')
-    + cut('function productFor(lo)', '/* ================= formatting') + cut('function taskRank(lo)', '/* ============ in-app task entry')
+    + cut('const PACK_RE ', 'let rows =') + cut('function productFor(lo)', '/* ================= formatting')
+    + cut('function taskRank(lo)', '/* ============ in-app task entry')
     + cut('const TASK_TYPES = [', 'const NONPACK') + cut('function lpColFor(lo)', '// the last imported sheet day');
   let err = '', o = null;
   try {
     o = vm.runInNewContext(code + `;({ cols: LP_UNIT_COLS, all: LP_ALL_COLS.length, types: TASK_TYPES, map: TASK_TYPES.map(t => lpColFor(t.toLowerCase())),
       ranks: TASK_TYPES.map(t => taskRank(t.toLowerCase())), grams: gramsFor('14g pouch packed (rec)'), small: gramsFor('3.5g pouch packed (void)'),
+      five: TASK_TYPES.filter(t => t.includes('5pk')).map(t => gramsFor(t.toLowerCase())),
+      samples: TASK_TYPES.filter(t => t.includes('budtender')).map(t => gramsFor(t.toLowerCase())),
       day: (d => (lpRecalc(d), d))({ pouch14_pack: 454, pouch14_label: 227 }) })`, {});
   } catch (e) { err = String(e.message); }
   say(!err && JSON.stringify(o.map) === JSON.stringify(o.cols) && o.ranks.every((r, i) => r === i),
     'every task type has its own units column, in the table\'s order' + (err ? ': ' + err : ''));
   say(!err && o.grams === 14 && o.small === 3.5 && o.day.tot_rec_pack === 454 && o.day.lbs_rec_pack === 14 && o.day.lbs_rec_label === 7 && !o.day.tot_void_pack,
     '14g pouches weigh 14 g each and count as rec');
+  say(!err && JSON.stringify(o.five) === '[0.7,3.5,3.5]' && JSON.stringify(o.samples) === '[1.5,1.5]',
+    'Reports weigh five-pack production by stick, both label stages by pack and all samples at 1.5 g');
   const head = cut('<table id="lpTable">', '</thead>'), [r1, r2] = head.split('</tr>');
   const spans = [...(r1 || '').matchAll(/colspan="(\d+)"/g)].map(m => +m[1]), width = spans.reduce((a, b) => a + b, 0) + 2;
   const ends = spans.reduce((a, n) => [...a, (a.at(-1) || 0) + n], []);
@@ -267,6 +272,41 @@ say(/<select id="reportSel">[\s\S]*?<option value="billing">[\s\S]*?<\/select>/.
     && JSON.stringify(sub) === JSON.stringify(ends) && JSON.stringify(body) === JSON.stringify([1, ...ends.slice(0, -1).map(n => n + 1)])
     && (src.match(new RegExp('colspan="' + width + '"', 'g')) || []).length === 2,
     `Labor/Packaging table: ${width} columns in the header, the rows and the group lines`);
+}
+
+// Clocked person-hours are on work dates. Use the page's actual task and shift rules.
+{
+  const code = [src.match(/^const PACK_RE .+$/m)?.[0], src.match(/^const LABEL_RE .+$/m)?.[0],
+    grab(/^function reconcileHours\(/m)].join('\n');
+  const task = (date, lo, hours, people) => ({ date, lo, hours, people });
+  const tasks = [
+    task('2030-01-01', '5pk (.7g) pre-roll produced(rec)', 2, 3),
+    task('2030-01-01', '3.5g jar labeled (void)', 1, 2),
+    task('2030-01-01', 'general packaging activities', 0.5, 2),
+    { ...task('2030-01-01', '3.5g jar packed (rec)', 0, 0), packaged:20 },
+    task('2030-01-02', '1.5g budtender samples (packaged)(rec)', 2, 3),
+    task('2030-01-03', '', 0, 0),
+    task('2030-01-04', '5pk (.7g) pre-roll labeled (pre coa)(rec)', 2, 2),
+    task('2030-01-05', '3.5g jar packed (void)', 2, 1)
+  ];
+  const entries = [
+    { work_date:'2030-01-01', category:'distro', hours:8, people:2 },
+    { work_date:'2030-01-01', hours:2.125, pay_period:'2030-02-01' },
+    { work_date:'2030-01-01', category:'harvest', hours:7 },
+    { work_date:'2030-01-02', hours:4 },
+    { work_date:'2030-01-03', hours:3 },
+    { work_date:'2029-12-31', hours:8 }
+  ];
+  try {
+    const {daily, totals:t, missing} = vm.runInNewContext(code +
+      "\nreconcileHours(tasks, entries, '2030-01-01', '2030-01-04')", {tasks, entries});
+    say(opts.includes('hours') && t.clocked === 17.125 && t.pack === 12 && t.label === 2 && t.other === 1,
+      'Hours reconciliation counts each Distro shift once and multiplies each task by its crew size');
+    say(t.gap === 4.125 && t.excess === 2 && daily.length === 4 && daily[1].noTasks && daily[3].zeroTime,
+      'Daily gaps and overages stay separate, including clock-only days and units without time');
+    say(missing.count === 1 && missing.label === 4 && daily[0].noClock && daily[0].excess == null,
+      'Days without timesheets retain task hours separately from the clock comparison');
+  } catch (e) { say(false, 'Hours reconciliation failed: ' + e.message); }
 }
 
 // 5d. paged loads order by a unique key, so a page boundary cannot skip or repeat a row

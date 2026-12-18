@@ -37,6 +37,10 @@
     padding:6px 16px;border-radius:8px;cursor:pointer}
   .tab.active{background:var(--accent);color:#fff}
   .tab:not(.active):hover{color:var(--text)}
+  @media(max-width:450px){
+    #tabs{max-width:100%;overflow-x:auto;order:1}
+    #tabs .tab{padding-inline:6px;font-size:12px}
+  }
 
   .badge{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
     background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:5px 12px}
@@ -101,6 +105,27 @@
   #costlbRec td:nth-child(2), #costlbVoid td:nth-child(2),
   #costlbRec td:nth-child(6), #costlbVoid td:nth-child(6){border-left:1px solid var(--line)}
   #costlbRec td:last-child, #costlbVoid td:last-child{color:var(--faint)}
+  /* Hours reconciliation */
+  #hoursKpis{grid-template-columns:repeat(5,minmax(0,1fr));margin:14px 0 10px}
+  #hoursKpis .val{font-variant-numeric:tabular-nums}
+  #hoursReport .gap{color:#ffbe69}
+  #hoursReport .excess{color:#ff9b93}
+  #hoursReport .note-line{font-size:13px;color:var(--muted);line-height:1.6;margin:0 2px 10px}
+  #hoursReport .note-line b{color:var(--text)}
+  #hoursReport .toolbar{padding:10px 0}
+  #hoursReport .scroll{max-height:65vh;overflow:auto}
+  #hoursTable th{position:sticky;top:0;z-index:2;color:var(--muted)}
+  #hoursTable td:first-child,#hoursTable th:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
+  #hoursTable th:first-child{z-index:3;background:var(--panel2)}
+  #hoursTable td:last-child,#hoursTable th:last-child{text-align:left}
+  #hoursTable .review{font-size:12px;color:var(--muted)}
+  @media(max-width:850px){
+    #hoursKpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #hoursKpis .kpi:first-child{grid-column:1/-1}
+    #hoursKpis .kpi{padding:10px 12px}
+    #hoursKpis .val{font-size:21px}
+    #hoursTable td,#hoursTable th{padding-inline:9px}
+  }
   tr.mrow{cursor:pointer}
   tr.mrow .chev{display:inline-block;width:14px;color:var(--faint);font-size:10px;transition:transform .15s}
   tr.mrow.open .chev{transform:rotate(90deg)}
@@ -728,6 +753,7 @@
       <label class="key" for="reportSel">Report</label>
       <select id="reportSel">
         <option value="costlb">Labor cost per pound</option>
+        <option value="hours">Hours reconciliation</option>
         <option value="totals">Totals &amp; cost per unit</option>
         <option value="pounds">Units &amp; pounds</option>
         <option value="emphours">Employee hours</option>
@@ -747,7 +773,7 @@
       <div class="card scroll"><table id="costlbRec">
         <thead>
           <tr><th rowspan="2">Month</th><th colspan="4" class="grp">Packaging</th><th colspan="4" class="grp">Labeling</th><th rowspan="2">Total $ / lb</th><th rowspan="2">Pay period</th></tr>
-          <tr><th>Hours</th><th>Pay</th><th>Lbs</th><th>$ / lb</th><th>Hours</th><th>Pay</th><th>Lbs</th><th>$ / lb</th></tr>
+          <tr><th>Task hrs</th><th>Pay</th><th>Lbs</th><th>$ / lb</th><th>Task hrs</th><th>Pay</th><th>Lbs</th><th>$ / lb</th></tr>
         </thead>
         <tbody></tbody>
       </table></div>
@@ -759,8 +785,39 @@
       <div class="card scroll"><table id="costlbVoid">
         <thead>
           <tr><th rowspan="2">Month</th><th colspan="4" class="grp">Packaging</th><th colspan="4" class="grp">Labeling</th><th rowspan="2">Total $ / lb</th><th rowspan="2">Pay period</th></tr>
-          <tr><th>Hours</th><th>Pay</th><th>Lbs</th><th>$ / lb</th><th>Hours</th><th>Pay</th><th>Lbs</th><th>$ / lb</th></tr>
+          <tr><th>Task hrs</th><th>Pay</th><th>Lbs</th><th>$ / lb</th><th>Task hrs</th><th>Pay</th><th>Lbs</th><th>$ / lb</th></tr>
         </thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+
+    <div class="toolbar" data-report="costlb">
+      <button class="btn sm" id="openHours">Reconcile hours</button>
+      <span class="muted">Task hours measure duration. Reconciliation multiplies duration by crew size to compare with timesheets.</span>
+    </div>
+
+    <section data-report="hours" id="hoursReport" hidden>
+      <h2>Hours reconciliation<span class="note rangeNote"></span></h2>
+      <div class="note-line">Distro hours by work date for Rec and Void. Person-hours = task duration × crew size.
+        Other logged hours include prep, general packaging and non-packaging work.</div>
+      <div id="hoursKpis" class="kpis"></div>
+      <div id="hoursBalance" class="note-line"></div>
+      <div id="hoursMissing" class="note-line" hidden></div>
+      <div class="toolbar">
+        <label class="key" for="hoursFilter">Show</label>
+        <select id="hoursFilter">
+          <option value="all">All days</option>
+          <option value="gap">Unaccounted hours</option>
+          <option value="excess">Tasks over clocked hours</option>
+          <option value="noTasks">No tasks</option>
+          <option value="noClock">Missing timesheet</option>
+          <option value="zeroTime">Units without hours</option>
+        </select>
+        <span class="muted" id="hoursCount"></span>
+      </div>
+      <div class="card scroll"><table id="hoursTable" aria-label="Daily person-hours">
+        <thead><tr><th>Work date</th><th>Clocked</th><th>Packaging</th><th>Labeling</th><th>Other logged</th>
+          <th>Unaccounted</th><th>Excess task hrs</th><th>Review</th></tr></thead>
         <tbody></tbody>
       </table></div>
     </section>
@@ -832,7 +889,8 @@
     </section>
 
     <footer id="repFooter">
-      Pounds use per-product unit weights — 3.5g for jars, pouches, budtender samples &amp; 5-packs (5 × 0.7g); 14g for 14g pouches; 1.5g for 1.5g pre-rolls; 1g for 1g pre-rolls · 454g per lb.<br>
+      Five-pack production counts individual 0.7 g pre-rolls. Each five-pack label counts as 3.5 g. Budtender samples weigh 1.5 g each.
+      Jars, pouches and other pre-rolls use their listed weights. One pound equals 454 g in these reports.<br>
       Cost per pound: Packaging $/lb = packaging pay ÷ lbs packaged that month; Labeling $/lb = labeling pay ÷ lbs labeled that month; Total $/lb = the two rates added.<br>
       Rows marked * were logged as "1.5g pre-roll" in the sheet but are shown at their true 1g size per the Apr–Jul daily-log emails (the mixed 4/28 batch is split 475 × 1g / 477 × 1.5g, hours &amp; cost pro-rata).
     </footer>
@@ -972,10 +1030,10 @@ const PRODUCTS = [
   {name:'3.5g Jar',           match:'3.5g jar',           grams:3.5},
   {name:'3.5g Pouch',         match:'3.5g pouch',         grams:3.5},
   {name:'14g Pouch',          match:'14g pouch',          grams:14},
-  {name:'Budtender Samples',  match:'budtender samples',  grams:3.5},
+  {name:'Budtender Samples',  match:'budtender samples',  grams:1.5},
   {name:'1.5g Pre-roll',      match:'1.5g pre-roll',      grams:1.5},
   {name:'1g Pre-roll',        match:'1g pre-roll',        grams:1},
-  {name:'5pk .7g Pre-roll',   match:'5pk',                grams:3.5},
+  {name:'5pk .7g Pre-roll',   match:'5pk',                grams:3.5, productionGrams:0.7},
 ];
 
 /* ---- size corrections ----
@@ -1033,7 +1091,9 @@ let rows = [];        // historical rows (labor_history, frozen at 2026-07-08)
 
 function productFor(lo){ return PRODUCTS.find(p => lo.includes(p.match)) || null; }
 function gramsFor(lo){
-  const p = productFor(lo); if (p) return p.grams;
+  // The task determines the unit even when a count is in the wrong column.
+  const p = productFor(lo);
+  if (p) return p.productionGrams && PACK_RE.test(lo) && !lo.includes('label') ? p.productionGrams : p.grams;
   const m = lo.match(/(\d+(?:\.\d+)?)\s*g\b/); return m ? +m[1] : 3.5;
 }
 
@@ -1084,7 +1144,10 @@ document.getElementById('tabs').addEventListener('click', e => {
   document.getElementById('view-timesheets').hidden = btn.dataset.tab !== 'timesheets';
   window.scrollTo(0, 0);
   if (btn.dataset.tab === 'laborpack') lpSyncHeaderOffset();
-  if (btn.dataset.tab === 'reports') renderBillingIfVisible();   // pick up shift edits made on other tabs
+  if (btn.dataset.tab === 'reports'){
+    renderBillingIfVisible();
+    refreshHoursIfVisible();   // pick up shift edits made on other tabs
+  }
 });
 
 /* ================= Timesheets (native port of the Distro Hours app) =========
@@ -3535,7 +3598,7 @@ async function refetch(kind){
       const old = shiftDirty.get(s.id);
       if (old){ for (const f of old._dirty) if (f in old) s[f] = old[f]; s._dirty = old._dirty; s._retries = old._retries; }
     }
-    renderCombined(); renderTimesheets(); renderBillingIfVisible();
+    renderCombined(); renderTimesheets(); renderBillingIfVisible(); refreshHoursIfVisible();
   } else if (kind === 'notes'){
     if (notesDirtyNow()){ queueRefetch(kind); return; }
     const { data, error } = await fetchAll('packaging_notes');
@@ -4140,6 +4203,10 @@ const PRESETS = [
   {id:'all', label:'All time', range(){
     // the frozen history AND every task day logged since (11/23: it read only the history, so it stopped at 7/7)
     const ds = effectiveRows().map(r => r.date).filter(Boolean);
+    // Include clock-only days in reconciliation without moving the cost report's cutoff.
+    if (reportSel.value === 'hours'){
+      for (const t of tsEntries) if (t.work_date && (t.category || 'distro') === 'distro') ds.push(t.work_date);
+    }
     if (!ds.length) return [todayISO(), todayISO()];
     return [ds.reduce((a,b)=>a<b?a:b), ds.reduce((a,b)=>a>b?a:b)];
   }},
@@ -4181,13 +4248,19 @@ function marketTotals(sel, filter){
 
 /* ================= reports render ================= */
 const reportSel = document.getElementById('reportSel');
+document.getElementById('openHours').onclick = () => { reportSel.value = 'hours'; reportSel.onchange(); };
+function refreshHoursIfVisible(){
+  if (reportSel.value === 'hours' && !document.getElementById('view-reports').hidden) renderReports();
+}
 reportSel.onchange = () => {
+  const wasHours = !document.getElementById('hoursReport').hidden;
   document.querySelectorAll('#view-reports [data-report]').forEach(el => el.hidden = el.dataset.report !== reportSel.value);
   // Labor billing picks its own pay period, so the shared date range and the
   // pounds footnotes step aside while it is open
   const billing = reportSel.value === 'billing';
   document.getElementById('repRange').hidden = billing;
-  document.getElementById('repFooter').hidden = billing;
+  document.getElementById('repFooter').hidden = billing || reportSel.value === 'hours';
+  if (wasHours || reportSel.value === 'hours') renderReports();
   renderBillingIfVisible();
 };
 
@@ -4330,11 +4403,100 @@ document.querySelector('#taskTable tbody').addEventListener('click', e => {
   td.closest('tr').insertAdjacentHTML('afterend', stageDetailHTML(k, stageCells.get(k) || []));
 });
 
+// Distro shifts already hold individual hours. A task duration covers the whole crew.
+// Compare by work date so an overage cannot cancel a gap on another day.
+function reconcileHours(tasks, entries, start, end){
+  const days = new Map();
+  function day(date){
+    if (!days.has(date)) days.set(date, {
+      date, clocked:0, pack:0, label:0, other:0, noClock:true, noTasks:true, zeroTime:false
+    });
+    return days.get(date);
+  }
+  for (const t of entries){
+    if ((t.category || 'distro') !== 'distro' || !t.work_date || t.work_date < start || t.work_date > end) continue;
+    const d = day(t.work_date);
+    d.noClock = false;
+    d.clocked += +t.hours || 0;
+  }
+  for (const r of tasks){
+    if (!r.date || r.date < start || r.date > end) continue;
+    const hours = (r.hours || 0) * (r.people || 0);
+    const units = r.packaged > 0 || r.labeled > 0;
+    if (!r.lo.trim() && !hours && !units) continue;  // empty task editor row
+    const d = day(r.date);
+    d.noTasks = false;
+    if (units && !hours) d.zeroTime = true;
+    if (LABEL_RE.test(r.lo)) d.label += hours;
+    else if (PACK_RE.test(r.lo)) d.pack += hours;
+    else d.other += hours;
+  }
+  const daily = [...days.values()].sort((a,b) => b.date.localeCompare(a.date));
+  const totals = {clocked:0, pack:0, label:0, other:0, gap:0, excess:0};
+  const missing = {count:0, pack:0, label:0, other:0};
+  for (const d of daily){
+    if (d.noClock){
+      missing.count++;
+      missing.pack += d.pack; missing.label += d.label; missing.other += d.other;
+      continue;
+    }
+    // Keep fractional shift hours until display. Drop only floating-point noise.
+    const diff = +(d.clocked - d.pack - d.label - d.other).toFixed(6);
+    d.gap = Math.max(0, diff);
+    d.excess = Math.max(0, -diff);
+    for (const k in totals) totals[k] += d[k];
+  }
+  return {daily, totals, missing};
+}
+
+const hoursFilter = document.getElementById('hoursFilter');
+hoursFilter.onchange = () => renderHours(inRange());
+function renderHours(sel){
+  const {daily, totals:t, missing:m} = reconcileHours(sel, tsEntries, startEl.value || '0000', endEl.value || '9999');
+  const dayCount = n => n + (n === 1 ? ' day' : ' days');
+  const counted = daily.length - m.count;
+  const cards = [
+    ['Clocked', t.clocked, dayCount(counted) + ' with timesheets'],
+    ['Packaging', t.pack, 'Packed or produced'],
+    ['Labeling', t.label, 'All labeling stages'],
+    ['Other logged', t.other, 'Remaining tasks'],
+    ['Unaccounted', t.gap, 'Sum of daily gaps']
+  ];
+  document.getElementById('hoursKpis').innerHTML = cards.map(([label, value, sub]) =>
+    `<div class="kpi"><div class="lbl">${label}</div><div class="val${value && label === 'Unaccounted' ? ' gap' : ''}">${counted ? fH2(value) : '–'}</div><div class="sub">${sub}</div></div>`).join('');
+  const balance = document.getElementById('hoursBalance');
+  const net = +(t.gap - t.excess).toFixed(6);
+  balance.innerHTML = counted
+    ? `<b>${fH2(t.pack + t.label + t.other)} h</b> logged across all tasks · <b>${fH2(t.gap)} h</b> unaccounted − <b>${fH2(t.excess)} h</b> in excess task hours = <b>${fH2(net)} h</b> net gap (clocked minus logged)`
+    : daily.length ? 'No Distro timesheets in this range. Task hours appear below.' : 'No timesheets or tasks in this range.';
+  const missing = document.getElementById('hoursMissing');
+  missing.hidden = !m.count;
+  missing.innerHTML = `<span class="gap">${dayCount(m.count)} without timesheets</span> excluded from the totals above · ${fH2(m.pack)} h packaging · ${fH2(m.label)} h labeling · ${fH2(m.other)} h other`;
+  const shown = daily.filter(d => hoursFilter.value === 'all' || d[hoursFilter.value]);
+  document.getElementById('hoursCount').textContent = `${shown.length} of ${dayCount(daily.length)} · Totals cover the selected date range`;
+  const fmt = n => n.toLocaleString('en-US',{minimumFractionDigits:2, maximumFractionDigits:3});
+  document.querySelector('#hoursTable tbody').innerHTML = shown.map(d => {
+    const flags = [];
+    if (d.noClock) flags.push('Missing timesheet');
+    if (d.noTasks) flags.push('No tasks');
+    if (d.zeroTime) flags.push('Units without hours');
+    return `<tr><td class="rowlbl">${fDate(d.date)}</td><td>${d.noClock ? '–' : fmt(d.clocked)}</td>
+      <td>${fmt(d.pack)}</td><td>${fmt(d.label)}</td><td>${fmt(d.other)}</td>
+      <td class="${d.gap ? 'gap' : 'muted'}">${d.noClock ? '–' : fmt(d.gap)}</td>
+      <td class="${d.excess ? 'excess' : 'muted'}">${d.noClock ? '–' : fmt(d.excess)}</td>
+      <td class="review">${flags.join(' · ')}</td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="empty">No matching days</td></tr>';
+}
+
 function renderReports(){
+  if (document.querySelector('#presets .chip.active[data-id="all"]')){
+    [startEl.value, endEl.value] = PRESETS.find(p => p.id === 'all').range();
+  }
   const sel = inRange();
   const s = startEl.value, e = endEl.value;
   document.querySelectorAll('.rangeNote').forEach(el => el.textContent = s && e ? `${fDate(s)} \u2013 ${fDate(e)}` : '');
   renderCostLb(sel);
+  if (reportSel.value === 'hours') renderHours(sel);
 
   // KPIs
   const totHours = sum(sel, r => r.hours);
@@ -4440,7 +4602,8 @@ function renderReports(){
       if (!g.length) continue;
       const packedUnits = sum(g, r => r.packaged), labeledUnits = sum(g, r => r.labeled);
       const cost = sum(g, r => r.cost);
-      const packedLbs = packedUnits * p.grams / LB, labeledLbs = labeledUnits * p.grams / LB;
+      const packedLbs = sum(g, r => r.packaged * gramsFor(r.lo) / LB);
+      const labeledLbs = sum(g, r => r.labeled * gramsFor(r.lo) / LB);
       if (!(packedUnits || labeledUnits || cost)) continue;
       prodRows.push({market, name:p.name, units:packedUnits+labeledUnits, cost, packedLbs, labeledLbs,
         cpl:(packedLbs+labeledLbs) ? cost/(packedLbs+labeledLbs) : 0});
