@@ -27,6 +27,8 @@ declare
   adm boolean;
   vs  text[];
   me  jsonb := public.crew_me();
+  worked jsonb;
+  corrections jsonb;
 begin
   if not is_staff() then raise exception 'not_allowed'; end if;
   em := coalesce(em, '');
@@ -40,22 +42,41 @@ begin
    where adm or exists (select 1 from ts_view_grants g join ts_access a on lower(a.email) = lower(g.email) and a.active
                          where lower(g.email) = em and g.view_id = v.view_id);
   if cardinality(vs) = 0 then
-    return jsonb_build_object('views', '[]'::jsonb, 'rows', '[]'::jsonb, 'periods', '[]'::jsonb,
+    return jsonb_build_object('views', '[]'::jsonb, 'rows', '[]'::jsonb, 'corrections', '[]'::jsonb, 'periods', '[]'::jsonb,
                               'me', jsonb_build_object('can_enter', false, 'can_approve', false));
   end if;
+  -- Keep work-date rows unchanged. A separate summary can show a prior shift
+  -- in its assigned pay period without adding it to hours worked that week.
+  -- Both arrays use the same field list. Never expose notes or pay here.
+  with eligible as (
+    select s.*, public.crew_row_period(s) as assigned,
+           (coalesce(s.pay_period > s.work_date, false) or coalesce(s.note,'') ilike '%[missed]%')
+             and coalesce(s.note,'') not ilike '%[missed review]%' as corrected
+      from distro_shifts s
+     where s.company <> 'WTNY' and public.crew_row_is_crew(s)
+       and (s.work_date between p_from and p_to
+            or s.pay_period between public.ca_period_start(p_from) and p_to
+            or (s.work_date between public.ca_period_start(p_from) and public.ca_period_start(p_to) + 13
+                and s.note ilike '%[missed]%'))
+  ), lines as (
+    select s.work_date,s.last,s.first,s.clock_in,s.id,s.assigned,s.corrected,
+           jsonb_build_object('id', s.id, 'work_date', s.work_date, 'first', s.first, 'last', s.last, 'team', s.team,
+             'site', s.company, 'category', s.category,
+             'clock_in', to_char(s.clock_in, 'HH24:MI'), 'clock_out', to_char(s.clock_out, 'HH24:MI'),
+             'break_minutes', s.break_minutes, 'hours', s.hours, 'people', s.people, 'period', s.assigned,
+             'correction', s.corrected) as item
+      from eligible s
+  )
+  select jsonb_agg(item order by work_date,last,first,clock_in,id) filter (where work_date between p_from and p_to),
+         jsonb_agg(item order by assigned,work_date,last,first,clock_in,id)
+           filter (where corrected and assigned between public.ca_period_start(p_from) and p_to)
+    into worked, corrections from lines;
   return jsonb_build_object(
     'views', to_jsonb(vs),
     'me', jsonb_build_object('can_enter', coalesce((me ->> 'can_enter')::boolean, false),
                              'can_approve', coalesce((me ->> 'can_approve')::boolean, false)),
-    'rows', coalesce((
-      select jsonb_agg(jsonb_build_object(
-               'id', s.id, 'work_date', s.work_date, 'first', s.first, 'last', s.last, 'team', s.team,
-               'site', s.company, 'category', s.category,
-               'clock_in', to_char(s.clock_in, 'HH24:MI'), 'clock_out', to_char(s.clock_out, 'HH24:MI'),
-               'break_minutes', s.break_minutes, 'hours', s.hours, 'people', s.people, 'period', public.crew_row_period(s))
-             order by s.work_date, s.last, s.first, s.clock_in)
-        from distro_shifts s
-       where s.work_date between p_from and p_to and public.crew_row_is_crew(s) and s.company <> 'WTNY'), '[]'::jsonb),
+    'rows', coalesce(worked, '[]'::jsonb),
+    'corrections', coalesce(corrections, '[]'::jsonb),
     'periods', coalesce((
       select jsonb_agg(jsonb_build_object('pay_period', c.pay_period, 'status', c.status,
                                           'submitted_at', c.submitted_at, 'approved_at', c.approved_at)

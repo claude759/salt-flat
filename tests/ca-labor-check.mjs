@@ -70,6 +70,30 @@ function grab(startRe) {
   return null;
 }
 
+// Posted corrections use the same visible label in Combined (including print) and both shift logs.
+{
+  const ctx = vm.createContext({
+    PERIOD_ANCHOR:'2026-07-04', PERIOD_LEN:14, esc:String, isGustoPaidRow:s=>s.gusto,
+  });
+  const fns = ['periodStartOf','fPeriodShort','fDayMDY','crewCorrectionMark'];
+  vm.runInContext(fns.map(name => grab(new RegExp('^function '+name+'[(]', 'm'))).join('\n')
+    + '\n' + src.match(/^const effPeriodStart = .*$/m)[0], ctx);
+  const mark = ctx.crewCorrectionMark;
+  const carry = {work_date:'2026-11-20', pay_period:'2026-12-05'};
+  const regular = {work_date:'2026-12-08', pay_period:null};
+  const explicit = mark({...regular, note:'[Missed] [crew pay] private'});
+  say(mark(carry).cls==='correction' && mark(carry).html.includes('Worked 11/20/26')
+    && [mark(carry), explicit].every(m=>m.html.includes('<b>Correction</b>Pay period<br>Dec 5–18') && !m.html.includes('private')),
+    'carried and same-period missed crew shifts show Correction and the assigned period without leaking notes');
+  say(!mark(regular).html && !mark({...regular, pay_period:'2026-12-05'}).html
+    && !mark({...carry, note:'[Missed review]'}).html && !mark({...regular, note:'[crew pay]'}).html
+    && mark({...carry,gusto:true}).cls==='carried',
+    'ordinary crew rows, review flags and Gusto rows do not receive a crew correction badge');
+  say(['renderCompare','renderTsLog','renderHarvestLog'].every(name=>grab(new RegExp('^function '+name+'[(]', 'm')).includes('crewCorrectionMark(s)'))
+    && /@media print[\s\S]*\.cmp-table \.correction-tag b\{[^}]*border:1pt solid #000/.test(src),
+    'Combined and both logs render correction badges, with a black outline on paper');
+}
+
 // The upload and notes cards share the warning. A past date alone is normal
 // during the weekend submission window, and a carry is always opt-in.
 {

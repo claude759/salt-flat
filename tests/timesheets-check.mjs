@@ -5153,6 +5153,58 @@ check('crew lines not on Gusto on the page: read with the days (never throws), o
   ok(sql && /security definer/.test(sql) && /grant execute on function public\.crew_board\(date, date\) to authenticated/.test(sql) && /revoke all on function public\.crew_board\(date, date\) from public, anon/.test(sql), 'crew_board: definer, signed-in only');
   ok(!/'rate'|'total'/.test(sql) && /public\.crew_row_is_crew\(s\)/.test(sql) && !/@wizardtrees\.com/.test(sql), 'no pay, the crew rule, no addresses in the file');
 });
+await acheck('crew corrections follow the assigned pay period without copying hours into work-date totals', async () => {
+  const carry = { id: 1, first: 'Test <Alpha>', work_date: '2026-11-20', period: '2026-12-05', hours: 4.25,
+    category: 'harvest', site: 'Site A', note: 'private-note', rate: 'private-rate', correction: true };
+  const marked = { ...carry, id: 2, first: 'Test Beta', work_date: '2026-12-11', hours: 3 };
+  const regular = { ...marked, id: 3, first: 'Test Gamma', hours: 2, correction: false };
+  const data = { rows: [regular, marked], corrections: [carry, marked], views: ['crew'], me: { can_enter: true } };
+  const NG = { rows: new Map(), periods: new Map(), corrections: new Map(), fetched: [] };
+  const S = { from: '2026-12-05', to: '2026-12-18', region: 'CA', view: 'crew', work: 'all' };
+  const run = new Function('C', 'h', 'sb', 'NG', 'S', 'INAPP', 'DEMO', 'activeView', 'workNow', 'crewCovered', 'crewSize',
+    ['crewOn', 'crewShown', 'crewPeriodOverlaps', 'crewCorrectionsShown', 'crewCorrectionsHTML', 'crewCorrectionMark',
+      'mergeRanges', 'fetchCrewBoard', 'isSetupError'].map(appFn).join('\n') +
+    '\nreturn { fetchCrewBoard, crewShown, crewCorrectionMark, html: () => crewCorrectionsHTML(crewCorrectionsShown()).html || "" };');
+  const make = embedded => run(C, C.h, { rpc: async () => ({ data }) }, NG, S, embedded, false, () => ({ id: S.view }),
+    () => S.work, (from, to) => NG.fetched.some(f => f.from <= from && f.to >= to), () => '');
+  const api = make(false);
+  await api.fetchCrewBoard(S.from, S.to);
+  const html = api.html();
+  for (const label of ['Crew corrections · 2', 'Included in crew hours for Dec 5 - Dec 18, 2026', 'Worked Nov 20, 2026',
+    '4h 15m', 'Test &lt;Alpha&gt;', 'Test Beta', 'href="crew-hours.html?period=2026-12-05#corrections"']) ok(html.includes(label), label);
+  ok(!/private-|<Alpha>|Gamma|\bpaid\b|data-act/i.test(html), 'escaped names, no pay, edits or unrelated rows');
+  eq(NG.corrections.size, 2, 'deduplicate the same shift across arrays');
+  eq(C.crewTotals(api.crewShown()).worked_min, 300, 'only hours worked in this range');
+  ok(!api.crewCorrectionMark(NG.rows.get('3')) && api.crewCorrectionMark(NG.rows.get('2')).html.includes('Correction'), 'mark only corrections');
+  for (const fn of ['crewTr', 'crewCard', 'crewPeopleCards']) ok(appFn(fn).includes('crewCorrectionMark(l)'), fn);
+  ok(appFn('renderCrewBar').includes('crewCorrectionsHTML(corrections)'), 'on the crew bar');
+  ok(!make(true).html().includes('href='), 'embedded page never links out');
+  NG.me = {};
+  ok(api.html().includes('Crew corrections') && !api.html().includes('href='), 'read-only crew access');
+  NG.me = { can_approve: true };
+  ok(api.html().includes('#corrections'), 'approver link');
+  for (const override of [{ region: 'NY' }, { view: 'other' }, { viewer: {} }, { q: 'nobody' }, { flaggedOnly: true },
+    { work: 'pack' }, { work: 'deleaf', site: 'Site B' }, { to: '2026-12-19' }]) {
+    const before = { ...S };
+    Object.assign(S, override);
+    eq(api.html(), '', JSON.stringify(override));
+    for (const key of Object.keys(override)) S[key] = before[key];
+  }
+  S.q = 'alpha';
+  ok(api.html().includes('Crew corrections · 1') && !api.crewShown().length, 'carry searchable independently');
+  S.q = '';
+  data.rows = [carry]; data.corrections = [];
+  await api.fetchCrewBoard('2026-11-20', '2026-12-04');
+  S.from = '2026-11-20'; S.to = '2026-12-04';
+  eq(api.html(), '', 'the previous period does not receive the summary');
+  eq(C.crewTotals(api.crewShown()).worked_min, 255, 'one original shift only');
+  ok(api.crewCorrectionMark(api.crewShown()[0]).html.includes('Dec 5 - Dec 18, 2026'), 'original card identifies assigned period');
+  S.from = S.to = '2026-12-18';
+  ok(api.html().includes('Crew corrections · 2'), 'partial period overlap');
+  data.rows = [];
+  await api.fetchCrewBoard(S.from, S.to);
+  eq(api.html(), '', 'refreshing an assigned period clears removed corrections');
+});
 // Open crew review items live outside the date-filtered board. Only synthetic data enters these stand-ins.
 function crewReviewFixture(options = {}) {
   const calls = [], dom = { hoursLink: { hidden: true }, menuHours: { hidden: true }, crewReview: { hidden: true } };

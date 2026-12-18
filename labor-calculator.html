@@ -297,8 +297,16 @@
   /* last resort: clip rather than let a cell paint over its neighbour */
   .cmp-table:not(.cmp-simple) td,.cmp-table:not(.cmp-simple) th{overflow:hidden;text-overflow:ellipsis}
   .cmp-table .cbadge{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
-  /* the carried tag gets its own line instead of forcing Date 50px wider */
+  /* Keep the pay period in the Date cell, including in the narrow printed table. */
   .cmp-table td .misstag{display:block;width:fit-content;margin:2px 0 0}
+  .correction-tag{display:block;width:fit-content;max-width:100%;margin:3px 0 0;white-space:normal;
+    font-size:11px;font-weight:600;line-height:1.25}
+  .correction-tag b{display:block;width:fit-content;margin-bottom:2px;border-radius:4px;padding:2px 5px;
+    font-size:12px;font-weight:800;background:#6ee1c0;color:#08362e}
+  @media screen{
+    .cmp-table tr.correction:not(.overlap) td,#tsTable tr.correction:not(.overlap) td{background:rgba(59,208,165,.10)}
+    .cmp-table tr.correction td:first-child,#tsTable tr.correction td:first-child{box-shadow:inset 4px 0 0 #60dab6}
+  }
   .cmp-printhead{display:none}
 
   /* ---- Print / Save-as-PDF for the Combined page --------------------------
@@ -351,6 +359,8 @@
     .cmp-table tr.carried td:first-child{ box-shadow:none !important }
     .cmp-table .misstag{ background:none !important; color:#000 !important; border:0.5pt solid #000;
       font-size:7.5pt !important; padding:0 3pt }
+    .cmp-table .correction-tag{ font-size:8pt; color:#000 }
+    .cmp-table .correction-tag b{ font-size:8.5pt; background:none; color:#000; border:1pt solid #000; padding:1pt 2pt }
     /* the Gusto tag stays on paper: it is what keeps a Gusto line from being paid as crew */
     #ts-compare .gtag{ background:none !important; color:#000 !important; border:0.5pt solid #000;
       font-size:7.5pt !important; padding:0 3pt }
@@ -1179,6 +1189,17 @@ function fPeriodShort(startISO){
   const s = new Date(startISO+'T00:00'), e = new Date(s.getTime()+(PERIOD_LEN-1)*86400000);
   const mo = d => d.toLocaleDateString('en-US',{month:'short'});
   return mo(s)+' '+s.getDate()+'–'+(s.getMonth()===e.getMonth() ? '' : mo(e)+' ')+e.getDate();
+}
+// Only posted crew corrections get the teal label. Keep Gusto's separate missed marker.
+function crewCorrectionMark(s){
+  const carried = s.pay_period > s.work_date;
+  if (!s.work_date || /\[missed review\]/i.test(s.note || '') || (!carried && !/\[missed\]/i.test(s.note || '')))
+    return {cls:'', html:''};
+  if (isGustoPaidRow(s))
+    return {cls:'carried', html:'<span class="misstag">'+(carried ? 'Missed · carried forward' : 'Missed · included here')+'</span>'};
+  const period = fPeriodShort(effPeriodStart(s));
+  const title = 'Worked '+fDayMDY(s.work_date)+' · Pay period '+period;
+  return {cls:'correction', html:'<span class="correction-tag" title="'+esc(title)+'"><b>Correction</b>Pay period<br>'+esc(period)+'</span>'};
 }
 // on the upload/review card: does this work-date get carried into the current
 // period because the sheet was missed last payroll? (only when "current" is picked)
@@ -2195,12 +2216,10 @@ function renderCompare(){
       html += '<table class="cmp-table"><thead><tr><th>Date</th><th class="ctype">Type</th><th>Company</th><th>Team / Task</th>'
         + '<th class="ctr">In</th><th class="ctr">Out</th><th class="num">Hours</th><th class="num">Rate</th><th class="num">Total</th><th>Source</th><th></th></tr></thead><tbody>';
       for (const s of list){
-        const nat = periodStartOf(s.work_date), carried = nat && effPeriodStart(s) > nat;
-        const cls = [overlapIds.has(s.id) ? 'overlap' : '', carried ? 'carried' : ''].filter(Boolean).join(' ');
+        const mark = crewCorrectionMark(s);
+        const cls = [overlapIds.has(s.id) ? 'overlap' : '', mark.cls].filter(Boolean).join(' ');
         html += '<tr data-id="' + s.id + '"' + (cls ? ' class="' + cls + '"' : '') + '>'
-          + '<td>' + esc(fDayMDY(s.work_date))
-          + (carried ? ' <span class="misstag" title="Worked ' + esc(fPeriodShort(nat)) + ', assigned to this period">Missed · carried forward</span>'
-            : /\[missed\]/i.test(s.note || '') ? ' <span class="misstag">Missed · included here</span>' : '')
+          + '<td>' + esc(fDayMDY(s.work_date)) + mark.html
           + '</td><td class="ctype">' + badge(s) + '</td>'
           + '<td>' + esc(s.company || '') + '</td><td>' + esc(s.team || p.team || '') + '</td>'
           + '<td class="ctr">' + esc(fClock(s.clock_in)) + '</td><td class="ctr">' + esc(fClock(s.clock_out)) + '</td>'
@@ -2408,13 +2427,12 @@ function renderTsLog(){
     body += colHead;
     for (const s of es){
       gh += (+s.hours||0)*(isH?(+s.people||1):1); gt += (+s.total||0);
-      const carried = (!isH && s.pay_period && periodStartOf(s.work_date) < s.pay_period) ? ' carried' : '';
-      const rowTitle = carried ? 'Missed on last payroll — carried into this pay period' : '';
+      const mark = crewCorrectionMark(s);
       const peopleTd = isH ? '<td><input data-f="people" type="number" min="1" value="'+(s.people??1)+'" class="n"></td>' : '';
       const ppTd = isH ? '' : '<td>'+ppSelect(s)+'</td>';
       const teamTd = isH ? '<td><input data-f="team" value="'+esc(s.team||'')+'" class="nm"></td>' : '<td>'+teamSelect(s)+'</td>';
-      body += '<tr data-id="'+s.id+'" class="'+carried.trim()+'" title="'+rowTitle+'">'
-        + '<td><select data-f="company">'+coOpts(s.company)+'</select>'+(carried?'<span class="misstag" title="'+esc(rowTitle)+'">missed last PP</span>':'')+'</td>'
+      body += '<tr data-id="'+s.id+'" class="'+mark.cls+'">'
+        + '<td><select data-f="company">'+coOpts(s.company)+'</select>'+mark.html+'</td>'
         + '<td><input data-f="work_date" type="date" value="'+esc(s.work_date||'')+'" class="t"></td>' + ppTd
         + '<td><input data-f="last" class="nm" value="'+esc(s.last||'')+'"></td>'
         + '<td><input data-f="first" class="nm" value="'+esc(s.first||'')+'"></td>'
@@ -2518,10 +2536,9 @@ function renderHarvestLog(){
       if (paidByGusto){ ggh += (+s.hours||0)*(+s.people||1); ggt += +s.total||0; }
       else { gh += (+s.hours||0)*(+s.people||1); gt += +s.total||0; }
       const overlap = ov.flagged.has(s.id) ? ' overlap' : '';
-      const carried = (s.pay_period && periodStartOf(s.work_date) < s.pay_period) ? ' carried' : '';
-      const rowT = carried ? 'Missed on last payroll — carried into this pay period' : (overlap ? 'Overlaps another shift for this worker on this day' : '');
-      body += '<tr data-id="'+s.id+'" class="'+(overlap+carried).trim()+'"'+(rowT?' title="'+esc(rowT)+'"':'')+'>'
-        + '<td><select data-f="company">'+locOpts(s.company)+'</select>'+(carried?'<span class="misstag" title="'+esc(rowT)+'">missed last PP</span>':'')+'</td>'
+      const mark = crewCorrectionMark(s);
+      body += '<tr data-id="'+s.id+'" class="'+(overlap+' '+mark.cls).trim()+'"'+(overlap?' title="Overlaps another shift for this worker on this day"':'')+'>'
+        + '<td><select data-f="company">'+locOpts(s.company)+'</select>'+mark.html+'</td>'
         + '<td><input data-f="work_date" type="date" value="'+esc(s.work_date||'')+'" class="t"></td>'
         + '<td><input data-f="last" class="nm" value="'+esc(s.last||'')+'"></td>'
         + '<td><input data-f="first" class="nm" value="'+esc(s.first||'')+'"></td>'

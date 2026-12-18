@@ -259,7 +259,7 @@ function drawPage(S, today){
   let focused = null;
   const els = {}, el = () => {
     let html = '';
-    const o = { onclick: null, found: {},
+    const o = { onclick: null, found: {}, classList: {toggle(){}},
       get innerHTML(){ return html; },
       set innerHTML(v){ html = v; o.found = {}; },
       querySelectorAll(sel){
@@ -275,8 +275,8 @@ function drawPage(S, today){
   vm.createContext(ctx);
   vm.runInContext(model[1], ctx);
   vm.runInContext(['SITES', 'SITE_OF_COMPANY', 'esc', 'LIST_BY', 'payOn', 'locked', 'fmtWhen', 'firstName'].map(pageConst)
-    .concat(['payOf', 'payText', 'payCell', 'siteInfo', 'siteLabel', 'facsHTML', 'renderList', 'renderStatus'].map(pageFn)).join('\n'), ctx);
-  vm.runInContext('renderStatus(); renderList();', ctx);
+    .concat(['payOf', 'payText', 'payCell', 'siteInfo', 'siteLabel', 'facsHTML', 'renderList', 'renderCorrections', 'renderStatus'].map(pageFn)).join('\n'), ctx);
+  vm.runInContext('renderStatus(); renderCorrections(); renderList();', ctx);
   const press = (a, v, key) => {
     const b = (els.listCard.found[a] || []).find(x => v == null || x.dataset[a] === v);
     if (!b || typeof b.onclick !== 'function') throw new Error('no ' + a + (v == null ? '' : ' ' + v) + ' button to press');
@@ -284,7 +284,7 @@ function drawPage(S, today){
     return els.listCard.innerHTML;
   };
   const focusedNow = () => focused && Object.values(els.listCard.found).some(f => f.includes(focused)) ? focused.dataset : null;
-  return { status: els.statusCard.innerHTML, list: els.listCard.innerHTML, S, press, focused: focusedNow };
+  return { status: els.statusCard.innerHTML, corrections: els.corrections.innerHTML, list: els.listCard.innerHTML, S, press, focused: focusedNow };
 }
 const P = '2026-11-21';
 const shown = [
@@ -335,6 +335,36 @@ const showingOf = html => (html.match(/<div class="muted small facs-n">([^<]*)<\
 const idsIn = html => [...html.matchAll(/<tr data-id="([^"]+)"/g)].map(m => m[1]).join(' ');
 const withPay = o => view(Object.assign({ me: APPROVE, pay: { period: P, rows: paid } }, o));
 const noR3 = new Map([...paid].slice(0, 2));   // r3's pay not read yet
+check('included corrections stand out in both groupings without changing the rows or total', () => {
+  const rows = [
+    {...shown[0], work_date:'2026-11-06',pay_period:P,note:'[Missed] Test Person (Test One), Nov 6. Private detail.'},
+    {...shown[1], note:'[Missed] [crew pay] Paper sheet. See payroll.'},
+    {...shown[2], note:'[Missed review] Check times.'}
+  ];
+  for (const listBy of ['day','site']){
+    const v = withPay({rows,listBy});
+    eq((v.corrections.match(/data-jump=/g) || []).length,2,'only included shifts');
+    ok(v.corrections.includes('Worked <b>Fri Nov 6</b>') && v.corrections.includes('Nov 21 to Dec 4')
+       && v.corrections.includes('Test Person (Test One)') && !v.corrections.includes('Private detail'), 'original date, assigned period and brief context');
+    ok(v.corrections.includes('4h 30m') && v.corrections.includes('$90.00') && v.corrections.includes('Carried forward'), 'shift detail');
+    ok(!v.corrections.includes('Test Three') && v.list.includes('Missed · confirm hours'), 'unresolved items remain distinct');
+    eq((v.list.match(/class="(?:d1 )?corrected"/g) || []).length,2,'strong row highlights');
+    eq(idsIn(v.list).split(' ').sort(),['r1','r2','r3'],'each listed once');
+    ok(v.status.includes('$462.34') && v.status.includes('20.67'), 'period totals stay put');
+  }
+  eq(withPay({}).corrections,'','no section in ordinary periods');
+  const hidden = view({me:ENTER, rows, sitesOff:new Set(['23rd'])});
+  ok(hidden.corrections.includes('Test One') && !hidden.corrections.includes('$') && !hidden.list.includes('Test One'), 'whole-period summary, no invented pay');
+  const other = view({me:ENTER, rows, pay:{period:'2026-11-07',rows:paid}});
+  ok(!other.corrections.includes('$'), 'stale pay never appears');
+  eq(CM.correctionKind({pay_period:P, work_date:P}),'','period override within original period is ordinary');
+  eq(CM.correctionKind({pay_period:P, work_date:'2026-11-01',note:'[Missed review]'}),'','review takes priority');
+  eq(CM.correctionExcerpt({note:'[Missed] $500.'}),'','no pay from a note');
+  eq(CM.correctionExcerpt({note:'[Missed] Test A. Person (Test One). Details.'}),'Test A. Person (Test One)','keep initials in a name');
+  eq(CM.duration(9.883),'9h 53m','decimal time to nearest minute');
+  const safe = withPay({rows:[{...rows[0],first:'<name>',note:'[Missed] <b>Test</b>.'}]});
+  ok(safe.corrections.includes('&lt;name&gt;') && safe.corrections.includes('&lt;b&gt;Test&lt;/b&gt;') && !safe.list.includes('<b>Test</b>'), 'escape names and notes');
+});
 check('the list\'s facility bubbles (Gianni 2026-12-04: "facility bubbles like the packaging app so i can select all or multiple"): under the title, All and each facility in the page\'s order, every one on at first', () => {
   const v = withPay({});
   ok(/<h2 style="margin:0">Lines this pay period<\/h2><div class="seg" role="group" aria-label="Show the lines">(?:(?!<\/div>)[\s\S])*<\/div><\/div><div class="facs" role="group" aria-label="Facilities"><span class="facs-l" aria-hidden="true">Facilities<\/span><div class="bubs"><button type="button" data-allsites aria-pressed="true">All<\/button>/.test(v.list),

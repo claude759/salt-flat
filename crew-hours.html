@@ -60,6 +60,33 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
 #payReview{scroll-margin-top:105px;border-left:4px solid var(--warn);overflow-wrap:anywhere}
 #payReview article{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:grid;gap:5px}
 #payReview .btn{min-height:34px}
+:root{--corr:#07675f;--corr-soft:#e8f7f3;--corr-line:#95d4c5}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--corr:#70dfc8;--corr-soft:#14312f;--corr-line:#285e54}
+}
+:root[data-theme="dark"]{--corr:#70dfc8;--corr-soft:#14312f;--corr-line:#285e54}
+#corrections{border-color:var(--corr-line);border-left:4px solid var(--corr);padding:0;scroll-margin-top:105px}
+.corr-head{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;padding:12px 16px;background:var(--corr-soft);border-radius:7px 9px 0 0}
+#corrections h2{color:var(--corr);margin:0;flex:auto}
+.corr-head strong{font-size:.9rem}
+.corr-item{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:4px 20px;padding:12px 16px;border-top:1px solid var(--line)}
+.corr-item .row{gap:4px 9px;overflow-wrap:anywhere}
+.corr-item .amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.corr-item .amount b{display:block}
+.corr-item .btn{font-size:.86rem;min-height:36px;color:var(--corr);border-color:var(--corr-line);font-weight:600}
+.corr-info{color:var(--muted);font-size:.86rem;overflow-wrap:anywhere;margin-top:2px}
+.corr-mark{display:inline-block;font-size:.75rem;font-weight:650;line-height:1.4;padding:2px 7px;border-radius:5px;color:var(--corr);background:var(--corr-soft)}
+.tbl tr.corrected{background:var(--corr-soft);scroll-margin-top:125px}
+.tbl tr.corrected td:first-child{box-shadow:inset 3px 0 var(--corr);padding-left:11px}
+.tbl tr.corrected .corr-mark{margin:2px 0 2px 4px;background:var(--corr);color:var(--card)}
+.tbl tr.corrected:focus{outline:2px solid var(--corr);outline-offset:-2px}
+@media(max-width:640px){
+  .corr-head,.corr-item{padding:11px 12px}
+  .corr-item{grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;align-items:start}
+  .corr-item .btn{grid-column:2;grid-row:2;justify-self:end;min-height:34px;padding:5px 8px}
+  .corr-item .details{grid-row:1 / 3}
+  .tbl tr.corrected .corr-mark{display:table;margin:3px 0}
+}
 .tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .tbl th{font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;font-weight:600;padding:6px 6px;border-bottom:1px solid var(--line)}
 .tbl td{padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -115,6 +142,11 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
   #reviewCard .tbl input[data-k=clock_in],#reviewCard .tbl input[data-k=clock_out],#reviewCard .tbl input[data-k=break_minutes]{padding-left:7px;padding-right:5px}
   header{position:static}
 }
+@media(max-width:389px){
+  #listCard .tbl td:last-child{white-space:normal;width:1%}
+  #listCard .tbl [data-del]{margin-top:4px}
+  #listCard .tbl td:not(.num){overflow-wrap:anywhere}
+}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 </head>
@@ -139,6 +171,7 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
   </section>
   <section id="vApp" class="hide" style="display:grid;gap:14px">
     <div class="card status" id="statusCard"></div>
+    <section class="card hide" id="corrections" aria-labelledby="correctionHeading"></section>
     <section class="card hide" id="payReview" aria-live="polite" aria-label="Missed hours"></section>
     <div class="card">
       <h2>Add a sign-in sheet</h2>
@@ -276,6 +309,30 @@ const CM = (() => {
     return !isGustoPerson(p, r.work_date);
   }
   const rowPeriod = r => r.pay_period || periodStart(r.work_date);
+  function correctionKind(r){
+    if (/\[missed review\]/i.test(r.note || '')) return '';
+    if (r.pay_period && r.work_date && r.pay_period > r.work_date) return 'Carried forward';
+    return /\[missed\]/i.test(r.note || '') ? 'Missed shift' : '';
+  }
+  // Only the short opening sentence of an explicit correction note. It is
+  // display text, never a roster alias or an input to a payment decision.
+  function correctionExcerpt(r){
+    if (!correctionKind(r) || !/^\s*\[missed\]/i.test(r.note || '')) return '';
+    const line = r.note.replace(/^\s*\[missed\]\s*(?:\[crew pay\]\s*)?/i, '').split(/[\r\n]/,1)[0];
+    let first = line.trim();
+    for (const dot of line.matchAll(/\.\s/g)){
+      const before = line.slice(0,dot.index);
+      if (/(?:^|\s)\p{Lu}$/u.test(before)) continue; // keep initials with the name
+      first = before.trim();
+      break;
+    }
+    return first.length <= 100 && !/[$@]/.test(first) ? first : '';
+  }
+  function duration(hours){
+    if (hours == null || hours === '' || !Number.isFinite(Number(hours))) return 'Hours unknown';
+    const minutes = Math.round(Number(hours)*60);
+    return Math.floor(minutes/60) + 'h' + (minutes % 60 ? ' ' + minutes % 60 + 'm' : '');
+  }
   const samePerson = (a, b) => (a.roster_id && b.roster_id) ? a.roster_id === b.roster_id
     : key(a.last) === key(b.last) && key(a.first) === key(b.first);
   function overlap(a, b){
@@ -420,7 +477,8 @@ const CM = (() => {
   const payWords = ps => ps.unpriced ? 'pay not known for ' + ps.unpriced + (ps.unpriced === 1 ? ' line' : ' lines') : fmtPay(ps.pay);
   return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
-    overlap, lineIssues, gustoIssue, paperLines, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords };
+    overlap, lineIssues, gustoIssue, paperLines, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords,
+    correctionKind, correctionExcerpt, duration };
 })();
 /* END CREW MODEL */
 
@@ -506,7 +564,7 @@ async function loadRows(period){
     out.push(...(data || []));
     if (!data || data.length < 1000) break;
   }
-  S.rows = out.filter(r => CM.rowPeriod(r) === period && CM.isCrewRow(r, S.roster));
+  if (period === S.period) S.rows = out.filter(r => CM.rowPeriod(r) === period && CM.isCrewRow(r, S.roster));
 }
 // every crew-site row of one day (for the overlap check), not only crew rows
 async function loadDayRows(day){
@@ -565,19 +623,63 @@ async function boot(){
   const start = asked && CM.periodStart(asked) === asked ? asked : CM.defaultPeriod(today, S.subs);
   $('periodIn').value = $('periodIn').dataset.good = labelOf(start);
   await openPeriod(start);
+  if (location.hash === '#corrections') $('corrections').scrollIntoView({block:'start'});
 }
 async function openPeriod(p){
   S.period = p;
-  try { await Promise.all([loadRows(p), loadSubs(), loadPay(p), loadPayReview()]); } catch (e) { toast('Couldn’t load the period: ' + e.message, 8000); }
+  $('corrections').classList.add('hide');
+  try { await Promise.all([loadRows(p), loadSubs(), loadPay(p), loadPayReview()]); } catch (e) {
+    if (S.period !== p) return;
+    $('statusCard').textContent = 'Couldn’t load the period. Reload to try again.';
+    $('listCard').textContent = '';
+    toast('Couldn’t load the period: ' + e.message, 8000); return;
+  }
+  if (S.period !== p) return;
   // a line saved between the two reads has no pay yet: read the pay once more
   if (payOn() && CM.paySum(S.rows, payOf).unpriced) await loadPay(p);
+  if (S.period !== p) return;
   const u = new URL(location.href); u.searchParams.set('period', p); history.replaceState(null, '', u);
   // the picker's labels carry each period's state, which a submit or approve just changed
   const today = todayLA(), choices = CM.periodChoices(today, 8);
   const labelOf = x => CM.periodLabel(x) + (x === CM.periodStart(today) ? ' (now)' : '') + (S.subs[x] ? ' · ' + S.subs[x].status : '');
   $('periodList').innerHTML = choices.map(x => `<option value="${esc(labelOf(x))}">`).join('');
   $('periodIn').value = $('periodIn').dataset.good = labelOf(p);
-  renderStatus(); renderList();
+  renderStatus(); renderCorrections(); renderList();
+}
+
+// The overview covers the entire period, like the status box. It points to
+// existing rows, never adding a line to the editable list or the totals.
+function renderCorrections(){
+  const box = $('corrections');
+  const rows = S.rows.filter(r => CM.rowPeriod(r) === S.period && CM.correctionKind(r));
+  box.classList.toggle('hide', !rows.length);
+  if (!rows.length){ box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="corr-head"><h2 id="correctionHeading">Corrections included <span class="corr-count">(${rows.length})</span></h2>
+    <strong>${esc(CM.periodLabel(S.period))}</strong></div>` +
+    rows.map(r => {
+      const note = CM.correctionExcerpt(r);
+      const duration = CM.duration(r.hours);
+      const lunch = r.break_minutes == null ? 'Lunch unknown' : r.break_minutes ? r.break_minutes + ' min lunch' : 'No lunch';
+      const name = CM.full(r.first,r.last), day = CM.dayLabel(r.work_date);
+      const span = [r.clock_in,r.clock_out].map(t => t ? CM.fmtTime(t) : '?').join(' to ');
+      return `<article class="corr-item">
+        <div class="details">
+          <div class="row"><b>${esc(name)}</b><span class="corr-mark">${esc(CM.correctionKind(r))}</span></div>
+          ${note ? '<div class="corr-info">Note · ' + esc(note) + '</div>' : ''}
+          <div class="corr-info">Worked <b>${esc(day)}</b> · ${esc(siteLabel(r))}</div>
+          <div class="corr-info">${esc(span)} · ${esc(lunch)}</div>
+        </div>
+        <div class="amount"><b>${esc(duration)}</b>${payOn() ? esc(payText(r)) : ''}</div>
+        <button class="btn" type="button" data-jump="${esc(r.id)}" aria-label="View line for ${esc(name)} on ${esc(day)}">View line</button>
+      </article>`;
+    }).join('');
+  box.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => {
+    const r = rows.find(row => String(row.id) === b.dataset.jump);
+    if (!r || CM.rowPeriod(r) !== S.period) return;
+    if (S.sitesOff.delete(siteInfo(r).key)) renderList();
+    const tr = [...$('listCard').querySelectorAll('tr[data-id]')].find(el => el.dataset.id === b.dataset.jump);
+    if (tr){ tr.focus({ preventScroll:true }); tr.scrollIntoView({block:'center'}); }
+  });
 }
 
 // Recheck every period before submission. No review action changes Gusto or marks a payroll paid.
@@ -733,16 +835,19 @@ function renderList(){
       <div class="wrap"><table class="tbl"><thead><tr>${bySite ? '<th class="hm">Day</th>' : ''}<th>Name</th>${bySite ? '' : '<th class="hm">Site</th>'}<th class="num hm">In</th><th class="num hm">Out</th><th class="num hm">Lunch</th><th class="num">Hours</th>${pay ? '<th class="num hm">Pay</th>' : ''}<th class="hm">Sheet</th><th></th></tr></thead><tbody>`;
     let lastDay = '';
     for (const r of g.rows){
-      const late = r.pay_period && r.pay_period !== CM.periodStart(r.work_date) ? '<span class="tag">Missed · carried forward</span>'
-        : /\[missed review\]/i.test(r.note || '') ? '<span class="tag gusto">Missed · confirm hours</span>'
-        : /\[missed\]/i.test(r.note || '') ? '<span class="tag">Missed · included here</span>' : '';
+      const correction = CM.correctionKind(r);
+      const late = correction ? '<span class="corr-mark">Correction · ' + esc(correction) + '</span>'
+        : /\[missed review\]/i.test(r.note || '') ? '<span class="tag gusto">Missed · confirm hours</span>' : '';
+      const note = CM.correctionExcerpt(r);
       const issues = [];
       if (!r.clock_out) issues.push('<span class="s">No time out.</span>');
       const lunch = r.break_minutes ? r.break_minutes + ' min lunch' : 'no lunch';
       // by location a day's name sits on its first line only, and the phone's line under the name gives the day, not the site
       const d1 = bySite && r.work_date !== lastDay; lastDay = r.work_date;
+      const classes = [d1 && 'd1', correction && 'corrected'].filter(Boolean).join(' ');
       const where = bySite ? CM.dayLabel(r.work_date) : siteLabel(r);
-      html += `<tr data-id="${esc(r.id)}"${d1 ? ' class="d1"' : ''}>${bySite ? `<td class="hm">${d1 ? esc(CM.dayLabel(r.work_date)) : ''}</td>` : ''}<td>${esc(CM.full(r.first, r.last))}${late}
+      html += `<tr data-id="${esc(r.id)}"${classes ? ' class="' + classes + '"' : ''}${correction ? ' tabindex="-1"' : ''}>${bySite ? `<td class="hm">${d1 || correction ? esc(CM.dayLabel(r.work_date)) : ''}</td>` : ''}<td>${esc(CM.full(r.first, r.last))}${late}
+          ${note ? '<div class="corr-info">Note · ' + esc(note) + '</div>' : ''}
           <div class="mob muted small">${esc(where)} · ${esc(CM.fmtTime(r.clock_in))} to ${esc(CM.fmtTime(r.clock_out))} · ${esc(lunch)}</div>${issues.length ? '<div class="iss">' + issues.join(' ') + '</div>' : ''}</td>
         ${bySite ? '' : `<td class="hm">${esc(siteLabel(r))}</td>`}<td class="num hm">${esc(CM.fmtTime(r.clock_in))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_out))}</td>
         <td class="num hm">${r.break_minutes ? esc(r.break_minutes) + ' min' : '–'}</td><td class="num">${CM.fmtHours(Number(r.hours) || 0)}${pay ? `<div class="mob muted small">${esc(payText(r))}</div>` : ''}</td>${pay ? payCell(r) : ''}

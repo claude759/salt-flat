@@ -605,6 +605,14 @@
   .ngbar .ng-l{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px}
   .ngbar .ng-l .btn{margin-left:auto}
   .ng-per{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+  .ng-corrections{margin-top:10px;padding:10px 12px;border:1px solid var(--paid-line);border-left:4px solid var(--green);border-radius:8px;background:var(--paid-bg);overflow-wrap:anywhere}
+  .ng-corrections h2{margin:0;font-size:16px;color:var(--paid-text)}
+  .ng-corrections .ng-l{margin:5px 0;align-items:center}
+  .ng-corrections ul{margin:0;padding:0;list-style:none}
+  .ng-corrections li{display:flex;align-items:baseline;gap:3px 14px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--paid-line)}
+  .ng-corrections li strong{margin-left:auto;color:var(--paid-text);white-space:nowrap}
+  .ng-correction-mark{display:block;width:fit-content;margin:3px 0;padding:2px 7px;border:1px solid var(--paid-line);border-left:3px solid var(--green);border-radius:5px;background:var(--paid-bg);color:var(--paid-text);font-size:12px;font-weight:700;white-space:normal}
+  @media (max-width:560px){.ng-corrections li b{flex-basis:100%}.ng-corrections .ng-l .btn{margin-left:0}}
   .ng-ok{color:var(--paid-text)} .ng-wait{color:var(--text)} .ng-warn{color:var(--warn-text)} .ng-open{color:var(--muted)}
   .card.ng-card{border-style:dashed;margin-top:10px}
   .ng-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;padding:10px 14px;border-bottom:1px solid var(--line)}
@@ -1584,6 +1592,7 @@
     const hrs = Number(r.hours), brk = Number(r.break_minutes), ppl = Math.round(Number(r.people));
     const people = Number.isFinite(ppl) && ppl > 1 ? ppl : 1;
     return { id: String(r.id), work_date: r.work_date, name: [word(r.first), word(r.last)].filter(Boolean).join(' ') || 'No name',
+      ...(r.correction === true ? { correction: true } : {}),
       team: word(r.team), site: word(r.site), kind: word(r.category).toLowerCase() === 'harvest' ? 'deleaf' : 'pack',
       in: hm(r.clock_in), out: hm(r.clock_out), break_min: Number.isFinite(brk) && brk > 0 ? Math.round(brk) : 0, people,
       worked_min: Number.isFinite(hrs) && hrs > 0 ? Math.round(hrs * 60 * people) : 0, period: isIsoDate(r.period) ? r.period : null };
@@ -6529,7 +6538,10 @@
      Crew hours page. state: 'off' (not read yet) | 'ok' | 'missing' (the function isn't on the server yet: nothing shows)
      | 'error' (the first read failed: no view is known to show them, so nothing shows until a read works). Never throws. */
   // fetched: the ranges crew_board answered (a failed read leaves its range out, so the bar says so and setRange asks again)
-  const NG = { rows: new Map(), views: [], periods: new Map(), me: { can_enter: false, can_approve: false }, state: 'off', fetched: [] };
+  const NG = { rows: new Map(), corrections: new Map(), views: [], periods: new Map(), me: { can_enter: false, can_approve: false }, state: 'off', fetched: [] };
+  function crewPeriodOverlaps(l, from, to) {
+    return l.period && l.period <= to && C.addDays(l.period, 13) >= from;
+  }
   async function fetchCrewBoard(from, to) {
     if (DEMO || NG.state === 'missing') return;
     try {
@@ -6539,12 +6551,19 @@
       for (const [id, l] of NG.rows) if (l.work_date >= from && l.work_date <= to) NG.rows.delete(id);
       const got = (Array.isArray(d.rows) ? d.rows : []).map(C.crewLine).filter(Boolean);
       for (const l of got) NG.rows.set(l.id, l);
+      // Corrections are a second index by assigned pay period. Never add carried shifts to the work-date rows.
+      for (const [id, l] of NG.corrections) {
+        if (crewPeriodOverlaps(l, from, to) || (l.work_date >= from && l.work_date <= to)) NG.corrections.delete(id);
+      }
+      const corrections = (Array.isArray(d.corrections) ? d.corrections : []).map(C.crewLine).filter(Boolean);
+      for (const l of got.concat(corrections)) if (l.correction && l.period) NG.corrections.set(l.id, l);
       // the periods the read covers (the range's, and each line's own: a line paid with a later period) and no longer
       // lists were reopened: open again
       const per = new Set(got.map(l => l.period).filter(Boolean));
       for (const k of [...NG.periods.keys()]) if ((k > C.addDays(from, -14) && k <= to) || per.has(k)) NG.periods.delete(k);
       for (const p of Array.isArray(d.periods) ? d.periods : []) if (p && p.pay_period) NG.periods.set(p.pay_period, p);
       NG.views = Array.isArray(d.views) ? d.views.map(String) : [];
+      if (!NG.views.length) NG.corrections.clear();
       NG.me = { can_enter: !!(d.me && d.me.can_enter), can_approve: !!(d.me && d.me.can_approve) };
       NG.state = 'ok'; NG.fetched = mergeRanges(NG.fetched.concat([{ from, to }]));
     } catch (e) {
@@ -6568,6 +6587,12 @@
     if (!crewOn()) return [];
     const w = workNow();
     return C.crewFilter([...NG.rows.values()], { from: S.from, to: S.to, search: S.q, flaggedOnly: S.flaggedOnly, work: w, site: w === 'deleaf' ? S.site : '' });
+  }
+  function crewCorrectionsShown() {
+    if (S.viewer || !crewOn() || !crewCovered(S.from, S.to)) return [];
+    const lines = [...NG.corrections.values()].filter(l => crewPeriodOverlaps(l, S.from, S.to));
+    const w = workNow();
+    return C.crewFilter(lines, { search: S.q, flaggedOnly: S.flaggedOnly, work: w, site: w === 'deleaf' ? S.site : '' });
   }
   /* ---------- days paid by Gusto off-cycle (2026-12-02, Gianni: "make sure it shows up on the timsheet app too") ----------
      A day someone worked that no payroll paid, paid later on a Gusto off-cycle payroll: a CA labor board line marked
@@ -7137,9 +7162,13 @@
   const crewWork = l => [l.site, C.CREW_WORK[l.kind]].filter(Boolean).join(' · ');
   const crewStats = (t, days) => h`<div class="stats">${days ? h`<span><b>${t.days}</b> ${t.days === 1 ? 'day' : 'days'}</span>` : h`<span><b>${t.people}</b> ${t.people === 1 ? 'person' : 'people'}</span>`}<span>Hours <b>${hrs(t.worked_min)}</b></span></div>`;
   const crewHead = first => h`<thead><tr><th scope="col">${first}</th><th scope="col">Location</th><th scope="col">Work</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th scope="col" class="num" title="Unpaid break from the sign-in sheet. Taken out of Hours.">Unpaid</th><th scope="col" class="num c-hours">Hours</th><th scope="col">Pay period</th><th scope="col" class="no-print" aria-label="Fix"></th></tr></thead>`;
+  function crewCorrectionMark(l) {
+    if (S.viewer || !l.correction || !l.period) return '';
+    return h`<span class="ng-correction-mark">Correction · ${C.fmtRange(l.period, C.addDays(l.period, 13))} pay period</span>`;
+  }
   function crewTr(l, first) {
     const p = crewPer(l);
-    return h`<tr class="r"><td>${first}${crewSize(l)}</td><td>${l.site}</td><td>${C.CREW_WORK[l.kind]}</td><td class="num">${C.crewClock(l.in)}</td><td class="num">${C.crewClock(l.out)}</td><td class="num">${minCell(l.break_min)}</td><td class="num c-hours">${hrs(l.worked_min)}</td><td class="c-ng-per ng-${p.tone}" title="${p.text}">${p.short}</td><td class="no-print">${crewFix(l)}</td></tr>`;
+    return h`<tr class="r"><td>${first}${crewSize(l)}${crewCorrectionMark(l)}</td><td>${l.site}</td><td>${C.CREW_WORK[l.kind]}</td><td class="num">${C.crewClock(l.in)}</td><td class="num">${C.crewClock(l.out)}</td><td class="num">${minCell(l.break_min)}</td><td class="num c-hours">${hrs(l.worked_min)}</td><td class="c-ng-per ng-${p.tone}" title="${p.text}">${p.short}</td><td class="no-print">${crewFix(l)}</td></tr>`;
   }
   function crewDayCard(ls) {
     if (!ls || !ls.length) return '';
@@ -7160,7 +7189,7 @@
     const p = crewPer(l);
     return h`<div class="pc ng"><div class="pc-l1"><span class="pc-name">${l.name}${crewSize(l)}</span><span class="pc-hrs"><b>${hrs(l.worked_min)}</b></span></div>
       <div class="pc-l2">${crewTimes(l)}${l.break_min ? ' · ' + C.fmtMins(l.break_min) + ' unpaid break' : ''} · ${crewWork(l)}</div>
-      <div class="ng-l3"><span class="ng-pill">Not on Gusto</span>${p.short ? h`<span class="ng-${p.tone}">${'Pay period ' + p.short.toLowerCase()}</span>` : ''}${crewFix(l)}</div></div>`;
+      ${crewCorrectionMark(l)}<div class="ng-l3"><span class="ng-pill">Not on Gusto</span>${p.short ? h`<span class="ng-${p.tone}">${'Pay period ' + p.short.toLowerCase()}</span>` : ''}${crewFix(l)}</div></div>`;
   }
   function crewDayCards(ls) {
     if (!ls || !ls.length) return '';
@@ -7173,12 +7202,31 @@
     return h`<div class="glab ng"><span><span class="ng-pill">Not on Gusto</span> ${crewTeam(ls)}</span><span class="glab-m">${plural(t.people, 'person', 'people')} · ${hrs(t.worked_min)} hours</span></div>
       <div class="pcards">${C.crewByPerson(ls).map(p => h`<article class="ec ng"><div class="ec-head"><div class="pc-l1"><span class="pc-name">${p.name}</span><span class="pc-hrs"><b>${hrs(p.totals.worked_min)}</b></span></div>
         <div class="ec-l2"><span class="ng-pill">Not on Gusto</span><span>${plural(p.totals.days, 'day', 'days')}</span></div></div>
-        <div>${p.lines.map(l => { const pr = crewPer(l); return h`<div class="ngl"><span class="dl-date">${C.fmtDayShort(l.work_date)}</span><span>${crewTimes(l)} · ${crewWork(l)}</span>${pr.short ? h`<span class="ng-${pr.tone}">${'Pay period ' + pr.short.toLowerCase()}</span>` : ''}${crewFix(l)}<span class="pc-hrs">${hrs(l.worked_min)}</span></div>`; })}</div></article>`)}</div>`;
+        <div>${p.lines.map(l => { const pr = crewPer(l); return h`<div class="ngl"><span class="dl-date">${C.fmtDayShort(l.work_date)}</span><span>${crewTimes(l)} · ${crewWork(l)}</span>${crewCorrectionMark(l)}${pr.short ? h`<span class="ng-${pr.tone}">${'Pay period ' + pr.short.toLowerCase()}</span>` : ''}${crewFix(l)}<span class="pc-hrs">${hrs(l.worked_min)}</span></div>`; })}</div></article>`)}</div>`;
+  }
+  // Assigned-period recap only. The original shift stays on its own work date.
+  function crewCorrectionsHTML(lines) {
+    if (!lines.length) return '';
+    const groups = new Map();
+    for (const l of lines) {
+      if (!groups.has(l.period)) groups.set(l.period, []);
+      groups.get(l.period).push(l);
+    }
+    const canOpen = !INAPP && !S.viewer && (NG.me.can_enter || NG.me.can_approve);
+    return h`<section class="ng-corrections" aria-labelledby="crewCorrectionsTitle">
+      <h2 id="crewCorrectionsTitle">Crew corrections · ${lines.length}</h2>
+      ${[...groups.keys()].sort().reverse().map(period => {
+        const dates = C.fmtRange(period, C.addDays(period, 13));
+        return h`<div class="ng-l"><b>Included in crew hours for ${dates}</b>
+          ${canOpen ? h`<a class="btn sm no-print" href="${'crew-hours.html?period=' + period + '#corrections'}" aria-label="${'View corrections in Crew hours for ' + dates}">View in Crew hours</a>` : ''}</div>
+          <ul>${groups.get(period).map(l => h`<li><b>${l.name}${crewSize(l)}</b><span>Worked ${C.fmtRange(l.work_date, l.work_date)}</span><strong>${C.fmtMins(l.worked_min)}</strong></li>`)}</ul>`;
+      })}
+    </section>`;
   }
   // the line above the board: the crew's totals in the range, where each pay period stands, and the Crew hours page
   function renderCrewBar() {
     const el = $('crewBar');
-    if (!crewOn()) { el.hidden = true; return; }
+    if (!crewOn()) { el.hidden = true; setHTML(el, h``); return; }
     const all = C.crewFilter([...NG.rows.values()], { from: S.from, to: S.to }), shown = crewShown();
     const t = C.crewTotals(shown), ta = C.crewTotals(all), t0 = today(), tz = regionDef().tz;
     const pers = [...new Set(all.map(l => l.period).filter(Boolean))].sort().map(p => C.crewPeriodLine(p, NG.periods.get(p), t0, tz)).filter(p => p.text);
@@ -7187,9 +7235,11 @@
       setHTML(el, h`<div class="ng-l"><span class="ng-pill">Not on Gusto</span><span>${S.loading ? 'Loading the crew hours...' : "Couldn't read the crew hours not on Gusto for these days."}</span>${S.loading ? '' : h`<button type="button" class="btn sm no-print" data-act="reload">Try again</button>`}</div>`);
       el.hidden = false; return;
     }
-    const what = !all.length ? 'No crew hours entered for these days yet.'
+    const corrections = crewCorrectionsShown();
+    const what = !shown.length && corrections.length ? 'No matching crew shifts worked on these dates.'
+      : !all.length ? 'No crew hours entered for these days yet.'
       : h`<b>${crewTeam(all)}</b>: ${plural(t.people, 'person', 'people')}, ${hrs(t.worked_min)} hours${shown.length < all.length ? h` <span class="faint">(${hrs(ta.worked_min)} in these days; the filters hide the rest)</span>` : ''}. Entered on the Crew hours page, not in Gusto.`;
-    setHTML(el, h`<div class="ng-l"><span class="ng-pill">Not on Gusto</span><span>${what}</span>${open}</div>${pers.length ? h`<ul class="ng-per">${pers.map(p => h`<li class="ng-${p.tone}">${'Pay period ' + p.text}</li>`)}</ul>` : ''}`);
+    setHTML(el, h`<div class="ng-l"><span class="ng-pill">Not on Gusto</span><span>${what}</span>${open}</div>${pers.length ? h`<ul class="ng-per">${pers.map(p => h`<li class="ng-${p.tone}">${'Pay period ' + p.text}</li>`)}</ul>` : ''}${crewCorrectionsHTML(corrections)}`);
     el.hidden = false;
   }
 
@@ -7472,6 +7522,10 @@
       return;
     }
     if (S.loading) { setHTML(el, emptyState('Loading timesheets...', [])); return; }
+    if (crewCorrectionsShown().length) {
+      setHTML(el, emptyState('No matching shifts worked on these dates', ['See Crew corrections above for hours included from other dates.']));
+      return;
+    }
     if (v && !v.is_admin && !v.active && !base.length) {
       setHTML(el, emptyState('This sign-in is turned off', ['It sees nothing until Active is ticked for it in Admin.']));
       return;
