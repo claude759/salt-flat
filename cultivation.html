@@ -3873,6 +3873,9 @@ const CM = (() => {
   //      history is read), batches (this room's cult_metrc_batches rows), plans (its cult_runs rows), T (tasks()),
   //      today, plantsNow (P.total), est (estimate()) }
   // -> { runs (oldest first), past, cur, next (the runs after the current one), align, usual: {dry, trim, cutLead, turn, H} }
+  // the LA days a room's HARVEST task was checked off (its task marks, any cycle)
+  const harvestChecks = (done, roomId) => (done || []).filter(x => x && x.room_id === roomId && x.status === 'done' && x.done_at
+    && /^\d+\|HARVEST\b/i.test(String(x.task_key || '').trim())).map(x => todayLA(new Date(x.done_at)));
   function runs(o) {
     const room = o.room || {}, C = o.C || {}, today = o.today;
     const H = +room.harvest_day || 63, turn = Math.min(3, Math.max(1, Math.round(+room.turnover_days) || 2));
@@ -3887,6 +3890,11 @@ const CM = (() => {
     // this room's usual gaps: harvest to trim, the trim's days (its last 5 trimmed crops), clone cut to flip
     const dry = med(crops.map(c => { const t = trimOf(c); return t ? diff(c.last, t.a) : null; }).filter(n => n != null && n >= 0 && n <= 30).slice(-5)) ?? 10;
     const trimDays = med(crops.map(c => { const t = trimOf(c); return t ? diff(t.a, t.z) + 1 : null; }).filter(n => n != null && n >= 1 && n <= 10).slice(-5)) ?? 2;
+    // the crew's HARVEST check-off (o.cutDays: harvestChecks()) up to 3 days before Metrc's first harvest day of a run is when
+    // it was cut, and its drying counts from then (Gianni, 2026-12-18, of 25th Room 2's grower: "we harvested in the 8th of
+    // this month and trim start today 18, for some reason it says it starts on the 19. We dry for 10 days and not 11 days";
+    // the task was checked off 12/8 at 4:43 PM, Metrc dated the room's six harvest batches 12/9)
+    const cutBy = first => (isDay(first) ? (o.cutDays || []).filter(d => isDay(d) && d < first && diff(d, first) <= 3).sort()[0] : null) || null;
     const cal = Array.isArray(room.tasks) ? room.tasks : [];
     const cutCal = cal.find(t => t && +t.day > 0 && /^CUT CLONES\b/i.test(String(t.text || '').trim()));
     // clones for the next run are cut on the calendar's CUT CLONES day of this one: that many days before the next flip
@@ -3920,11 +3928,11 @@ const CM = (() => {
       const cd = wmed(rows.filter(b => isDay(b.planted)).map(b => ({ d: b.planted, n: plantsOf(b) })));
       const cut = cd && cd <= flip.d ? { d: cd, src: 'metrc' } : null;
       const tr = cut ? { d: minDay(addDays(cut.d, ROOT_DAYS), flip.d), src: 'est' } : null;
-      const t = c.state === 'trimmed' ? trimOf(c) : null;
-      const trim = t ? { a: t.a, z: t.z, src: 'sheet' } : { a: addDays(c.last, dry), z: addDays(c.last, dry + trimDays - 1), src: 'est' };
+      const t = c.state === 'trimmed' ? trimOf(c) : null, ck = cutBy(c.first), hvL = ck && c.first === c.last ? ck : c.last;
+      const trim = t ? { a: t.a, z: t.z, src: 'sheet' } : { a: addDays(hvL, dry), z: addDays(hvL, dry + trimDays - 1), src: 'est' };
       const finished = isDay(c.finished) ? c.finished : null;
       const state = finished && finished <= today ? 'finished' : t ? (t.z < today ? 'trimmed' : t.a <= today ? 'trimming' : 'drying') : STATE(c);
-      return { n, kind, state, flip, cut, tr, harvest: { d: c.first, last: c.last, src: 'metrc' }, trim, finished,
+      return { n, kind, state, flip, cut, tr, harvest: { d: ck || c.first, last: hvL, src: 'metrc', ...(ck ? { metrc: c.first } : {}) }, trim, finished,
         plants: c.plants || null, lb: c.full && c.flower ? c.flower / LB : null, lbPerLight: c.full ? c.lbPerLight ?? null : null, full: !!c.full,
         entered: enteredOf(rows), intoFlower: intoFlowerOf(rows), crop: c, plan: null };
     };
@@ -3954,19 +3962,19 @@ const CM = (() => {
       const x = curX[curX.length - 1];
       cur = pastRun({ ...x, rows: curX.flatMap(y => y.rows) }, nOf(past.length), 'cur', typedFlip);
       const lh = C.lastHarvest && isDay(C.lastHarvest.day) ? C.lastHarvest.day : null;
-      if (lh && lh > cur.harvest.last) {   // the plants copy has a later harvest than the harvest copy: the run was cut then
+      if (lh && lh > cur.crop.last) {   // the plants copy has a later harvest than the harvest copy: the run was cut then
         cur.harvest.last = lh;
         if (cur.trim.src === 'est') cur.trim = { a: addDays(lh, dry), z: addDays(lh, dry + trimDays - 1), src: 'est' };
       }
     } else if (C.flip && C.state === 'harvested' && C.lastHarvest && isDay(C.lastHarvest.day)) {
       // Metrc's plants say harvested, the harvest copy doesn't have it yet (they come from separate jobs)
-      const hv = C.lastHarvest.day;
-      const rows = B.filter(b => !used.has(b) && b.flowering_day >= addDays(C.flip, -10) && b.flowering_day <= hv);
+      const hvM = C.lastHarvest.day, hv = cutBy(hvM) || hvM;
+      const rows = B.filter(b => !used.has(b) && b.flowering_day >= addDays(C.flip, -10) && b.flowering_day <= hvM);
       const cd = wmed(rows.filter(b => isDay(b.planted)).map(b => ({ d: b.planted, n: plantsOf(b) })));
       const cut = cd && cd <= C.flip ? { d: cd, src: 'metrc' } : null;
       cur = { n: known ? past.length + 1 : null, kind: 'cur', state: 'drying', flip: typedFlip, cut, tr: cut ? { d: minDay(addDays(cut.d, ROOT_DAYS), C.flip), src: 'est' } : null,
-        harvest: { d: hv, last: hv, src: 'metrc' }, trim: { a: addDays(hv, dry), z: addDays(hv, dry + trimDays - 1), src: 'est' }, finished: null,
-        plants: C.lastHarvest.plants || null, lb: null, lbPerLight: null, entered: enteredOf(rows), intoFlower: intoFlowerOf(rows), crop: { days: [hv] }, plan: null };
+        harvest: { d: hv, last: hv, src: 'metrc', ...(hv !== hvM ? { metrc: hvM } : {}) }, trim: { a: addDays(hv, dry), z: addDays(hv, dry + trimDays - 1), src: 'est' }, finished: null,
+        plants: C.lastHarvest.plants || null, lb: null, lbPerLight: null, entered: enteredOf(rows), intoFlower: intoFlowerOf(rows), crop: { days: [hvM] }, plan: null };
     }
     // plans: each belongs to the run that flipped within 3 weeks of its flip (the nearest); the rest queue for the runs to come
     const near = (r, q) => Math.min(Math.abs(diff(r.flip.d, q.anchor)), Math.abs(diff(r.flip.d, q.day)));
@@ -6791,7 +6799,7 @@ const CM = (() => {
     return hold('The current run needs review.');
   }
 
-  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, harvestChecks, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
@@ -13762,7 +13770,7 @@ function runsOf(V, today, plans) {
   const { R } = histOf(room, today);
   const e = S.runsBy[room.id] || {};
   const est = R && (C.state === 'flower' || C.state === 'upcoming') ? CM.estimate(R.crops, V.lights, V.room.fixture_counts) : null;
-  return CM.runs({ room, C, crops: R ? R.crops : [], cropsKnown: !!R, batches: e.batches || [], plans: plans || e.plans || [], T, today, plantsNow: P.total, est });
+  return CM.runs({ room, C, crops: R ? R.crops : [], cropsKnown: !!R, batches: e.batches || [], plans: plans || e.plans || [], T, today, plantsNow: P.total, est, cutDays: CM.harvestChecks(S.done, room.id) });
 }
 // plants per light for a plan: the plan's own, else this room's last 3 full crops (Metrc's plants over the trim sheet's lights)
 function roomPpl(room, today) {
@@ -16512,7 +16520,7 @@ function rvTimeline(box,rooms) {
   const groups=SITES.filter(site=>S.me.evalScope.sites.includes(site.id)).map(site=>({
     site, rooms:rooms.filter(x=>x.room.site===site.id).map(({room,plants,plans,crops,done})=>{
       const C=CM.cycle(room,plants,today), T=CM.tasks(room,C,done,today);
-      const RN=CM.runs({room,C,T,today,plans,crops,cropsKnown:true,plantsNow:plants.total});
+      const RN=CM.runs({room,C,T,today,plans,crops,cropsKnown:true,plantsNow:plants.total,cutDays:CM.harvestChecks(done,room.id)});
       return CM.crewRoom({room,V:{C,T},RN,done,through:finish},today);
     })
   })).filter(g=>g.rooms.length);

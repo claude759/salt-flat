@@ -2007,6 +2007,25 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       [['2026-05-19', 'done', 1, '\u2713 clones cut 5/19'], ['2026-07-18', 'done', 2, '\u2713 clones cut 7/18'], ['2026-09-28', 'done', 3, '\u2713 clones cut 9/28'], ['2026-11-21', 'late', 4, 'clone cut Sat 11/21 \u00b7 overdue']],
       "every run's clone cut: Metrc's for the runs in the room or past, the next run's as the calendar has it"); n++;
   }
+  { // the crew's HARVEST check-off (Gianni, 2026-12-18, of 25th Room 2's grower: "we harvested in the 8th of this month and trim
+    // start today 18, for some reason it says it starts on the 19. We dry for 10 days and not 11 days"; Metrc dated it 12/9)
+    assert.deepEqual(CM.harvestChecks([{ room_id: 'F9', cycle: '2026-10-07', task_key: '63|HARVEST', status: 'done', done_at: '2026-12-09T00:43:38Z' },
+      { room_id: 'F9', cycle: '2026-08-01', task_key: '58|Harvest', status: 'done', done_at: '2026-09-27T18:00:00Z' }, { room_id: 'F9', cycle: '2026-12-11', task_key: '63|HARVEST', status: 'skipped', done_at: '2026-12-12T00:00:00Z' },
+      { room_id: 'F8', cycle: '2026-10-07', task_key: '63|HARVEST', status: 'done', done_at: '2026-12-01T20:00:00Z' }, { room_id: 'F9', cycle: '2026-10-07', task_key: '5|DR ZYMES', status: 'done', done_at: '2026-10-12T20:00:00Z' }], 'F9'),
+      ['2026-12-08', '2026-09-27'], "a room's HARVEST check-offs, in LA days (4:43 PM on 12/8, not UTC's 12/9); skipped ones, other rooms and other tasks are not"); n++;
+    const hv9 = crop('2026-12-09', '2026-12-09', null, null, null, { state: 'drying', full: false }), C12 = { state: 'flower', flip: '2026-12-11', source: 'typed', H: 63, day: 8, harvestDate: '2027-02-11' };
+    const base = { room, C: C12, crops: crops.concat([hv9]), cropsKnown: true, batches, plans: [], T: CM.tasks(room, C12, [], '2026-12-18', []), today: '2026-12-18', plantsNow: 263 };
+    const last = R => R.past[R.past.length - 1], hvT = r => [r.harvest.d, r.harvest.last, r.harvest.metrc || '', r.trim.a, r.trim.z];
+    assert.deepEqual([hvT(last(CM.runs(base))), hvT(last(CM.runs({ ...base, cutDays: ['2026-12-08'] }))), hvT(last(CM.runs({ ...base, cutDays: ['2026-12-04', '2026-12-10'] })))],
+      [['2026-12-09', '2026-12-09', '', '2026-12-19', '2026-12-20'], ['2026-12-08', '2026-12-08', '2026-12-09', '2026-12-18', '2026-12-19'], ['2026-12-09', '2026-12-09', '', '2026-12-19', '2026-12-20']],
+      "harvest checked off the day before Metrc's: cut then, the usual 10 days' drying counts from it; a check-off 5 days before, or after, is another day's"); n++;
+    const Ch = { state: 'harvested', flip: '2026-10-07', source: 'typed', H: 63, lastHarvest: { day: '2026-12-09', plants: 263 } };
+    const hc = CM.runs({ ...base, C: Ch, T: CM.tasks(room, Ch, [], '2026-12-12', []), today: '2026-12-12', cutDays: ['2026-12-08'] });
+    const hn = CM.runs({ ...base, crops: crops.slice(0, 2), C: Ch, T: CM.tasks(room, Ch, [], '2026-12-12', []), today: '2026-12-12', cutDays: ['2026-12-08'] });
+    assert.deepEqual([hvT(hc.cur), hc.cur.state, hvT(hn.cur)], [['2026-12-08', '2026-12-08', '2026-12-09', '2026-12-18', '2026-12-19'], 'drying', ['2026-12-08', '2026-12-08', '2026-12-09', '2026-12-18', '2026-12-19']],
+      "the room just cut, from the harvest copy or (before it has it) Metrc's plants: the check-off still leads"); n++;
+    ok(/cutDays: CM\.harvestChecks\(S\.done, room\.id\)/.test(html) && /cutDays:CM\.harvestChecks\(done,room\.id\)/.test(html), 'the room pages and the evaluators\' timeline pass the check-offs');
+  }
   const old = CM.runs({ room, C, crops: [crop('2026-03-01', '2026-03-01', null, null, '2026-03-30')], cropsKnown: true, batches: [], plans: [], T, today });
   assert.deepEqual(CM.runStages(old.past[0], today).map(s => s.k), ['flower'], 'a past run the trim sheets lack: no dry or trim drawn'); n++;
   // review fixes (2026-11-24): a part cut early stays with the run in flower; plans keep their own run; the history's
