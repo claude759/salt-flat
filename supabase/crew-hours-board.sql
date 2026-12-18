@@ -14,6 +14,36 @@ create table if not exists public.crew_board_views (
 alter table public.crew_board_views enable row level security;
 -- no policies: the page asks crew_board()
 
+-- Approved display text only. Each row points at exactly one existing record.
+-- Keep names and IDs out of the public files. No client can write these labels.
+create table if not exists public.timesheet_display_names (
+  id uuid primary key default gen_random_uuid(),
+  roster_id uuid unique references public.distro_roster(id) on delete cascade,
+  shift_id uuid unique references public.distro_shifts(id) on delete cascade,
+  shift_name text,
+  company text,
+  employee_uuid text,
+  display_name text not null check (length(trim(display_name)) between 1 and 120),
+  foreign key (company,employee_uuid) references public.ts_people(company,employee_uuid) on delete cascade,
+  unique (company,employee_uuid),
+  check (num_nonnulls(roster_id,shift_id,employee_uuid) = 1),
+  check ((company is null) = (employee_uuid is null)),
+  check ((shift_id is null) = (shift_name is null))
+);
+alter table public.timesheet_display_names enable row level security;
+revoke all on public.timesheet_display_names from public, anon, authenticated;
+grant select on public.timesheet_display_names to authenticated;
+-- Source relations enforce their own row policies. An unlinked manual shift
+-- loses its old label if the name changes or someone assigns a roster ID.
+drop policy if exists timesheet_display_read on public.timesheet_display_names;
+create policy timesheet_display_read on public.timesheet_display_names for select to authenticated using (
+  exists (select 1 from public.distro_roster r where r.id = timesheet_display_names.roster_id)
+  or exists (select 1 from public.distro_shifts s where s.id = timesheet_display_names.shift_id
+             and s.roster_id is null and concat_ws(' ', s.first, s.last) = timesheet_display_names.shift_name)
+  or exists (select 1 from public.ts_people p where p.company = timesheet_display_names.company
+             and p.employee_uuid = timesheet_display_names.employee_uuid)
+);
+
 -- 2. the read: the crew lines between two days for whoever may open one of those views --------------------------------
 -- views: the listed views this sign-in has (an active Timesheet admin has all of them; anyone else the ones given to
 -- them, ts_view_grants). rows: crew lines (crew_row_is_crew, never WTNY), hours only (people: a harvest line's crew size).
@@ -64,8 +94,12 @@ begin
              'site', s.company, 'category', s.category,
              'clock_in', to_char(s.clock_in, 'HH24:MI'), 'clock_out', to_char(s.clock_out, 'HH24:MI'),
              'break_minutes', s.break_minutes, 'hours', s.hours, 'people', s.people, 'period', s.assigned,
-             'correction', s.corrected) as item
+             'correction', s.corrected)
+           || case when n.display_name is null then '{}'::jsonb
+                   else jsonb_build_object('display_name',n.display_name) end as item
       from eligible s
+      left join public.timesheet_display_names n on n.roster_id = s.roster_id
+        or (s.roster_id is null and n.shift_id = s.id and n.shift_name = concat_ws(' ', s.first, s.last))
   )
   select jsonb_agg(item order by work_date,last,first,clock_in,id) filter (where work_date between p_from and p_to),
          jsonb_agg(item order by assigned,work_date,last,first,clock_in,id)

@@ -386,6 +386,30 @@ check('filter: company, department, search (case and accents), flagged only, dat
   eq(C.filterRows(ROWS, { from: '2026-10-06', to: '2026-10-06' }).length, 5);
   eq(C.filterRows(ROWS, { companies: ['filifera'], department: 'Trim', search: 'golf' }).length, 1, 'filters combine');
 });
+await acheck('both names find the same visible time by company and employee ID without changing grouping or CSV', async () => {
+  const raw = ROWS.filter(r => r.employee_name === 'Test Alpha'), sameName = { ...raw[0], employee_uuid: 'other' }, otherCo = { ...raw[0], company: 'slane' };
+  const label = 'Test Alpha (Tést Alternate)', S = { q: 'test alternate' };
+  const tables = { ts_companies: [], ts_people: [raw[0]], timesheet_display_names: [{ ...raw[0], display_name: '  ' + label + '  ' }] };
+  const sb = { from: key => ({ select() { return this; }, order() { return this; }, not() { return this; },
+    range: () => tables[key] ? { data: tables[key] } : { error: new Error('unavailable') } }) };
+  const api = new Function('C', 'S', 'sb', 'workNow', ['fetchAll', 'loadMeta', 'shownRows'].map(appFn).join('\n')
+    + '\nreturn {loadMeta, shownRows};')(C, S, sb, () => 'all');
+  await api.loadMeta();
+  const all = [...raw, sameName, otherCo], before = C.buildCsv(raw);
+  eq(api.shownRows(all), raw, 'same name or same UUID elsewhere gets no label');
+  eq(api.shownRows(all, { viewer: { active: true, grants: [] } }), [], 'labels give no access');
+  const emp = C.flatByPerson(api.shownRows(all));
+  eq([emp.length, emp[0].name, C.listedName(emp[0], S.displayNames), C.listedName(raw[0], S.displayNames)],
+    [1, 'Test Alpha', label, label], 'one person under the original name, label on the day and employee');
+  eq(C.listedName(C.flatByPerson([...raw, otherCo])[0], S.displayNames), 'Test Alpha', 'no relabeling a mixed group');
+  eq(C.buildCsv(api.shownRows(all)), before, 'CSV keeps original Gusto names');
+  for (const fn of ['empCard', 'personCard', 'dayCard', 'dayRowOf']) ok(appFn(fn).includes('C.listedName('), fn);
+  S.q = 'test alpha';
+  eq(api.shownRows(raw), raw, 'primary name');
+  delete tables.timesheet_display_names;
+  await api.loadMeta();
+  eq([S.displayNames.size, C.listedName(raw[0], S.displayNames), api.shownRows(raw)], [0, 'Test Alpha', raw], 'failed read clears old labels');
+});
 check('viewer filter mirrors ts_can_view (admin, inactive, company/department wildcards)', () => {
   const v = g => ({ email: 'x@wizardtrees.com', active: true, is_admin: false, grants: g });
   eq(C.filterRows(ROWS, { viewer: v([{ company: 'filifera', department: 'Trim' }]) }).length, 4);
@@ -5158,6 +5182,7 @@ await acheck('crew corrections follow the assigned pay period without copying ho
     category: 'harvest', site: 'Site A', note: 'private-note', rate: 'private-rate', correction: true };
   const marked = { ...carry, id: 2, first: 'Test Beta', work_date: '2026-12-11', hours: 3 };
   const regular = { ...marked, id: 3, first: 'Test Gamma', hours: 2, correction: false };
+  carry.display_name = 'Test Other (Test <Alpha>)';
   const data = { rows: [regular, marked], corrections: [carry, marked], views: ['crew'], me: { can_enter: true } };
   const NG = { rows: new Map(), periods: new Map(), corrections: new Map(), fetched: [] };
   const S = { from: '2026-12-05', to: '2026-12-18', region: 'CA', view: 'crew', work: 'all' };
@@ -5171,7 +5196,7 @@ await acheck('crew corrections follow the assigned pay period without copying ho
   await api.fetchCrewBoard(S.from, S.to);
   const html = api.html();
   for (const label of ['Crew corrections · 2', 'Included in crew hours for Dec 5 - Dec 18, 2026', 'Worked Nov 20, 2026',
-    '4h 15m', 'Test &lt;Alpha&gt;', 'Test Beta', 'href="crew-hours.html?period=2026-12-05#corrections"']) ok(html.includes(label), label);
+    '4h 15m', 'Test Other (Test &lt;Alpha&gt;)', 'Test Beta', 'href="crew-hours.html?period=2026-12-05#corrections"']) ok(html.includes(label), label);
   ok(!/private-|<Alpha>|Gamma|\bpaid\b|data-act/i.test(html), 'escaped names, no pay, edits or unrelated rows');
   eq(NG.corrections.size, 2, 'deduplicate the same shift across arrays');
   eq(C.crewTotals(api.crewShown()).worked_min, 300, 'only hours worked in this range');
@@ -5192,6 +5217,12 @@ await acheck('crew corrections follow the assigned pay period without copying ho
   }
   S.q = 'alpha';
   ok(api.html().includes('Crew corrections · 1') && !api.crewShown().length, 'carry searchable independently');
+  S.q = 'test other';
+  ok(api.html().includes('Crew corrections · 1') && !api.crewShown().length, 'also by alternate name');
+  const line = C.crewLine(carry), group = C.crewByPerson([line])[0];
+  eq([line.name, group.name, C.listedName(line), C.listedName(group)], [carry.first, carry.first, carry.display_name, carry.display_name]);
+  eq(C.listedName(C.crewByPerson([line, { ...line, id: 'extra', display_name: '' }])[0]), carry.first, 'only confirmed lines show both names');
+  for (const fn of ['crewDayCard', 'crewEmpHTML', 'crewCard', 'crewPeopleCards']) ok(appFn(fn).includes('C.listedName('), fn);
   S.q = '';
   data.rows = [carry]; data.corrections = [];
   await api.fetchCrewBoard('2026-11-20', '2026-12-04');
@@ -6701,7 +6732,7 @@ check('Job is right and Undo keep the table where it was scrolled sideways, and 
     ok(/case 'add-hours': openAddHours\(el, addOptsOf\(d\)\); break;/.test(app), 'all three through openAddHours (no second flow)');
     ok(appFn('dayView').includes('${statLine(d.totals)}${addDayBtn(d.date)}</div>') && appFn('flatDayView').includes('${d.rows.length ? statLine(d.totals, { short: true }) : \'\'}${addDayBtn(d.date)}</div>'), 'By Day headers on laptops (Everyone and flat)');
     ok(/<\/h3>\$\{addDayBtn\(d\.date\)\}\s*<div class="dstats">/.test(appFn('phoneDayHead')) && src.includes('.dhead .sadd + .dstats{flex-basis:100%}'), "a phone's day header: beside the date, the day's numbers under them");
-    ok(appFn('empCard').includes('${statLine(t, { days: true })}${addPersonBtn(e.rows)}</div>') && appFn('personCard').includes('<span class="pc-name">${e.name || \'No name in Gusto\'}</span>${addPersonBtn(e.rows)}<span class="pc-hrs">'), 'By Employee headers on laptops and phones (a phone card: beside the name, 2026-11-16 review)');
+    ok(appFn('empCard').includes('${statLine(t, { days: true })}${addPersonBtn(e.rows)}</div>') && appFn('personCard').includes('<span class="pc-name">${C.listedName(e, S.displayNames) || \'No name in Gusto\'}</span>${addPersonBtn(e.rows)}<span class="pc-hrs">'), 'By Employee headers on laptops and phones (a phone card: beside the name, 2026-11-16 review)');
     const rc = appFn('renderContent');
     ok(/addNow = addShortcuts\(\);[^\n]*\n\s*try \{/.test(rc) && /\} finally \{ addNow = null; \}/.test(rc), 'one look at who may add per drawing, forgotten after it');
   });

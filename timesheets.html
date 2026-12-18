@@ -1536,6 +1536,14 @@
      headers. One person can be a Gusto employee at two companies (two employee_uuids, one name); in a
      flat list that is one person. Two people with the same name at the SAME company stay two people. */
   const pairKey = r => r.company + '\n' + r.employee_uuid;
+  // Approved labels affect the board and its search only. A grouped card may
+  // use one only when it belongs to every entry in the card.
+  function listedName(item, displayNames) {
+    const lines = item.rows || item.lines;
+    const labelOf = r => displayNames ? displayNames.get(pairKey(r)) : r.display_name;
+    const label = labelOf(lines && lines.length ? lines[0] : item);
+    return label && (!lines || lines.every(r => labelOf(r) === label)) ? label : item.employee_name || item.name || '';
+  }
   function personKey(name) { return normText(name).replace(/\s+/g, ' '); }
   // company + employee_uuid -> person id. A name joins the first same-name person who has no uuid at that
   // company yet; a nameless employee is always their own person.
@@ -1591,7 +1599,9 @@
     const hm = x => { const m = /^(\d{1,2}):(\d{2})/.exec(String(x == null ? '' : x)); return m && +m[1] < 24 && +m[2] < 60 ? String(+m[1]).padStart(2, '0') + ':' + m[2] : ''; };
     const hrs = Number(r.hours), brk = Number(r.break_minutes), ppl = Math.round(Number(r.people));
     const people = Number.isFinite(ppl) && ppl > 1 ? ppl : 1;
+    const label = word(r.display_name);
     return { id: String(r.id), work_date: r.work_date, name: [word(r.first), word(r.last)].filter(Boolean).join(' ') || 'No name',
+      ...(label ? { display_name: label } : {}),
       ...(r.correction === true ? { correction: true } : {}),
       team: word(r.team), site: word(r.site), kind: word(r.category).toLowerCase() === 'harvest' ? 'deleaf' : 'pack',
       in: hm(r.clock_in), out: hm(r.clock_out), break_min: Number.isFinite(brk) && brk > 0 ? Math.round(brk) : 0, people,
@@ -1612,7 +1622,7 @@
     if (o.flaggedOnly) return [];
     return (lines || []).filter(l => l && (!o.from || l.work_date >= o.from) && (!o.to || l.work_date <= o.to)
       && (!o.work || o.work === 'all' || l.kind === o.work) && (o.work !== 'deleaf' || !o.site || l.site === o.site)
-      && (!terms.length || terms.every(t => normText(l.name).includes(t))))
+      && (!terms.length || terms.every(t => normText(l.name + ' ' + (l.display_name || '')).includes(t))))
       .sort((a, b) => a.work_date !== b.work_date ? (a.work_date < b.work_date ? 1 : -1) : cmpName(a.name, b.name) || (a.in < b.in ? -1 : a.in > b.in ? 1 : 0));
   }
   // people by name (the lines carry no Gusto id), days a person worked, hours
@@ -2100,7 +2110,11 @@
       if (o.view && !viewHas(o.view, r.company, r.employee_uuid, deptOf(r))) return false;   // a saved view, before the other filters
       if (cos && !cos.has(r.company)) return false;
       if (o.department && deptOf(r) !== o.department) return false;
-      if (terms.length) { const hay = normText(r.employee_name); if (!terms.every(t => hay.includes(t))) return false; }
+      if (terms.length) {
+        const label = o.displayNames && o.displayNames.get(pairKey(r));
+        const hay = normText((r.employee_name || '') + ' ' + (label || ''));
+        if (!terms.every(t => hay.includes(t))) return false;
+      }
       if (o.flaggedOnly && !hasWarn(r)) return false;
       if (o.viewer && !canView(o.viewer, r.company, deptOf(r), r.employee_uuid, r.region)) return false;
       return true;
@@ -5338,7 +5352,7 @@
     fmtDay, fmtMonthDay, fmtRange, fmtRangeShort, fmtHours, hoursPlain, fmtMins,
     flagLabel, flagMsg, flagSev, sortFlags, hasWarn,
     deptOf, normRow, cmpCompany, cmpDept, cmpName, totals, groupByDay, groupByEmployee,
-    personKey, personIds, flatByDay, flatByPerson, layoutFor, anyJob,
+    pairKey, listedName, personKey, personIds, flatByDay, flatByPerson, layoutFor, anyJob,
     RESERVED_DEPT, canView, regionCompanyKeys, regionsPresent, viewerRegions, pickRegion, viewRegions, viewInRegion, visibleCompanyKeys, grantKey, grantFromKey, normalizeGrants, pickerDepartments, describeGrants,
     VIEW_ID_RE, VIEW_LABEL_MAX, memberKey, memberFromKey, normalizeMembers, normView, normViews, viewHas, viewCompanyKeys,
     departmentOptions, viewHeadcount, viewMemberCounts, describeViewMembers, viewPicker, slugify, uniqueViewId,
@@ -6033,7 +6047,7 @@
   const QV = QS.get('view') || '';
   const LINK_VIEW = C.VIEW_ID_RE.test(QV) ? QV : '';
   const S = {
-    me: null, viewer: null, companies: [], people: [], rows: new Map(), fetched: [], fetchTok: 0,
+    me: null, viewer: null, companies: [], people: [], displayNames: new Map(), rows: new Map(), fetched: [], fetchTok: 0,
     region: 'CA', regionBeforePreview: null, preset: 'period', from: '', to: '', rangeNote: '',
     view: (QV === 'emp' || QV === 'day' ? QV : store.get('view', 'day')) === 'emp' ? 'emp' : 'day',   // ?view=emp links straight to By Employee
     fmt: store.get('fmt', 'dec') === 'hm' ? 'hm' : 'dec',
@@ -6738,7 +6752,7 @@
   const workNow = () => workOn() ? S.work : 'all';
   const sitesOn = () => workNow() === 'deleaf' && !S.site;   // every location: one heading per site
   function shownRows(base, extra) {
-    const rows = C.filterRows(base, Object.assign({ companies: S.coSel, department: S.dept, search: S.q, flaggedOnly: S.flaggedOnly }, extra || {}));
+    const rows = C.filterRows(base, Object.assign({ companies: S.coSel, department: S.dept, search: S.q, displayNames: S.displayNames, flaggedOnly: S.flaggedOnly }, extra || {}));
     const w = extra && extra.allWork ? 'all' : workNow();
     return w === 'all' ? rows : C.workRows(rows, w, w === 'deleaf' ? S.site : '');
   }
@@ -7112,7 +7126,7 @@
     const jc = !job ? '' : jp ? h`<td class="c-job" title="${jp.map(p => p.job).filter(Boolean).join(', ')}">${jp.map((p, i) => h`<div${p.edJob ? JOB_ED : ''}>${p.job || h`&nbsp;`}</div>${plj(i)}`)}</td>`
       : pp ? h`<td class="c-job" title="${r.job_title || ''}"><div>${r.job_title || h`&nbsp;`}</div>${all(plj)}</td>`
       : h`<td class="c-job" title="${r.job_title || ''}">${r.job_title || ''}</td>`;
-    return h`<tr class="r${C.hasWarn(r) ? ' flagged' : ''}${lateCls(r)}"><td class="c-emp">${r.employee_name}${noteMark(r)}${ej}</td>${jc}${inOutCells(r, job && jp ? pp : null)}<td class="c-brk">${breaksCell(r)}</td><td class="num">${minCell(r.paid_break_min)}</td><td class="num">${minCell(r.unpaid_break_min)}</td><td class="num c-hours">${hoursCell(r)}</td><td class="num c-ot">${otCell(r)}</td><td class="c-flags">${flagsCell(r)}</td>${editCell(r)}</tr>`;
+    return h`<tr class="r${C.hasWarn(r) ? ' flagged' : ''}${lateCls(r)}"><td class="c-emp">${C.listedName(r, S.displayNames)}${noteMark(r)}${ej}</td>${jc}${inOutCells(r, job && jp ? pp : null)}<td class="c-brk">${breaksCell(r)}</td><td class="num">${minCell(r.paid_break_min)}</td><td class="num">${minCell(r.unpaid_break_min)}</td><td class="num c-hours">${hoursCell(r)}</td><td class="num c-ot">${otCell(r)}</td><td class="c-flags">${flagsCell(r)}</td>${editCell(r)}</tr>`;
   }
   // gm: the days paid by Gusto off-cycle on screen (missedShown), each day's under its Gusto table in a card of their own
   // naming the company; a date with only those gets its own section (gmOnlyDay)
@@ -7173,13 +7187,13 @@
   function crewDayCard(ls) {
     if (!ls || !ls.length) return '';
     return h`<div class="card ng-card"><div class="ng-head"><span class="ng-pill">Not on Gusto</span><span class="ng-team">${crewTeam(ls)}</span>${crewStats(C.crewTotals(ls))}</div>
-      <div class="tablewrap"><table class="ts ng-t">${crewHead('Name')}<tbody>${ls.map(l => crewTr(l, l.name))}</tbody></table></div></div>`;
+      <div class="tablewrap"><table class="ts ng-t">${crewHead('Name')}<tbody>${ls.map(l => crewTr(l, C.listedName(l)))}</tbody></table></div></div>`;
   }
   // By Employee: after the Gusto people, one card per crew person A-Z
   function crewEmpHTML(ls) {
     if (!ls || !ls.length) return '';
     return h`<section class="ng-sec"><div class="ng-head"><span class="ng-pill">Not on Gusto</span><span class="ng-team">${crewTeam(ls)}</span>${crewStats(C.crewTotals(ls))}</div>
-      ${C.crewByPerson(ls).map(p => h`<article class="card emp ng-card"><div class="emp-head"><div><span class="emp-name">${p.name}</span> <span class="ng-pill">Not on Gusto</span></div>${crewStats(p.totals, true)}</div>
+      ${C.crewByPerson(ls).map(p => h`<article class="card emp ng-card"><div class="emp-head"><div><span class="emp-name">${C.listedName(p)}</span> <span class="ng-pill">Not on Gusto</span></div>${crewStats(p.totals, true)}</div>
         <div class="tablewrap"><table class="ts ng-t">${crewHead('Date')}<tbody>${p.lines.map(l => crewTr(l, C.fmtDay(l.work_date)))}</tbody>
         <tfoot><tr><th scope="row" colspan="6">Total · ${plural(p.totals.days, 'day', 'days')}</th><td class="num c-hours">${hrs(p.totals.worked_min)}</td><td colspan="2"></td></tr></tfoot></table></div></article>`)}
     </section>`;
@@ -7187,7 +7201,7 @@
   // phones: a card per line (nothing to open), under a label with the day's crew totals
   function crewCard(l) {
     const p = crewPer(l);
-    return h`<div class="pc ng"><div class="pc-l1"><span class="pc-name">${l.name}${crewSize(l)}</span><span class="pc-hrs"><b>${hrs(l.worked_min)}</b></span></div>
+    return h`<div class="pc ng"><div class="pc-l1"><span class="pc-name">${C.listedName(l)}${crewSize(l)}</span><span class="pc-hrs"><b>${hrs(l.worked_min)}</b></span></div>
       <div class="pc-l2">${crewTimes(l)}${l.break_min ? ' · ' + C.fmtMins(l.break_min) + ' unpaid break' : ''} · ${crewWork(l)}</div>
       ${crewCorrectionMark(l)}<div class="ng-l3"><span class="ng-pill">Not on Gusto</span>${p.short ? h`<span class="ng-${p.tone}">${'Pay period ' + p.short.toLowerCase()}</span>` : ''}${crewFix(l)}</div></div>`;
   }
@@ -7200,7 +7214,7 @@
     if (!ls || !ls.length) return '';
     const t = C.crewTotals(ls);
     return h`<div class="glab ng"><span><span class="ng-pill">Not on Gusto</span> ${crewTeam(ls)}</span><span class="glab-m">${plural(t.people, 'person', 'people')} · ${hrs(t.worked_min)} hours</span></div>
-      <div class="pcards">${C.crewByPerson(ls).map(p => h`<article class="ec ng"><div class="ec-head"><div class="pc-l1"><span class="pc-name">${p.name}</span><span class="pc-hrs"><b>${hrs(p.totals.worked_min)}</b></span></div>
+      <div class="pcards">${C.crewByPerson(ls).map(p => h`<article class="ec ng"><div class="ec-head"><div class="pc-l1"><span class="pc-name">${C.listedName(p)}</span><span class="pc-hrs"><b>${hrs(p.totals.worked_min)}</b></span></div>
         <div class="ec-l2"><span class="ng-pill">Not on Gusto</span><span>${plural(p.totals.days, 'day', 'days')}</span></div></div>
         <div>${p.lines.map(l => { const pr = crewPer(l); return h`<div class="ngl"><span class="dl-date">${C.fmtDayShort(l.work_date)}</span><span>${crewTimes(l)} · ${crewWork(l)}</span>${crewCorrectionMark(l)}${pr.short ? h`<span class="ng-${pr.tone}">${'Pay period ' + pr.short.toLowerCase()}</span>` : ''}${crewFix(l)}<span class="pc-hrs">${hrs(l.worked_min)}</span></div>`; })}</div></article>`)}</div>`;
   }
@@ -7219,7 +7233,7 @@
         const dates = C.fmtRange(period, C.addDays(period, 13));
         return h`<div class="ng-l"><b>Included in crew hours for ${dates}</b>
           ${canOpen ? h`<a class="btn sm no-print" href="${'crew-hours.html?period=' + period + '#corrections'}" aria-label="${'View corrections in Crew hours for ' + dates}">View in Crew hours</a>` : ''}</div>
-          <ul>${groups.get(period).map(l => h`<li><b>${l.name}${crewSize(l)}</b><span>Worked ${C.fmtRange(l.work_date, l.work_date)}</span><strong>${C.fmtMins(l.worked_min)}</strong></li>`)}</ul>`;
+          <ul>${groups.get(period).map(l => h`<li><b>${C.listedName(l)}${crewSize(l)}</b><span>Worked ${C.fmtRange(l.work_date, l.work_date)}</span><strong>${C.fmtMins(l.worked_min)}</strong></li>`)}</ul>`;
       })}
     </section>`;
   }
@@ -7332,7 +7346,7 @@
   function empCard(e, coKey) {
     const t = e.totals;
     return h`<article class="card emp">
-      <div class="emp-head"><div><span class="emp-name">${e.name}</span>${e.job ? h`<span class="emp-job">${e.job}</span>` : ''}${coKey ? h` <span class="emp-ctx print-only">${coName(coKey)} · ${e.department}</span>` : ''}</div>${statLine(t, { days: true })}${addPersonBtn(e.rows)}</div>
+      <div class="emp-head"><div><span class="emp-name">${C.listedName(e, S.displayNames)}</span>${e.job ? h`<span class="emp-job">${e.job}</span>` : ''}${coKey ? h` <span class="emp-ctx print-only">${coName(coKey)} · ${e.department}</span>` : ''}</div>${statLine(t, { days: true })}${addPersonBtn(e.rows)}</div>
       <div class="tablewrap"><table class="ts emp-t${edCls()}">${empCols()}${empHead()}<tbody>${e.rows.map(r => empRow(r, e))}</tbody>
         <tfoot><tr><th scope="row" colspan="4">Total · ${plural(dayCount(t), 'day', 'days')}</th><td class="num">${hrs(t.paid_break_min)}</td><td class="num">${hrs(t.unpaid_break_min)}</td><td class="num c-hours">${hrs(t.worked_min)}</td><td class="num c-ot">${otSum(t)}</td><td>${t.warn ? h`<span class="g-flags">${plural(t.warn, 'flag', 'flags')}</span>` : ''}</td>${edTd()}</tr></tfoot>
       </table></div>
@@ -7448,7 +7462,7 @@
   function cardHours(r) { return r.open && !r.worked_min ? '' : hoursCell(r); }
   function dayCard(r) {
     return h`<details class="pc${C.hasWarn(r) ? ' flagged' : ''}${lateCls(r)}" data-k="${r.id}"${openAttr(r)}>
-      <summary><div class="pc-l1"><span class="pc-name">${r.employee_name || 'No name in Gusto'}</span><span class="pc-hrs">${cardHours(r)}</span></div>
+      <summary><div class="pc-l1"><span class="pc-name">${C.listedName(r, S.displayNames) || 'No name in Gusto'}</span><span class="pc-hrs">${cardHours(r)}</span></div>
         <div class="pc-l2">${timesLine(r)}</div>${breaksLine(r)}${flagPills(r, 'pc-flags')}</summary>
       ${detailBody(r, r.job_title || '')}
     </details>`;
@@ -7488,7 +7502,7 @@
   function personCard(e) {
     const t = e.totals, nd = dayCount(t);
     return h`<article class="ec">
-      <div class="ec-head"><div class="pc-l1"><span class="pc-name">${e.name || 'No name in Gusto'}</span>${addPersonBtn(e.rows)}<span class="pc-hrs">${onClockOnly(t) ? '' : h`<b>${hrs(t.worked_min)}</b>`}</span></div>
+      <div class="ec-head"><div class="pc-l1"><span class="pc-name">${C.listedName(e, S.displayNames) || 'No name in Gusto'}</span>${addPersonBtn(e.rows)}<span class="pc-hrs">${onClockOnly(t) ? '' : h`<b>${hrs(t.worked_min)}</b>`}</span></div>
         <div class="ec-l2">${e.job ? h`<span>${e.job}</span>` : ''}<span>${plural(nd, 'day', 'days')}</span>${t.ot_min || t.dt_min ? h`<span class="ot">OT ${hrs(t.ot_min)}${t.dt_min ? ' · DT ' + hrs(t.dt_min) : ''}</span>` : ''}${t.open ? h`<span>${t.open} clocked in</span>` : ''}${t.warn ? h`<span class="sf">${plural(t.warn, 'flag', 'flags')}</span>` : ''}</div></div>
       <div>${e.rows.map(r => dayLine(r, e))}</div>
     </article>`;
@@ -7559,7 +7573,7 @@
         { companies: [], department: '', allWork: true });
       const outside = hits.filter(r => !C.viewHas(cur, r.company, r.employee_uuid, C.deptOf(r)));
       if (outside.length && outside.length === hits.length) {
-        const who = [...new Set(outside.map(r => r.employee_name || ''))].filter(Boolean);
+        const who = [...new Set(outside.map(r => C.listedName(r, S.displayNames)))].filter(Boolean);
         const other = ci.everyone ? null : ci.list.find(c => c.id !== cur.id && outside.some(r => c.all || C.viewHas(c, r.company, r.employee_uuid, C.deptOf(r))));
         const go = ci.everyone ? h`<button type="button" class="btn primary" data-act="crew" data-crew="">Show everyone</button> `
           : other ? h`<button type="button" class="btn primary" data-act="crew" data-crew="${other.id}">${'Show ' + other.label}</button> ` : '';
@@ -7641,12 +7655,16 @@
   const noJobsColumn = e => /42703|PGRST204/.test(String((e && e.code) || '')) && /\bjobs\b/.test(errText(e));
   async function loadMeta() {
     const people = cols => fetchAll(() => sb.from('ts_people').select(cols).order('company').order('employee_uuid'));
-    const [co, ppl] = await Promise.all([
+    const [co, ppl, labels] = await Promise.all([
       fetchAll(() => sb.from('ts_companies').select('*').order('key')),
       // each person's Gusto jobs too; without the column the page reads as before (no Job pick, jobs only as shifts carry them)
       people('company,employee_uuid,name,department,job_title,active,jobs').catch(e => { if (!noJobsColumn(e)) throw e; return people('company,employee_uuid,name,department,job_title,active'); }),
+      fetchAll(() => sb.from('timesheet_display_names').select('company,employee_uuid,display_name')
+        .not('employee_uuid', 'is', null).order('company').order('employee_uuid')).catch(() => []),
     ]);
     S.companies = co; S.people = ppl;
+    S.displayNames = new Map(labels.filter(r => r.company && r.employee_uuid && typeof r.display_name === 'string' && r.display_name.trim())
+      .map(r => [C.pairKey(r), r.display_name.trim()]));
   }
   // Saved views: an admin reads every view; a manager reads only the views given to them (RLS), and only
   // when ts_me() says they have some. Optional: a missing table (ts-views.sql not applied yet) or any

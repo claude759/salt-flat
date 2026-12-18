@@ -240,6 +240,21 @@ const CM = (() => {
   const key = s => String(s || '').trim().toLowerCase();
   // a name from its parts, leaving out a missing one (a roster person with no last name is "Kevin", never "Kevin null")
   const full = (...parts) => parts.map(x => x == null ? '' : String(x).trim()).filter(Boolean).join(' ');
+  // Display names stay separate from OCR, roster aliases and pay eligibility.
+  function displayNames(rows){
+    const names = new Map();
+    for (const r of rows || []){
+      if (r.roster_id) names.set('roster:' + r.roster_id, r.display_name);
+      if (r.shift_id) names.set('shift:' + r.shift_id, {original:r.shift_name, label:r.display_name});
+    }
+    return names;
+  }
+  function lineName(r, names){
+    const original = full(r.first, r.last);
+    if (r.roster_id) return names?.get('roster:' + r.roster_id) || original;
+    const label = names?.get('shift:' + r.id);
+    return label && label.original === original ? label.label : original;
+  }
   function rosterMatch(roster, last, first){
     const l = key(last), f = key(first);
     if (!l && !f) return null;
@@ -253,11 +268,16 @@ const CM = (() => {
         || roster.find(p => !l && key(p.first) === f) || null;
   }
   // a name typed in the picker ("First Last", or "Last First" as sheets write it)
-  function matchTyped(roster, text){
+  function matchTyped(roster, text, names){
     const t = String(text || '').trim().replace(/\s+/g, ' ');
     if (!t) return null;
     const exact = roster.find(p => key(full(p.first, p.last)) === key(t) || key(full(p.last, p.first)) === key(t));
     if (exact) return exact;
+    // Selecting a full double name in the picker keeps the original roster record.
+    if (names?.size){
+      const picked = roster.filter(p => p.active !== false && key(names.get('roster:' + p.id)) === key(t));
+      if (picked.length) return picked.length === 1 ? picked[0] : null;
+    }
     const parts = t.split(' ');
     for (let i = 1; i < parts.length; i++){
       const a = parts.slice(0, i).join(' '), b = parts.slice(i).join(' ');
@@ -316,7 +336,7 @@ const CM = (() => {
   }
   // Only the short opening sentence of an explicit correction note. It is
   // display text, never a roster alias or an input to a payment decision.
-  function correctionExcerpt(r){
+  function correctionExcerpt(r, label){
     if (!correctionKind(r) || !/^\s*\[missed\]/i.test(r.note || '')) return '';
     const line = r.note.replace(/^\s*\[missed\]\s*(?:\[crew pay\]\s*)?/i, '').split(/[\r\n]/,1)[0];
     let first = line.trim();
@@ -326,6 +346,8 @@ const CM = (() => {
       first = before.trim();
       break;
     }
+    const excerpt = first.replace(/\.$/, '');
+    if (label && (excerpt === label || excerpt === label + ', ' + shortDay(r.work_date))) return '';
     return first.length <= 100 && !/[$@]/.test(first) ? first : '';
   }
   function duration(hours){
@@ -478,7 +500,7 @@ const CM = (() => {
   return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
     overlap, lineIssues, gustoIssue, paperLines, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords,
-    correctionKind, correctionExcerpt, duration };
+    correctionKind, correctionExcerpt, duration, displayNames, lineName };
 })();
 /* END CREW MODEL */
 
@@ -506,7 +528,7 @@ function todayLA(){ return new Intl.DateTimeFormat('en-CA', { timeZone: 'America
 let toastT = 0;
 function toast(t, ms){ const el = $('toast'); el.textContent = t; el.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hide'), ms || 4000); }
 function show(id){ ['vSignin', 'vNoAccess', 'vApp'].forEach(v => $(v).classList.toggle('hide', v !== id)); }
-const personName = p => p ? CM.full(p.first, p.last) : '';
+const personName = p => p ? S.names?.get('roster:' + p.id) || CM.full(p.first, p.last) : '';
 
 /* typable pickers: a suggestion picked is used at once; typed text is resolved on Enter or leaving the box */
 function wirePicker(input, options, onPick){
@@ -531,6 +553,15 @@ function friendlyError(m){
   const t = String(m || '');
   const i = t.indexOf(': ');
   return /^(crew_period_locked|not_allowed|too_early|already_submitted|bad_period)/.test(t) && i > 0 ? t.slice(i + 2) : t;
+}
+async function loadDisplayNames(){
+  if (DEMO) return;
+  try {
+    const {data,error} = await sb.from('timesheet_display_names').select('roster_id,shift_id,shift_name,display_name')
+      .or('roster_id.not.is.null,shift_id.not.is.null');
+    if (error) throw error;
+    S.names = CM.displayNames(data);
+  } catch { S.names = new Map(); } // the original names always work
 }
 async function loadRoster(){
   if (DEMO){ S.roster = DEMO_DATA.roster; return; }
@@ -609,7 +640,7 @@ async function boot(){
   try { S.me = await rpc('crew_me'); } catch (e) { toast('Couldn’t check your access: ' + e.message, 8000); return; }
   if (!S.me || !(S.me.can_enter || S.me.can_approve)){ show('vNoAccess'); return; }
   show('vApp');
-  try { await Promise.all([loadRoster(), loadSubs()]); } catch (e) { toast('Couldn’t load: ' + e.message, 8000); return; }
+  try { await Promise.all([loadRoster(), loadDisplayNames(), loadSubs()]); } catch (e) { toast('Couldn’t load: ' + e.message, 8000); return; }
   $('nameList').innerHTML = S.roster.filter(p => p.active !== false).map(p => `<option value="${esc(personName(p))}">`).join('');
   $('siteList').innerHTML = SITES.map(s => `<option value="${esc(s.label)}">`).join('');
   wirePicker($('siteIn'), () => SITES.map(s => s.label), v => { S.site = SITES.find(s => s.label === v) || null; });
@@ -657,10 +688,10 @@ function renderCorrections(){
   box.innerHTML = `<div class="corr-head"><h2 id="correctionHeading">Corrections included <span class="corr-count">(${rows.length})</span></h2>
     <strong>${esc(CM.periodLabel(S.period))}</strong></div>` +
     rows.map(r => {
-      const note = CM.correctionExcerpt(r);
+      const name = CM.lineName(r,S.names), day = CM.dayLabel(r.work_date);
+      const note = CM.correctionExcerpt(r,name);
       const duration = CM.duration(r.hours);
       const lunch = r.break_minutes == null ? 'Lunch unknown' : r.break_minutes ? r.break_minutes + ' min lunch' : 'No lunch';
-      const name = CM.full(r.first,r.last), day = CM.dayLabel(r.work_date);
       const span = [r.clock_in,r.clock_out].map(t => t ? CM.fmtTime(t) : '?').join(' to ');
       return `<article class="corr-item">
         <div class="details">
@@ -838,7 +869,8 @@ function renderList(){
       const correction = CM.correctionKind(r);
       const late = correction ? '<span class="corr-mark">Correction · ' + esc(correction) + '</span>'
         : /\[missed review\]/i.test(r.note || '') ? '<span class="tag gusto">Missed · confirm hours</span>' : '';
-      const note = CM.correctionExcerpt(r);
+      const name = CM.lineName(r,S.names);
+      const note = CM.correctionExcerpt(r,name);
       const issues = [];
       if (!r.clock_out) issues.push('<span class="s">No time out.</span>');
       const lunch = r.break_minutes ? r.break_minutes + ' min lunch' : 'no lunch';
@@ -846,7 +878,7 @@ function renderList(){
       const d1 = bySite && r.work_date !== lastDay; lastDay = r.work_date;
       const classes = [d1 && 'd1', correction && 'corrected'].filter(Boolean).join(' ');
       const where = bySite ? CM.dayLabel(r.work_date) : siteLabel(r);
-      html += `<tr data-id="${esc(r.id)}"${classes ? ' class="' + classes + '"' : ''}${correction ? ' tabindex="-1"' : ''}>${bySite ? `<td class="hm">${d1 || correction ? esc(CM.dayLabel(r.work_date)) : ''}</td>` : ''}<td>${esc(CM.full(r.first, r.last))}${late}
+      html += `<tr data-id="${esc(r.id)}"${classes ? ' class="' + classes + '"' : ''}${correction ? ' tabindex="-1"' : ''}>${bySite ? `<td class="hm">${d1 || correction ? esc(CM.dayLabel(r.work_date)) : ''}</td>` : ''}<td>${esc(name)}${late}
           ${note ? '<div class="corr-info">Note · ' + esc(note) + '</div>' : ''}
           <div class="mob muted small">${esc(where)} · ${esc(CM.fmtTime(r.clock_in))} to ${esc(CM.fmtTime(r.clock_out))} · ${esc(lunch)}</div>${issues.length ? '<div class="iss">' + issues.join(' ') + '</div>' : ''}</td>
         ${bySite ? '' : `<td class="hm">${esc(siteLabel(r))}</td>`}<td class="num hm">${esc(CM.fmtTime(r.clock_in))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_out))}</td>
@@ -897,14 +929,14 @@ async function openPhoto(path){
 }
 async function removeRow(id){
   const r = S.rows.find(x => x.id === id); if (!r) return;
-  if (!confirm(`Remove ${CM.full(r.first, r.last)}, ${CM.dayLabel(r.work_date)} ${CM.fmtTime(r.clock_in)} to ${CM.fmtTime(r.clock_out)}?`)) return;
+  if (!confirm(`Remove ${CM.lineName(r,S.names)}, ${CM.dayLabel(r.work_date)} ${CM.fmtTime(r.clock_in)} to ${CM.fmtTime(r.clock_out)}?`)) return;
   if (DEMO){ DEMO_DATA.rows = DEMO_DATA.rows.filter(x => x.id !== id); }
   else { const { error } = await sb.from('distro_shifts').delete().eq('id', id); if (error){ toast(friendlyError(error.message), 8000); return; } }
   toast('Removed.'); await openPeriod(S.period);
 }
 async function editRow(id){
   const r = S.rows.find(x => x.id === id); if (!r) return;
-  const ci = prompt(`Time in for ${CM.full(r.first, r.last)} on ${CM.dayLabel(r.work_date)} (like 8:00 am)`, CM.ampm(r.clock_in)); if (ci == null) return;
+  const ci = prompt(`Time in for ${CM.lineName(r,S.names)} on ${CM.dayLabel(r.work_date)} (like 8:00 am)`, CM.ampm(r.clock_in)); if (ci == null) return;
   const co = prompt('Time out (like 1:30 pm)', CM.ampm(r.clock_out)); if (co == null) return;
   const br = prompt('Lunch in minutes (0 for none)', String(r.break_minutes || 0)); if (br == null) return;
   const patch = { clock_in: normTime(ci), clock_out: normTime(co, CM.toMin(normTime(ci))), break_minutes: Math.round(Number(br)) };
@@ -1078,7 +1110,7 @@ function renderReview(){
       else if (k === 'newPerson') l.newPerson = inp.checked;
       else if (k === 'name'){
         l.name = inp.value.trim();
-        const p = CM.matchTyped(S.roster, l.name);
+        const p = CM.matchTyped(S.roster, l.name, S.names);
         l.person = p; l.newPerson = false;
         if (p){ l.name = personName(p); l.last = p.last; l.first = p.first; }
         else { const parts = l.name.split(' '); l.first = parts[0] || ''; l.last = parts.slice(1).join(' '); }

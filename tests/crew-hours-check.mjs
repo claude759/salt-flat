@@ -120,7 +120,8 @@ check('a person with no last name reads as the first name alone, never "null"', 
      ['Kevin', 'Kevin', 'Kevin', 'Tansy Quincewood', ''], 'joined');
   const solo = roster.concat([{ id: 'k', first: 'Kevin', last: null, active: true }]);
   eq(CM.matchTyped(solo, 'Kevin').id, 'k', 'typed first name alone finds them');
-  ok(/const personName = p => p \? CM\.full\(p\.first, p\.last\) : '';/.test(src), 'the page names people through it');
+  const personName = new Function('CM','S',pageConst('personName')+'\nreturn personName;')(CM,{});
+  eq([personName(solo.at(-1)),personName(null)],['Kevin',''],'the picker omits missing names');
   ok(!/\.first \+ ' ' \+|\.last \+ ' ' \+/.test(src), 'no name is glued together by hand');
 });
 check("names land on the same person as the tracker's rosterMatch, typed either way round", () => {
@@ -335,6 +336,28 @@ const showingOf = html => (html.match(/<div class="muted small facs-n">([^<]*)<\
 const idsIn = html => [...html.matchAll(/<tr data-id="([^"]+)"/g)].map(m => m[1]).join(' ');
 const withPay = o => view(Object.assign({ me: APPROVE, pay: { period: P, rows: paid } }, o));
 const noR3 = new Map([...paid].slice(0, 2));   // r3's pay not read yet
+check('a verified display name follows only the approved IDs and leaves the pay route alone', () => {
+  const label = 'Sample Person (Test One)';
+  const names = CM.displayNames([{shift_id:'r1',shift_name:'Test One',display_name:label},
+    {roster_id:'g1',display_name:label}]);
+  const person = {id:'g1',first:'Sample',last:'Person',gusto_distro:true,active:true};
+  const manual = {...shown[0],category:'distro',work_date:'2026-11-06',pay_period:P,note:'[Missed] '+label+', Nov 6. Added later.'};
+  for (const listBy of ['day','site']){
+    const v = withPay({rows:[manual],names,listBy});
+    ok(v.corrections.includes('<b>'+label+'</b>') && !v.corrections.includes('Note · '), 'show the two names together once');
+    ok(v.list.includes(label) && !v.list.includes('Added later.') && v.status.includes('$90.00'), 'original pay and no repeated note');
+  }
+  eq(CM.lineName({...manual,id:'else'},names),'Test One','same spelling on a different shift');
+  eq(CM.lineName({...manual,first:'New'},names),'New One','edited manual name');
+  eq(CM.lineName({...manual,roster_id:'other'},names),'Test One','reassigned shift');
+  eq(CM.lineName({...manual,id:'import',roster_id:person.id},names),label,'approved roster ID');
+  eq(CM.lineName(manual), 'Test One', 'missing label data');
+  eq(CM.matchTyped([person],label,names),person,'picker selects the original record');
+  eq(CM.matchTyped([person],'Test One',names),null,'display does not add an alias');
+  ok(CM.isCrewRow(manual,[person]) && !CM.isCrewRow({...manual,roster_id:person.id},[person]),'crew and Gusto stay separate');
+  const malicious = CM.displayNames([{shift_id:'r1',shift_name:'Test One',display_name:'<bad>'}]);
+  ok(withPay({rows:[manual],names:malicious}).corrections.includes('&lt;bad&gt;'),'escape display labels');
+});
 check('included corrections stand out in both groupings without changing the rows or total', () => {
   const rows = [
     {...shown[0], work_date:'2026-11-06',pay_period:P,note:'[Missed] Test Person (Test One), Nov 6. Private detail.'},

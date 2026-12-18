@@ -70,6 +70,45 @@ function grab(startRe) {
   return null;
 }
 
+// Optional display labels never become matching keys, inputs or export names.
+{
+  const rows = [{ id:'one', roster_id:null, first:'Test', last:'Person' }, { id:'two', first:'Another', last:'Worker' }];
+  const labels = [{shift_id:'one', shift_name:'Test Person',display_name:'Test Person (Test <Name>)'}, {roster_id:'r1', display_name:'Roster Name'},
+    {roster_id:'two', display_name:'Different Person'}, {shift_id:'two', roster_id:'r1', display_name:'Invalid'}];
+  const query = {select(){return this},or(){return this},order(){return this},range(){return {data:labels}}};
+  const els = {}, ctx = vm.createContext({sb:{from:()=>query}, shifts:rows, TS_COMPANIES:[], isGustoPaidRow:s=>!!s.gusto,
+    document:{getElementById:id=>els[id] ||= {},querySelectorAll:()=>[]},
+    tsState:{category:'distro',filter:{employee:'Person Test',preset:'all'}}});
+  vm.runInContext([src.match(/^const esc\s*=.*$/m)[0], src.match(/^const tsFullName = .*$/m)[0],
+    grab(/^async function fetchTsDisplayNames/m), ...['tsDisplayName','tsDisplayTag','tsGroupDisplayName','renderTsFilters','filteredShifts']
+      .map(n=>grab(new RegExp('^function '+n+'[(]', 'm')))].join('\n'), ctx);
+  ctx.tsDisplayNames = await ctx.fetchTsDisplayNames();
+  say(ctx.tsDisplayName(rows[0]) === labels[0].display_name && ctx.tsDisplayName({...rows[0], roster_id:'r1'}) === 'Roster Name'
+    && !ctx.tsDisplayName({...rows[0], first:'Changed'}) && !ctx.tsDisplayName({...rows[0], roster_id:'someone-else'})
+    && !ctx.tsDisplayName(rows[1]) && !ctx.tsDisplayName({...rows[0], id:'other', roster_id:null})
+    && !ctx.tsGroupDisplayName(rows), 'display labels require an exact roster ID or unlinked shift ID and unchanged name, with no mixed group fallback');
+  ctx.renderTsFilters();
+  say(els['ts-filters'].innerHTML.includes('value="Person Test" selected>Test Person (Test &lt;Name&gt;)')
+    && ctx.filteredShifts().length===1 && ctx.filteredShifts()[0]===rows[0]
+    && ctx.tsDisplayTag(labels[0].display_name).includes('&lt;Name&gt;'), 'employee filter keeps its original value and escapes both names');
+  ctx.tsDisplayNames.set('roster:r1', {display_name:labels[0].display_name});
+  rows.push({id:'linked',roster_id:'r1',first:'Test',last:'Name',gusto:true});
+  ctx.renderTsFilters();
+  say(els['ts-filters'].innerHTML.includes('value="Person Test" selected>Test Person (Test &lt;Name&gt;) · Crew hours')
+    && els['ts-filters'].innerHTML.includes('value="Name Test">Test Person (Test &lt;Name&gt;) · Gusto')
+    && ctx.filteredShifts().length===1, 'two filters with the same display name indicate crew or Gusto and keep separate values');
+  rows.push({id:'other-day',roster_id:'r1',first:'Test',last:'Name',gusto:false});
+  ctx.renderTsFilters();
+  say(els['ts-filters'].innerHTML.includes('value="Person Test" selected>Person Test</option>')
+    && els['ts-filters'].innerHTML.includes('value="Name Test">Name Test</option>'), 'ambiguous payment groups retain the original names');
+  ctx.sb.from = () => { throw Error('unavailable'); };
+  say(!(await ctx.fetchTsDisplayNames()).size && !/display_name|displayName/.test(shiftCol+toTs)
+    && grab(/^function renderCompare/m).includes('esc(p.displayName || p.name)')
+    && grab(/^function cmpSimplifiedHtml/m).includes('tsDisplayTag(p.displayName)')
+    && ['renderTsLog','renderHarvestLog'].every(n=>grab(new RegExp('^function '+n+'[(]', 'm')).includes('tsDisplayTag(tsDisplayName(s))')),
+    'optional display names reach Combined and both logs without writing a shift or blocking startup');
+}
+
 // Posted corrections use the same visible label in Combined (including print) and both shift logs.
 {
   const ctx = vm.createContext({
@@ -214,7 +253,7 @@ function grab(startRe) {
 // against a made-up board, with the DOM stubbed.
 {
   const names = [/^function isGustoHarvestShift\(s\)\{/m, /^function isGustoDistro\(s\)\{/m, /^function isGustoPaidRow\(s\)\{/m,
-    /^function tsTotbar\(items\)\{/m, /^function renderTsSimplified\(\)\{/m, /^function copyTsSimplified\(list\)\{/m];
+    /^function tsDisplayName\(s\)\{/m, /^function tsTotbar\(items\)\{/m, /^function renderTsSimplified\(\)\{/m, /^function copyTsSimplified\(list\)\{/m];
   const fns = names.map(grab);
   if (fns.some(f => !f)) say(false, 'Distro Hours > Simplified: renderTsSimplified / copyTsSimplified / tsTotbar not found in the page');
   else {
@@ -233,7 +272,7 @@ function grab(startRe) {
     const el = (id) => (els[id] ||= { id, innerHTML: '', onclick: null });
     const ctx = {
       roster, rosterMatch: (l, f) => roster.find(r => r.last === l && r.first === f) || null,
-      filteredShifts: () => rows.slice(),
+      filteredShifts: () => rows.slice(), tsDisplayNames:new Map([['roster:rL',{display_name:'Test Dual Name'}]]),
       tsNum: (n) => (Math.round((+n || 0) * 100) / 100).toFixed(2), tsMoney: (n) => '$' + (+n || 0).toFixed(2),
       hhmmss: (h) => String(h), esc: (s) => String(s ?? ''), toast: () => {},
       document: {
@@ -256,6 +295,8 @@ function grab(startRe) {
     } catch (e) { err = String(e && e.message || e); }
     const line = (last, team) => lines.find(c => c[0] === last && c[2] === team);
     const crewLines = lines.filter(c => c[2] !== 'Gusto');
+    say((table.match(/Test Dual Name/g)||[]).length===2 && !lines.flat().includes('Test Dual Name')
+      && line('Torres','Gusto')?.[6]==='Lucero Torres', 'simplified displays both names on crew and Gusto rows and exports the original names');
     const ok = !err
       && lines.length === 4
       && line('Torres', "Norma's Team")?.[3] === '100.00'   // only her crew day, never the Gusto-paid one

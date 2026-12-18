@@ -299,6 +299,7 @@
   .cmp-table .cbadge{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
   /* Keep the pay period in the Date cell, including in the narrow printed table. */
   .cmp-table td .misstag{display:block;width:fit-content;margin:2px 0 0}
+  .ts-display-name{display:block;margin-top:3px;max-width:16em;white-space:normal;overflow-wrap:anywhere;font-size:12px;font-weight:600}
   .correction-tag{display:block;width:fit-content;max-width:100%;margin:3px 0 0;white-space:normal;
     font-size:11px;font-weight:600;line-height:1.25}
   .correction-tag b{display:block;width:fit-content;margin-bottom:2px;border-radius:4px;padding:2px 5px;
@@ -1289,6 +1290,20 @@ try{ const v = JSON.parse(localStorage.getItem('lc.tsview')||'{}');
 function saveTsView(){ try{ localStorage.setItem('lc.tsview', JSON.stringify({preset:tsState.filter.preset, view:tsState.view, compareView:tsState.compareView, harvestGroup:tsState.harvestGroup, normaWork:tsState.normaWork, normaSite:tsState.normaSite, category:tsState.category})); }catch(_){} }
 
 const tsFullName = s => [s.last, s.first].filter(Boolean).join(' ').trim() || (s.first || s.last || '');
+// Approved labels stay outside the shifts, payroll keys and editable name fields.
+let tsDisplayNames = new Map();
+function tsDisplayName(s){
+  const match = tsDisplayNames.get(s.roster_id ? 'roster:'+s.roster_id : 'shift:'+s.id);
+  if (!match || (!s.roster_id && match.shift_name !== [s.first,s.last].filter(Boolean).join(' '))) return '';
+  return match.display_name;
+}
+function tsGroupDisplayName(list){
+  const label = list.length && tsDisplayName(list[0]);
+  return label && list.every(s => tsDisplayName(s) === label) ? label : '';
+}
+function tsDisplayTag(label){
+  return label ? '<span class="ts-display-name">'+esc(label)+'</span>' : '';
+}
 // match a name against the crew roster (exact last+first, then aliases, then
 // first-only). Aliases catch OCR misreads of EITHER name part: for a full name
 // an alias may match the last name ("Zuluaga" → Zuluago), the whole name, or
@@ -1860,7 +1875,7 @@ function cmpSimplifiedHtml(people){
   const rows = people.map(p => {
     const flagged = (CMP_CARDS[p.k] && CMP_CARDS[p.k].overlapCount)
       ? ' <span class="cmp-flag" title="has overlapping rows — check the By person view">⚠️</span>' : '';
-    return '<tr><td>' + esc(p.last) + '</td><td>' + esc(p.first) + flagged + '</td><td>' + (p.gusto ? GUSTO_TAG : esc(p.team)) + '</td>'
+    return '<tr><td>' + esc(p.last) + '</td><td>' + esc(p.first) + flagged + tsDisplayTag(p.displayName) + '</td><td>' + (p.gusto ? GUSTO_TAG : esc(p.team)) + '</td>'
       + '<td class="num">' + (p.dH ? tsNum(p.dH) : '—') + '</td>'
       + '<td class="num">' + (p.hH ? tsNum(p.hH) : '—') + '</td>'
       + '<td class="num">' + tsNum(p.dH + p.hH) + '</td>'
@@ -2177,7 +2192,7 @@ function renderCompare(){
     CMP_CARDS[k] = { name: gusto ? name + ' (Gusto)' : site ? name + ' (' + site + ')' : name, rows: list, dH, hH, gross, rangeLabel,
       overlapIds: empOverlaps, overlapCount: empOverlaps.size,
       last: rep.last || '', first: rep.first || '', team, gusto };
-    return { k, list, dH, hH, gross, pairs, name, team, gusto, site,
+    return { k, list, dH, hH, gross, pairs, name, team, gusto, site, displayName:tsGroupDisplayName(list),
       last: rep.last || '', first: rep.first || '' };
   });
   if (!people.length){
@@ -2197,7 +2212,7 @@ function renderCompare(){
           + ' · ' + tsNum(at.reduce((a, q) => a + q.hH, 0)) + ' h · ' + tsMoney(at.reduce((a, q) => a + q.gross, 0)) + '</span></div>';
       }
       html += '<div class="cmp-emp' + (pairs.length ? ' warn' : '') + '">'
-        + '<div class="cmp-head"><b>' + esc(p.name) + '</b>' + (p.gusto ? GUSTO_TAG : '')
+        + '<div class="cmp-head"><b>' + esc(p.displayName || p.name) + '</b>' + (p.gusto ? GUSTO_TAG : '')
         + (pairs.length ? ' <span class="cmp-flag">⚠️ ' + pairs.length + ' overlap' + (pairs.length > 1 ? 's' : '') + '</span>' : '')
         + ' <button class="pbtn cmp-copy" data-k="' + esc(p.k) + '" title="Copy this person’s timesheet as an image — paste it straight into a chat">📋 Copy image</button>'
         + '<span class="cmp-tot">' + (p.gusto ? 'Paid by Gusto, not crew pay · ' : '')
@@ -2221,7 +2236,7 @@ function renderCompare(){
         html += '<tr data-id="' + s.id + '"' + (cls ? ' class="' + cls + '"' : '') + '>'
           + '<td>' + esc(fDayMDY(s.work_date)) + mark.html
           + '</td><td class="ctype">' + badge(s) + '</td>'
-          + '<td>' + esc(s.company || '') + '</td><td>' + esc(s.team || p.team || '') + '</td>'
+          + '<td>' + esc(s.company || '') + '</td><td>' + esc(s.team || p.team || '') + (p.displayName ? '' : tsDisplayTag(tsDisplayName(s))) + '</td>'
           + '<td class="ctr">' + esc(fClock(s.clock_in)) + '</td><td class="ctr">' + esc(fClock(s.clock_out)) + '</td>'
           + '<td class="num">' + tsNum(catOf(s) === 'harvest' ? (s.hours || 0) * (s.people || 1) : s.hours) + '</td>'
           + '<td class="num">' + tsMoney(s.rate) + '</td><td class="num">' + tsMoney(s.total) + '</td>'
@@ -2345,9 +2360,25 @@ function renderTsFilters(){
   for (const s of shifts){
     if ((s.category||'distro') !== tsState.category) continue;
     const n = tsFullName(s); if (!n) continue;
-    const k = n.toLowerCase(); if (!empSeen.has(k)) empSeen.set(k, n);
+    const k = n.toLowerCase();
+    if (!empSeen.has(k)) empSeen.set(k, {name:n, rows:[]});
+    empSeen.get(k).rows.push(s);
   }
-  const emps = [...empSeen.values()].sort((a,b) => a.localeCompare(b));
+  const emps = [...empSeen.values()].sort((a,b) => a.name.localeCompare(b.name));
+  // One approved label may identify two separately filtered sets of shifts.
+  const byLabel = new Map();
+  for (const emp of emps){
+    emp.label = tsGroupDisplayName(emp.rows) || emp.name;
+    const key = emp.label.toLowerCase();
+    if (!byLabel.has(key)) byLabel.set(key, []);
+    byLabel.get(key).push(emp);
+  }
+  for (const group of byLabel.values()){
+    if (group.length < 2) continue;
+    const sources = group.map(({rows}) => rows.every(isGustoPaidRow) ? 'Gusto' : rows.some(isGustoPaidRow) ? '' : 'Crew hours');
+    const distinct = !sources.includes('') && new Set(sources).size === group.length;
+    group.forEach((emp,i) => { emp.label = distinct ? emp.label + ' · ' + sources[i] : emp.name; });
+  }
   const cos = TS_COMPANIES.concat([...new Set(shifts.map(s=>s.company).filter(c=>c && !TS_COMPANIES.includes(c)))]);
   document.getElementById('ts-filters').innerHTML =
     '<div class="seg" id="ts-preset">'
@@ -2357,7 +2388,7 @@ function renderTsFilters(){
     + '<div class="f"><label>Company</label><select id="ts-f-co"><option value="">All</option>'
     + cos.map(c => '<option '+(f.company===c?'selected':'')+'>'+esc(c)+'</option>').join('') + '</select></div>'
     + '<div class="f"><label>Employee</label><select id="ts-f-emp"><option value="">All</option>'
-    + emps.map(n => '<option '+(f.employee===n?'selected':'')+'>'+esc(n)+'</option>').join('') + '</select></div>'
+    + emps.map(({name,label}) => '<option value="'+esc(name)+'"'+(f.employee===name?' selected':'')+'>'+esc(label)+'</option>').join('') + '</select></div>'
     + '<div class="f"><label>From</label><input type="date" id="ts-f-from" value="'+f.from+'"></div>'
     + '<div class="f"><label>To</label><input type="date" id="ts-f-to" value="'+f.to+'"></div>';
   document.querySelectorAll('#ts-preset button').forEach(b => b.onclick = () => {
@@ -2435,7 +2466,7 @@ function renderTsLog(){
         + '<td><select data-f="company">'+coOpts(s.company)+'</select>'+mark.html+'</td>'
         + '<td><input data-f="work_date" type="date" value="'+esc(s.work_date||'')+'" class="t"></td>' + ppTd
         + '<td><input data-f="last" class="nm" value="'+esc(s.last||'')+'"></td>'
-        + '<td><input data-f="first" class="nm" value="'+esc(s.first||'')+'"></td>'
+        + '<td><input data-f="first" class="nm" value="'+esc(s.first||'')+'">'+tsDisplayTag(tsDisplayName(s))+'</td>'
         + teamTd + (isH ? peopleTd : '')
         + '<td><input data-f="clock_in" type="time" value="'+esc(s.clock_in||'')+'" class="t"></td>'
         + '<td><input data-f="clock_out" type="time" value="'+esc(s.clock_out||'')+'" class="t"></td>'
@@ -2541,7 +2572,7 @@ function renderHarvestLog(){
         + '<td><select data-f="company">'+locOpts(s.company)+'</select>'+mark.html+'</td>'
         + '<td><input data-f="work_date" type="date" value="'+esc(s.work_date||'')+'" class="t"></td>'
         + '<td><input data-f="last" class="nm" value="'+esc(s.last||'')+'"></td>'
-        + '<td><input data-f="first" class="nm" value="'+esc(s.first||'')+'"></td>'
+        + '<td><input data-f="first" class="nm" value="'+esc(s.first||'')+'">'+tsDisplayTag(tsDisplayName(s))+'</td>'
         + '<td><input data-f="team" value="'+esc(s.team||'')+'" class="nm" placeholder="task">'+(paidByGusto?GUSTO_TAG:'')+'</td>'
         + '<td><input data-f="people" type="number" min="1" value="'+(s.people??1)+'" class="n"></td>'
         + '<td><input data-f="clock_in" type="time" value="'+esc(s.clock_in||'')+'" class="t"></td>'
@@ -2581,7 +2612,7 @@ function renderTsByTeam(teamKey){
   }
   let body = '';
   for (const k of groups){
-    const es = byEmp.get(k); const name = displayOf.get(k); let gh=0, gt=0;
+    const es = byEmp.get(k); const name = tsGroupDisplayName(es) || displayOf.get(k); let gh=0, gt=0;
     body += '<tr class="datehead"><td colspan="8">'+esc(name)+'</td></tr>';
     for (const s of es){
       gh += +s.hours||0; gt += +s.total||0;
@@ -2601,8 +2632,9 @@ function renderTsSimplified(){
     // on the person's own "Gusto" row, here and in Copy for Google Sheets (same isGustoPaidRow as Combined)
     const gusto = isGustoPaidRow(s), team = gusto ? 'Gusto' : (s.team||'');
     const key = ((s.last||'')+'|'+(s.first||'')+'|'+team+(gusto?'|gusto':'')).toLowerCase();   // case-insensitive rollup
-    if (!map.has(key)) map.set(key, { last:s.last||'', first:s.first||'', team, gusto, hours:0, pay:0, notes:new Set() });
+    if (!map.has(key)) map.set(key, { last:s.last||'', first:s.first||'', team, gusto, hours:0, pay:0, notes:new Set(), displayName:tsDisplayName(s) });
     const g = map.get(key); g.hours += +s.hours||0; g.pay += +s.total||0; if (s.note) g.notes.add(s.note);
+    if (g.displayName !== tsDisplayName(s)) g.displayName = '';
   }
   const list = [...map.values()].sort((a,b) => (a.last||'').localeCompare(b.last||'') || (a.first||'').localeCompare(b.first||'')
     || (a.gusto ? 1 : 0) - (b.gusto ? 1 : 0));
@@ -2620,7 +2652,7 @@ function renderTsSimplified(){
   const cols = ['Last','First','Team','Gross Pay','Total Hours','Decimal','Full Name','Note'];
   const head = '<thead><tr>'+cols.map(c => '<th'+(/Pay|Hours|Decimal/.test(c)?' class="num"':'')+'>'+c+'</th>').join('')+'</tr></thead>';
   const body = list.map(g => {
-    const full = [g.first, g.last].filter(Boolean).join(' ');
+    const full = g.displayName || [g.first, g.last].filter(Boolean).join(' ');
     return '<tr><td>'+esc(g.last)+'</td><td>'+esc(g.first)+'</td><td>'+esc(g.team)+'</td>'
       + '<td class="calc money num">'+tsMoney(g.pay)+'</td><td class="calc num">'+hhmmss(g.hours)+'</td><td class="calc num">'+tsNum(g.hours)+'</td>'
       + '<td>'+esc(full)+'</td><td>'+esc([...g.notes].join('; '))+'</td></tr>'
@@ -2736,6 +2768,11 @@ function wireTsShell(){
 
   const tbl = document.getElementById('tsTable');
   const shiftOf = el => { const tr = el.closest('tr[data-id]'); return tr ? shifts.find(s => s.id === tr.dataset.id) : null; };
+  const refreshLabel = (tr, s) => {
+    tr.querySelector('.ts-display-name')?.remove();
+    const label = tsDisplayName(s);
+    if (label) tr.querySelector('[data-f="first"]').insertAdjacentHTML('afterend', tsDisplayTag(label));
+  };
   tbl.addEventListener('input', e => {
     const cell = e.target.closest('[data-f]'); if (!cell) return;
     const s = shiftOf(cell); if (!s) return;
@@ -2745,6 +2782,7 @@ function wireTsShell(){
     const h = tsCalcHours(s.clock_in, s.clock_out, s.break_minutes);
     s.hours = h==null?0:h; s.total = tsCalcTotal(h, s.rate!=null?+s.rate:null, s.people)||0;
     const tr = cell.closest('tr');
+    if (cell.dataset.f==='last' || cell.dataset.f==='first') refreshLabel(tr,s);
     const ch = tr.querySelector('.c-h'), ct = tr.querySelector('.c-t');
     if (ch) ch.textContent = tsNum(s.hours); if (ct) ct.textContent = tsMoney(s.total);
     queueShiftSave(s);
@@ -2777,6 +2815,8 @@ function wireTsShell(){
       }
       else if (!s.team){ s.team = teamForName(null, s.last, s.first); markShiftDirty(s, 'team'); }
       const tsel = cell.closest('tr').querySelector('[data-f="team"]'); if (tsel) tsel.value = s.team || '';
+      refreshLabel(cell.closest('tr'),s);
+      renderTsFilters();
     }
     clearTimeout(shiftTimers[s.id]); delete shiftTimers[s.id];
     syncShift(s).then(() => {
@@ -3624,14 +3664,31 @@ async function fetchAll(table, orderCol){
     if (data.length < 1000) return { data: out, error: null };
   }
 }
+async function fetchTsDisplayNames(){
+  const names = new Map();
+  try {
+    for (let f = 0; ; f += 1000){
+      const {data,error} = await sb.from('timesheet_display_names').select('roster_id,shift_id,shift_name,display_name')
+        .or('roster_id.not.is.null,shift_id.not.is.null').order('roster_id').order('shift_id').range(f, f+999);
+      if (error || !data) return new Map();
+      for (const row of data){
+        const label = (row.display_name || '').trim();
+        if (!label || !!row.shift_id === !!row.roster_id) continue;
+        names.set(row.shift_id ? 'shift:'+row.shift_id : 'roster:'+row.roster_id, {display_name:label,shift_name:row.shift_name});
+      }
+      if (data.length < 1000) return names;
+    }
+  } catch (_) { return new Map(); } // optional labels never block timesheets
+}
 async function loadAllData(){
-  const [h, t, s, n, ro, lp] = await Promise.all([
+  const [h, t, s, n, ro, lp, names] = await Promise.all([
     fetchAll('labor_history', 'work_date'),
     fetchAll('packaging_tasks', 'work_date'),
     fetchAll('distro_shifts', 'work_date'),
     fetchAll('packaging_notes'),
     fetchAll('distro_roster', 'last'),
     fetchAll('packaging_units_days', 'work_date'),
+    fetchTsDisplayNames(),
   ]);
   const err = h.error || t.error || s.error || n.error || ro.error || lp.error;
   if (err) return false;
@@ -3643,6 +3700,7 @@ async function loadAllData(){
   tsEntries = shifts;
   lpNotes = {}; for (const x of (n.data || [])) lpNotes[x.work_date] = x.note == null ? '' : x.note;
   roster = (ro.data || []).map(x => ({ ...x, _saved: true }));
+  tsDisplayNames = names;
   lpDays = new Map((lp.data || []).map(x => [x.work_date, lpFromDb(x)]));
   return true;
 }
@@ -3736,10 +3794,11 @@ async function refetch(kind){
     renderLaborPack();
   } else if (kind === 'roster'){
     if (rosterDirtyNow()){ queueRefetch(kind); return; }
-    const { data, error } = await fetchAll('distro_roster', 'last');
+    const [{ data, error }, names] = await Promise.all([fetchAll('distro_roster', 'last'), fetchTsDisplayNames()]);
     if (error || !data){ setTimeout(() => queueRefetch(kind), 5000); return; }
     if (rosterDirtyNow()){ queueRefetch(kind); return; }
     roster = data.map(x => ({ ...x, _saved: true }));
+    tsDisplayNames = names;
     renderTimesheets(); renderBillingIfVisible();
   }
 }
