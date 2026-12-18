@@ -69,6 +69,64 @@ function grab(startRe) {
   }
   return null;
 }
+
+// The upload and notes cards share the warning. A past date alone is normal
+// during the weekend submission window, and a carry is always opt-in.
+{
+  const ctx = vm.createContext({
+    PERIOD_ANCHOR: '2026-07-04', PERIOD_LEN: 14, crewSubs: {},
+    periodWindow: () => ['2026-11-21', '2026-12-04'],
+    todayISO: () => '2026-11-21', fPeriodShort: date => date,
+  });
+  const fns = ['periodStartOf','reviewMissed','reviewPayPeriod','crewPacificClock','crewPeriodRisk','crewReviewWarning','crewLogWarning'];
+  vm.runInContext(fns.map(name => grab(new RegExp('^function '+name+'[(]', 'm'))).join('\n')
+    + '\n' + src.match(/^const effPeriodStart = .*$/m)[0], ctx);
+  const row = { include: true, work_date: '2026-11-20' };
+  const rv = { rows: [row, { include: false, work_date: '2026-10-01' }, { include: true, work_date: '2026-11-21' }] };
+  const clock = ctx.crewPacificClock;
+  ctx.crewPacificClock = () => clock(new Date('2026-11-21T18:59:59Z'));
+  say(!ctx.crewReviewWarning(rv) && !ctx.crewLogWarning(row)
+    && ctx.crewPeriodRisk('2026-11-07','2026-11-21',clock(new Date('2026-11-21T19:00Z'))) === 'past cutoff'
+    && !ctx.crewPeriodRisk('2026-10-24','2026-11-07',clock(new Date('2026-11-07T18:59Z')))
+    && ctx.crewPeriodRisk('2026-10-24','2026-11-07',clock(new Date('2026-11-07T19:00Z'))) === 'past cutoff'
+    && ctx.crewPeriodRisk('2026-10-10','2026-10-24',clock(new Date('2026-10-24T18:00Z'))) === 'past cutoff',
+    'open periods warn at Saturday 11 am Pacific, including across DST, with current and skipped rows ignored');
+  ctx.crewSubs['2026-11-07'] = { status: 'submitted' };
+  const submitted = ctx.crewReviewWarning(rv);
+  ctx.crewSubs['2026-11-07'].status = 'approved';
+  const approved = ctx.crewReviewWarning({ rows: [{ include: true }], sheet_date: row.work_date });
+  say(/^1 selected shift .*submitted.*Current .*missed last payroll/.test(submitted)
+    && /approved/.test(approved) && /choose C/.test(ctx.crewLogWarning(row))
+    && /ask payroll/.test(ctx.crewLogWarning({ ...row, category: 'harvest' }))
+    && !ctx.crewLogWarning({ ...row, pay_period: '2026-11-21' })
+    && !ctx.crewReviewWarning({ ...rv, payTo: 'current' })
+    && ctx.reviewPayPeriod(rv.payTo, row.work_date) === null
+    && ctx.reviewPayPeriod('current', row.work_date) === '2026-11-21',
+    'submitted or approved shifts prompt a check without changing the period or warning again on a carry');
+  ctx.crewSubs = null;
+  ctx.crewPacificClock = () => clock(new Date('2026-11-28T19:00Z'));
+  say(/past/.test(ctx.crewReviewWarning(rv))
+    && [grab(/^function drawTsReview/m),grab(/^function drawHarvestReview/m)].every(fn =>
+      fn.includes('id="crew-period-warning"') && fn.includes('else updateCrewReviewWarning()'))
+    && grab(/^async function addShiftRow/m).includes('crewLogWarning(s)')
+    && /if \(f==='work_date' \|\| f==='pay_period'\)\{\s+const warning = crewLogWarning/.test(src),
+    'older periods warn even without submission data, on both review cards and manual log adds or edits');
+}
+{
+  const link = {};
+  const ctx = vm.createContext({
+    crewAlertCount: 0, crewAlertRequest: 0, document: { getElementById: () => link },
+    sb: { rpc: async name => name === 'crew_pay_alerts' ? { data: [{}, {}] } : { error: true } },
+  });
+  vm.runInContext(grab(/^async function loadCrewPayAlerts/m) + '\n' + grab(/^function showCrewPayAlerts/m), ctx);
+  await ctx.loadCrewPayAlerts();
+  const visible = !link.hidden && /2 pending/.test(link.textContent);
+  ctx.sb.rpc = async () => ({ data: [] });
+  await ctx.loadCrewPayAlerts();
+  say(visible && link.hidden && !link.textContent
+    && grab(/^function renderCompare/m).includes('href="crew-hours.html#payReview"'),
+    'Combined links to crew pay review with the gated all-period count and hides empty or unauthorized queues');
+}
 {
   const fns = [/^function isGustoHarvestShift\(s\)\{/m, /^function isGustoDistro\(s\)\{/m, /^function isGustoPaidRow\(s\)\{/m].map(grab);
   if (fns.some(f => !f)) say(false, 'isGustoHarvestShift / isGustoDistro / isGustoPaidRow not found in the page');
@@ -107,6 +165,16 @@ function grab(startRe) {
   const coreSrc = fs.existsSync(path.join(ROOT, 'labor-billing-core.js')) ? fs.readFileSync(path.join(ROOT, 'labor-billing-core.js'), 'utf8') : '';
   const pre = (coreSrc.match(/GUSTO_HV_PREFIX = '([^']+)'/) || [])[1];
   say(!!pre && (grab(/^function isGustoHarvestShift\(s\)\{/m) || '').includes(`startsWith('${pre}')`), `inline fallback prefix matches the core (${pre || 'not found'})`);
+  {
+    const model = vm.runInNewContext(grab(/^function postedLaborShifts/m)+'\n'+grab(/^function crewTeamOverride/m)+
+      '\n({ postedLaborShifts, crewTeamOverride })', {shiftToTs:x=>x,isGustoPaidRow:x=>x.imported});
+    const keep={id:'regular'}, pending={id:'pending',source_id:'gusto-pending:test'}, paid={id:'paid',source_id:'gusto-missed:test'};
+    say(model.postedLaborShifts([keep,pending,paid]).map(x=>x.id).join(',')==='regular,paid' &&
+        (src.match(/shifts = postedLaborShifts\(/g)||[]).length===2,'unpaid Gusto corrections stay out of normal totals on load and refresh');
+    const own={team:"Norma's Team",note:'[crew pay]'};
+    say(model.crewTeamOverride([own])===own.team && !model.crewTeamOverride([{...own, imported:true}]) &&
+      !model.crewTeamOverride([{...own,note:null}]),'explicit crew pay team survives a later Gusto roster match, imports remain excluded');
+  }
   const cmp = grab(/^function renderCompare\(\)\{/m) || '';
   say(/const isGustoRow = s => isGustoPaidRow\(s\);/.test(cmp) && /splitGusto = tsState\.compareView === 'cards' \|\| tsState\.compareView === 'simplified'/.test(cmp),
     "Combined: Norma's Team drops Gusto-paid rows; By person / Simplified put them on a separate Gusto line");

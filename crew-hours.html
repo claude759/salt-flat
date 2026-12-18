@@ -57,6 +57,9 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
 .msg.stop{background:var(--stop-bg);color:var(--stop)}
 .msg.warn{background:var(--warn-bg);color:var(--warn)}
 .msg.ok{background:var(--acc-soft);color:var(--acc)}
+#payReview{scroll-margin-top:105px;border-left:4px solid var(--warn);overflow-wrap:anywhere}
+#payReview article{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:grid;gap:5px}
+#payReview .btn{min-height:34px}
 .tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .tbl th{font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;font-weight:600;padding:6px 6px;border-bottom:1px solid var(--line)}
 .tbl td{padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -136,6 +139,7 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
   </section>
   <section id="vApp" class="hide" style="display:grid;gap:14px">
     <div class="card status" id="statusCard"></div>
+    <section class="card hide" id="payReview" aria-live="polite" aria-label="Missed hours"></section>
     <div class="card">
       <h2>Add a sign-in sheet</h2>
       <div class="row">
@@ -229,7 +233,7 @@ const CM = (() => {
     }
     return null;
   }
-  const isGustoPerson = (p, day) => !!(p && p.gusto_distro && (!p.gusto_distro_from || day >= p.gusto_distro_from));
+  const isGustoPerson = (p, day) => !!(p && (p.gusto_distro || /^gusto/i.test(p.team || '')) && (!p.gusto_distro_from || day >= p.gusto_distro_from));
   const norm = s => key(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
   // Gusto employees on the day who are this person: one of the person's aliases is the Gusto name, or the
   // Gusto name holds both the first name and a last name ("Tansiana Quincewood Fern" for Tansy only through the alias)
@@ -242,6 +246,24 @@ const CM = (() => {
       const toks = n.split(' ');
       return !!F && L.length > 0 && toks.includes(F) && L.some(t => toks.includes(t));
     });
+  }
+  // Save paper evidence separately from crew pay, even on sheets with zero crew lines.
+  function paperLines(lines, day){
+    return lines.filter(l => isGustoPerson(l.person, day)).map(l => ({
+      roster_id: l.person.id, clock_in: l.clock_in || null, clock_out: l.clock_out || null,
+      break_minutes: l.break_minutes == null || l.break_minutes === '' || !Number.isInteger(+l.break_minutes)
+        || +l.break_minutes < 0 || +l.break_minutes > 240 ? null : +l.break_minutes
+    }));
+  }
+  function gustoIssue(l, ctx){
+    const matches = gustoFor(ctx.gusto, l.person, l.last, l.first).filter(g => (g.shifts || []).some(s => s.in));
+    if (matches.length){
+      const g = matches[0];
+      return 'In Gusto that day as ' + g.name + ' (' + g.shifts.filter(s => s.in).map(s => fmtTime(s.in) + ' to ' + (s.out ? fmtTime(s.out) : 'still in')).join(', ') + '). Excluded from crew pay.';
+    }
+    if (!isGustoPerson(l.person, ctx.day)) return '';
+    return 'On Gusto' + (l.person.gusto_distro_from ? ' since ' + shortDay(l.person.gusto_distro_from) : '') +
+      '. No matching punch found. Save to flag this shift for review outside crew pay.';
   }
   // a crew row: Norma's Team, paid on her list (the tracker's isGustoPaidRow; crew-hours.sql crew_row_is_crew)
   function isCrewRow(r, roster){
@@ -276,12 +298,8 @@ const CM = (() => {
     const net = m == null ? null : m - (Number(l.break_minutes) || 0);
     if (net != null && net > 12 * 60) warn('Over 12 hours.');
     else if (net != null && net > 6 * 60 && !(Number(l.break_minutes) > 0)) warn('Over 6 hours with no lunch.');
-    if (l.person && isGustoPerson(l.person, ctx.day)){
-      stop('On Gusto' + (l.person.gusto_distro_from ? ' since ' + shortDay(l.person.gusto_distro_from) : '') + ': Gusto pays this day, so it isn’t saved here.');
-    } else {
-      const g = gustoFor(ctx.gusto, l.person, l.last, l.first);
-      if (g.length) stop('In Gusto that day as ' + g[0].name + ' (' + g[0].shifts.map(s => fmtTime(s.in) + ' to ' + (s.out ? fmtTime(s.out) : 'still in')).join(', ') + '): Gusto pays this, so it isn’t saved here.');
-    }
+    const issue = gustoIssue(l, ctx);
+    if (issue) out.push({ level: 'stop', gusto: true, text: issue });
     const who = { roster_id: l.person ? l.person.id : null, last: l.person ? l.person.last : l.last, first: l.person ? l.person.first : l.first };
     const clash = (ctx.existing || []).find(r => samePerson(r, who) && overlap(r, l));
     if (clash) stop('Already on the board ' + fmtTime(clash.clock_in) + ' to ' + fmtTime(clash.clock_out) + ' at ' + (clash.company || 'another site') + '.');
@@ -402,7 +420,7 @@ const CM = (() => {
   const payWords = ps => ps.unpriced ? 'pay not known for ' + ps.unpriced + (ps.unpriced === 1 ? ' line' : ' lines') : fmtPay(ps.pay);
   return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
-    overlap, lineIssues, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords };
+    overlap, lineIssues, gustoIssue, paperLines, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords };
 })();
 /* END CREW MODEL */
 
@@ -550,7 +568,7 @@ async function boot(){
 }
 async function openPeriod(p){
   S.period = p;
-  try { await Promise.all([loadRows(p), loadSubs(), loadPay(p)]); } catch (e) { toast('Couldn’t load the period: ' + e.message, 8000); }
+  try { await Promise.all([loadRows(p), loadSubs(), loadPay(p), loadPayReview()]); } catch (e) { toast('Couldn’t load the period: ' + e.message, 8000); }
   // a line saved between the two reads has no pay yet: read the pay once more
   if (payOn() && CM.paySum(S.rows, payOf).unpriced) await loadPay(p);
   const u = new URL(location.href); u.searchParams.set('period', p); history.replaceState(null, '', u);
@@ -560,6 +578,61 @@ async function openPeriod(p){
   $('periodList').innerHTML = choices.map(x => `<option value="${esc(labelOf(x))}">`).join('');
   $('periodIn').value = $('periodIn').dataset.good = labelOf(p);
   renderStatus(); renderList();
+}
+
+// Recheck every period before submission. No review action changes Gusto or marks a payroll paid.
+let reviewRequest = 0;
+async function loadPayReview(){
+  const card = $('payReview'), ticket = ++reviewRequest;
+  let rows;
+  try {
+    rows = await rpc('crew_pay_alerts');
+    if (!Array.isArray(rows)) throw new Error('No review list returned.');
+  } catch (e) {
+    if (ticket !== reviewRequest) return null;
+    card.classList.remove('hide');
+    card.innerHTML = '<div class="msg stop">Couldn’t check missed hours. ' + esc(e.message) + ' <button class="btn sm" id="retryChecks">Retry</button></div>';
+    $('retryChecks').onclick = loadPayReview;
+    return null;
+  }
+  if (ticket !== reviewRequest) return null;
+  card.classList.toggle('hide', !rows.length && location.hash !== '#payReview');
+  const kinds = {paper: 'Missing Gusto punch', hold: 'Confirm hours', late: 'Late crew entry'};
+  card.innerHTML = `<div class="status"><h2 style="margin:0">Missed hours · ${rows.length} to review</h2><button class="btn sm" id="refreshChecks">Refresh</button></div>
+    <p class="muted small">All pay periods. Check for a separate payment before correcting a shift. These flags do not add to the crew total.</p>` +
+    rows.map((r,i) => {
+      const time = [r.clock_in && CM.fmtTime(r.clock_in),r.clock_out && CM.fmtTime(r.clock_out)].map(t => t || '?').join(' to ');
+      const lunch = r.break_minutes == null ? 'Lunch unknown' : r.break_minutes + ' min lunch';
+      const help = r.kind === 'paper' ? 'Compare the sign-in sheet with Gusto. Correct the missing punch or arrange a payroll correction.'
+        : r.id.startsWith('late:') ? 'Check the original payout. If missed, confirm the hours and move the existing line to an open period in CA Labor.'
+        : 'Confirm the time and pay route before adding a new line.';
+      return `<article><div class="row"><b>${esc(r.person)}</b><span class="pill submitted">${esc(kinds[r.kind])}</span>
+        <span>${esc(CM.dayLabel(r.work_date))} · ${esc(r.site)}</span></div>
+        <div>${esc(time)} · ${esc(lunch)} · <b>${r.hours == null ? 'Hours unconfirmed' : esc(CM.fmtHours(r.hours)) + ' h'}</b></div>
+        ${r.note ? '<div class="small">' + esc(r.note.replace(/\[missed review\]/i,'').trim()) + '</div>' : ''}
+        <div class="small muted">${esc(help)}</div>
+        <div class="row">${r.photo_path ? '<button class="btn sm" data-evidence="'+i+'">Sign-in sheet</button>' : ''}
+          ${r.id.startsWith('late:') ? '<a href="labor-calculator.html" class="btn sm">CA Labor</a>' : ''}
+          ${S.me.can_approve ? '<button class="btn sm" data-resolve="'+i+'">Record resolution</button>' : ''}</div></article>`;
+    }).join('');
+  $('refreshChecks').onclick = loadPayReview;
+  card.querySelectorAll('[data-evidence]').forEach(b => b.onclick = () => openPhoto(rows[+b.dataset.evidence].photo_path));
+  card.querySelectorAll('[data-resolve]').forEach(b => b.onclick = async () => {
+    const row = rows[+b.dataset.resolve];
+    const reason = prompt('How was ' + row.person + ' on ' + CM.dayLabel(row.work_date) + ' resolved? Include the payment date or the reason no adjustment was needed. This only closes the flag.');
+    if (!reason || !reason.trim()) return;
+    b.disabled = true;
+    try {
+      await rpc('crew_resolve_pay',{ p_item: row, p_reason: reason.trim() });
+      await loadPayReview();
+    } catch(e) { toast(e.message,8000); b.disabled = false; }
+  });
+  return rows;
+}
+async function reviewReminder(){
+  const rows = await loadPayReview();
+  if (rows == null) return 'Missed hours could not be checked. Review the list before paying.\n\n';
+  return rows.length ? rows.length + ' missed-hours flag(s) across all periods still need review. Continuing leaves the flags open.\n\n' : '';
 }
 
 /* ---------------- status: open, submitted, approved ---------------- */
@@ -600,15 +673,19 @@ function renderStatus(){
 }
 const locked = () => !!S.subs[S.period] && !S.me.can_approve;
 async function doSubmit(){
+  const period = S.period, reminder = await reviewReminder();
+  if (period !== S.period) return;
   const sm = CM.summary(S.rows);
-  if (!confirm(`Submit ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours?\n\nAfter this only Gianni can change these lines.`)) return;
+  if (!confirm(reminder + `Submit ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours?\n\nAfter this only Gianni can change these lines.`)) return;
   try { await rpc('crew_submit', { p_period: S.period }); toast('Submitted. Gianni gets an email.'); } catch (e) { toast(e.message, 8000); }
   await openPeriod(S.period);
 }
 async function doApprove(){
+  const period = S.period, reminder = await reviewReminder();
+  if (period !== S.period) return;
   const sm = CM.summary(S.rows), ps = payOn() ? CM.paySum(S.rows, payOf) : null;
   const pay = ps && !ps.unpriced ? ', ' + CM.fmtPay(ps.pay) : '';
-  if (!confirm(`Approve ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours${pay}?\n\nIts lines lock for everyone but you.`)) return;
+  if (!confirm(reminder + `Approve ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours${pay}?\n\nIts lines lock for everyone but you.`)) return;
   try { await rpc('crew_approve', { p_period: S.period }); toast('Approved.'); } catch (e) { toast(e.message, 8000); }
   await openPeriod(S.period);
 }
@@ -656,7 +733,9 @@ function renderList(){
       <div class="wrap"><table class="tbl"><thead><tr>${bySite ? '<th class="hm">Day</th>' : ''}<th>Name</th>${bySite ? '' : '<th class="hm">Site</th>'}<th class="num hm">In</th><th class="num hm">Out</th><th class="num hm">Lunch</th><th class="num">Hours</th>${pay ? '<th class="num hm">Pay</th>' : ''}<th class="hm">Sheet</th><th></th></tr></thead><tbody>`;
     let lastDay = '';
     for (const r of g.rows){
-      const late = r.pay_period && r.pay_period !== CM.periodStart(r.work_date) ? '<span class="tag">missed, paid here</span>' : '';
+      const late = r.pay_period && r.pay_period !== CM.periodStart(r.work_date) ? '<span class="tag">Missed · carried forward</span>'
+        : /\[missed review\]/i.test(r.note || '') ? '<span class="tag gusto">Missed · confirm hours</span>'
+        : /\[missed\]/i.test(r.note || '') ? '<span class="tag">Missed · included here</span>' : '';
       const issues = [];
       if (!r.clock_out) issues.push('<span class="s">No time out.</span>');
       const lunch = r.break_minutes ? r.break_minutes + ' min lunch' : 'no lunch';
@@ -818,20 +897,28 @@ function lineFromOcr(r){
     last: r.last || '', first: r.first || '', clock_in: normTime(r.time_in) || '', clock_out: normTime(r.time_out, CM.toMin(normTime(r.time_in))) || '',
     break_minutes: r.break_minutes == null ? null : r.break_minutes, read: true };
 }
+function checkGustoLine(l){
+  const exclude = !!CM.gustoIssue(l, lineCtx());
+  if (exclude && !l.autoExcluded){ l.priorInclude = l.include; l.include = false; }
+  if (!exclude && l.autoExcluded) l.include = l.priorInclude;
+  l.autoExcluded = exclude;
+}
 async function loadSheetContext(){
-  const day = $('dayIn').value; if (!S.sheet) return;
-  S.sheet.loading = true; renderReview();
+  const day = $('dayIn').value, sh = S.sheet;
+  if (!sh) return;
+  const request = sh.request = (sh.request || 0) + 1;
+  sh.loading = true; sh.checkErr = ''; sh.day = null; sh.gusto = []; sh.existing = []; renderReview();
   try {
     const [gusto, existing] = await Promise.all([ rpc('crew_gusto_day', { p_day: day }), loadDayRows(day) ]);
-    S.sheet.gusto = gusto || []; S.sheet.existing = existing; S.sheet.day = day;
-    // people Gusto pays that day start unticked: they're on the sheet, but they aren't crew pay
-    S.sheet.lines.forEach(l => {
-      if (l.gustoChecked) return;
-      l.gustoChecked = true;
-      if (CM.lineIssues(l, lineCtx()).some(x => /Gusto pays/.test(x.text))) l.include = false;
-    });
-  } catch (e) { toast('Couldn’t check Gusto for that day: ' + e.message, 8000); S.sheet.gusto = []; }
-  S.sheet.loading = false; renderReview();
+    if (sh !== S.sheet || request !== sh.request) return;
+    if (!Array.isArray(gusto)) throw new Error('Missing Gusto response.');
+    sh.gusto = gusto; sh.existing = existing; sh.day = day;
+    sh.lines.forEach(checkGustoLine);
+  } catch (e) {
+    if (sh !== S.sheet || request !== sh.request) return;
+    sh.checkErr = 'Couldn’t check Gusto. ' + e.message;
+  }
+  sh.loading = false; renderReview();
 }
 $('dayIn').addEventListener('change', () => { if (S.sheet) loadSheetContext(); });
 
@@ -849,13 +936,12 @@ function renderReview(){
   let stops = 0;
   const body = sh.lines.map((l, i) => {
     const all = CM.lineIssues(l, ctx);
-    // an unticked line isn't saved: it only says why when Gusto pays the person
-    const iss = l.include === false ? all.filter(x => /Gusto pays/.test(x.text)).map(x => ({ level: 'warn', text: x.text })) : all;
+    const iss = l.include === false ? all.filter(x => x.gusto).map(x => ({ level: 'warn', text: x.text })) : all;
     if (l.include !== false && all.some(x => x.level === 'stop')) stops++;
     const tag = l.person ? (CM.isGustoPerson(l.person, day) ? '<span class="tag gusto">Gusto</span>' : '') : (l.newPerson ? '<span class="tag new">New person</span>' : '');
     const lunchNeed = l.break_minutes == null || l.break_minutes === '';
     return `<tr data-i="${i}" class="${l.include === false ? 'off' : ''}">
-      <td><input type="checkbox" data-k="include" ${l.include === false ? '' : 'checked'} aria-label="Save this line"></td>
+      <td><input type="checkbox" data-k="include" ${l.autoExcluded ? 'disabled' : ''} ${l.include === false ? '' : 'checked'} aria-label="Save this line"></td>
       <td><input data-k="name" list="nameList" value="${esc(l.name)}" placeholder="Type a name" autocomplete="off">${tag}
         ${!l.person && l.name ? sugHTML(i, l.name) : ''}
         ${!l.person && l.name ? `<label class="small"><input type="checkbox" data-k="newPerson" ${l.newPerson ? 'checked' : ''}> New person ($20)</label>` : ''}
@@ -866,15 +952,19 @@ function renderReview(){
       <td class="num" data-l="Hours">${CM.fmtHours(CM.hours(l))}</td>
       <td><button class="btn sm danger" type="button" data-rm="${i}" aria-label="Remove this line">×</button></td></tr>`;
   }).join('');
+  const checks = CM.paperLines(sh.lines,day).length;
+  const saving = sh.lines.filter(l => l.include !== false).length;
   const gustoHere = (sh.gusto || []).filter(g => (g.shifts || []).some(s => !S.site || !s.site || s.site === S.site.company));
   card.innerHTML = `<div class="status"><h2 style="margin:0">Check the lines: ${esc(S.site ? S.site.label : 'pick a site')} · ${esc(day ? CM.dayLabel(day) : 'pick a day')}</h2>
       <div class="row"><button class="btn" id="addLine" type="button">Add a line</button><button class="btn" id="discard" type="button">Discard</button>
-      <button class="btn pri" id="saveSheet" type="button" ${stops || sh.loading || !S.site || !day ? 'disabled' : ''}>Save ${sh.lines.filter(l => l.include !== false).length} lines</button></div></div>
+      <button class="btn pri" id="saveSheet" type="button" ${stops || sh.loading || sh.checkErr || sh.day !== day || !S.site || !day || (!saving && !checks) ? 'disabled' : ''}>Save ${saving} crew lines${checks ? ' · Check ' + checks + ' on Gusto' : ''}</button></div></div>
+    ${sh.checkErr ? `<div class="msg stop">${esc(sh.checkErr)} <button class="btn sm" id="retryGusto">Retry</button></div>` : ''}
     ${sh.loading ? '<p class="muted small">Checking Gusto and the board for that day…</p>' : ''}
     ${stops ? `<div class="msg stop">${stops} line${stops === 1 ? '' : 's'} can’t be saved yet: fix them, or untick them.</div>` : ''}
-    <p class="muted small">Times like 8:00 am or 1:30 pm. Lunch in minutes. People on Gusto aren’t saved here: Gusto pays them.</p>
+    <p class="muted small">Times like 8:00 am or 1:30 pm. Lunch in minutes. Gusto lines stay out of crew pay. Save the sheet to flag missing punches, including on unchecked Gusto lines.</p>
     <div class="wrap"><table class="tbl"><thead><tr><th></th><th>Name</th><th>In</th><th>Out</th><th>Lunch</th><th class="num">Hours</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
     ${gustoHere.length ? `<p class="gl">In Gusto that day: ${gustoHere.map(g => esc(g.name) + ' ' + g.shifts.map(s => esc(CM.fmtTime(s.in)) + '–' + esc(s.out ? CM.fmtTime(s.out) : 'still in') + (s.job ? ' (' + esc(s.job) + ')' : '')).join(', ')).join('; ')}. A wrong job is changed in the Timesheet app.</p>` : ''}`;
+  if ($('retryGusto')) $('retryGusto').onclick = loadSheetContext;
   card.querySelectorAll('tr[data-i] input').forEach(inp => {
     const i = +inp.closest('tr').dataset.i, k = inp.dataset.k, l = S.sheet.lines[i];
     const ev = inp.type === 'checkbox' ? 'change' : 'change';
@@ -890,6 +980,7 @@ function renderReview(){
       }
       else if (k === 'break_minutes') l.break_minutes = inp.value.trim() === '' ? null : Number(inp.value);
       else { const t = normTime(inp.value, k === 'clock_out' ? CM.toMin(l.clock_in) : null); l[k] = t || ''; if (inp.value.trim() && !t) toast('“' + inp.value + '” isn’t a time.'); }
+      if (k === 'name') checkGustoLine(l);
       renderReview();
     });
   });
@@ -899,24 +990,33 @@ function renderReview(){
     const l = S.sheet.lines[+b.dataset.sug], p = S.roster.find(x => String(x.id) === b.dataset.id);
     if (!l || !p) return;
     l.person = p; l.newPerson = false; l.name = personName(p); l.last = p.last; l.first = p.first;
-    renderReview();
+    checkGustoLine(l); renderReview();
   });
   $('addLine').onclick = () => { S.sheet.lines.push(blankLine()); renderReview(); };
-  $('discard').onclick = () => { if (S.sheet.path && !DEMO) sb.storage.from('timesheets').remove([S.sheet.path]).catch(() => {}); S.sheet = null; renderReview(); };
+  $('discard').onclick = () => { if (S.sheet.path && !S.sheet.recorded && !DEMO) sb.storage.from('timesheets').remove([S.sheet.path]).catch(() => {}); S.sheet = null; renderReview(); };
   $('saveSheet').onclick = saveSheet;
 }
 async function saveSheet(){
   const sh = S.sheet, day = $('dayIn').value, site = S.site;
-  if (!sh || !site || !day) return;
+  if (!sh || !site || !day || sh.loading || sh.saving || sh.checkErr || sh.day !== day) return;
+  const paper = CM.paperLines(sh.lines,day);
   const ctx = lineCtx();
   const lines = sh.lines.filter(l => l.include !== false);
   if (lines.some(l => CM.lineIssues(l, ctx).some(x => x.level === 'stop'))){ toast('Some lines still need fixing.'); return; }
   // a day of a pay period already submitted or approved is paid with the open one ("missed, paid here")
   const own = CM.periodStart(day), open = CM.periodStart(todayLA());
   const payTo = S.subs[own] ? (S.subs[open] ? null : open) : null;
-  if (S.subs[own] && !payTo){ toast('Both that pay period and this one are already submitted. Ask Gianni.', 8000); return; }
+  if (lines.length && S.subs[own] && !payTo){ toast('Both that pay period and this one are already submitted. Ask Gianni.', 8000); return; }
+  if (!lines.length && !paper.length) return;
+  sh.saving = true;
   const btn = $('saveSheet'); btn.disabled = true; btn.textContent = 'Saving…';
+  $('reviewCard').inert = true;
   try {
+    // Record the review first. The database deduplicates retries if a later crew insert fails.
+    if (paper.length){
+      await rpc('crew_record_paper',{ p_day:day, p_site:site.company, p_photo:sh.path || null, p_lines:paper });
+      sh.recorded = true;
+    }
     const photo8 = sh.path ? sh.path.slice(0, 8) : null;
     const made = [];
     for (const [n, l] of lines.entries()){
@@ -940,15 +1040,16 @@ async function saveSheet(){
       made.push(row);
     }
     if (DEMO){ made.forEach(r => { r.hours = CM.hours(r); DEMO_DATA.rows.push(r); }); }
-    else {
+    else if (made.length){
       const { error } = await sb.from('distro_shifts').insert(made);
       if (error) throw new Error(/duplicate key/i.test(error.message) ? 'This sheet was already saved.' : friendlyError(error.message));
     }
-    toast(`Saved ${made.length} line${made.length === 1 ? '' : 's'}.`);
+    toast(`Saved ${made.length} crew line${made.length === 1 ? '' : 's'}.` + (paper.length ? ' Checked ' + paper.length + ' Gusto lines.' : ''));
     S.sheet = null; renderReview();
     S.sitesOff.delete(site.key);   // its facility turns back on, so the lines just saved never land out of sight
     await openPeriod(S.period);
   } catch (e) { toast(e.message || String(e), 9000); btn.disabled = false; btn.textContent = 'Save'; }
+  finally { sh.saving = false; $('reviewCard').inert = false; }
 }
 
 /* ---------------- local preview only: ?demo on localhost ---------------- */
@@ -988,6 +1089,19 @@ if (DEMO){
   };
   DEMO_RPC = async (name, args) => {
     if (name === 'crew_me') return { can_enter: true, can_approve: /approver/.test(location.search), email: 'demo' };
+    if (name === 'crew_pay_alerts') return DEMO_DATA.alerts || [];
+    if (name === 'crew_record_paper'){
+      for(const l of args.p_lines){
+        const p = S.roster.find(r => r.id === l.roster_id);
+        if (!p || CM.gustoFor(S.sheet.gusto,p).length) continue;
+        const id = 'paper:' + p.id + args.p_day + args.p_site + l.clock_in;
+        const rows = DEMO_DATA.alerts ||= [];
+        if (!rows.some(r => r.id === id)) rows.push({...l,id,kind:'paper',person:personName(p),work_date:args.p_day,site:args.p_site,
+          hours:l.break_minutes == null ? null : CM.hours(l)});
+      }
+      return;
+    }
+    if (name === 'crew_resolve_pay'){ DEMO_DATA.alerts = DEMO_DATA.alerts.filter(r => r.id !== args.p_item.id); return; }
     if (name === 'crew_gusto_day') return [{ name: 'Tansiana Quincewood Fern', company: 'filifera', shifts: [{ in: '07:53', out: '12:40', job: 'Distro Packager', site: 'Slane' }] }];
     if (name === 'crew_submit'){ DEMO_DATA.subs[args.p_period] = { pay_period: args.p_period, status: 'submitted', submitted_by: 'demo.lead@wizardtrees.com', submitted_at: new Date().toISOString() }; return {}; }
     if (name === 'crew_approve'){ DEMO_DATA.subs[args.p_period] = { pay_period: args.p_period, status: 'approved', approved_by: 'demo.approver@wizardtrees.com', approved_at: new Date().toISOString() }; return {}; }

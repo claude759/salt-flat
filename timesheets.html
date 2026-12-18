@@ -103,6 +103,20 @@
 
   /* ---------- page ---------- */
   main{max-width:1480px;margin:0 auto;padding-top:16px;padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
+  .crew-review{margin:0 0 14px;padding:10px 14px;border:1px solid var(--unpaid-line);border-radius:10px;background:var(--unpaid-bg)}
+  .crew-review .review-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;justify-content:space-between}
+  .crew-review h2{font-size:14px;margin:0;color:var(--unpaid-text)}
+  .crew-review ul{list-style:none;margin:6px 0 0;padding:0;font-size:13px}
+  .crew-review li{display:grid;grid-template-columns:minmax(0,1fr) 9em minmax(0,1fr) 6.5em 1.2fr;align-items:baseline;
+    gap:3px 14px;padding:6px 0;border-top:1px solid var(--unpaid-line);overflow-wrap:anywhere}
+  .crew-review li:last-child{padding-bottom:0}
+  .crew-review .review-kind{color:var(--unpaid-text)}
+  .crew-review .review-time{font-variant-numeric:tabular-nums}
+  @media (max-width:740px){
+    .crew-review li{grid-template-columns:minmax(0,1fr) auto}
+    .crew-review .review-kind{grid-column:1/-1}
+    .crew-review .review-time{text-align:right}
+  }
   .controls{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
   .ctl-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
   .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -1028,6 +1042,7 @@
 
 <main>
   <div id="printHead" class="print-only"></div>
+  <section class="crew-review no-print" id="crewReview" aria-label="Missed hours to review" aria-live="polite" hidden></section>
   <div class="a2hs" id="a2hs" role="note" hidden>
     <span class="a2hs-t"><b>Add to Home Screen</b> for one-tap access. <span id="a2hsHow"></span></span>
     <span class="a2hs-act"><button type="button" class="btn sm primary" id="a2hsAdd" data-act="a2hs-add" hidden>Add</button><button type="button" class="btn sm" data-act="a2hs-close">Got it</button></span>
@@ -7672,6 +7687,7 @@
       if (error) throw error;
       if (!me || me.active !== true) { location.reload(); return; }
       S.me = normMe(me);
+      if (!INAPP) showHoursLink();
       await loadMeta();
       await loadViews();
       if (S.editsState === 'missing') S.editsState = 'off';   // ts-edits.sql may have been applied since
@@ -8021,6 +8037,7 @@
     }
     if (S.viewer && S.viewer.email === email) {
       S.viewer = null;
+      showHoursLink();
       if (S.crewBeforePreview != null) S.crew = S.crewBeforePreview;
       if (S.regionBeforePreview != null) S.region = S.regionBeforePreview;
       S.crewBeforePreview = null; S.regionBeforePreview = null;
@@ -8035,6 +8052,7 @@
     const u = S.access.find(x => x.email === email); if (!u) return;
     if (!S.viewer) { S.crewBeforePreview = S.crew; S.regionBeforePreview = S.region; }
     S.viewer = previewOf(u);
+    showHoursLink();
     S.region = C.pickRegion(regionKeys(), [S.region]);   // a New York-only sign-in opens on New York
     S.crew = C.pickCrew(crewInfo(), '', '').id;
     S.coSel = []; S.dept = '';
@@ -8042,6 +8060,7 @@
   }
   function exitPreview() {
     S.viewer = null;
+    showHoursLink();
     if (S.crewBeforePreview != null) S.crew = S.crewBeforePreview;
     if (S.regionBeforePreview != null) S.region = C.pickRegion(regionKeys(), [S.regionBeforePreview]);
     S.crewBeforePreview = null; S.regionBeforePreview = null; S.coSel = []; S.dept = '';
@@ -9961,6 +9980,7 @@
     document.addEventListener('visibilitychange', () => {
       if (!S.me || S.loading || document.visibilityState !== 'visible') return;
       if (rolledPreset() || (!DEMO && Date.now() - S.lastLoad > 10 * 60000)) reload(true);
+      else if (!$('hoursLink').hidden) showHoursLink();   // returning from a review in Crew hours
     });
     // a tab kept on screen past midnight moves to the new day's period or week too
     setInterval(() => {
@@ -10227,10 +10247,50 @@
   }
   // Crew hours (crew-hours.html, 2026-11-28): the deleaf crew's hours that aren't on Gusto, entered there and approved once
   // a pay period. The button shows only to the accounts crew_me() lets in (supabase/crew-hours.sql); same sign-in as here.
+  // These open items belong to Crew hours across all periods. Keep them out of day rows, paid
+  // off-cycle cards, exports and totals. Only the actual crew sign-in can open the review.
+  function renderCrewReview(rows) {
+    const el = $('crewReview');
+    if (rows && !rows.length) { el.hidden = true; el.textContent = ''; return; }
+    const status = { paper: 'Missing Gusto punch', late: 'Late crew entry', hold: 'Confirm hours' };
+    const title = rows ? 'Missed hours · ' + rows.length + (rows.length === 1 ? ' shift' : ' shifts') + ' to review'
+      : "Couldn't load missed hours";
+    setHTML(el, h`<div class="review-head"><h2>${title}</h2><a class="btn sm" href="crew-hours.html#payReview">Review in Crew hours</a></div>
+      ${rows ? h`<ul>${rows.map(r => {
+        const d = r.work_date;
+        const known = r.hours != null && r.hours !== '' && Number.isFinite(+r.hours) && +r.hours >= 0;
+        return h`<li><b>${r.person || 'Unknown person'}</b><time datetime="${d}">${C.fmtRange(d, d)}</time>
+          <span>${r.site || 'Site unknown'}</span><span class="review-time">${known ? C.fmtMins(+r.hours * 60) : 'Hours unclear'}</span>
+          <span class="review-kind">${status[r.kind] || 'Needs review'}</span></li>`;
+      })}</ul>` : ''}`);
+    el.hidden = false;
+  }
+  let crewRead = 0;
   async function showHoursLink() {
-    const { data, error } = await sb.rpc('crew_me');
-    if (error || !data || !(data.can_enter || data.can_approve)) return;
-    $('hoursLink').hidden = false; $('menuHours').hidden = false;
+    const request = ++crewRead;
+    const allowed = () => !DEMO && !INAPP && !S.viewer && S.me && S.me.active;
+    const hide = () => {
+      $('hoursLink').hidden = $('menuHours').hidden = true;
+      renderCrewReview([]);
+    };
+    if (!allowed()) { hide(); return; }
+    try {
+      const { data, error } = await sb.rpc('crew_me');
+      if (request !== crewRead || !allowed()) return;
+      if (error || !data || !(data.can_enter === true || data.can_approve === true)) { hide(); return; }
+      $('hoursLink').hidden = $('menuHours').hidden = false;
+    } catch (e) {
+      if (request === crewRead) hide();
+      return;
+    }
+    try {
+      const { data, error } = await sb.rpc('crew_pay_alerts');
+      if (request !== crewRead || !allowed()) return;
+      if (error) throw error;
+      renderCrewReview(Array.isArray(data) ? data : null);
+    } catch (e) {
+      if (request === crewRead && allowed()) renderCrewReview(isSetupError(e) ? [] : null);
+    }
   }
   async function onGoogleCredential(resp) {
     loginErr('');

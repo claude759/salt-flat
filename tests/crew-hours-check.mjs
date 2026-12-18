@@ -140,6 +140,22 @@ check("Gusto people: by the roster's Gusto date, or by their Gusto name on the d
   eq(CM.gustoFor(day, roster[2]).length, 0, 'Juniper is not Rowan Nettlewhim');
   eq(CM.gustoFor([{ name: 'Bramble Puddlefoot', shifts: [] }], roster[1]).length, 1, 'first + last');
 });
+check('a Gusto roster date does not prove a punch, including on an unchecked or all-Gusto sheet', () => {
+  const day = '2026-11-24', l = {person:roster[0],include:false,clock_in:'07:00',clock_out:'14:00',break_minutes:30};
+  const g = {name:'Tansiana Quincewood Fern',shifts:[]};
+  for (const gusto of [[],[g],[{...g,shifts:[{out:'12:00'}]}]]) {
+    ok(/No matching punch/.test(CM.gustoIssue(l,{day,gusto})), 'empty day does not verify a Gusto shift');
+  }
+  ok(/In Gusto that day/.test(CM.gustoIssue(l,{day,gusto:[{...g,shifts:[{in:'07:02',out:'14:00'}]}]})), 'alias with punch');
+  eq(CM.paperLines([l, {...l,person:roster[1]}],day),[{roster_id:'a',clock_in:'07:00',clock_out:'14:00',break_minutes:30}],'keep the evidence off crew pay');
+  eq(CM.paperLines([l],'2026-10-27'),[], 'skip pre-hire date');
+  eq(CM.paperLines([{...l,break_minutes:null}],day)[0].break_minutes,null,'unknown lunch stays unknown');
+  eq(CM.paperLines([{...l,break_minutes:0}],day)[0].break_minutes,0,'explicit zero stays zero');
+  const save = pageFn('saveSheet');
+  ok(save.includes('sh.day !== day') && save.includes('sh.checkErr') && save.indexOf("rpc('crew_record_paper'")>0 &&
+     save.indexOf("rpc('crew_record_paper'") < save.indexOf("from('distro_shifts')") && save.includes('else if (made.length)'), 'guard retries, save flags first, no empty insert');
+  ok(pageFn('doSubmit').includes('await reviewReminder()') && pageFn('doApprove').includes('await reviewReminder()'), 'fresh review for both decisions');
+});
 check('what stops a line and what only warns', () => {
   const base = { day: '2026-11-24', today: '2026-11-28', gusto: [], existing: [], others: [] };
   const L = o => Object.assign({ include: true, name: 'Bramble Puddlefoot', person: roster[1], clock_in: '08:00', clock_out: '12:30', break_minutes: 0 }, o);

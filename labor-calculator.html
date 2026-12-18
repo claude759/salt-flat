@@ -315,7 +315,7 @@
       background:#fff !important; color:#000 !important; box-shadow:none !important }
     /* controls, helper text and per-row actions are noise on paper */
     #ts-compare .pbtn,#ts-compare .rowdel,#ts-compare .seg,#ts-compare #cmp-periodsel,
-    #ts-compare .cmp-cos,#ts-compare .faint,#ts-compare h3{ display:none !important }
+    #ts-compare .cmp-cos,#ts-compare .faint,#ts-compare h3,#crew-pay-review{ display:none !important }
     /* an overlap flag means the same hours may be paid twice, so it stays on the
        paper copy; only its action button goes (already hidden as a .pbtn) */
     .cmp-flag,.cmp-pair{ color:#000 !important; background:none !important;
@@ -645,12 +645,12 @@
   #ts-review tr.miss td:first-child{box-shadow:inset 3px 0 0 var(--red)}
   #ts-review .rvmiss{margin:10px 0 2px;padding:8px 11px;border:1px solid rgba(239,77,86,.5);background:rgba(239,77,86,.10);border-radius:9px;color:#ff9b93;font-size:12.5px}
   #ts-review .rvmiss b{color:#ffbdb8}
-  #ts-review .rvpp{display:inline-flex;gap:7px;align-items:center;font-size:12px;color:var(--muted);margin-left:auto}
-  #ts-review .rvpp select{width:auto}
+  #ts-review .rvpp{display:inline-flex;flex-wrap:wrap;gap:7px;align-items:center;font-size:12px;color:var(--muted);margin-left:auto;max-width:100%}
+  #ts-review .rvpp select{width:auto;max-width:100%}
   #ts-review .empcell{display:flex;gap:4px;align-items:center}
   #ts-review .empinput{width:150px}
   #ts-review .emppick{width:34px}
-  #ts-review .rvbar{display:flex;gap:10px;align-items:center;margin-top:12px}
+  #ts-review .rvbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
   #ts-review .rvpic{max-height:180px;border-radius:10px;border:1px solid var(--line);margin-top:10px}
 </style>
 </head>
@@ -1142,6 +1142,7 @@ document.getElementById('tabs').addEventListener('click', e => {
   document.getElementById('view-laborpack').hidden  = btn.dataset.tab !== 'laborpack';
   document.getElementById('view-reports').hidden    = btn.dataset.tab !== 'reports';
   document.getElementById('view-timesheets').hidden = btn.dataset.tab !== 'timesheets';
+  if (btn.dataset.tab === 'timesheets') refreshCrewStatus();
   window.scrollTo(0, 0);
   if (btn.dataset.tab === 'laborpack') lpSyncHeaderOffset();
   if (btn.dataset.tab === 'reports'){
@@ -1189,6 +1190,50 @@ function reviewMissed(payTo, workDate){
 // the pay_period override to save for a reviewed row (null = bill to work date)
 function reviewPayPeriod(payTo, workDate){
   return reviewMissed(payTo, workDate) ? periodWindow(0)[0] : null;
+}
+// Compare Pacific wall time to Saturday 11 am, even across a DST change.
+function crewPacificClock(now = new Date()){
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone:'America/Los_Angeles',
+    year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', hourCycle:'h23' });
+  const parts = Object.fromEntries(fmt.formatToParts(now).map(p => [p.type,p.value]));
+  return Date.UTC(+parts.year, +parts.month-1, +parts.day, +parts.hour);
+}
+// A submission takes precedence over the cutoff. Never move a row here.
+function crewPeriodRisk(start, current, pacificClock){
+  if (!start || start >= current) return '';
+  const sub = crewSubs && crewSubs[start];
+  if (sub) return sub.status === 'approved' ? 'approved' : 'submitted';
+  return pacificClock >= Date.parse(start) + (PERIOD_LEN * 24 + 11) * 3600000 ? 'past cutoff' : '';
+}
+function crewReviewWarning(rv){
+  if (!rv || rv.payTo === 'current') return '';
+  const current = periodWindow(0)[0], now = crewPacificClock(), periods = new Map();
+  let count = 0;
+  for (const r of rv.rows){
+    if (!r.include) continue;
+    const date = r.work_date || rv.sheet_date || todayISO();
+    if (!Number.isFinite(Date.parse(date+'T00:00'))) continue;
+    const start = periodStartOf(date);
+    const risk = crewPeriodRisk(start, current, now);
+    if (risk){ periods.set(start, risk); count++; }
+  }
+  if (!count) return '';
+  const labels = Array.from(periods, ([start,status]) => fPeriodShort(start)+' ('+status+')').join(', ');
+  return count+' selected shift'+(count===1?'':'s')+' will stay in '+labels+'. Check whether payroll already covered these hours. '
+    + 'If unpaid, choose Current (missed last payroll). This moves every selected prior shift into the current period.';
+}
+function updateCrewReviewWarning(){
+  const el = document.getElementById('crew-period-warning');
+  if (!el) return;
+  el.textContent = crewReviewWarning(tsState.review || tsState.harvestReview);
+  el.hidden = !el.textContent;
+}
+function crewLogWarning(s){
+  if (!s.pay_period && !Number.isFinite(Date.parse(s.work_date+'T00:00'))) return '';
+  const start = effPeriodStart(s), risk = crewPeriodRisk(start, periodWindow(0)[0], crewPacificClock());
+  if (!risk) return '';
+  return 'Check '+fPeriodShort(start)+' ('+risk+'). If this shift is unpaid, '
+    + (s.category === 'harvest' ? 'ask payroll to review it.' : 'choose C for the current pay period.');
 }
 // the "Pay period" picker shown in a review card's action bar
 function payPeriodPicker(payTo){
@@ -1325,6 +1370,12 @@ function teamForName(emp, last, first){
   return /thanh|suong/i.test((last||'')+' '+(first||'')) ? "Justin's Team" : "Norma's Team";
 }
 
+// A verified pre-Gusto crew shift keeps its team even after the importer
+// creates a Gusto roster entry with the same name.
+function crewTeamOverride(list){
+  const row = list.find(s => /^norma/i.test(s.team || '') && /\[crew pay\]/i.test(s.note || '') && !isGustoPaidRow(s));
+  return row && row.team;
+}
 function filteredShifts(){
   const f = tsState.filter; let [from, to] = [f.from, f.to];
   const byPeriod = (f.preset==='period' || f.preset==='lastperiod') && !f.from && !f.to;
@@ -1431,6 +1482,7 @@ let tsShellWired = false;
 function renderTimesheets(){
   if (!document.getElementById('ts-card')) return;
   if (!tsShellWired){ wireTsShell(); tsShellWired = true; }
+  loadCrewSubs();
   renderTsCatseg();
   const isRoster = tsState.category === 'roster', isCompare = tsState.category === 'compare';
   const hideMain = isRoster || isCompare;
@@ -1441,7 +1493,7 @@ function renderTimesheets(){
   document.getElementById('ts-roster').hidden = !isRoster;
   document.getElementById('ts-compare').hidden = !isCompare;
   if (isRoster){ renderRoster(); return; }
-  if (isCompare){ renderCompare(); return; }
+  if (isCompare){ renderCompare(); loadCrewPayAlerts(); return; }
   renderTsViewseg(); renderTsPaste(); renderTsFilters(); renderTsLog();
 }
 // four pages under Timesheets, like the old app's top tabs
@@ -1828,15 +1880,42 @@ function copyCmpSimplified(){
 /* Crew hours approvals (crew-hours.html, Gianni 2026-11-28): Diana submits Norma's crew hours once a pay period and
    Gianni approves them (crew_submissions, supabase/crew-hours.sql). Norma's Team says where its period stands, on
    the page and in every copy and print (through the range label). */
-let crewSubs = null, crewSubsAsked = false;
-function loadCrewSubs(){
-  if (crewSubsAsked) return;
-  crewSubsAsked = true;
+let crewSubs = null, crewSubsLoading = false;
+function loadCrewSubs(refresh = false){
+  if (crewSubsLoading || (crewSubs && !refresh)) return;
+  crewSubsLoading = true;
   sb.from('crew_submissions').select('pay_period,status,submitted_by,submitted_at,approved_by,approved_at').then(({ data, error }) => {
-    if (error) return;   // before crew-hours.sql is applied the table isn't there: say nothing
+    crewSubsLoading = false;
+    if (error) return;
     crewSubs = Object.fromEntries((data || []).map(s => [s.pay_period, s]));
+    updateCrewReviewWarning();
     if (tsState.category === 'compare') renderCompare();
   });
+}
+function refreshCrewStatus(){
+  if (!tsShellWired || document.getElementById('view-timesheets').hidden) return;
+  loadCrewSubs(true);
+  if (tsState.category === 'compare') loadCrewPayAlerts();
+}
+window.addEventListener('focus', refreshCrewStatus);
+// The RPC gates access. Keep only the count, across all periods and filters.
+let crewAlertCount = 0, crewAlertRequest = 0;
+async function loadCrewPayAlerts(){
+  const request = ++crewAlertRequest;
+  let count = 0;
+  try {
+    const { data, error } = await sb.rpc('crew_pay_alerts');
+    if (!error && Array.isArray(data)) count = data.length;
+  } catch { /* The link stays hidden when the review queue is unavailable. */ }
+  if (request !== crewAlertRequest) return;
+  crewAlertCount = count;
+  showCrewPayAlerts();
+}
+function showCrewPayAlerts(){
+  const link = document.getElementById('crew-pay-review');
+  if (!link) return;
+  link.textContent = crewAlertCount ? 'Review crew pay · '+crewAlertCount+' pending across all periods' : '';
+  link.hidden = !crewAlertCount;
 }
 function crewHoursNote(periodStart){
   if (!periodStart) return '';
@@ -1910,7 +1989,7 @@ function renderCompare(){
     // person's sheet rows (an import pointing at another roster entry would move them off Norma's Team)
     const rid = (list.find(s => s.roster_id && !isGustoHarvestShift(s)) || list.find(s => s.roster_id) || {}).roster_id;
     const emp = rid ? roster.find(r => r.id === rid) : rosterMatch(list[0].last, list[0].first);
-    teamOfKey.set(k, teamForName(emp, list[0].last, list[0].first));
+    teamOfKey.set(k, crewTeamOverride(list) || teamForName(emp, list[0].last, list[0].first));
   }
   let emps = [...byEmp.keys()].sort((a, b) =>
     ((pairsAll.has(b) ? 1 : 0) - (pairsAll.has(a) ? 1 : 0)) || a.localeCompare(b));
@@ -2045,6 +2124,7 @@ function renderCompare(){
     + '<button class="pbtn cmp-copyall" title="Copy a detailed image of every timesheet below — best for AirDrop/email/print (texting blurs it)">📋 Full detail</button>'
     + '<button class="pbtn cmp-print" title="Print or save as PDF — white paper, black text, bigger type, no wasted ink">🖨 Print</button></div>'
     + (crewNote ? '<div class="crew-note" style="font-size:13px;font-weight:600;margin:0 0 8px">' + esc(crewNote) + '</div>' : '')
+    + '<a id="crew-pay-review" hidden href="crew-hours.html#payReview" target="_blank" rel="noopener" style="display:inline-block;margin-bottom:10px;color:#ffb88a;font-weight:700"></a>'
     + '<div class="cmp-printhead">Combined hours · distro + harvest / deleaf per person<span>' + esc(rangeLabel) + '</span></div>'
     + '<div class="faint" style="font-size:12.5px;margin-bottom:10px">Every named row from both pages, lined up per person. '
     + 'Rows that overlap in time on the same day are flagged — usually the same hours submitted twice. '
@@ -2119,7 +2199,8 @@ function renderCompare(){
         const cls = [overlapIds.has(s.id) ? 'overlap' : '', carried ? 'carried' : ''].filter(Boolean).join(' ');
         html += '<tr data-id="' + s.id + '"' + (cls ? ' class="' + cls + '"' : '') + '>'
           + '<td>' + esc(fDayMDY(s.work_date))
-          + (carried ? ' <span class="misstag" title="Worked ' + esc(fPeriodShort(nat)) + ', paid this period">missed last PP</span>' : '')
+          + (carried ? ' <span class="misstag" title="Worked ' + esc(fPeriodShort(nat)) + ', assigned to this period">Missed · carried forward</span>'
+            : /\[missed\]/i.test(s.note || '') ? ' <span class="misstag">Missed · included here</span>' : '')
           + '</td><td class="ctype">' + badge(s) + '</td>'
           + '<td>' + esc(s.company || '') + '</td><td>' + esc(s.team || p.team || '') + '</td>'
           + '<td class="ctr">' + esc(fClock(s.clock_in)) + '</td><td class="ctr">' + esc(fClock(s.clock_out)) + '</td>'
@@ -2155,6 +2236,7 @@ function renderCompare(){
     if (tsState.compareCos.has(c)) tsState.compareCos.delete(c); else tsState.compareCos.add(c);
     renderCompare();
   });
+  showCrewPayAlerts();
   const printBtn = box.querySelector('button.cmp-print');
   if (printBtn) printBtn.onclick = () => window.print();
   const copyAllBtn = box.querySelector('button.cmp-copyall');
@@ -2655,6 +2737,10 @@ function wireTsShell(){
     const s = shiftOf(cell); if (!s) return;
     const f = cell.dataset.f;
     applyShiftField(s, f, cell.value);
+    if (f==='work_date' || f==='pay_period'){
+      const warning = crewLogWarning(s);
+      if (warning) toast(warning, true);
+    }
     if ((f==='last' || f==='first')){   // roster autofill for a fresh name
       const m = rosterMatch(s.last, s.first);
       if (m){
@@ -2734,8 +2820,13 @@ async function addShiftRow(key){
   const rec = { work_date: key || todayISO(), category: tsState.category,
     company: tsState.filter.company || (isH ? 'Slane' : TS_COMPANIES[0]), rate: 20 };
   const s = await insertShift(rec);
-  if (!s) return;
-  renderTsFilters(); renderTsLog(); renderCombined(); toast('Row added');
+  if (!s){
+    if (crewLogWarning(rec)) toast('Row could not be added to this older period. Check with payroll before carrying it forward.', true);
+    return;
+  }
+  renderTsFilters(); renderTsLog(); renderCombined();
+  const warning = crewLogWarning(s);
+  toast(warning || 'Row added', !!warning);
   const tr = document.querySelector('#tsTable tr[data-id="'+s.id+'"]');
   if (tr){ tr.scrollIntoView({block:'center'}); const inp = tr.querySelector('input,select'); if (inp) inp.focus(); }
 }
@@ -2871,6 +2962,7 @@ function openTsReview(res, dataUrl, path){
     };
   });
   tsState.review = { company, sheet_date: sheetDate, rows, dataUrl, path };
+  loadCrewSubs(true);
   drawTsReview();
 }
 function drawTsReview(){
@@ -2898,19 +2990,21 @@ function drawTsReview(){
   };
   const inc = rv.rows.filter(r => r.include).length;
   const missN = rv.rows.filter(r => r.include && reviewMissed(payTo, r.work_date || rv.sheet_date)).length;
-  const missBanner = missN ? '<div class="rvmiss">⚑ '+missN+' shift'+(missN===1?'':'s')+' dated before this period will be paid in the <b>current</b> period ('+esc(fPeriodShort(periodWindow(0)[0]))+') and flagged <b>missed last pay period</b>.</div>' : '';
+  const missBanner = missN ? '<div class="rvmiss">⚑ '+missN+' shift'+(missN===1?'':'s')+' dated before this period will be assigned to the <b>current</b> period ('+esc(fPeriodShort(periodWindow(0)[0]))+') and flagged <b>missed last pay period</b>.</div>' : '';
   box.innerHTML = '<div class="card">'
     + '<h3>Review the sheet — '+esc(rv.company||'?')+' · '+esc(fDayMDY(rv.sheet_date))+'</h3>'
     + '<div class="muted">Claude read '+rv.rows.length+' rows. Fix anything that looks off, untick rows to skip, then save.</div>'
     + missBanner
     + '<div class="scroll"><table><thead><tr><th></th><th>Name (last first)</th><th></th><th>Company</th><th>Date</th><th>In</th><th>Out</th><th>Break</th><th class="num">Hours</th><th>Rate</th><th class="num">Total</th></tr></thead>'
     + '<tbody>'+rv.rows.map(rowHtml).join('')+'</tbody></table></div>'
+    + '<div class="rvmiss" id="crew-period-warning" role="status" hidden></div>'
     + '<div class="rvbar"><button class="btn primary" id="ts-rv-save">Save '+inc+' row'+(inc===1?'':'s')+'</button>'
     + '<button class="btn sm" id="ts-rv-cancel">Discard</button>'
     + payPeriodPicker(payTo)+'</div>'
     + (rv.dataUrl ? '<img class="rvpic" src="'+rv.dataUrl+'">' : '')
     + '</div>';
   const ppSel = box.querySelector('.rvppsel');
+  updateCrewReviewWarning();
   if (ppSel) ppSel.onchange = () => { rv.payTo = ppSel.value; drawTsReview(); };
   const tbody = box.querySelector('tbody');
   tbody.addEventListener('input', e => {
@@ -2939,6 +3033,7 @@ function drawTsReview(){
         }
       }
       if ((rv.payTo||'natural') === 'current') drawTsReview();
+      else updateCrewReviewWarning();
       return;
     }
     if (f === 'break_minutes') r[f] = +cell.value||0;
@@ -3030,6 +3125,7 @@ function openHarvestReview(parsed, dataUrl, path, filledRows){
   });
   tsState.review = null; drawTsReview();          // close any distro review first
   tsState.harvestReview = { rows, dataUrl, path, filledRows: filledRows || null };
+  loadCrewSubs(true);
   drawHarvestReview();
 }
 // a distro row must show exactly what will save: a real company in the select,
@@ -3104,7 +3200,7 @@ function drawHarvestReview(){
   };
   const inc = rv.rows.filter(r => r.include).length;
   const missN = rv.rows.filter(r => r.include && reviewMissed(payTo, r.work_date)).length;
-  const missBanner = missN ? '<div class="rvmiss">⚑ '+missN+' shift'+(missN===1?'':'s')+' dated before this period will be paid in the <b>current</b> period ('+esc(fPeriodShort(periodWindow(0)[0]))+') and flagged <b>missed last pay period</b>.</div>' : '';
+  const missBanner = missN ? '<div class="rvmiss">⚑ '+missN+' shift'+(missN===1?'':'s')+' dated before this period will be assigned to the <b>current</b> period ('+esc(fPeriodShort(periodWindow(0)[0]))+') and flagged <b>missed last pay period</b>.</div>' : '';
   // completeness guard: warn if fewer rows were read than the sheet appears to hold,
   // and surface any rows the reader couldn't read (rather than dropping them)
   const parsedN = rv.rows.length, filledN = rv.filledRows || 0;
@@ -3125,6 +3221,7 @@ function drawHarvestReview(){
     + '<div class="scroll"><table><thead><tr><th></th><th>Type</th><th>Location</th><th>Date</th><th>Worker</th><th>Task</th><th>People</th><th>In</th><th>Out</th><th class="num">Break</th><th class="num">Hours</th><th>Rate</th><th class="num">Total</th><th>Note</th></tr></thead>'
     + '<tbody>'+rv.rows.map(rowHtml).join('')+'</tbody></table></div>'
     + '<datalist id="lc-hrv-roster">'+pickDlOpts+'</datalist>'
+    + '<div class="rvmiss" id="crew-period-warning" role="status" hidden></div>'
     + '<div class="rvbar"><button class="btn primary" id="ts-hrv-save">Save '+inc+' row'+(inc===1?'':'s')+'</button>'
     + '<button class="btn sm" id="ts-hrv-cancel">Discard</button>'
     + (rv.path ? '<button class="btn sm" id="ts-hrv-view">📄 View sheet</button>' : '')
@@ -3134,6 +3231,7 @@ function drawHarvestReview(){
   const viewBtn = box.querySelector('#ts-hrv-view');
   if (viewBtn) viewBtn.onclick = () => openSheetViewer(rv.path, 'Sheet under review');
   const ppSel = box.querySelector('.rvppsel');
+  updateCrewReviewWarning();
   if (ppSel) ppSel.onchange = () => { rv.payTo = ppSel.value; drawHarvestReview(); };
   const tbody = box.querySelector('tbody');
   tbody.addEventListener('input', e => {
@@ -3153,6 +3251,7 @@ function drawHarvestReview(){
       r[f] = cell.value;
       if (!r._rateEdited) setHarvestRate(r, cell.closest('tr'));
       if ((rv.payTo||'natural') === 'current') drawHarvestReview();
+      else updateCrewReviewWarning();
       return;
     }
     if (f === 'people') r[f] = +cell.value||1;
@@ -3475,6 +3574,11 @@ function histToRow(x){
     note:x.note||undefined };
 }
 function taskToRow(x){ const r = histToRow(x); r.note = x.note == null ? null : x.note; r._id = x.id; return r; }
+// Unconfirmed corrections are shown in the crew review. They must never
+// appear in a paid report, an export, or alongside a later Gusto import.
+function postedLaborShifts(rows){
+  return rows.filter(x => !String(x.source_id || '').startsWith('gusto-pending:')).map(shiftToTs);
+}
 function shiftToTs(x){
   return { id:x.id, category:x.category||'distro', company:x.company||'', work_date:x.work_date,
     clock_in:hhmm(x.clock_in), clock_out:hhmm(x.clock_out), break_minutes:+x.break_minutes||0,
@@ -3518,7 +3622,7 @@ async function loadAllData(){
   lcEdits = {};
   for (const x of (t.data || [])){ const r = taskToRow(x); (lcEdits[r.date] = lcEdits[r.date] || []).push(r); }
   Object.values(lcEdits).forEach(arr => arr.sort(taskCmp));
-  shifts = (s.data || []).map(shiftToTs);
+  shifts = postedLaborShifts(s.data || []);
   tsEntries = shifts;
   lpNotes = {}; for (const x of (n.data || [])) lpNotes[x.work_date] = x.note == null ? '' : x.note;
   roster = (ro.data || []).map(x => ({ ...x, _saved: true }));
@@ -3593,7 +3697,7 @@ async function refetch(kind){
     if (error || !data){ setTimeout(() => queueRefetch(kind), 5000); return; }
     if (shiftsDirtyNow()){ queueRefetch(kind); return; }
     const shiftDirty = new Map(shifts.filter(s => s._dirty && s._dirty.size).map(s => [s.id, s]));
-    shifts = data.map(shiftToTs); tsEntries = shifts;
+    shifts = postedLaborShifts(data); tsEntries = shifts;
     for (const s of shifts){
       const old = shiftDirty.get(s.id);
       if (old){ for (const f of old._dirty) if (f in old) s[f] = old[f]; s._dirty = old._dirty; s._retries = old._retries; }

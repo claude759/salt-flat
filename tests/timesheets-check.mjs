@@ -5153,6 +5153,73 @@ check('crew lines not on Gusto on the page: read with the days (never throws), o
   ok(sql && /security definer/.test(sql) && /grant execute on function public\.crew_board\(date, date\) to authenticated/.test(sql) && /revoke all on function public\.crew_board\(date, date\) from public, anon/.test(sql), 'crew_board: definer, signed-in only');
   ok(!/'rate'|'total'/.test(sql) && /public\.crew_row_is_crew\(s\)/.test(sql) && !/@wizardtrees\.com/.test(sql), 'no pay, the crew rule, no addresses in the file');
 });
+// Open crew review items live outside the date-filtered board. Only synthetic data enters these stand-ins.
+function crewReviewFixture(options = {}) {
+  const calls = [], dom = { hoursLink: { hidden: true }, menuHours: { hidden: true }, crewReview: { hidden: true } };
+  const S = { me: { active: true }, viewer: null, from: '2026-12-05', to: '2026-12-18', ...options.state };
+  const sb = { rpc: async (...args) => {
+    calls.push(args);
+    if (args[0] === 'crew_me') return { data: options.access || { can_enter: true } };
+    return options.read ? options.read() : { data: [
+      { kind: 'paper', person: 'Test <Alpha>', work_date: '2026-10-12', site: 'Site A', hours: '6.500', note: 'hidden-note', photo_path: 'hidden-photo' },
+      { kind: 'late', person: 'Test Beta', work_date: '2026-11-03', site: 'Site B', hours: 4 },
+      { kind: 'hold', person: 'Test Gamma', work_date: '2026-12-05', site: 'Site C', hours: null },
+    ] };
+  } };
+  const run = new Function('sb', 'S', '$', 'DEMO', 'INAPP', 'C', 'h', 'let crewRead = 0;\n' +
+    ['isSetupError', 'setHTML', 'renderCrewReview', 'showHoursLink'].map(appFn).join('\n') + '\nreturn showHoursLink;')(
+      sb, S, id => dom[id], !!options.demo, !!options.inapp, C, C.h);
+  return { run, calls, dom, S };
+}
+await acheck('missed hours show original dates, names, hours and statuses across periods for crew entry and approval accounts only', async () => {
+  for (const access of [{ can_enter: true }, { can_approve: true }]) {
+    const f = crewReviewFixture({ access });
+    await f.run();
+    eq(f.calls, [['crew_me'], ['crew_pay_alerts']], 'access before unfiltered read');
+    const el = f.dom.crewReview, html = el.innerHTML;
+    ok(!el.hidden && !f.dom.menuHours.hidden && !f.dom.hoursLink.hidden, 'review and links visible');
+    for (const label of ['3 shifts to review', 'Test &lt;Alpha&gt;', 'Oct 12, 2026', '6h 30m', 'Missing Gusto punch',
+      'Test Beta', '4h', 'Late crew entry', 'Test Gamma', 'Hours unclear', 'Confirm hours', 'href="crew-hours.html#payReview"'])
+      ok(html.includes(label), label);
+    ok(!/<Alpha>|hidden-note|hidden-photo|Paid by Gusto|>0m</.test(html), 'escaped, no private details, no payment or invented zero');
+    ok(!/S\.rows|GM\.|NG\.|data-act|\.note|\.photo_path/.test(appFn('renderCrewReview')), 'separate from days, edits, totals and paid cards');
+  }
+  ok(/class="crew-review no-print" id="crewReview" aria-label="Missed hours to review" aria-live="polite" hidden/.test(markup), 'private section, not printed');
+  for (const fn of ['openApp', 'reload', 'startPreview', 'exitPreview', 'wire']) ok(appFn(fn).includes('showHoursLink()'), fn);
+});
+await acheck('crew review stays private during demo, embedded use, manager previews, permission changes and out-of-order replies', async () => {
+  for (const opt of [{ demo:true }, { inapp:true }, { state:{ viewer:{} } }, { state:{ me:null } }, { access:{ can_enter:false, can_approve:false } }]) {
+    const f = crewReviewFixture(opt);
+    await f.run();
+    eq(f.calls, opt.access ? [['crew_me']] : []);
+    ok(Object.values(f.dom).every(el => el.hidden), 'no crew links or names');
+  }
+  const access = { can_approve: true };
+  const f = crewReviewFixture({ access });
+  await f.run();
+  access.can_approve = false;
+  await f.run();
+  ok(f.dom.crewReview.hidden && f.dom.crewReview.textContent === '', 'revocation clears names');
+  let finish;
+  const preview = crewReviewFixture({ read: () => new Promise(resolve => { finish = resolve; }) });
+  const late = preview.run();
+  await Promise.resolve();
+  preview.S.viewer = {};
+  await preview.run();
+  finish({ data: [{ person:'Hidden', kind:'late', work_date:'2026-11-20', hours: 5 }] });
+  await late;
+  ok(preview.dom.crewReview.hidden && !preview.dom.crewReview.innerHTML, 'late result stays out of preview');
+});
+await acheck('crew review hides when empty or not installed, and a network failure leaves the review link usable', async () => {
+  for (const reply of [{ data: [] }, { error: { code: 'PGRST202' } }]) {
+    const f = crewReviewFixture({ read: () => reply });
+    await f.run();
+    ok(f.dom.crewReview.hidden && !f.dom.hoursLink.hidden, 'no stale alert');
+  }
+  const f = crewReviewFixture({ read: () => { throw Error('offline'); } });
+  await f.run();
+  ok(!f.dom.crewReview.hidden && /load missed hours/.test(f.dom.crewReview.innerHTML) && /#payReview/.test(f.dom.crewReview.innerHTML), 'failure is not an empty list');
+});
 // (2026-12-02) days paid by Gusto off-cycle: CA labor board lines marked gusto-missed (a day worked that no payroll paid, paid
 // later on a Gusto off-cycle payroll), read through crew_board_missed() as the Gusto person they belong to, shown wherever that
 // person's Gusto days show, apart from the Gusto rows and the crew lines. Made-up people only.
