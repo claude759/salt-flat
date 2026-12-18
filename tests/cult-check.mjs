@@ -2016,14 +2016,23 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const hv9 = crop('2026-12-09', '2026-12-09', null, null, null, { state: 'drying', full: false }), C12 = { state: 'flower', flip: '2026-12-11', source: 'typed', H: 63, day: 8, harvestDate: '2027-02-11' };
     const base = { room, C: C12, crops: crops.concat([hv9]), cropsKnown: true, batches, plans: [], T: CM.tasks(room, C12, [], '2026-12-18', []), today: '2026-12-18', plantsNow: 263 };
     const last = R => R.past[R.past.length - 1], hvT = r => [r.harvest.d, r.harvest.last, r.harvest.metrc || '', r.trim.a, r.trim.z];
-    assert.deepEqual([hvT(last(CM.runs(base))), hvT(last(CM.runs({ ...base, cutDays: ['2026-12-08'] }))), hvT(last(CM.runs({ ...base, cutDays: ['2026-12-04', '2026-12-10'] })))],
-      [['2026-12-09', '2026-12-09', '', '2026-12-19', '2026-12-20'], ['2026-12-08', '2026-12-08', '2026-12-09', '2026-12-18', '2026-12-19'], ['2026-12-09', '2026-12-09', '', '2026-12-19', '2026-12-20']],
-      "harvest checked off the day before Metrc's: cut then, the usual 10 days' drying counts from it; a check-off 5 days before, or after, is another day's"); n++;
+    assert.deepEqual([hvT(last(CM.runs(base))), hvT(last(CM.runs({ ...base, cutDays: ['2026-12-08'] }))), hvT(last(CM.runs({ ...base, cutDays: ['2026-11-30', '2026-12-10'] }))), hvT(last(CM.runs({ ...base, cutDays: ['2026-12-04'] })))],
+      [['2026-12-09', '2026-12-09', '', '2026-12-19', '2026-12-20'], ['2026-12-08', '2026-12-08', '2026-12-09', '2026-12-18', '2026-12-19'], ['2026-12-09', '2026-12-09', '', '2026-12-19', '2026-12-20'],
+        ['2026-12-04', '2026-12-04', '2026-12-09', '2026-12-14', '2026-12-15']],
+      "harvest checked off before Metrc's day (up to a week, a weekend's late entry): cut then, 10 days' drying from it; 9 days before, or after, is another day's"); n++;
     const Ch = { state: 'harvested', flip: '2026-10-07', source: 'typed', H: 63, lastHarvest: { day: '2026-12-09', plants: 263 } };
     const hc = CM.runs({ ...base, C: Ch, T: CM.tasks(room, Ch, [], '2026-12-12', []), today: '2026-12-12', cutDays: ['2026-12-08'] });
     const hn = CM.runs({ ...base, crops: crops.slice(0, 2), C: Ch, T: CM.tasks(room, Ch, [], '2026-12-12', []), today: '2026-12-12', cutDays: ['2026-12-08'] });
     assert.deepEqual([hvT(hc.cur), hc.cur.state, hvT(hn.cur)], [['2026-12-08', '2026-12-08', '2026-12-09', '2026-12-18', '2026-12-19'], 'drying', ['2026-12-08', '2026-12-08', '2026-12-09', '2026-12-18', '2026-12-19']],
       "the room just cut, from the harvest copy or (before it has it) Metrc's plants: the check-off still leads"); n++;
+    // checked off before Metrc has any harvest: the run in the room is cut that day (Gianni to the grower, 2026-12-18: "I'll
+    // just make it prioritize what you guys enter over Metrc"); a tick more than a week before the calendar's harvest is a slip
+    const live = (today, cutDays) => CM.runs({ ...base, crops, C, T, today, cutDays }).cur, lv = r => [r.state, r.harvest.d, r.harvest.src, !!r.harvest.ticked, r.late, r.trim.a];
+    assert.deepEqual([lv(live('2026-12-31', ['2026-12-29'])), lv(live('2026-12-30', ['2026-12-20'])), lv(live('2027-01-02', [])), lv(live('2026-12-25', ['2026-12-24']))],
+      [['drying', '2026-12-29', 'metrc', true, false, '2027-01-08'], ['flowering', '2026-12-30', 'plan', false, false, '2027-01-09'], ['flowering', '2027-01-02', 'plan', false, true, '2027-01-12'],
+        ['drying', '2026-12-24', 'metrc', true, false, '2027-01-03']],
+      "HARVEST checked off while Metrc still shows the plants in flower: drying from the check-off, trim 10 days on, never late; a tick 10 days early is a slip"); n++;
+    ok(/r\.harvest\.ticked \? r\.harvest\.d : null/.test(html) && /marked complete in the app, not in Metrc yet/.test(html), "the run line says a harvest marked complete before Metrc has it");
     ok(/cutDays: CM\.harvestChecks\(S\.done, room\.id\)/.test(html) && /cutDays:CM\.harvestChecks\(done,room\.id\)/.test(html), 'the room pages and the evaluators\' timeline pass the check-offs');
   }
   const old = CM.runs({ room, C, crops: [crop('2026-03-01', '2026-03-01', null, null, '2026-03-30')], cropsKnown: true, batches: [], plans: [], T, today });

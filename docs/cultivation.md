@@ -1585,10 +1585,15 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     and Olympic and one elsewhere. Without matching calendar tasks show days 18, 32 and 45 as estimates
     only. Trim starts ten days after harvest unless recorded or moved: drying is 10 days at every site, not each room's
     past gaps (the growers, 2026-12-18: "Can you make sure all facilities are 10 days dry ?").
-    The harvest is Metrc's, unless the room's HARVEST task was checked off up to 3 days before it: then the run was cut
+    The harvest is Metrc's, unless the room's HARVEST task was checked off up to 7 days before it: then the run was cut
     on the check-off's day (LA), its harvest shows that day and its drying counts from it (2026-12-18, of 25th Room 2's
     grower: "we harvested in the 8th of this month and trim start today 18, for some reason it says it starts on the 19";
-    checked off 12/8, Metrc dated the batches 12/9). The trim sheets still win once they have the trim (read hourly).
+    checked off 12/8, Metrc dated the batches 12/9; 23rd Room 3 was cut 12/8 and Metrc has 12/10; Gianni to the grower:
+    "I'll just make it prioritize what you guys enter over Metrc"; a week covers a Metrc entry made after a weekend).
+    HARVEST checked off while Metrc still has the plants in flower (from a week before the calendar's harvest day): the
+    room's timeline shows the run drying from that day with its trim 10 days on, and the run line says "Harvested <day> ·
+    Drying, marked complete in the app, not in Metrc yet"; the Overview and the rest follow once Metrc has the harvest.
+    The trim sheets still win once they have the trim (read hourly).
     Schedule reserves calendar days per projected trim by room (2026-12-13). Allow three days for
     23rd Rooms 2 and 3, one day for Imperial's 6 Lighter, and two days for 23rd Room 1, all three
     25th rooms, Imperial Rooms A and B and all three Olympic rooms. The 6 Lighter and Olympic

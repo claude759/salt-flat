@@ -3891,11 +3891,14 @@ const CM = (() => {
     // 11 days", "Can you make sure all facilities are 10 days dry ?"), the trim's days (its last 5 trimmed crops), clone cut to flip
     const dry = DRY_USUAL;
     const trimDays = med(crops.map(c => { const t = trimOf(c); return t ? diff(t.a, t.z) + 1 : null; }).filter(n => n != null && n >= 1 && n <= 10).slice(-5)) ?? 2;
-    // the crew's HARVEST check-off (o.cutDays: harvestChecks()) up to 3 days before Metrc's first harvest day of a run is when
+    // the crew's HARVEST check-off (o.cutDays: harvestChecks()) up to 7 days before Metrc's first harvest day of a run is when
     // it was cut, and its drying counts from then (Gianni, 2026-12-18, of 25th Room 2's grower: "we harvested in the 8th of
     // this month and trim start today 18, for some reason it says it starts on the 19. We dry for 10 days and not 11 days";
-    // the task was checked off 12/8 at 4:43 PM, Metrc dated the room's six harvest batches 12/9)
-    const cutBy = first => (isDay(first) ? (o.cutDays || []).filter(d => isDay(d) && d < first && diff(d, first) <= 3).sort()[0] : null) || null;
+    // the task was checked off 12/8 at 4:43 PM, Metrc dated the room's six harvest batches 12/9; then of 23rd Room 3, Metrc
+    // 12/10: "we harvested in the 8th as well"; Gianni to the grower: "I'll just make it prioritize what you guys enter over
+    // Metrc"). A week covers Metrc entered after a weekend; runs are 8 weeks apart, so it is never another run's.
+    const CUT_EARLY = 7;
+    const cutBy = first => (isDay(first) ? (o.cutDays || []).filter(d => isDay(d) && d < first && diff(d, first) <= CUT_EARLY).sort()[0] : null) || null;
     const cal = Array.isArray(room.tasks) ? room.tasks : [];
     const cutCal = cal.find(t => t && +t.day > 0 && /^CUT CLONES\b/i.test(String(t.text || '').trim()));
     // clones for the next run are cut on the calendar's CUT CLONES day of this one: that many days before the next flip
@@ -3953,10 +3956,14 @@ const CM = (() => {
       const cd = wmed(rows.filter(b => isDay(b.planted)).map(b => ({ d: b.planted, n: plantsOf(b) })));
       const cut = cd && cd <= C.flip ? { d: cd, src: 'metrc' } : { d: addDays(C.flip, -cutLead), src: 'est' };
       const tr = { d: minDay(addDays(cut.d, ROOT_DAYS), C.flip), src: 'est' };
-      const hvPlan = addDays(C.flip, H - 1), hv = C.state === 'flower' && hvPlan < today ? today : hvPlan;   // still in flower past its day: today at the earliest
+      const hvPlan = addDays(C.flip, H - 1);
+      // HARVEST checked off before Metrc has the harvest (from the week before its day on): cut that day, drying from it
+      const ckNow = C.state === 'flower' ? (o.cutDays || []).filter(d => isDay(d) && d >= addDays(hvPlan, -CUT_EARLY) && d <= today).sort().pop() || null : null;
+      const hv = ckNow || (C.state === 'flower' && hvPlan < today ? today : hvPlan);   // still in flower past its day: today at the earliest
       const days = [...new Set(curX.flatMap(x => x.c.days || []))].sort(cmpDay);
-      cur = { n: known ? past.length + 1 : null, kind: 'cur', state: C.state === 'upcoming' ? 'veg' : 'flowering', flip: typedFlip, cut, tr,
-        harvest: { d: hv, last: hv, src: 'plan', planned: hvPlan }, late: hvPlan < today, trim: { a: addDays(hv, dry), z: addDays(hv, dry + trimDays - 1), src: 'est' }, finished: null,
+      cur = { n: known ? past.length + 1 : null, kind: 'cur', state: ckNow ? 'drying' : C.state === 'upcoming' ? 'veg' : 'flowering', flip: typedFlip, cut, tr,
+        harvest: ckNow ? { d: hv, last: hv, src: 'metrc', ticked: true, planned: hvPlan } : { d: hv, last: hv, src: 'plan', planned: hvPlan }, late: !ckNow && hvPlan < today,
+        trim: { a: addDays(hv, dry), z: addDays(hv, dry + trimDays - 1), src: 'est' }, finished: null,
         plants: o.plantsNow || null, lb: o.est ? o.est.lb : null, lbEst: true, lbPerLight: o.est ? o.est.rate : null,
         entered: enteredOf(rows), intoFlower: intoFlowerOf(rows), crop: days.length ? { days } : null, early: days, plan: null };
     } else if (curX.length) {
@@ -13810,14 +13817,17 @@ function runLineHTML(V, RN, est, canEdit) {
   const { room, C } = V, r = RN.cur;
   const name = esc(`${r ? runName(r) : 'No run'}`);
   let what;
-  if (C.state === 'flower') what = esc(`Flowering · day ${C.day} of ${C.H} · week ${C.week}${C.daysLeft >= 0 ? ` · ${C.daysLeft}\u00a0days to harvest` : ''}`);
+  const tk = C.state === 'flower' && r && r.harvest && r.harvest.ticked ? r.harvest.d : null;   // HARVEST marked complete before Metrc has it
+  if (tk) what = esc(`Harvested ${CM.wday(tk)} · ${RUN_STATE[r.state] || 'Drying'}`);
+  else if (C.state === 'flower') what = esc(`Flowering · day ${C.day} of ${C.H} · week ${C.week}${C.daysLeft >= 0 ? ` · ${C.daysLeft}\u00a0days to harvest` : ''}`);
   else if (C.state === 'upcoming') what = esc(`Flips ${CM.wday(C.flip)}, in ${-C.day + 1} day${-C.day + 1 === 1 ? '' : 's'}`);
   else if (C.state === 'harvested') what = `<span id="now-big">${esc(nowBig(C, RN))}</span>`;
   else what = 'Empty';
   const flip = C.flip ? ` · flip ${esc(CM.wday(C.flip))}${C.source === 'typed' && C.metrcFirst && C.metrcFirst !== C.flip ? esc(` (as typed; Metrc ${CM.short(C.metrcFirst)})`) : C.source === 'metrc' ? " (Metrc's)" : ''}` : '';
   const change = canEdit ? ` <button class="lnk" type="button" id="flip-edit">${C.flip ? 'Change' : 'Set the flip'}</button>` : '';
   const got = C.state === 'harvested' && C.lastHarvest && CM.isDay(C.lastHarvest.day) ? C.lastHarvest.day : null;
-  const hv = got ? ` · harvested ${esc(CM.wday(got))} (Metrc)` : C.flip ? ` · harvest ${esc(CM.wday(C.harvestDate))}, <span id="hv-est">${esc(hvTile(C, est))}</span>` : '';
+  const hv = got ? ` · harvested ${esc(CM.wday(got))} (Metrc)` : tk ? ' · marked complete in the app, not in Metrc yet'
+    : C.flip ? ` · harvest ${esc(CM.wday(C.harvestDate))}, <span id="hv-est">${esc(hvTile(C, est))}</span>` : '';
   return `<b id="now-k">${name}</b> · ${what}${flip}${change}${hv}`;
 }
 
