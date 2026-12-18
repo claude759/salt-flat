@@ -3413,8 +3413,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(current.flipSrc === 'typed' && current.harvest === '2026-11-25' && current.harvestSrc === 'plan' && !current.late &&
     current.trimSrc === 'cal' && current.a === '2026-12-05' && current.z === current.a, 'harvest week shift also moves the current trim');
   assert.deepEqual(upcoming, [{ room: 'X1', site: 'X', name: 'Example room', flip: '2026-12-02', harvest: '2027-01-26',
-    a: '2027-02-03', z: '2027-02-05', flipSrc: 'plan', harvestSrc: 'plan', trimSrc: 'est', names: ['A x B'], late: false }],
-    'the next flip uses its plan and the room’s prior dry and trim lengths, never this cycle’s calendar'); n++;
+    a: '2027-02-05', z: '2027-02-07', flipSrc: 'plan', harvestSrc: 'plan', trimSrc: 'est', names: ['A x B'], late: false }],
+    'the next flip uses its plan, 10 days of drying (not the room’s past 8) and its prior trim length, never this cycle’s calendar'); n++;
   const withCut = (cut, T = []) => dates({ RN:{...RN,next:[{...RN.next[0],cut}]}, T }).upcoming[0];
   const cut = {d:'2026-11-21',src:'plan',task:'cut-1'};
   ok(withCut(cut).cut===cut.d && withCut(cut).cutSrc==='plan' && !withCut({...cut,done:true}).cut &&
@@ -3425,9 +3425,9 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   ok(moved.current.harvestSrc === 'cal' && moved.current.harvest === '2026-12-02' && moved.current.a === '2026-12-16' &&
     !moved.upcoming.length, 'current moves win and an overlapping planned flip is unavailable');
   const skipped = dates({ T: CM.tasks(room, C, moves.map(x => ({ ...x, status: 'skipped' })), today) }).current;
-  ok(skipped.harvest === C.harvestDate && skipped.trimSrc === 'est' && skipped.a === '2026-12-03', 'skipped tasks do not set the harvest or trim');
+  ok(skipped.harvest === C.harvestDate && skipped.trimSrc === 'est' && skipped.a === '2026-12-05', 'skipped tasks do not set the harvest or trim (10 days of drying)');
   const late = dates({ today: '2026-12-09' });
-  ok(late.current.late && late.current.harvest === C.harvestDate && late.current.a === '2026-12-17' &&
+  ok(late.current.late && late.current.harvest === C.harvestDate && late.current.a === '2026-12-19' &&
     !late.upcoming.length, 'overdue preserves the target without a stale trim or past flip');
   const future = dates({ today: '2026-09-25', C: { ...C, state: 'upcoming' }, RN: { ...RN, cur: { ...RN.cur, state: 'veg' } } });
   ok(!future.current && future.upcoming[0].flip === C.flip && future.upcoming[0].trimSrc === 'est', 'a dated upcoming cycle is still a projection');
@@ -3812,8 +3812,8 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const prior = { first: '2026-06-01', last: '2026-06-01', state: 'trimmed', mainTab: { start: '2026-06-09', end: '2026-06-11' } };
   const later = { first: '2026-10-01', last: '2026-10-01', state: 'trimmed', mainTab: { start: '2026-10-02', end: '2026-10-02' } };
   const typical = date('2026-11-01', { crops: [prior, cut, later] });
-  ok(typical.a === '2026-08-26' && typical.z === '2026-08-28' && typical.checkOn === '2026-08-31',
-    'an old trim uses prior room durations and cannot learn its dates from a subsequent cycle');
+  ok(typical.a === '2026-08-28' && typical.z === '2026-08-30' && typical.checkOn === '2026-09-02',
+    'an old trim uses 10 days of drying and the prior trim length, and cannot learn its dates from a subsequent cycle');
   const calendar = { date: '2026-09-02', moved: true };
   const posted = date('2026-09-10', { calendar, crop: { ...cut, state: 'trimmed', mainTab: { start: '2026-08-26', end: '2026-08-27' } } });
   ok(posted.src === 'sheet' && posted.elapsed && !posted.due && posted.z === '2026-08-27' &&

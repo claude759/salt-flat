@@ -1583,7 +1583,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Keep occupied rooms, saved dates, clone cuts and transplants fixed. Reserve the day after harvest for cleaning.
     Use each room's actual calendar and cycle moves for both current and future leaf pulls, two days at 23rd
     and Olympic and one elsewhere. Without matching calendar tasks show days 18, 32 and 45 as estimates
-    only. Trim starts ten days after harvest unless recorded or moved.
+    only. Trim starts ten days after harvest unless recorded or moved: drying is 10 days at every site, not each room's
+    past gaps (the growers, 2026-12-18: "Can you make sure all facilities are 10 days dry ?").
     The harvest is Metrc's, unless the room's HARVEST task was checked off up to 3 days before it: then the run was cut
     on the check-off's day (LA), its harvest shows that day and its drying counts from it (2026-12-18, of 25th Room 2's
     grower: "we harvested in the 8th of this month and trim start today 18, for some reason it says it starts on the 19";
