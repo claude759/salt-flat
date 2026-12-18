@@ -2033,6 +2033,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         ['drying', '2026-12-24', 'metrc', true, false, '2027-01-03']],
       "HARVEST checked off while Metrc still shows the plants in flower: drying from the check-off, trim 10 days on, never late; a tick 10 days early is a slip"); n++;
     ok(/r\.harvest\.ticked \? r\.harvest\.d : null/.test(html) && /marked complete in the app, not in Metrc yet/.test(html), "the run line says a harvest marked complete before Metrc has it");
+    ok(/else if \(r\.harvest && r\.harvest\.ticked\) h \+= `<div class="rn-mt">\$\{esc\(`Harvest marked complete in the app, not in Metrc yet/.test(html), "a run card with a harvest marked complete before Metrc has it doesn't say Metrc harvested it");
     ok(/cutDays: CM\.harvestChecks\(S\.done, room\.id\)/.test(html) && /cutDays:CM\.harvestChecks\(done,room\.id\)/.test(html), 'the room pages and the evaluators\' timeline pass the check-offs');
   }
   const old = CM.runs({ room, C, crops: [crop('2026-03-01', '2026-03-01', null, null, '2026-03-30')], cropsKnown: true, batches: [], plans: [], T, today });
