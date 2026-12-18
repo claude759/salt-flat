@@ -2035,6 +2035,32 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ok(/r\.harvest\.ticked \? r\.harvest\.d : null/.test(html) && /marked complete in the app, not in Metrc yet/.test(html), "the run line says a harvest marked complete before Metrc has it");
     ok(/else if \(r\.harvest && r\.harvest\.ticked\) h \+= `<div class="rn-mt">\$\{esc\(`Harvest marked complete in the app, not in Metrc yet/.test(html), "a run card with a harvest marked complete before Metrc has it doesn't say Metrc harvested it");
     ok(/cutDays: CM\.harvestChecks\(S\.done, room\.id\)/.test(html) && /cutDays:CM\.harvestChecks\(done,room\.id\)/.test(html), 'the room pages and the evaluators\' timeline pass the check-offs');
+    // every page follows the check-off and a moved TRIM (Gianni, 2026-12-18: "1 yes", to fixing the gaps so every page shows the
+    // same harvest and trim dates: checked off two days early, the Overview still said "Harvest in 2 days" and the TRIM task
+    // stayed 10 days after the planned harvest; a TRIM moved to 12/26 left the Runs card at 12/28)
+    const hk = day => ({ room_id: 'F9', cycle: '2026-10-29', task_key: '63|HARVEST', status: 'done', done_at: day + 'T20:00:00Z' });
+    const trimOn = (done, Cx, td) => CM.tasks(room, Cx || C, done, td || '2026-12-29', []).find(t => /^TRIM/.test(t.text)).date;
+    const pinT = { room_id: 'F9', cycle: '2026-10-29', task_key: '73|TRIM', status: 'open', moved_to: '2027-01-12' };
+    const Chv = { state: 'harvested', flip: '2026-10-29', source: 'typed', H: 63, lastHarvest: { day: '2026-12-29', plants: 263 } };
+    assert.deepEqual([trimOn([]), trimOn([hk('2026-12-28')]), trimOn([hk('2026-12-19')]), trimOn([hk('2026-12-28'), pinT]), trimOn([hk('2026-12-28')], Chv, '2026-12-31'), trimOn([hk('2026-12-30')], Chv, '2026-12-31')],
+      ['2027-01-09', '2027-01-07', '2027-01-09', '2027-01-12', '2027-01-07', '2027-01-09'],
+      "the calendar's TRIM is 10 days after a HARVEST check-off (a week early at most; once Metrc has the harvest, only one before Metrc's day), never over a moved TRIM"); n++;
+    const tz = done => { const r = run({ T: CM.tasks(room, C, done, today, []) }).cur; return [r.trim.a, r.trim.z, r.trim.src]; }, z2 = d => CM.addDays(d, R.usual.trimDays - 1);
+    assert.deepEqual([tz([]), tz([{ room_id: 'F9', cycle: '2026-10-29', task_key: '73|TRIM', status: 'open', moved_to: '2027-01-07' }]),
+      tz([{ room_id: 'F9', cycle: '2026-10-29', task_key: '73|TRIM', status: 'done', done_at: '2026-11-24T18:00:00Z' }])],
+      [['2027-01-09', z2('2027-01-09'), 'est'], ['2027-01-07', z2('2027-01-07'), 'cal'], ['2027-01-09', z2('2027-01-09'), 'cal']],
+      "the run's trim follows the calendar's TRIM once it is moved, started or done, so the Runs card shows the Overview's day"); n++;
+    const tk = run({ today: '2026-12-29', cutDays: ['2026-12-28'] }), ki = tk.runs.indexOf(tk.cur);
+    const Lk = CM.ovLane({ runs: tk.runs, cur: tk.cur, C: { ...C, lastHarvest: { day: '2026-10-29', plants: 300 } }, trim: { d: '2027-01-07', st: '' }, today: '2026-12-29', W0: '2026-12-01', W1: '2027-02-08' });
+    assert.deepEqual([CM.runCut(tk), CM.runCut(R), Lk.bars.filter(b => b.ri === ki).map(b => [b.k, b.z]), Lk.dry.filter(d => d.ri === ki).map(d => [d.a, d.z])],
+      ['2026-12-28', null, [['hd', '2026-12-29']], [['2026-12-29', '2027-01-07']]],
+      "the Overview's timeline: a run checked off is harvested that day (never the room's last Metrc harvest, the run before's), drying to its trim"); n++;
+    ok(/hv = ck \? \{ d: ck, st: 'done' \}/.test(html) && /function ovxDay\(C, today, ck\)/.test(html) && /if \(C\.state === 'flower' && !ck\)/.test(html) && /x\.V\.C\.state === 'flower' && !CM\.runCut\(x\.RN\)/.test(html),
+      "the Overview's harvest and day cells, the room's pill and the facility's in-flower count follow a check-off");
+    ok(/const ck = live \? runCut\(RN\) : null/.test(html) && /&& !\(current && r\.harvest\.ticked\)\) \{/.test(html) && /r === RN\.cur && !\(r\.harvest && r\.harvest\.ticked\);/.test(html),
+      "the Schedule: a room checked off was cut that day, its harvest is never rolled to today, and its table says harvested");
+    ok(/const nowBig = \(C, RN\) => `Harvested \$\{CM\.runCut\(RN\)/.test(html) && /CM\.runCut\(RN\) \? ` · Metrc has /.test(html), "the room's run line: the check-off day, Metrc's beside it when Metrc has another");
+    ok(/S\.rnStrip && S\.rnStrip\.room === V\.room\.id\) strip\.scrollLeft = S\.rnStrip\.left/.test(html), 'the run cards keep their place through a save or a re-read');
   }
   const old = CM.runs({ room, C, crops: [crop('2026-03-01', '2026-03-01', null, null, '2026-03-30')], cropsKnown: true, batches: [], plans: [], T, today });
   assert.deepEqual(CM.runStages(old.past[0], today).map(s => s.k), ['flower'], 'a past run the trim sheets lack: no dry or trim drawn'); n++;
@@ -2125,7 +2151,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const table = html.slice(html.indexOf('function ovRoomsHTML('), html.indexOf('/* ----- Schedule. Keep'));
     ok(/colspan="4"><i class="dot"><\/i>Next dates<\/th>/.test(table)
       && /Day of flower<\/th><th class="gx1">Clone cut<\/th><th class="gx1">Harvest<\/th><th class="gx1">Trim<\/th>/.test(table)
-      && table.includes('${ovxDay(C, today)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today)}${ovxDate(tr.d, tr.st, today)}')
+      && table.includes('${ovxDay(C, today, ck)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today)}${ovxDate(tr.d, tr.st, today)}')
       && table.includes('all = 1 + 4 + sCols') && (table.match(/\$\{dashes\}/g) || []).length === 2,
       'Next dates lines up with the room and sensor columns, including on veg, dry and chart rows');
     const { ovxDay, ovxDate } = new Function('CM', 'esc', html.slice(html.indexOf('const ovxDays ='), html.indexOf("// a room's lights beside its name")) + '\nreturn { ovxDay, ovxDate };')(CM, String);
@@ -2133,7 +2159,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ok(ovxDay({ state:'flower', day:19, H:56, week:3 }, day).includes('19 of 56</b><small>week 3')
       && ovxDay({ state:'upcoming', flip:'2026-12-16' }, day).includes('Flips 12/16')
       && ovxDay({ state:'harvested', lastHarvest:{ day:'2026-12-13' } }, day).includes('Harvested')
-      && ovxDay({ state:'empty' }, day).includes('Empty'), 'Flower day follows room state');
+      && ovxDay({ state:'empty' }, day).includes('Empty')
+      && ovxDay({ state:'flower', day:19, H:56, week:3 }, day, '2026-12-12').includes('Harvested</b><small>12/12'), 'Flower day follows room state, and a HARVEST check-off');
     ok(ovxDate(day,'',day).includes('Mon </span>12/14</b><small>today')
       && ovxDate('2026-12-15','',day).includes('tomorrow') && ovxDate('2026-12-20','',day).includes('in 6 days')
       && ovxDate('2026-12-13','done',day).includes('gx1 dn') && ovxDate('2026-12-13','late',day).includes('overdue')
@@ -2790,7 +2817,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       'Alerts follow use: task reminders and setup items show once a facility marks tasks; Growlink always');
     // the harvest on the room timeline and the line above it (2026-12-02: "where is harvest on here?")
     ok(/<em class="tl-hv\$\{got \? '' : ' plan'\}" style="left:\$\{x\(hd\)\}px"/.test(html) && /\.tl-hv\{position:absolute;top:8px;height:22px;line-height:18px;transform:translateX\(-100%\)/.test(html) && !/tl-b\.hvl|' hvl'/.test(html)
-      && /const hv = got \? ` · harvested \$\{esc\(CM\.wday\(got\)\)\} \(Metrc\)`/.test(html), 'the timeline names each harvest; the line above says when Metrc had it');
+      && /const hv = got \? \(CM\.runCut\(RN\) \? ` · Metrc has \$\{esc\(CM\.wday\(got\)\)\}` : ` · harvested \$\{esc\(CM\.wday\(got\)\)\} \(Metrc\)`\)/.test(html), 'the timeline names each harvest; the line above says when Metrc had it');
     // Notes (2026-12-02): the morning meeting's tasks per facility per day; what isn't done carries over; no notifications
     { const nt = readFileSync(new URL('../supabase/cult-notes.sql', import.meta.url), 'utf8');
       ok(['cult_notes_meetings', 'cult_notes_people', 'cult_notes_tasks', 'cult_notes_daily'].every(x => nt.includes(`alter table public.${x} enable row level security;`))

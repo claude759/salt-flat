@@ -2502,11 +2502,18 @@ const CM = (() => {
           ...(pre(date) ? { pre: true } : {}) });
       }
     }
-    // A one-cycle harvest change carries an open, unpinned trim with it.
+    // A one-cycle harvest change carries an open, unpinned trim with it, and so does the crew's HARVEST check-off from a week
+    // before its day through today (once Metrc has the harvest, only a check-off up to a week before Metrc's day), as the
+    // run's harvest (runs()): the trim is 10 days after the day the room was cut on every page (2026-12-18, a check-off two
+    // days early left the TRIM task 10 days after the planned harvest)
     const harvest = out.find(t => /^HARVEST\b/i.test(t.text.trim()));
-    if (harvest?.moved) for (const t of out) {
+    const cutOn = harvest && harvest.status === 'done' && harvest.doneAt ? todayLA(new Date(harvest.doneAt)) : null;
+    const lh = C && C.state === 'harvested' && C.lastHarvest && isDay(C.lastHarvest.day) ? C.lastHarvest.day : null;
+    const cut = isDay(cutOn) && cutOn >= addDays(harvest.planned, -CUT_EARLY) && cutOn <= today && (!lh || (cutOn < lh && diff(cutOn, lh) <= CUT_EARLY)) ? cutOn : null;
+    const hvDay = cut || (harvest?.moved ? harvest.date : null);
+    if (hvDay) for (const t of out) {
       if (t.pinned || !/^TRIM\b/i.test(t.text.trim()) || ['done','skipped','progress'].includes(t.status)) continue;
-      t.date = t.planned = addDays(harvest.date, 10);
+      t.date = t.planned = addDays(hvDay, DRY_USUAL);
       t.status = stOf('open', t.date);
     }
     const from = C && C.flip ? addDays(C.flip, -14) : addDays(today, -30);
@@ -3874,6 +3881,10 @@ const CM = (() => {
   //      today, plantsNow (P.total), est (estimate()) }
   // -> { runs (oldest first), past, cur, next (the runs after the current one), align, usual: {dry, trim, cutLead, turn, H} }
   // the LA days a room's HARVEST task was checked off (its task marks, any cycle)
+  const CUT_EARLY = 7;   // days a HARVEST check-off may come before Metrc's harvest (runs(), tasks())
+  // the day the run in the room was cut when the crew's HARVEST check-off beat Metrc (runs(): checked off while Metrc still
+  // has the plants in flower, or up to a week before Metrc's harvest day), else null: the harvest every page shows
+  const runCut = RN => { const h = RN && RN.cur && RN.cur.harvest; return h && (h.ticked || h.metrc) ? h.last || h.d : null; };
   const harvestChecks = (done, roomId) => (done || []).filter(x => x && x.room_id === roomId && x.status === 'done' && x.done_at
     && /^\d+\|HARVEST\b/i.test(String(x.task_key || '').trim())).map(x => todayLA(new Date(x.done_at)));
   function runs(o) {
@@ -3897,7 +3908,6 @@ const CM = (() => {
     // the task was checked off 12/8 at 4:43 PM, Metrc dated the room's six harvest batches 12/9; then of 23rd Room 3, Metrc
     // 12/10: "we harvested in the 8th as well"; Gianni to the grower: "I'll just make it prioritize what you guys enter over
     // Metrc"). A week covers Metrc entered after a weekend; runs are 8 weeks apart, so it is never another run's.
-    const CUT_EARLY = 7;
     const cutBy = first => (isDay(first) ? (o.cutDays || []).filter(d => isDay(d) && d < first && diff(d, first) <= CUT_EARLY).sort()[0] : null) || null;
     const cal = Array.isArray(room.tasks) ? room.tasks : [];
     const cutCal = cal.find(t => t && +t.day > 0 && /^CUT CLONES\b/i.test(String(t.text || '').trim()));
@@ -3984,6 +3994,11 @@ const CM = (() => {
         harvest: { d: hv, last: hv, src: 'metrc', ...(hv !== hvM ? { metrc: hvM } : {}) }, trim: { a: addDays(hv, dry), z: addDays(hv, dry + trimDays - 1), src: 'est' }, finished: null,
         plants: C.lastHarvest.plants || null, lb: null, lbPerLight: null, entered: enteredOf(rows), intoFlower: intoFlowerOf(rows), crop: { days: [hvM] }, plan: null };
     }
+    // the calendar's TRIM once moved, started or marked done is the run's trim until the trim sheets have it, so the room's
+    // runs and timeline show the day the Overview and Schedule show (2026-12-18: a TRIM moved to 12/26, the Runs card kept 12/28)
+    const trimTask = T.find(t => t.src === 'cal' && /^TRIM\b/i.test(String(t.text || '').trim()));
+    if (cur && cur.trim && cur.trim.src !== 'sheet' && trimTask && isDay(trimTask.date) && (trimTask.pinned || ['done', 'progress'].includes(trimTask.status)))
+      cur.trim = { a: trimTask.date, z: addDays(trimTask.date, trimDays - 1), src: 'cal' };
     // plans: each belongs to the run that flipped within 3 weeks of its flip (the nearest); the rest queue for the runs to come
     const near = (r, q) => Math.min(Math.abs(diff(r.flip.d, q.anchor)), Math.abs(diff(r.flip.d, q.day)));
     for (const r of past.concat(cur ? [cur] : [])) {
@@ -4113,7 +4128,7 @@ const CM = (() => {
         cutOf(r, ri);
         continue;
       }
-      if (r === cur && C.state === 'flower') {
+      if (r === cur && C.state === 'flower' && !(r.harvest && r.harvest.ticked)) {
         const plan = C.harvestDate || (r.harvest && (r.harvest.planned || r.harvest.d)), late = isDay(plan) && plan < today;
         if (!isDay(plan)) continue;
         const R = late ? [`harvest ${wday(plan)} \u00b7 overdue`, `${short(plan)} overdue`] : [`harvest ${when(plan, true)}`, when(plan, true), when(plan)];
@@ -4126,7 +4141,7 @@ const CM = (() => {
         continue;
       }
       // harvested: the run in the room after its harvest, or an earlier one
-      const hvA = r.harvest && r.harvest.d, hvZ = (r === cur && C.lastHarvest && C.lastHarvest.day) || (r.harvest && (r.harvest.last || r.harvest.d));
+      const hvA = r.harvest && r.harvest.d, hvZ = (r === cur && !(r.harvest && (r.harvest.ticked || r.harvest.metrc)) && C.lastHarvest && C.lastHarvest.day) || (r.harvest && (r.harvest.last || r.harvest.d));
       if (isDay(hvA) && isDay(hvZ) && shows(fl, addDays(hvA, 1))) bars.push({ k: 'hd', a: fl, z: addDays(hvA, 1), run: r.n, ri, txt: [[N, `\u2713 harvested ${short(hvZ)}`], [N, `\u2713 ${short(hvZ)}`], ['', `\u2713 ${short(hvZ)}`]] });
       toTrim(isDay(hvZ) ? addDays(hvZ, 1) : null, r === cur ? trim : r.trim && (o.schedule || r.trim.src === 'sheet') ? { d: r.trim.a, z: r.trim.z, st: r.trim.z < today ? 'done' : '' } : null, r.n, ri);
       cutOf(r, ri);
@@ -4266,7 +4281,8 @@ const CM = (() => {
     const live = V.C.state === 'flower' || V.C.state === 'upcoming';
     const calendar = flip => crewCalendar(room, flip, x.done, today, flip === V.C.flip ? cal : null);
     const harvest = live && calendar(V.C.flip).harvest;
-    const C = live && (harvest.moved || harvest.pinned) ? { ...V.C, harvestDate: harvest.date, daysLeft: diff(today, harvest.date) } : V.C;
+    const ck = live ? runCut(RN) : null;   // HARVEST checked off before Metrc has it: the room was cut that day
+    const C = ck ? { ...V.C, harvestDate: ck, daysLeft: diff(today, ck) } : live && (harvest.moved || harvest.pinned) ? { ...V.C, harvestDate: harvest.date, daysLeft: diff(today, harvest.date) } : V.C;
     const nx = existingOnly ? null : RN.next[0], prior = RN.cur || RN.past[RN.past.length - 1];
     const last = live ? (C.harvestDate < today ? today : C.harvestDate) : prior?.harvest?.last;
     const cleaning = prior?.flip && calendar(prior.flip.d).clean.date;
@@ -4301,7 +4317,7 @@ const CM = (() => {
         const task = e.kind === 'leaf' ? dates.pulls.find(t => t.key === e.key) : dates[e.kind];
         if (task) Object.assign(task, { date:e.to, moved:true, pinned:true });
       }
-      if (((current && live) || r.kind === 'next') && (hvTask.moved || hvTask.pinned)) {
+      if (((current && live) || r.kind === 'next') && (hvTask.moved || hvTask.pinned) && !(current && r.harvest.ticked)) {
         const d = hvTask.date < today ? today : hvTask.date;
         r.harvest = { ...r.harvest, planned: hvTask.date, d, last: d };
       }
@@ -6807,7 +6823,7 @@ const CM = (() => {
     return hold('The current run needs review.');
   }
 
-  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, harvestChecks, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, harvestChecks, runCut, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
@@ -11762,7 +11778,8 @@ function ovxDate(d, st, today) {
   const [weekday, date] = CM.wday(d).split(' ');
   return `<td class="c gx1 ${k}"><b><span class="weekday">${esc(weekday)} </span>${esc(date)}</b><small>${esc(sub)}</small></td>`;
 }
-function ovxDay(C, today) {
+function ovxDay(C, today, ck) {
+  if (ck) return `<td class="c gx1 gs"><b>Harvested</b><small>${esc(CM.short(ck))}</small></td>`;   // HARVEST checked off (CM.runCut)
   if (C.state === 'flower') return `<td class="c gx1 gs"><b>${C.day} of ${C.H}</b><small>week ${C.week}</small></td>`;
   if (C.state === 'upcoming') { const n = CM.diff(today, C.flip); return `<td class="c gx1 gs"><b>Flips ${esc(CM.short(C.flip))}</b><small>${n > 0 ? `in ${ovxDays(n)}` : 'today'}</small></td>`; }
   if (C.state === 'harvested') return `<td class="c gx1 gs"><b>Harvested</b><small>${C.lastHarvest ? esc(CM.short(C.lastHarvest.day)) : ''}</small></td>`;
@@ -11927,14 +11944,14 @@ document.addEventListener('click', e => {
 // the pill under a room's name: its week, plants and strains in flower (amber within 3 days of harvest); after a harvest its
 // run's state and the next flip; else when it flips, or Empty
 function ovxRoomPill(V, RN) {
-  const { C, P } = V;
-  if (C.state === 'flower') {
+  const { C, P } = V, ck = CM.runCut(RN);   // HARVEST checked off before Metrc has it: harvested
+  if (C.state === 'flower' && !ck) {
     const plants = P.total ? `${num(P.total)} plants` : '', strains = P.strains.length ? `${P.strains.length} strain${P.strains.length === 1 ? '' : 's'}` : '';
     if (C.daysLeft != null && C.daysLeft <= 3) return ovxPill('due', [C.daysLeft < 0 ? 'Harvest overdue' : C.daysLeft === 0 ? 'Harvest today' : `Harvest in ${ovxDays(C.daysLeft)}`, plants].filter(Boolean).join(' · '));
     return ovxPill('fl', [`Week ${C.week}`, plants, strains].filter(Boolean).join(' · '));
   }
   const nx = RN.next[0];
-  if (C.state === 'harvested') return ovxPill('ok', [RN.cur && RUN_STATE[RN.cur.state] || 'Harvested', nx && nx.flip ? `next flip ${CM.wday(nx.flip.d)}` : ''].filter(Boolean).join(' · '));
+  if (C.state === 'harvested' || ck) return ovxPill('ok', [RN.cur && RUN_STATE[RN.cur.state] || 'Harvested', nx && nx.flip ? `next flip ${CM.wday(nx.flip.d)}` : ''].filter(Boolean).join(' · '));
   if (C.state === 'upcoming') return ovxPill('wait', `Flips ${CM.wday(C.flip)}`);
   return ovxPill('wait', 'Empty');
 }
@@ -12055,9 +12072,9 @@ function ovRoomsHTML(groups, today) {
     let body = '', off = 0;
     const dues = [], hvs = [];
     for (const { room, V, RN, gv } of rooms) {
-      const C = V.C, nx = RN.next[0], tr = ovTrim(V, RN), nm = ovxShort(room);
+      const C = V.C, nx = RN.next[0], tr = ovTrim(V, RN), nm = ovxShort(room), ck = CM.runCut(RN);
       const cut = nx && nx.cut ? { d: nx.cut.d, st: nx.cut.done ? 'done' : nx.cut.late ? 'late' : '' } : { d: null, st: '' };
-      const hv = C.state === 'harvested' && C.lastHarvest ? { d: C.lastHarvest.day, st: 'done' } : C.flip ? { d: C.harvestDate, st: C.harvestDate < today ? 'late' : '' } : { d: null, st: '' };
+      const hv = ck ? { d: ck, st: 'done' } : C.state === 'harvested' && C.lastHarvest ? { d: C.lastHarvest.day, st: 'done' } : C.flip ? { d: C.harvestDate, st: C.harvestDate < today ? 'late' : '' } : { d: null, st: '' };
       for (const [k, x, what] of [['cut', cut, 'clone cut'], ['hv', hv, 'harvest'], ['trim', tr, 'trim']]) {
         if (k === 'hv' && x.d && x.st !== 'done' && x.d >= today) hvs.push(x.d);
         if (x.d === today && x.st !== 'done') dues.push(`${nm} ${what} today`);
@@ -12067,7 +12084,7 @@ function ovRoomsHTML(groups, today) {
       // a room switched on opens its page; one switched off is listed by name only
       const btn = S.rooms.some(r => r.id === room.id) ? `<button class="nm" type="button" data-room="${esc(room.id)}">${esc(nm)}</button>` : `<span class="nm plain">${esc(nm)}</span>`;
       body += `<tr><td class="rm">${btn}${roomLtHTML(room, V, today)}${ovxRoomPill(V, RN)}</td>`
-        + `${ovxDay(C, today)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today)}${ovxDate(tr.d, tr.st, today)}`
+        + `${ovxDay(C, today, ck)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today)}${ovxDate(tr.d, tr.st, today)}`
         + sensors(room.id, room.name, gv, 'No sensor readings for this room') + '</tr>' + chart(room, room.id, gv);
     }
     // the site's Veg room (Metrc's clones, strains, moms and oldest batch in its pill; its own page on a press), then its dry
@@ -12078,7 +12095,7 @@ function ovRoomsHTML(groups, today) {
       + sensors(veg ? veg.p.id : '', veg ? placeName(veg.p) : '', veg && veg.gv, veg ? noRead : S.places == null ? '' : 'No veg sensors connected') + '</tr>'
       + (veg ? chart(placeRoom(veg.p), veg.p.id, veg.gv) : '');
     for (const x of dry) body += `<tr><td class="rm"><span class="nm plain">${esc(x.p.name)}</span></td>${dashes}` + sensors(x.p.id, placeName(x.p), x.gv, noRead) + '</tr>' + chart(placeRoom(x.p), x.p.id, x.gv);
-    const fl = rooms.filter(x => x.V.C.state === 'flower');
+    const fl = rooms.filter(x => x.V.C.state === 'flower' && !CM.runCut(x.RN));
     // the facility's line: its name, its company, a summary pill, what is due today or overdue, readings off plan
     const nh = hvs.sort()[0];
     const sum = [`${rooms.length} room${rooms.length === 1 ? '' : 's'}`, fl.length ? `${fl.length} in flower` : 'none in flower', nh ? `next harvest ${CM.wday(nh)}` : ''].filter(Boolean).join(' · ');
@@ -13096,7 +13113,7 @@ function otTw(t, bold) {
 function otRoomDates(C, RN, flag) {
   const r = RN.cur || RN.next[0];
   if (!r?.flip?.d) return '<small class="ot-empty">Empty</small>';
-  const flowering = C.state === 'flower' && r === RN.cur;
+  const flowering = C.state === 'flower' && r === RN.cur && !(r.harvest && r.harvest.ticked);   // checked off: harvested
   const state = r.kind === 'next' || C.state === 'upcoming' ? 'Planned' : RUN_STATE[r.state] || 'Harvested';
   // A late harvest rolls forward for booking purposes only. Keep its target in the room summary.
   const h = r.harvest, target = flowering ? C.harvestDate || h?.planned || h?.d : h?.last || h?.d;
@@ -13334,7 +13351,7 @@ function otHvHTML(X, b, today, dates) {
 function otDoneHTML(X, b, dates) {
   const { room, V, RN } = X, r = RN.runs[b.ri];
   if (!r) return '';
-  const hv = r.harvest || {}, last = r === RN.cur && V.C.lastHarvest ? V.C.lastHarvest.day : hv.last || hv.d, c = r.crop, sw = otSw(V);
+  const hv = r.harvest || {}, last = r === RN.cur && !CM.runCut(RN) && V.C.lastHarvest ? V.C.lastHarvest.day : hv.last || hv.d, c = r.crop, sw = otSw(V);
   const full = !!(c && c.full && c.flower > 0), t = r.trim && r.trim.src === 'sheet' ? r.trim : null;
   return otCard({ room, dates, k: 'hd', tag: `Harvested · ${runName(r)}`, day: last && last !== hv.d ? `Harvest ${CM.wday(hv.d)} to ${CM.wday(last)}` : 'Harvest complete', when: ['✓ done', 'dn'],
     rows: otRunRows(X, r, sw), empty: 'No strains on record', total: full ? otCropTotal(c) : null,
@@ -13811,7 +13828,7 @@ function cutWords(r, today, use = true, from = null) {
 }
 
 // a room harvested in the last 3 weeks, in words
-const nowBig = (C, RN) => `Harvested ${C.lastHarvest ? CM.wday(C.lastHarvest.day) : ''}${RN.cur && RN.cur.state ? ` · ${RUN_STATE[RN.cur.state] || ''}` : ''}`;
+const nowBig = (C, RN) => `Harvested ${CM.runCut(RN) ? CM.wday(CM.runCut(RN)) : C.lastHarvest ? CM.wday(C.lastHarvest.day) : ''}${RN.cur && RN.cur.state ? ` · ${RUN_STATE[RN.cur.state] || ''}` : ''}`;
 // the run in the room in one line, over the room timeline: its day, flip (with Change) and harvest (with the expected pounds)
 function runLineHTML(V, RN, est, canEdit) {
   const { room, C } = V, r = RN.cur;
@@ -13826,7 +13843,7 @@ function runLineHTML(V, RN, est, canEdit) {
   const flip = C.flip ? ` · flip ${esc(CM.wday(C.flip))}${C.source === 'typed' && C.metrcFirst && C.metrcFirst !== C.flip ? esc(` (as typed; Metrc ${CM.short(C.metrcFirst)})`) : C.source === 'metrc' ? " (Metrc's)" : ''}` : '';
   const change = canEdit ? ` <button class="lnk" type="button" id="flip-edit">${C.flip ? 'Change' : 'Set the flip'}</button>` : '';
   const got = C.state === 'harvested' && C.lastHarvest && CM.isDay(C.lastHarvest.day) ? C.lastHarvest.day : null;
-  const hv = got ? ` · harvested ${esc(CM.wday(got))} (Metrc)` : tk ? ' · marked complete in the app, not in Metrc yet'
+  const hv = got ? (CM.runCut(RN) ? ` · Metrc has ${esc(CM.wday(got))}` : ` · harvested ${esc(CM.wday(got))} (Metrc)`) : tk ? ' · marked complete in the app, not in Metrc yet'
     : C.flip ? ` · harvest ${esc(CM.wday(C.harvestDate))}, <span id="hv-est">${esc(hvTile(C, est))}</span>` : '';
   return `<b id="now-k">${name}</b> · ${what}${flip}${change}${hv}`;
 }
@@ -13881,7 +13898,7 @@ function timelineHTML(V, RN, today) {
       const L = x(s.a < W0 ? W0 : s.a), w = x(s.z) - L;
       const cls = `tl-b s-${s.k}${s.rec ? '' : ' plan'}${s.join === 'r' ? ' jr' : s.join === 'l' ? ' jl' : ''}${s.a < W0 ? ' clip' : ''}`;
       let label = w > 44 && !(s.join === 'l' && st[i - 1] && st[i - 1].k === s.k) ? NAME[s.k] : '';
-      if (label && r === cur && s.k === 'flower' && C.state === 'flower') label = `Flower · day ${C.day} of ${C.H}`;
+      if (label && r === cur && s.k === 'flower' && C.state === 'flower' && !(r.harvest && r.harvest.ticked)) label = `Flower · day ${C.day} of ${C.H}`;
       const tip = `${runName(r)} · ${NAME[s.k]} ${mon(s.a)} to ${mon(CM.addDays(s.z, -1))} · ${s.rec ? 'happened' : 'planned'}${s.est ? ' (a day of it worked out)' : ''}`;
       b += `<i class="${cls}" style="left:${L}px;width:${w}px" title="${esc(tip)}">${esc(label)}</i>`;
     });
@@ -13889,7 +13906,7 @@ function timelineHTML(V, RN, today) {
     const hd = r.harvest && CM.isDay(r.harvest.d) ? r.harvest.d : null;
     if (hd && hd >= W0 && hd < W1) {
       const got = r.harvest.src === 'metrc';
-      b += `<em class="tl-hv${got ? '' : ' plan'}" style="left:${x(hd)}px" title="${esc(got ? `${runName(r)} harvested ${md(hd)}${r.harvest.last && r.harvest.last !== hd ? ` to ${md(r.harvest.last)}` : ''} (Metrc)` : `${runName(r)}: harvest planned ${md(hd)}`)}">Harvest</em>`;
+      b += `<em class="tl-hv${got ? '' : ' plan'}" style="left:${x(hd)}px" title="${esc(got ? `${runName(r)} harvested ${md(hd)}${r.harvest.last && r.harvest.last !== hd ? ` to ${md(r.harvest.last)}` : ''}${r.harvest.ticked ? ' (marked complete in the app)' : r.harvest.metrc ? ` (marked complete in the app; Metrc ${md(r.harvest.metrc)})` : ' (Metrc)'}` : `${runName(r)}: harvest planned ${md(hd)}`)}">Harvest</em>`;
     }
     const marks = [];
     for (const e of r.entered || []) marks.push([e.d, `${num(e.n)} clones entered in Metrc ${md(e.d)}`]);
@@ -14211,6 +14228,13 @@ function runFlipPop(V, RN, key, anchor) {
 // the runs' buttons inside root (the whole page after a redraw; only the cards when paintRuns draws them again, so a
 // button outside them is never wired twice)
 function wireRuns(V, RN, canEdit, root) {
+  // the run cards keep their place through a save or a re-read (Mark clones cut, Save plan): the strip opens where it was
+  // left on this room (2026-12-18: after a save it jumped back to the first card)
+  const strip = root.querySelector('.rn-strip');
+  if (strip) {
+    if (S.rnStrip && S.rnStrip.room === V.room.id) strip.scrollLeft = S.rnStrip.left;
+    strip.addEventListener('scroll', () => { S.rnStrip = { room: V.room.id, left: strip.scrollLeft }; }, { passive: true });
+  }
   for (const b of root.querySelectorAll('[data-runact]')) b.addEventListener('click', async e => {
     e.stopPropagation();
     const a = b.dataset.runact, key = b.dataset.key || null;

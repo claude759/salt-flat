@@ -1592,7 +1592,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     "I'll just make it prioritize what you guys enter over Metrc"; a week covers a Metrc entry made after a weekend).
     HARVEST checked off while Metrc still has the plants in flower (from a week before the calendar's harvest day): the
     room's timeline shows the run drying from that day with its trim 10 days on, and the run line says "Harvested <day> ·
-    Drying, marked complete in the app, not in Metrc yet"; the Overview and the rest follow once Metrc has the harvest.
+    Drying, marked complete in the app, not in Metrc yet".
+    Every page shows the same harvest and trim (Gianni, 2026-12-18: "1 yes", to fixing the gaps the walkthrough turned up):
+    a check-off is the harvest on the Overview (its day, harvest and trim cells, the room's pill, the facility's count in
+    flower, the timeline), the room page (run line, Runs card, timeline) and the Schedule (table and chart), before and
+    after Metrc has it (`CM.runCut`); it carries an open, unmoved calendar TRIM to 10 days after it (`tasks()`). A TRIM
+    moved, started or marked done is the run's trim on the Runs card and room timeline too. The run cards keep their
+    place through Mark clones cut, Save plan or a re-read (they had jumped back to the first card).
     The trim sheets still win once they have the trim (read hourly).
     Schedule reserves calendar days per projected trim by room (2026-12-13). Allow three days for
     23rd Rooms 2 and 3, one day for Imperial's 6 Lighter, and two days for 23rd Room 1, all three
