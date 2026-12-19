@@ -35,5 +35,65 @@ begin
   if exists(select 1 from jsonb_array_elements(crew_pay_alerts()) where value->>'id'='late:'||sid)
     then raise exception 'carried entry still flagged'; end if;
 end $$;
-select 'passed' as access_missing_punch_retry_lunch_resolution_and_carry;
+-- A change to roster eligibility can uncover an older duplicate. This
+-- reproduces the case without bypassing or disabling any live triggers.
+do $$
+declare
+  a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); rid uuid:=gen_random_uuid();
+  tag text:='Test'||left(a::text,8); w date:=ca_period_start(crew_today())+42;
+  item jsonb; seen jsonb; p date;
+begin
+  if has_function_privilege('authenticated','public.crew_duplicate_pairs(date)','execute')
+     or has_function_privilege('anon','public.crew_remove_checked(uuid,jsonb)','execute')
+    then raise exception 'review access'; end if;
+  insert into distro_roster(id,first,last,team,gusto_distro) values(rid,'Sample',tag,'Test',true);
+  insert into distro_shifts(id,roster_id,first,last,work_date,company,team,clock_in,clock_out,pay_period)
+    values(a,rid,'Sample',tag,w,'Portal','Norma Test','10:10','17:45',null),
+          (b,null,'Sample',tag,w,'Slane','Norma Test','10:10','17:45',w+14);
+  update distro_roster set gusto_distro=false where id=rid;
+  select x into strict item from jsonb_array_elements(crew_pay_alerts()) x
+    where x->>'kind'='duplicate' and x->>'person'='Sample '||tag;
+  if (item->>'exact')::boolean is not true or item->'other'->>'period'=item->>'period'
+    then raise exception 'cross-period duplicate'; end if;
+  begin
+    perform crew_resolve_pay(item,'Test only');
+    raise exception 'exact repeat dismissed';
+  exception when others then
+    if sqlerrm not like 'Correct the repeated line%' then raise; end if;
+  end;
+  foreach p in array array[w,w+14] loop
+    begin
+      insert into crew_submissions(pay_period,status) values(p,case when p=w then 'submitted' else 'approved' end);
+      raise exception 'allowed duplicate submission';
+    exception when others then
+      if sqlerrm not like 'crew_duplicate_shift:%' then raise; end if;
+    end;
+  end loop;
+  if exists(select 1 from crew_duplicate_pairs(w+28)) then raise exception 'unrelated period'; end if;
+  update distro_shifts set clock_out='16:00' where id=b;
+  select x into strict item from jsonb_array_elements(crew_pay_alerts()) x
+    where x->>'kind'='duplicate' and x->>'person'='Sample '||tag;
+  if (item->>'exact')::boolean is not false then raise exception 'partial overlap'; end if;
+  perform crew_resolve_pay(item,'Reviewed the paper shifts in test');
+  if crew_pay_alerts() @> jsonb_build_array(item) then raise exception 'reviewed overlap still flagged'; end if;
+  update distro_shifts set clock_in='17:45',clock_out='18:45' where id=b;
+  if exists(select 1 from crew_duplicate_pairs(w) x where x->>'person'='Sample '||tag)
+    then raise exception 'split shift flagged'; end if;
+  update distro_shifts set clock_in='17:00' where id=b;
+  if not exists(select 1 from jsonb_array_elements(crew_pay_alerts()) x where x->>'kind'='duplicate' and x->>'person'='Sample '||tag)
+    then raise exception 'changed overlap did not reopen'; end if;
+  select jsonb_agg(jsonb_build_object('id',id,'updated_at',updated_at)) into seen from distro_shifts where id in (a,b);
+  set local role authenticated;
+  perform crew_remove_checked(b,seen);
+  begin
+    perform crew_remove_checked(a,seen);
+    raise exception 'removed the remaining line';
+  exception when others then
+    if sqlerrm not like 'The lines changed.%' then raise; end if;
+  end;
+  reset role;
+  if not exists(select 1 from distro_shifts where id=a) or exists(select 1 from distro_shifts where id=b)
+    then raise exception 'wrong shift removed'; end if;
+end $$;
+select 'passed' as crew_review_and_duplicate_checks;
 rollback;

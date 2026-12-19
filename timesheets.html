@@ -1050,7 +1050,7 @@
 
 <main>
   <div id="printHead" class="print-only"></div>
-  <section class="crew-review no-print" id="crewReview" aria-label="Missed hours to review" aria-live="polite" hidden></section>
+  <section class="crew-review no-print" id="crewReview" aria-label="Duplicate and missed hours to review" aria-live="polite" hidden></section>
   <div class="a2hs" id="a2hs" role="note" hidden>
     <span class="a2hs-t"><b>Add to Home Screen</b> for one-tap access. <span id="a2hsHow"></span></span>
     <span class="a2hs-act"><button type="button" class="btn sm primary" id="a2hsAdd" data-act="a2hs-add" hidden>Add</button><button type="button" class="btn sm" data-act="a2hs-close">Got it</button></span>
@@ -10325,11 +10325,20 @@
     const el = $('crewReview');
     if (rows && !rows.length) { el.hidden = true; el.textContent = ''; return; }
     const status = { paper: 'Missing Gusto punch', late: 'Late crew entry', hold: 'Confirm hours' };
-    const title = rows ? 'Missed hours · ' + rows.length + (rows.length === 1 ? ' shift' : ' shifts') + ' to review'
-      : "Couldn't load missed hours";
+    const hasPairs = rows && rows.some(r => r.kind === 'duplicate');
+    const title = !rows ? "Couldn't load missed hours or duplicates"
+      : hasPairs ? 'Crew pay checks · ' + rows.length + ' to review'
+      : 'Missed hours · ' + rows.length + (rows.length === 1 ? ' shift' : ' shifts') + ' to review';
     setHTML(el, h`<div class="review-head"><h2>${title}</h2><a class="btn sm" href="crew-hours.html#payReview">Review in Crew hours</a></div>
       ${rows ? h`<ul>${rows.map(r => {
         const d = r.work_date;
+        if (r.kind === 'duplicate'){
+          const times = l => C.crewClock(l.clock_in) + ' to ' + C.crewClock(l.clock_out);
+          const sites = r.site === r.other.site ? r.site : r.site + ' / ' + r.other.site;
+          return h`<li><b>${r.person}</b><time datetime="${d}">${C.fmtRange(d,d)}</time>
+            <span>${sites}</span><span class="review-time">${r.exact ? times(r) : times(r) + ' / ' + times(r.other)}</span>
+            <strong class="review-kind">${r.exact ? 'Duplicate shift · blocks approval' : r.namesake ? 'Same name, check both' : 'Overlapping shifts'}</strong></li>`;
+        }
         const known = r.hours != null && r.hours !== '' && Number.isFinite(+r.hours) && +r.hours >= 0;
         return h`<li><b>${r.person || 'Unknown person'}</b><time datetime="${d}">${C.fmtRange(d, d)}</time>
           <span>${r.site || 'Site unknown'}</span><span class="review-time">${known ? C.fmtMins(+r.hours * 60) : 'Hours unclear'}</span>

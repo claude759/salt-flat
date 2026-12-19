@@ -177,6 +177,70 @@ check('what stops a line and what only warns', () => {
   ok(warns(L({ clock_in: '07:00', clock_out: '17:55' })).some(t => /no lunch/.test(t)), 'over 6 hours with no lunch');
   ok(warns(L({ clock_in: '05:00', clock_out: '18:00', break_minutes: 30 })).some(t => /Over 12/.test(t)), 'over 12 hours');
 });
+check('overlap checks use work dates and real IDs, with a full name fallback and a namesake warning', () => {
+  const a = { id:'a', roster_id:'b', first:'Bramble',last:'Puddlefoot', work_date:'2026-12-08', clock_in:'10:10:00',clock_out:'17:45:00', company:'Portal' };
+  const other = o => CM.shiftConflict(a, {...a,id:'b', ...o});
+  eq(other({company:'Slane',pay_period:'2026-12-19',clock_in:'10:10',break_minutes:60}), 'duplicate', 'same times even if site, lunch or pay period differs');
+  eq(other({roster_id:null,first:'BRÁMBLE',last:'  Puddlefoot  '}), 'duplicate', 'unlinked manual row');
+  eq(other({roster_id:'other'}),'namesake','different IDs');
+  eq(other({first:'Alias', clock_out:'16:45'}),'overlap','same roster ID');
+  for (const patch of [{id:'a'}, {people:3}, {clock_in:'17:45',clock_out:'20:15'}, {clock_out:''},
+    {work_date:'2026-12-09'}, {roster_id:null,last:null}, {roster_id:'other',first:'Someone'}]){
+    eq(other(patch),'','valid split, incomplete or unrelated row '+JSON.stringify(patch));
+  }
+  const l = {person:roster[1],clock_in:a.clock_in,clock_out:a.clock_out,break_minutes:30};
+  const b = {...l,person:{...l.person,id:'different'}};
+  ok(CM.lineIssues(l,{others:[l,b]}).some(x=>x.namesake && x.level==='warn'), 'different records require review');
+  ok(!CM.shiftIssue(l,[{...l,include:false}],true), 'unchecked duplicate stays out of the batch');
+  eq(CM.shiftIssue(l,[b,a]).level,'stop','a namesake does not mask an exact duplicate');
+});
+
+// Exercise the real save and edit paths without a server or any submitted periods.
+async function tryShiftWrite(mode){
+  const day='2026-12-08', person=roster[1], row={id:'one',work_date:day,roster_id:person.id,first:person.first,last:person.last,
+    clock_in:'08:00',clock_out:'12:30',break_minutes:0,company:'Portal'};
+  const line={name:'Bramble Puddlefoot',person,include:true,clock_in:'08:00',clock_out:'12:30',break_minutes:0};
+  const sh={day,lines:[line],existing:[],gusto:[]}, S={rows:[row],sheet:sh,site:{key:'portal',company:'Portal'},subs:{},sitesOff:new Set(),email:'test'};
+  const els={dayIn:{value:day,closest:()=>els.entry},entry:{},reviewCard:{},saveSheet:{}}, messages=[], writes=[];
+  const prompts=['8 am','12:30 pm','0'];
+  let sequence=0;
+  const ctx={CM,S,DEMO:false,$:id=>els[id],todayLA:()=>day,toast:t=>messages.push(t),renderReview(){},openPeriod(){},
+    crypto:{randomUUID:()=> 'new'+(++sequence)},prompt:()=>prompts.shift(),confirm:()=>false,
+    async loadSheetContext(){sh.existing=await ctx.loadDayRows(day);},
+    async loadDayRows(){
+      if (mode==='failed') throw Error('offline');
+      if (mode==='edit') return [row,{...row,id:'two'}];
+      if (mode==='namesake') return [{...row,roster_id:'different'}];
+      if (mode==='retry' || mode==='double') return [];
+      return [row];
+    },
+    sb:{from:()=>({insert:async batch=>{
+      writes.push(...batch);
+      if (mode==='retry' && writes.length===1) throw Error('connection dropped');
+      return {};
+    },update:v=>({eq:async()=>{writes.push(v);return {};}})})}};
+  vm.createContext(ctx);
+  vm.runInContext([pageConst('normTime'),...['friendlyError','lineCtx','saveSheet','editRow'].map(pageFn)].join('\n'), ctx);
+  if (mode.startsWith('edit')) await ctx.editRow(row.id);
+  else await Promise.all([ctx.saveSheet(),ctx.saveSheet()]);
+  if (mode==='retry') await ctx.saveSheet();
+  return {writes,messages,sh,els};
+}
+const [staleSave, failedSave, twoTaps, sameNameSave, blockedEdit, ownEdit, retrySave] =
+  await Promise.all(['stale','failed','double','namesake','edit','editOwn','retry'].map(tryShiftWrite));
+check('Save rechecks the board after review, fails closed, handles a double tap and releases the form', () => {
+  eq([staleSave,failedSave,twoTaps,sameNameSave].map(x=>x.writes.length),[0,0,1,0],'only one valid write');
+  eq(retrySave.writes.map(r=>r.id),['new1','new1'],'reuse the original shift ID if the response was lost');
+  ok(staleSave.sh.existing.length===1 && failedSave.sh.checkErr, 'show the new conflict or offer Retry');
+  for (const t of [staleSave, failedSave, twoTaps, sameNameSave])
+    ok(!t.sh.saving && !t.els.entry.inert && !t.els.reviewCard.inert, 'no stuck form');
+  const friendly = new Function(pageFn('friendlyError')+'\nreturn friendlyError;')();
+  ok(friendly('crew_duplicate_shift: detail').startsWith('Duplicate shift.'), 'understandable server rejection');
+});
+check('Change checks other shifts before updating and excludes the line being edited', () => {
+  eq([blockedEdit.writes.length, ownEdit.writes.length],[0,1],'only own line can be saved');
+  ok(blockedEdit.messages.some(t=>t.includes('Duplicate shift.')), 'clear edit warning');
+});
 check("crew rows are the tracker's Norma's Team crew pay, the same rule as crew-hours.sql's crew_row_is_crew", () => {
   const r = o => Object.assign({ team: "Norma's Team", category: 'harvest', work_date: '2026-11-24', roster_id: 'b' }, o);
   ok(CM.isCrewRow(r({}), roster), 'a sheet harvest row');
@@ -336,6 +400,47 @@ const showingOf = html => (html.match(/<div class="muted small facs-n">([^<]*)<\
 const idsIn = html => [...html.matchAll(/<tr data-id="([^"]+)"/g)].map(m => m[1]).join(' ');
 const withPay = o => view(Object.assign({ me: APPROVE, pay: { period: P, rows: paid } }, o));
 const noR3 = new Map([...paid].slice(0, 2));   // r3's pay not read yet
+const duplicateFixture = {id:'duplicate:r1:r3', kind:'duplicate', exact:true, shift_id:'r1',
+  person:'Test <Example>', work_date:P,period:P,site:'Slane',clock_in:'08:00',clock_out:'12:30',
+  hours:4.5,break_minutes:0,photo_path:'private-one',updated_at:'v1'};
+duplicateFixture.other = {...duplicateFixture,shift_id:'r3',site:'Imperial',updated_at:'v2',photo_path:'private-two'};
+check('crew pay shows both lines of an exact repeat and only offers approval overrides for possible overlaps', () => {
+  const S={me:APPROVE}, pair=duplicateFixture;
+  const html = new Function('CM','S',pageConst('esc')+'\n'+pageFn('pairHTML')+'\nreturn pairHTML;')(CM,S);
+  const msg=html(pair,0);
+  for (const part of ['Duplicate shift','Test &lt;Example&gt;','View line 1','View line 2','Slane','Imperial','Sheet 1','Sheet 2']) ok(msg.includes(part),part);
+  ok(!/data-resolve|private-one|private-two/.test(msg),'no dismiss button or raw photo references for an exact copy');
+  ok(html({...pair,exact:false},0).includes('Keep both with a reason'),'reviewer can verify a partial overlap');
+  S.me=ENTER;
+  ok(!html({...pair,exact:false},0).includes('data-resolve'),'no override for entry-only access');
+  for (const listBy of ['day','site']){
+    const v=withPay({listBy,duplicates:[pair]});
+    eq((v.list.match(/Duplicate shift/g)||[]).length,2,'both marked');
+    ok(v.status.includes('$462.34'),'alerts never edit the totals');
+    const f=withPay({listBy,duplicates:[pair],sitesOff:new Set(['23rd'])});
+    eq((f.list.match(/Duplicate shift/g)||[]).length,1,'remaining line flagged when its partner is hidden');
+  }
+});
+{
+  const pair=duplicateFixture, S={period:P,rows:[{...shown[0],updated_at:'v1'}],duplicates:[pair]}, calls=[];
+  const ctx={CM,S,DEMO:false,siteLabel:r=>r.company,confirm:()=>true,toast(){},
+    $:()=>({scrollIntoView(){}}),rpc:async(name,args)=>calls.push([name,args]),
+    openPeriod:async()=>({review:S.duplicates})};
+  vm.createContext(ctx);
+  vm.runInContext(['reviewReminder','removeRow','doSubmit','doApprove'].map(pageFn).join('\n'),ctx);
+  await ctx.doSubmit(); await ctx.doApprove();
+  const n=calls.length;
+  await ctx.removeRow('r1');
+  S.duplicates=[{...pair,period:'2026-11-07',other:{...pair.other,period:'2026-11-07'}}];
+  const different=await ctx.reviewReminder();
+  ctx.openPeriod=async()=>{S.rows=[];return {review:[]};};
+  const stale=await ctx.reviewReminder();
+  check('a repeat stops both decisions in affected periods and a stale screen cannot silently remove the last copy',()=>{
+    eq(n,0,'no submission or approval request');
+    eq(calls,[['crew_remove_checked',{p_id:'r1',p_seen:[{id:'r1',updated_at:'v1'},{id:'r3',updated_at:'v2'}]}]],'verify both versions before removing');
+    ok(typeof different==='string' && stale===null,'unrelated periods remain available and changed totals require another look');
+  });
+}
 check('a verified display name follows only the approved IDs and leaves the pay route alone', () => {
   const label = 'Sample Person (Test One)';
   const names = CM.displayNames([{shift_id:'r1',shift_name:'Test One',display_name:label},

@@ -60,6 +60,14 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
 #payReview{scroll-margin-top:105px;border-left:4px solid var(--warn);overflow-wrap:anywhere}
 #payReview article{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:grid;gap:5px}
 #payReview .btn{min-height:34px}
+#statusCard{order:-2}
+#payReview.has-repeat{border-left-color:var(--stop);order:-1}
+#payReview .pair-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:8px 10px;background:var(--chip);border-radius:7px}
+.pair-line>div{flex:1 1 215px}
+.repeat-mark{display:inline-block;border-radius:5px;font-size:.78rem;font-weight:700;padding:2px 6px;margin:2px 4px;background:var(--warn-bg);color:var(--warn)}
+.repeat-mark.exact,.tbl tr.repeated{background:var(--stop-bg);color:var(--stop)}
+.tbl tr.repeated td:first-child{box-shadow:inset 3px 0 var(--stop);padding-left:11px}
+.tbl tr.review-line:focus{outline:2px solid var(--warn);outline-offset:-2px}
 :root{--corr:#07675f;--corr-soft:#e8f7f3;--corr-line:#95d4c5}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){--corr:#70dfc8;--corr-soft:#14312f;--corr-line:#285e54}
@@ -172,7 +180,7 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
   <section id="vApp" class="hide" style="display:grid;gap:14px">
     <div class="card status" id="statusCard"></div>
     <section class="card hide" id="corrections" aria-labelledby="correctionHeading"></section>
-    <section class="card hide" id="payReview" aria-live="polite" aria-label="Missed hours"></section>
+    <section class="card hide" id="payReview" aria-live="polite" aria-label="Duplicate and missed hours"></section>
     <div class="card">
       <h2>Add a sign-in sheet</h2>
       <div class="row">
@@ -355,13 +363,43 @@ const CM = (() => {
     const minutes = Math.round(Number(hours)*60);
     return Math.floor(minutes/60) + 'h' + (minutes % 60 ? ' ' + minutes % 60 + 'm' : '');
   }
-  const samePerson = (a, b) => (a.roster_id && b.roster_id) ? a.roster_id === b.roster_id
-    : key(a.last) === key(b.last) && key(a.first) === key(b.first);
   function overlap(a, b){
     const a1 = toMin(a.clock_in), a2 = toMin(a.clock_out), b1 = toMin(b.clock_in), b2 = toMin(b.clock_out);
-    if ([a1, a2, b1, b2].some(v => v == null)) return false;
+    if ([a1, a2, b1, b2].some(v => v == null) || a1 === a2 || b1 === b2) return false;
     const A2 = a2 <= a1 ? a2 + 1440 : a2, B2 = b2 <= b1 ? b2 + 1440 : b2;
     return a1 < B2 && b1 < A2;
+  }
+  // Compare saved shifts and unsaved sheet lines by work day, across sites and pay periods.
+  // A second roster ID needs a human check. Display names and fuzzy suggestions never identify a match.
+  function shiftConflict(a, b){
+    if (a === b || (a.id && a.id === b.id) || a.people > 1 || b.people > 1 ||
+        (a.work_date && b.work_date && a.work_date !== b.work_date) || !overlap(a,b)) return '';
+    const left = a.person?.id || a.roster_id, right = b.person?.id || b.roster_id;
+    if (!left || left !== right){
+      const x = a.person || a, y = b.person || b;
+      const f = norm(x.first), l = norm(x.last);
+      if (!f || !l || f !== norm(y.first) || l !== norm(y.last)) return '';
+      if (left && right) return 'namesake';
+    }
+    return toMin(a.clock_in) === toMin(b.clock_in) && toMin(a.clock_out) === toMin(b.clock_out) ? 'duplicate' : 'overlap';
+  }
+  function shiftIssue(line, rows, onSheet){
+    let warning = null;
+    for (const r of rows || []){
+      if (onSheet && r.include === false) continue;
+      const kind = shiftConflict(line,r);
+      if (!kind) continue;
+      const when = fmtTime(r.clock_in) + ' to ' + fmtTime(r.clock_out);
+      const where = onSheet ? 'on this sheet' : 'at ' + (r.company || 'another site');
+      if (kind === 'namesake'){
+        warning = {level:'warn',namesake:true,text:'Same name on another roster record ' + when + ' ' + where + '. Check that these are different people.'};
+        continue;
+      }
+      const what = kind === 'duplicate' ? 'Duplicate shift. ' : 'Overlapping shifts. ';
+      return {level:'stop',text:what + (onSheet ? 'Listed twice on this sheet. Correct or untick one line.'
+        : 'Already on the board ' + when + ' ' + where + '. Check that line before saving.')};
+    }
+    return warning;
   }
   // what stops a line from saving ('stop') and what only needs a look ('warn')
   function lineIssues(l, ctx){
@@ -379,11 +417,9 @@ const CM = (() => {
     else if (net != null && net > 6 * 60 && !(Number(l.break_minutes) > 0)) warn('Over 6 hours with no lunch.');
     const issue = gustoIssue(l, ctx);
     if (issue) out.push({ level: 'stop', gusto: true, text: issue });
-    const who = { roster_id: l.person ? l.person.id : null, last: l.person ? l.person.last : l.last, first: l.person ? l.person.first : l.first };
-    const clash = (ctx.existing || []).find(r => samePerson(r, who) && overlap(r, l));
-    if (clash) stop('Already on the board ' + fmtTime(clash.clock_in) + ' to ' + fmtTime(clash.clock_out) + ' at ' + (clash.company || 'another site') + '.');
-    const twice = (ctx.others || []).find(o => o !== l && o.include !== false && samePerson({ roster_id: o.person ? o.person.id : null, last: o.person ? o.person.last : o.last, first: o.person ? o.person.first : o.first }, who) && overlap(o, l));
-    if (twice) stop('On this sheet twice at the same time.');
+    const clash = shiftIssue(l, ctx.existing), twice = shiftIssue(l, ctx.others, true);
+    if (clash) out.push(clash);
+    if (twice) out.push(twice);
     return out;
   }
   function summary(rows){
@@ -499,7 +535,7 @@ const CM = (() => {
   const payWords = ps => ps.unpriced ? 'pay not known for ' + ps.unpriced + (ps.unpriced === 1 ? ' line' : ' lines') : fmtPay(ps.pay);
   return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
-    overlap, lineIssues, gustoIssue, paperLines, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords,
+    overlap, shiftConflict, shiftIssue, lineIssues, gustoIssue, paperLines, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords,
     correctionKind, correctionExcerpt, duration, displayNames, lineName };
 })();
 /* END CREW MODEL */
@@ -551,6 +587,7 @@ async function rpc(name, args){
 }
 function friendlyError(m){
   const t = String(m || '');
+  if (/^crew_duplicate_shift\b/.test(t)) return 'Duplicate shift. Check the existing line before saving those hours again.';
   const i = t.indexOf(': ');
   return /^(crew_period_locked|not_allowed|too_early|already_submitted|bad_period)/.test(t) && i > 0 ? t.slice(i + 2) : t;
 }
@@ -582,7 +619,7 @@ async function loadSubs(){
   S.subs = Object.fromEntries((data || []).map(s => [s.pay_period, s]));
 }
 // a line's pay comes only from crew_hours_pay() (loadPay), so the page reads no rate or total here
-const ROW_COLS = 'id,work_date,company,category,team,roster_id,last,first,clock_in,clock_out,break_minutes,hours,source,source_id,photo_path,note,pay_period,entered_by,entered_via,created_at';
+const ROW_COLS = 'id,work_date,company,category,team,roster_id,last,first,clock_in,clock_out,break_minutes,hours,people,source,source_id,photo_path,note,pay_period,entered_by,entered_via,created_at,updated_at';
 async function loadRows(period){
   const end = CM.periodEnd(period);
   if (DEMO){ S.rows = DEMO_DATA.rows.filter(r => CM.rowPeriod(r) === period && CM.isCrewRow(r, S.roster)); return; }
@@ -600,9 +637,13 @@ async function loadRows(period){
 // every crew-site row of one day (for the overlap check), not only crew rows
 async function loadDayRows(day){
   if (DEMO) return DEMO_DATA.rows.filter(r => r.work_date === day);
-  const { data, error } = await sb.from('distro_shifts').select(ROW_COLS).eq('work_date', day).neq('company', 'WTNY');
-  if (error) throw new Error(error.message);
-  return data || [];
+  const rows = [];
+  for (let from = 0; ; from += 1000){
+    const { data, error } = await sb.from('distro_shifts').select(ROW_COLS).eq('work_date', day).neq('company', 'WTNY').order('id').range(from, from + 999);
+    if (error || !Array.isArray(data)) throw new Error(error?.message || 'Couldn’t read the shifts for that day.');
+    rows.push(...data);
+    if (data.length < 1000) return rows;
+  }
 }
 // the period's pay, for anyone on the crew hours access list (crew_hours_pay refuses anyone else): each line's figure as the CA tracker has it.
 // Anyone else, or a read that fails, leaves the page on hours alone; a failed read says so in the status box.
@@ -655,11 +696,13 @@ async function boot(){
   $('periodIn').value = $('periodIn').dataset.good = labelOf(start);
   await openPeriod(start);
   if (location.hash === '#corrections') $('corrections').scrollIntoView({block:'start'});
+  if (location.hash === '#payReview') $('payReview').scrollIntoView({block:'start'});
 }
 async function openPeriod(p){
   S.period = p;
   $('corrections').classList.add('hide');
-  try { await Promise.all([loadRows(p), loadSubs(), loadPay(p), loadPayReview()]); } catch (e) {
+  let review;
+  try { [,,,review] = await Promise.all([loadRows(p), loadSubs(), loadPay(p), loadPayReview()]); } catch (e) {
     if (S.period !== p) return;
     $('statusCard').textContent = 'Couldn’t load the period. Reload to try again.';
     $('listCard').textContent = '';
@@ -676,6 +719,7 @@ async function openPeriod(p){
   $('periodList').innerHTML = choices.map(x => `<option value="${esc(labelOf(x))}">`).join('');
   $('periodIn').value = $('periodIn').dataset.good = labelOf(p);
   renderStatus(); renderCorrections(); renderList();
+  return { review };
 }
 
 // The overview covers the entire period, like the status box. It points to
@@ -704,13 +748,32 @@ function renderCorrections(){
         <button class="btn" type="button" data-jump="${esc(r.id)}" aria-label="View line for ${esc(name)} on ${esc(day)}">View line</button>
       </article>`;
     }).join('');
-  box.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => {
-    const r = rows.find(row => String(row.id) === b.dataset.jump);
-    if (!r || CM.rowPeriod(r) !== S.period) return;
-    if (S.sitesOff.delete(siteInfo(r).key)) renderList();
-    const tr = [...$('listCard').querySelectorAll('tr[data-id]')].find(el => el.dataset.id === b.dataset.jump);
-    if (tr){ tr.focus({ preventScroll:true }); tr.scrollIntoView({block:'center'}); }
-  });
+  box.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => showShift(b.dataset.jump, S.period));
+}
+async function showShift(id,period){
+  if (S.period !== period) await openPeriod(period);
+  const r = S.rows.find(x => String(x.id) === id && CM.rowPeriod(x) === period);
+  if (!r || S.period !== period){ toast('The line changed. Refresh and check the list.'); return; }
+  if (S.sitesOff.delete(siteInfo(r).key)) renderList();
+  const tr = [...$('listCard').querySelectorAll('tr[data-id]')].find(el => el.dataset.id === id);
+  if (tr){ tr.focus({ preventScroll:true }); tr.scrollIntoView({block:'center'}); }
+}
+function pairHTML(r,i){
+  const label = r.exact ? 'Duplicate shift' : r.namesake ? 'Same name on two records' : 'Overlapping hours';
+  const line = (s,j) => {
+    const lunch = s.break_minutes == null ? 'Lunch unknown' : s.break_minutes ? s.break_minutes + ' min lunch' : 'No lunch';
+    return `<div class="pair-line"><div><b>${j+1} · ${esc(s.site)}</b> · ${esc(CM.fmtTime(s.clock_in))} to ${esc(CM.fmtTime(s.clock_out))}
+      <div class="muted small">${esc(lunch)} · ${esc(CM.duration(s.hours))} · ${esc(CM.periodLabel(s.period))} pay period</div></div>
+      ${s.photo_path ? '<button class="btn sm" data-pairphoto="'+i+'" data-side="'+j+'">Sheet '+(j+1)+'</button>' : ''}
+      <button class="btn sm" data-pairline="${i}" data-side="${j}">View line ${j+1}</button></div>`;
+  };
+  const who = r.person === r.other.person ? r.person : [r.person,r.other.person].join(' / ');
+  const help = r.exact ? 'Both lines count toward pay. Correct or remove the extra line before submitting or approving.'
+    : 'Check both lines against the sign-in sheets. Keep both only if they are correct.';
+  return `<article><div class="row"><b>${esc(who)}</b><span>${esc(CM.dayLabel(r.work_date))}</span>
+    <span class="repeat-mark${r.exact ? ' exact' : ''}">${label}</span></div>
+    ${line(r,0)}${line(r.other,1)}<div class="small">${help}</div>
+    ${!r.exact && S.me.can_approve ? '<div><button class="btn sm" data-resolve="'+i+'">Keep both with a reason</button></div>' : ''}</article>`;
 }
 
 // Recheck every period before submission. No review action changes Gusto or marks a payroll paid.
@@ -724,16 +787,20 @@ async function loadPayReview(){
   } catch (e) {
     if (ticket !== reviewRequest) return null;
     card.classList.remove('hide');
-    card.innerHTML = '<div class="msg stop">Couldn’t check missed hours. ' + esc(e.message) + ' <button class="btn sm" id="retryChecks">Retry</button></div>';
-    $('retryChecks').onclick = loadPayReview;
+    card.innerHTML = '<div class="msg stop">Couldn’t check for duplicate or missed hours. ' + esc(e.message) + ' <button class="btn sm" id="retryChecks">Retry</button></div>';
+    $('retryChecks').onclick = () => openPeriod(S.period);
     return null;
   }
   if (ticket !== reviewRequest) return null;
   card.classList.toggle('hide', !rows.length && location.hash !== '#payReview');
+  S.duplicates = rows.filter(r => r.kind === 'duplicate');
+  card.classList.toggle('has-repeat',S.duplicates.some(r => r.exact));
+  const title = S.duplicates.length ? 'Crew pay checks' : 'Missed hours';
   const kinds = {paper: 'Missing Gusto punch', hold: 'Confirm hours', late: 'Late crew entry'};
-  card.innerHTML = `<div class="status"><h2 style="margin:0">Missed hours · ${rows.length} to review</h2><button class="btn sm" id="refreshChecks">Refresh</button></div>
-    <p class="muted small">All pay periods. Check for a separate payment before correcting a shift. These flags do not add to the crew total.</p>` +
+  card.innerHTML = `<div class="status"><h2 style="margin:0">${title} · ${rows.length} to review</h2><button class="btn sm" id="refreshChecks">Refresh</button></div>
+    <p class="muted small">All pay periods. Check for a separate payment before correcting a shift. Flags alone never change pay.</p>` +
     rows.map((r,i) => {
+      if (r.kind === 'duplicate') return pairHTML(r,i);
       const time = [r.clock_in && CM.fmtTime(r.clock_in),r.clock_out && CM.fmtTime(r.clock_out)].map(t => t || '?').join(' to ');
       const lunch = r.break_minutes == null ? 'Lunch unknown' : r.break_minutes + ' min lunch';
       const help = r.kind === 'paper' ? 'Compare the sign-in sheet with Gusto. Correct the missing punch or arrange a payroll correction.'
@@ -748,24 +815,47 @@ async function loadPayReview(){
           ${r.id.startsWith('late:') ? '<a href="labor-calculator.html" class="btn sm">CA Labor</a>' : ''}
           ${S.me.can_approve ? '<button class="btn sm" data-resolve="'+i+'">Record resolution</button>' : ''}</div></article>`;
     }).join('');
-  $('refreshChecks').onclick = loadPayReview;
+  $('refreshChecks').onclick = () => openPeriod(S.period);
+  const side = (b,i) => b.dataset.side === '1' ? rows[i].other : rows[i];
+  card.querySelectorAll('[data-pairphoto]').forEach(b => b.onclick = () => openPhoto(side(b,b.dataset.pairphoto).photo_path));
+  card.querySelectorAll('[data-pairline]').forEach(b => b.onclick = () => {
+    const s = side(b,b.dataset.pairline);
+    showShift(s.shift_id,s.period);
+  });
   card.querySelectorAll('[data-evidence]').forEach(b => b.onclick = () => openPhoto(rows[+b.dataset.evidence].photo_path));
   card.querySelectorAll('[data-resolve]').forEach(b => b.onclick = async () => {
     const row = rows[+b.dataset.resolve];
-    const reason = prompt('How was ' + row.person + ' on ' + CM.dayLabel(row.work_date) + ' resolved? Include the payment date or the reason no adjustment was needed. This only closes the flag.');
+    const reason = prompt(row.kind === 'duplicate' ? 'Why are both lines correct for ' + row.person + ' on ' + CM.dayLabel(row.work_date) + '? Both remain in the total.'
+      : 'How was ' + row.person + ' on ' + CM.dayLabel(row.work_date) + ' resolved? Include the payment date or the reason no adjustment was needed. This only closes the flag.');
     if (!reason || !reason.trim()) return;
     b.disabled = true;
     try {
       await rpc('crew_resolve_pay',{ p_item: row, p_reason: reason.trim() });
-      await loadPayReview();
+      await openPeriod(S.period);
     } catch(e) { toast(e.message,8000); b.disabled = false; }
   });
   return rows;
 }
 async function reviewReminder(){
-  const rows = await loadPayReview();
-  if (rows == null) return 'Missed hours could not be checked. Review the list before paying.\n\n';
-  return rows.length ? rows.length + ' missed-hours flag(s) across all periods still need review. Continuing leaves the flags open.\n\n' : '';
+  const previous = new Map(S.rows.map(r => [r.id,r.updated_at]));
+  const refreshed = await openPeriod(S.period);
+  if (!refreshed) return null;
+  const rows = refreshed.review;
+  if (previous.size !== S.rows.length || S.rows.some(r => !previous.has(r.id) || previous.get(r.id) !== r.updated_at)){
+    toast('The shift list changed. Review the refreshed hours and pay before continuing.',9000);
+    return null;
+  }
+  if (rows == null) return 'Couldn’t check duplicate or missed hours. Review the list before paying.\n\n';
+  const current = S.duplicates.filter(r => r.period === S.period || r.other.period === S.period);
+  const exact = current.find(r => r.exact);
+  if (exact){
+    $('payReview').scrollIntoView({block:'start'});
+    toast('Check the duplicate shift for ' + exact.person + ' on ' + CM.dayLabel(exact.work_date) + ' before continuing.',9000);
+    return null;
+  }
+  const warn = current.map(r => r.person + ' · ' + CM.dayLabel(r.work_date)).join('\n');
+  return (warn ? 'Check the overlapping crew hours before continuing.\n' + warn + '\n\n' : '') +
+    (rows.length ? rows.length + ' crew pay check(s) across all periods still need review. Continuing leaves the flags open.\n\n' : '');
 }
 
 /* ---------------- status: open, submitted, approved ---------------- */
@@ -807,7 +897,7 @@ function renderStatus(){
 const locked = () => !!S.subs[S.period] && !S.me.can_approve;
 async function doSubmit(){
   const period = S.period, reminder = await reviewReminder();
-  if (period !== S.period) return;
+  if (period !== S.period || reminder === null) return;
   const sm = CM.summary(S.rows);
   if (!confirm(reminder + `Submit ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours?\n\nAfter this only Gianni can change these lines.`)) return;
   try { await rpc('crew_submit', { p_period: S.period }); toast('Submitted. Gianni gets an email.'); } catch (e) { toast(e.message, 8000); }
@@ -815,7 +905,7 @@ async function doSubmit(){
 }
 async function doApprove(){
   const period = S.period, reminder = await reviewReminder();
-  if (period !== S.period) return;
+  if (period !== S.period || reminder === null) return;
   const sm = CM.summary(S.rows), ps = payOn() ? CM.paySum(S.rows, payOf) : null;
   const pay = ps && !ps.unpriced ? ', ' + CM.fmtPay(ps.pay) : '';
   if (!confirm(reminder + `Approve ${CM.periodLabel(S.period)}: ${sm.people} people, ${CM.fmtHours(sm.hours)} hours${pay}?\n\nIts lines lock for everyone but you.`)) return;
@@ -848,6 +938,10 @@ function renderList(){
   for (const k of [...S.sitesOff]) if (!choices.some(c => c.key === k)) S.sitesOff.delete(k);
   if (!S.rows.length){ $('listCard').innerHTML = `<h2>Lines this pay period</h2><p class="muted">Nothing yet. Add a sign-in sheet above.</p>`; return; }
   const bySite = S.listBy === 'site', pay = payOn(), canEdit = !locked();
+  const flagged = new Map();
+  for (const d of S.duplicates || []){
+    for (const s of [d,d.other]) if (d.exact || !flagged.has(s.shift_id)) flagged.set(s.shift_id,d);
+  }
   const rows = CM.onSites(S.rows, siteInfo, S.sitesOff);
   const groups = CM.groupLines(rows, bySite ? 'site' : 'day', siteInfo, pay ? payOf : null);
   const seg = `<div class="seg" role="group" aria-label="Show the lines">${LIST_BY.map(([k, l]) =>
@@ -872,13 +966,15 @@ function renderList(){
       const name = CM.lineName(r,S.names);
       const note = CM.correctionExcerpt(r,name);
       const issues = [];
+      const check = flagged.get(r.id);
+      if (check) issues.push(check.exact ? '<b class="s">Duplicate shift</b>' : '<b class="w">Check overlapping hours</b>');
       if (!r.clock_out) issues.push('<span class="s">No time out.</span>');
       const lunch = r.break_minutes ? r.break_minutes + ' min lunch' : 'no lunch';
       // by location a day's name sits on its first line only, and the phone's line under the name gives the day, not the site
       const d1 = bySite && r.work_date !== lastDay; lastDay = r.work_date;
-      const classes = [d1 && 'd1', correction && 'corrected'].filter(Boolean).join(' ');
+      const classes = [d1 && 'd1', correction && 'corrected',check && 'review-line',check?.exact && 'repeated'].filter(Boolean).join(' ');
       const where = bySite ? CM.dayLabel(r.work_date) : siteLabel(r);
-      html += `<tr data-id="${esc(r.id)}"${classes ? ' class="' + classes + '"' : ''}${correction ? ' tabindex="-1"' : ''}>${bySite ? `<td class="hm">${d1 || correction ? esc(CM.dayLabel(r.work_date)) : ''}</td>` : ''}<td>${esc(name)}${late}
+      html += `<tr data-id="${esc(r.id)}"${classes ? ' class="' + classes + '"' : ''}${correction || check ? ' tabindex="-1"' : ''}>${bySite ? `<td class="hm">${d1 || correction || check ? esc(CM.dayLabel(r.work_date)) : ''}</td>` : ''}<td>${esc(name)}${late}
           ${note ? '<div class="corr-info">Note · ' + esc(note) + '</div>' : ''}
           <div class="mob muted small">${esc(where)} · ${esc(CM.fmtTime(r.clock_in))} to ${esc(CM.fmtTime(r.clock_out))} · ${esc(lunch)}</div>${issues.length ? '<div class="iss">' + issues.join(' ') + '</div>' : ''}</td>
         ${bySite ? '' : `<td class="hm">${esc(siteLabel(r))}</td>`}<td class="num hm">${esc(CM.fmtTime(r.clock_in))}</td><td class="num hm">${esc(CM.fmtTime(r.clock_out))}</td>
@@ -929,9 +1025,20 @@ async function openPhoto(path){
 }
 async function removeRow(id){
   const r = S.rows.find(x => x.id === id); if (!r) return;
-  if (!confirm(`Remove ${CM.lineName(r,S.names)}, ${CM.dayLabel(r.work_date)} ${CM.fmtTime(r.clock_in)} to ${CM.fmtTime(r.clock_out)}?`)) return;
+  const seen = new Map();
+  for (const pair of S.duplicates || []){
+    if (pair.shift_id === id || pair.other.shift_id === id){
+      for (const line of [pair,pair.other]) seen.set(line.shift_id,line.updated_at);
+    }
+  }
+  for (const other of S.rows) if (other.id === id || CM.shiftConflict(r,other)) seen.set(other.id,other.updated_at);
+  const hint = seen.size > 1 ? 'Check the sign-in sheet first. Only this line will be removed.' : 'This removes the shift from crew pay.';
+  if (!confirm(`Remove ${CM.lineName(r,S.names)} at ${siteLabel(r)}, ${CM.dayLabel(r.work_date)} ${CM.fmtTime(r.clock_in)} to ${CM.fmtTime(r.clock_out)}?\n\n${hint}`)) return;
   if (DEMO){ DEMO_DATA.rows = DEMO_DATA.rows.filter(x => x.id !== id); }
-  else { const { error } = await sb.from('distro_shifts').delete().eq('id', id); if (error){ toast(friendlyError(error.message), 8000); return; } }
+  else {
+    try { await rpc('crew_remove_checked',{p_id:id,p_seen:[...seen].map(([id,updated_at])=>({id,updated_at}))}); }
+    catch(e){ toast(e.message,9000); await openPeriod(S.period); return; }
+  }
   toast('Removed.'); await openPeriod(S.period);
 }
 async function editRow(id){
@@ -941,6 +1048,17 @@ async function editRow(id){
   const br = prompt('Lunch in minutes (0 for none)', String(r.break_minutes || 0)); if (br == null) return;
   const patch = { clock_in: normTime(ci), clock_out: normTime(co, CM.toMin(normTime(ci))), break_minutes: Math.round(Number(br)) };
   if (patch.clock_in == null || patch.clock_out == null || !(patch.break_minutes >= 0 && patch.break_minutes <= 240)){ toast('That doesn’t look like a time or a lunch in minutes. Nothing changed.', 6000); return; }
+  if (!CM.span(patch)){ toast('Time in and out are the same. Nothing changed.', 6000); return; }
+  let dayRows;
+  try { dayRows = await loadDayRows(r.work_date); }
+  catch { toast('Couldn’t check for duplicate shifts. Nothing changed. Try again.', 8000); return; }
+  const live = dayRows.find(x => x.id === r.id);
+  if (!S.rows.includes(r) || !live || ['roster_id','first','last','clock_in','clock_out','break_minutes'].some(k => r[k] !== live[k])){
+    toast('The list changed. Reload the period before editing.', 8000); return;
+  }
+  const clash = CM.shiftIssue({...live, ...patch}, dayRows);
+  if (clash?.level === 'stop'){ toast(clash.text + ' Nothing changed.', 9000); return; }
+  if (clash?.namesake && !confirm(clash.text + '\n\nAre these two different people?')) return;
   if (DEMO){ Object.assign(r, patch, { hours: CM.hours({ ...r, ...patch }) }); }
   else { const { error } = await sb.from('distro_shifts').update(patch).eq('id', id); if (error){ toast(friendlyError(error.message), 8000); return; } }
   toast('Changed.'); await openPeriod(S.period);
@@ -1050,10 +1168,11 @@ async function loadSheetContext(){
     if (sh !== S.sheet || request !== sh.request) return;
     if (!Array.isArray(gusto)) throw new Error('Missing Gusto response.');
     sh.gusto = gusto; sh.existing = existing; sh.day = day;
+    if (sh.path && existing.some(r => r.photo_path === sh.path)) sh.recorded = true;
     sh.lines.forEach(checkGustoLine);
   } catch (e) {
     if (sh !== S.sheet || request !== sh.request) return;
-    sh.checkErr = 'Couldn’t check Gusto. ' + e.message;
+    sh.checkErr = 'Couldn’t check Gusto and the saved shifts. ' + e.message;
   }
   sh.loading = false; renderReview();
 }
@@ -1097,11 +1216,13 @@ function renderReview(){
       <button class="btn pri" id="saveSheet" type="button" ${stops || sh.loading || sh.checkErr || sh.day !== day || !S.site || !day || (!saving && !checks) ? 'disabled' : ''}>Save ${saving} crew lines${checks ? ' · Check ' + checks + ' on Gusto' : ''}</button></div></div>
     ${sh.checkErr ? `<div class="msg stop">${esc(sh.checkErr)} <button class="btn sm" id="retryGusto">Retry</button></div>` : ''}
     ${sh.loading ? '<p class="muted small">Checking Gusto and the board for that day…</p>' : ''}
-    ${stops ? `<div class="msg stop">${stops} line${stops === 1 ? '' : 's'} can’t be saved yet: fix them, or untick them.</div>` : ''}
+    ${stops ? `<div class="msg stop">${stops} line${stops === 1 ? '' : 's'} can’t be saved yet. Fix or untick them.
+      ${!sh.checkErr && !sh.loading && day ? '<button class="btn sm" id="recheckShifts">Recheck shifts</button>' : ''}</div>` : ''}
     <p class="muted small">Times like 8:00 am or 1:30 pm. Lunch in minutes. Gusto lines stay out of crew pay. Save the sheet to flag missing punches, including on unchecked Gusto lines.</p>
     <div class="wrap"><table class="tbl"><thead><tr><th></th><th>Name</th><th>In</th><th>Out</th><th>Lunch</th><th class="num">Hours</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
     ${gustoHere.length ? `<p class="gl">In Gusto that day: ${gustoHere.map(g => esc(g.name) + ' ' + g.shifts.map(s => esc(CM.fmtTime(s.in)) + '–' + esc(s.out ? CM.fmtTime(s.out) : 'still in') + (s.job ? ' (' + esc(s.job) + ')' : '')).join(', ')).join('; ')}. A wrong job is changed in the Timesheet app.</p>` : ''}`;
   if ($('retryGusto')) $('retryGusto').onclick = loadSheetContext;
+  if ($('recheckShifts')) $('recheckShifts').onclick = loadSheetContext;
   card.querySelectorAll('tr[data-i] input').forEach(inp => {
     const i = +inp.closest('tr').dataset.i, k = inp.dataset.k, l = S.sheet.lines[i];
     const ev = inp.type === 'checkbox' ? 'change' : 'change';
@@ -1136,6 +1257,7 @@ function renderReview(){
 async function saveSheet(){
   const sh = S.sheet, day = $('dayIn').value, site = S.site;
   if (!sh || !site || !day || sh.loading || sh.saving || sh.checkErr || sh.day !== day) return;
+  if (S.busy){ toast('Wait for the sheet to finish loading before saving.'); return; }
   const paper = CM.paperLines(sh.lines,day);
   const ctx = lineCtx();
   const lines = sh.lines.filter(l => l.include !== false);
@@ -1146,9 +1268,28 @@ async function saveSheet(){
   if (lines.length && S.subs[own] && !payTo){ toast('Both that pay period and this one are already submitted. Ask Gianni.', 8000); return; }
   if (!lines.length && !paper.length) return;
   sh.saving = true;
-  const btn = $('saveSheet'); btn.disabled = true; btn.textContent = 'Saving…';
-  $('reviewCard').inert = true;
+  const btn = $('saveSheet'); btn.disabled = true; btn.textContent = 'Checking shifts…';
+  const entry = $('dayIn').closest('.card');
+  entry.inert = $('reviewCard').inert = true;
   try {
+    // Another tab may have saved this sheet since the initial review.
+    if (lines.length){
+      try { sh.existing = await loadDayRows(day); }
+      catch { sh.checkErr = 'Couldn’t check for duplicates. No hours saved.'; return; }
+      if (S.sheet !== sh || sh.day !== day || $('dayIn').value !== day || site !== S.site) return;
+      if (sh.path && sh.existing.some(r => r.photo_path === sh.path)) sh.recorded = true;
+      const fresh = lineCtx(), checkNames = new Set();
+      for (const l of lines){
+        const issues = CM.lineIssues(l,fresh);
+        if (issues.some(i => i.level === 'stop')){
+          toast('The board changed. Check the flagged shifts before saving.', 8000); return;
+        }
+        if (issues.some(i => i.namesake)) checkNames.add(l.name);
+      }
+      if (checkNames.size && !confirm('These names have overlapping shifts on different roster records.\n' +
+        [...checkNames].join('\n') + '\n\nHave you confirmed they are different people?')) return;
+    }
+    btn.textContent = 'Saving…';
     // Record the review first. The database deduplicates retries if a later crew insert fails.
     if (paper.length){
       await rpc('crew_record_paper',{ p_day:day, p_site:site.company, p_photo:sh.path || null, p_lines:paper });
@@ -1166,8 +1307,11 @@ async function saveSheet(){
           p = data; S.roster.push(p);
         }
       }
+      // Retrying an uncertain response must reuse the roster record and shift ID.
+      l.person = p;
+      if (!l.shiftId) l.shiftId = crypto.randomUUID();
       const row = {
-        id: crypto.randomUUID(), category: site.category, work_date: day, company: site.company, team: p.team || "Norma's Team",
+        id: l.shiftId, category: site.category, work_date: day, company: site.company, team: p.team || "Norma's Team",
         roster_id: p.id, last: p.last, first: p.first, clock_in: l.clock_in, clock_out: l.clock_out, break_minutes: Number(l.break_minutes) || 0,
         rate: p.default_rate == null ? 20 : p.default_rate, people: 1, source: sh.path ? 'ocr' : 'manual', photo_path: sh.path || null,
         source_id: photo8 ? `crew-${day}/${site.key}-${photo8}#${n + 1}` : null,
@@ -1185,8 +1329,14 @@ async function saveSheet(){
     S.sheet = null; renderReview();
     S.sitesOff.delete(site.key);   // its facility turns back on, so the lines just saved never land out of sight
     await openPeriod(S.period);
-  } catch (e) { toast(e.message || String(e), 9000); btn.disabled = false; btn.textContent = 'Save'; }
-  finally { sh.saving = false; $('reviewCard').inert = false; }
+  } catch (e) {
+    toast(e.message || String(e), 9000);
+    if (S.sheet === sh) await loadSheetContext();
+  } finally {
+    sh.saving = false;
+    entry.inert = $('reviewCard').inert = false;
+    if (S.sheet === sh) renderReview();
+  }
 }
 
 /* ---------------- local preview only: ?demo on localhost ---------------- */

@@ -5267,8 +5267,17 @@ await acheck('missed hours show original dates, names, hours and statuses across
     ok(!/<Alpha>|hidden-note|hidden-photo|Paid by Gusto|>0m</.test(html), 'escaped, no private details, no payment or invented zero');
     ok(!/S\.rows|GM\.|NG\.|data-act|\.note|\.photo_path/.test(appFn('renderCrewReview')), 'separate from days, edits, totals and paid cards');
   }
-  ok(/class="crew-review no-print" id="crewReview" aria-label="Missed hours to review" aria-live="polite" hidden/.test(markup), 'private section, not printed');
+  ok(/class="crew-review no-print" id="crewReview" aria-label="Duplicate and missed hours to review" aria-live="polite" hidden/.test(markup), 'private section, not printed');
   for (const fn of ['openApp', 'reload', 'startPreview', 'exitPreview', 'wire']) ok(appFn(fn).includes('showHoursLink()'), fn);
+});
+await acheck('crew duplicates are shown as pairs with no extra hours, pay or source details',async () => {
+  const pair = {kind:'duplicate',work_date:'2026-12-08',person:'Example <Test>',site:'A',clock_in:'10:10',clock_out:'17:45',
+    hours:7.083,exact:true,other:{site:'B',clock_in:'10:10',clock_out:'17:45',photo_path:'hidden-photo',note:'hidden-note'}};
+  const f = crewReviewFixture({read:async()=>({data:[pair,{...pair,exact:false,other:{...pair.other,clock_in:'11:05'}}]})});
+  await f.run();
+  const html = f.dom.crewReview.innerHTML;
+  for (const s of ['Duplicate shift','Overlapping shifts','10:10 AM','11:05 AM','5:45 PM','Example &lt;Test&gt;','A / B']) ok(html.includes(s),s);
+  ok(!/7\.083|7h|hidden-photo|hidden-note/.test(html),'no extra totals or private evidence');
 });
 await acheck('crew review stays private during demo, embedded use, manager previews, permission changes and out-of-order replies', async () => {
   for (const opt of [{ demo:true }, { inapp:true }, { state:{ viewer:{} } }, { state:{ me:null } }, { access:{ can_enter:false, can_approve:false } }]) {

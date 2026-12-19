@@ -178,17 +178,83 @@ function grab(startRe) {
 {
   const link = {};
   const ctx = vm.createContext({
-    crewAlertCount: 0, crewAlertRequest: 0, document: { getElementById: () => link },
-    sb: { rpc: async name => name === 'crew_pay_alerts' ? { data: [{}, {}] } : { error: true } },
+    crewAlertCount: 0, crewDuplicateCount: 0, crewAlertRequest: 0, document: { getElementById: () => link },
+    sb: { rpc: async name => name === 'crew_pay_alerts' ? { data: [{kind:'duplicate'}, {kind:'paper'}, {kind:'late'}] } : { error: true } },
   });
   vm.runInContext(grab(/^async function loadCrewPayAlerts/m) + '\n' + grab(/^function showCrewPayAlerts/m), ctx);
   await ctx.loadCrewPayAlerts();
-  const visible = !link.hidden && /2 pending/.test(link.textContent);
+  const visible = !link.hidden && /1 possible duplicate · 2 missed-hours checks/.test(link.textContent);
   ctx.sb.rpc = async () => ({ data: [] });
   await ctx.loadCrewPayAlerts();
   say(visible && link.hidden && !link.textContent
     && grab(/^function renderCompare/m).includes('href="crew-hours.html#payReview"'),
-    'Combined links to crew pay review with the gated all-period count and hides empty or unauthorized queues');
+    'Combined distinguishes duplicate and missed-hours counts and hides empty or unauthorized queues');
+}
+// Duplicate checks look across periods, include the current upload and keep
+// split shifts legal. A server rejection must not trigger a network retry.
+{
+  const sample = {first:'Alma',last:'Éxample',work_date:'2026-11-09',company:'Portal',team:"Norma's Team",
+    clock_in:'09:00',clock_out:'16:00',break_minutes:30,rate:20,include:true};
+  const rejects = {message:'crew_duplicate_shift: Shift already exists.', code:'P0001'};
+  const q = {insert(){return this}, update(){return this},eq(){return this},select(){return this},single(){return {error:rejects}}};
+  const removed = [], notices = [], refresh = [];
+  const ctx = vm.createContext({roster:[], shifts:[], sb:{from:()=>q,storage:{from:()=>({remove:ids=>removed.push(...ids)})}},
+    myId:'test', shiftSyncBusy:0, crypto:{randomUUID:()=> 'new'}, toast:m=>notices.push(m), queueRefetch:k=>refresh.push(k),
+    tasksDirtyNow:()=>false,renderTsLog(){},renderTsFilters(){},renderCombined(){},window:{}});
+  const funcs = ['reviewShiftConflicts','showReviewConflicts','guardReviewSave','discardReviewPhoto','shiftIval','fClock','fDayMDY','compareNameMatch',
+    'teamForName','isGustoPaidRow','isGustoDistro','isGustoHarvestShift','rosterMatch','insertShift','doSyncShift',
+    'markShiftDirty','applyShiftField','tsCalcHours'].map(n=>grab(new RegExp('^(async )?function '+n+'[(]','m')));
+  vm.runInContext([shiftCol,src.match(/^const toMin = .*$/m)[0],src.match(/^const tsCalcTotal = .*$/m)[0],...funcs].join('\n'),ctx);
+  const check = (...rows) => ctx.reviewShiftConflicts({rows});
+  const repeat = {...sample,last:'example',first:' ALMA ',clock_in:'09:00:00',break_minutes:0,roster_id:'r',pay_period:'2026-12-05'};
+  const pair = check(sample,repeat);
+  say(pair.blocked && pair.flags.size===2 && pair.messages[0].includes('row 1') && !check(sample,{...repeat,include:false}).flags.size,
+    'two equivalent lines on one upload stop the save until the repeated line is unchecked or corrected');
+  ctx.shifts = [repeat];
+  const overlap = check({...sample,clock_in:'14:00',clock_out:'17:00'});
+  say(check(sample).blocked && !overlap.blocked && overlap.flags.size===1
+    && !check({...sample,clock_in:'16:00',clock_out:'18:00'}).flags.size
+    && !check({...sample,work_date:'2026-11-10'}).flags.size && !check({...sample,roster_id:'other'}).flags.size
+    && !check({...sample,people:2}).flags.size && !check({...sample,source_id:'gusto-test'}).flags.size
+    && check({...sample,category:'distro',worker:'Alma Example',location:'Portal'}).blocked,
+    'unlinked OCR matches a linked shift across periods, overlapping times warn, distinct IDs, split shifts, groups and Gusto are excluded');
+  const row = {...sample}, note = {classList:{toggle(){}}}, btn = {};
+  const box = {querySelector:q=>q==='.rv-duplicates'?note:btn,querySelectorAll:()=>[]};
+  const review = {rows:[row]};
+  ctx.showReviewConflicts(box,review);
+  const blocked = btn.disabled && !note.hidden && /saved shift/.test(note.textContent);
+  ctx.shifts = [];
+  ctx.showReviewConflicts(box,review);
+  say(blocked && !btn.disabled && note.hidden, 'review button follows live duplicate status');
+  let saves = 0;
+  const once = ctx.guardReviewSave(box,review,async()=>{saves++});
+  await Promise.all([once(),once()]);
+  ctx.shifts = [sample];
+  await once();
+  say(saves===1 && !btn.inert && !review.saving, 'double taps and newly arrived duplicates never start a second batch');
+  ctx.shifts = [];
+  await ctx.insertShift(row,row);
+  ctx.showReviewConflicts(box,review);
+  await ctx.insertShift(sample);
+  say(btn.disabled && note.textContent.includes('Shift already exists') && notices[0]==='Shift already exists.',
+    'server duplicates stay in the photo review and manual inserts show the reason');
+  const edited = {...sample,id:'row',hours:6.5,total:130};
+  ctx.applyShiftField(edited,'clock_out','17:00');
+  Object.assign(edited,{hours:7.5,total:150});
+  await ctx.doSyncShift(edited);
+  say(edited.clock_out==='16:00' && edited.total===130 && !edited._dirty.size && refresh[0]==='shifts' && /Edit not saved/.test(notices.at(-1)),
+    'a permanent duplicate edit reverts the unpaid preview and refreshes without another PATCH');
+  ctx.applyShiftField(edited,'clock_out','17:00');
+  const pending = ctx.doSyncShift(edited);
+  ctx.applyShiftField(edited,'clock_out','15:00');
+  await pending;
+  say(edited.clock_out==='15:00' && edited._dirty.has('clock_out'), 'a newer correction survives an earlier duplicate rejection');
+  ctx.shifts=[{photo_path:'linked'}];
+  for (const rv of [{path:'partial',saveAttempted:true},{path:'linked'},{path:'unused'}]) ctx.discardReviewPhoto(rv);
+  say(removed.join(',')==='unused' && ['drawTsReview','drawHarvestReview'].every(n=>{
+    const fn = grab(new RegExp('^function '+n+'[(]', 'm'));
+    return fn.includes('discardReviewPhoto(rv)') && fn.includes('wireReviewConflicts(box,rv)') && fn.includes('guardReviewSave(box,rv,');
+  }),'discard protects evidence after a partial save and both upload paths check again on save');
 }
 {
   const fns = [/^function isGustoHarvestShift\(s\)\{/m, /^function isGustoDistro\(s\)\{/m, /^function isGustoPaidRow\(s\)\{/m].map(grab);

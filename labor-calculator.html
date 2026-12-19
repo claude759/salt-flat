@@ -654,6 +654,10 @@
   #ts-review .mtag.miss{background:rgba(239,77,86,.16);color:#ff9b93}
   #ts-review tr.miss td{background:rgba(239,77,86,.10)}
   #ts-review tr.miss td:first-child{box-shadow:inset 3px 0 0 var(--red)}
+  #ts-review tr.rv-conflict td{background:rgba(220,158,68,.12)}
+  #ts-review tr.rv-conflict td:first-child{box-shadow:inset 3px 0 #f2b75f}
+  #ts-review .rv-duplicates{white-space:pre-line;overflow-wrap:anywhere;margin:8px 0}
+  #ts-review .rv-duplicates.caution{color:#ffcc80;border-color:#a77e47;background:#d79a3e12}
   #ts-review .rvmiss{margin:10px 0 2px;padding:8px 11px;border:1px solid rgba(239,77,86,.5);background:rgba(239,77,86,.10);border-radius:9px;color:#ff9b93;font-size:12.5px}
   #ts-review .rvmiss b{color:#ffbdb8}
   #ts-review .rvpp{display:inline-flex;flex-wrap:wrap;gap:7px;align-items:center;font-size:12px;color:var(--muted);margin-left:auto;max-width:100%}
@@ -1432,7 +1436,7 @@ function filteredShifts(){
 }
 
 /* ---- writes -------------------------------------------------------------- */
-async function insertShift(rec){
+async function insertShift(rec, reviewRow){
   shiftSyncBusy++;
   try{
     // client-generated id: if the INSERT landed but the response was lost, the
@@ -1444,6 +1448,12 @@ async function insertShift(rec){
     if (error && error.code === '23505'){
       const { data: ex } = await sb.from('distro_shifts').select('*').eq('id', id).single();
       if (ex){ const s0 = shiftToTs(ex); if (!shifts.some(x => x.id === s0.id)) shifts.push(s0); return s0; }
+    }
+    if (error && /^crew_duplicate_shift:/.test(error.message)){
+      const msg = error.message.slice('crew_duplicate_shift:'.length).trim();
+      if (reviewRow) reviewRow._duplicate = msg;
+      else toast(msg, true);
+      return null;
     }
     if (error){ toast('Couldn’t add the row — check your connection.', true); return null; }
     const s = shiftToTs(data);
@@ -1487,6 +1497,29 @@ async function doSyncShift(s){
     const { data, error } = await sb.from('distro_shifts').update(rec)
       .eq('id', s.id).select('hours,total').single();
     if (error){
+      if (/^crew_duplicate_shift:/.test(error.message)){
+        // This is a permanent rejection. Revert only what the failed PATCH sent.
+        // Edits typed while the request was in flight still have their own save.
+        s._retries = 0;
+        if (s._beforeEdit){
+          for (const f of dirty){
+            if (s._dirty.has(f) && SHIFT_COL[f](s) !== rec[f]) continue;
+            s._dirty.delete(f);
+            s[f] = s._beforeEdit[f];
+          }
+          if (s._dirty.size){
+            s.hours = tsCalcHours(s.clock_in, s.clock_out, s.break_minutes) || 0;
+            s.total = tsCalcTotal(s.hours, s.rate, s.people) || 0;
+          } else {
+            s.hours = s._beforeEdit.hours; s.total = s._beforeEdit.total;
+            delete s._beforeEdit;
+          }
+          renderTsFilters(); renderTsLog(); if (!tasksDirtyNow()) renderCombined();
+        }
+        queueRefetch('shifts');
+        toast('Edit not saved. '+error.message.slice('crew_duplicate_shift:'.length).trim(), true);
+        return;
+      }
       dirty.forEach(f => markShiftDirty(s, f));
       if (error.code === 'PGRST116'){   // 0 rows: deleted in another tab
         shifts = shifts.filter(x => x.id !== s.id); tsEntries = shifts;
@@ -1501,6 +1534,8 @@ async function doSyncShift(s){
     }
     s._retries = 0;
     s.hours = +data.hours || 0; s.total = +data.total || 0;
+    if (s._dirty.size && s._beforeEdit) Object.assign(s._beforeEdit, rec, {hours:s.hours,total:s.total});
+    else delete s._beforeEdit;
     const tr = document.querySelector('#tsTable tr[data-id="'+s.id+'"]');
     if (tr){ const h = tr.querySelector('.c-h'), t = tr.querySelector('.c-t');
       if (h) h.textContent = tsNum(s.hours); if (t) t.textContent = tsMoney(s.total); }
@@ -1935,22 +1970,29 @@ function refreshCrewStatus(){
 }
 window.addEventListener('focus', refreshCrewStatus);
 // The RPC gates access. Keep only the count, across all periods and filters.
-let crewAlertCount = 0, crewAlertRequest = 0;
+let crewAlertCount = 0, crewDuplicateCount = 0, crewAlertRequest = 0;
 async function loadCrewPayAlerts(){
   const request = ++crewAlertRequest;
-  let count = 0;
+  let count = 0, duplicates = 0;
   try {
     const { data, error } = await sb.rpc('crew_pay_alerts');
-    if (!error && Array.isArray(data)) count = data.length;
+    if (!error && Array.isArray(data)){
+      count = data.length;
+      duplicates = data.filter(r => r.kind === 'duplicate').length;
+    }
   } catch { /* The link stays hidden when the review queue is unavailable. */ }
   if (request !== crewAlertRequest) return;
   crewAlertCount = count;
+  crewDuplicateCount = duplicates;
   showCrewPayAlerts();
 }
 function showCrewPayAlerts(){
   const link = document.getElementById('crew-pay-review');
   if (!link) return;
-  link.textContent = crewAlertCount ? 'Review crew pay · '+crewAlertCount+' pending across all periods' : '';
+  const missed = crewAlertCount - crewDuplicateCount;
+  const counts = [crewDuplicateCount && crewDuplicateCount+' possible duplicate'+(crewDuplicateCount===1?'':'s'),
+    missed && missed+' missed-hours check'+(missed===1?'':'s')].filter(Boolean);
+  link.textContent = crewAlertCount ? 'Review crew pay · '+counts.join(' · ')+' across all periods' : '';
   link.hidden = !crewAlertCount;
 }
 function crewHoursNote(periodStart){
@@ -2864,6 +2906,7 @@ function wireTsShell(){
 }
 function markShiftDirty(s, f){ (s._dirty = s._dirty || new Set()).add(f); }
 function applyShiftField(s, f, v){
+  if (!s._beforeEdit) s._beforeEdit = {...s};
   if (f==='work_date'){ if (v){ s[f] = v; markShiftDirty(s, f); } return; }   // an emptied date keeps the stored one (NOT NULL)
   if (f==='break_minutes') s[f] = Math.max(0, Math.round(+v||0));
   else if (f==='people') s[f] = Math.max(1, Math.round(+v||1));
@@ -2999,6 +3042,90 @@ async function handleTsPhoto(file){
 function showPhotoChooser(){
   document.getElementById('photo-choose').hidden = false;
 }
+// Compare selected entries by work date, including shifts carried to other pay
+// periods. Never use the display label or a surname alone to infer identity.
+function reviewShiftConflicts(rv){
+  const norm = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/\s+/g,' ');
+  const flags = new Set(), messages = [];
+  let blocked = false;
+  const selected = [];
+  rv.rows.forEach((r,i) => {
+    if (!r.include) return;
+    if (r._duplicate){
+      flags.add(i); blocked = true;
+      messages.push('Row '+(i+1)+' · '+r._duplicate);
+    }
+    let s = {...r, work_date:r.work_date || rv.sheet_date || todayISO()};
+    if ('worker' in r){
+      const {m,first,last} = compareNameMatch(r.worker);
+      const distro = r.category === 'distro';
+      Object.assign(s, {roster_id:m && m.id, first:m || distro ? first : r.worker, last:m || distro ? last : '',
+        company:r.location, people:distro ? 1 : r.people, team:distro ? teamForName(m,last,first) : r.task});
+    }
+    if (shiftIval(s) && s.company !== 'WTNY' && !(s.people > 1) && !isGustoPaidRow(s)) selected.push({s,i});
+  });
+  const byDay = new Map(selected.map(({s}) => [s.work_date,[]]));
+  for (const s of shifts){
+    if (byDay.has(s.work_date) && s.company !== 'WTNY' && !(s.people > 1) && shiftIval(s) && !isGustoPaidRow(s))
+      byDay.get(s.work_date).push({s});
+  }
+  for (const {s:a,i} of selected){
+    const bucket = byDay.get(a.work_date), [from,to] = shiftIval(a);
+    for (const {s:b,i:j} of bucket){
+      const [start,end] = shiftIval(b);
+      if (start >= to || from >= end) continue;
+      const same = a.roster_id && b.roster_id ? a.roster_id === b.roster_id
+        : norm(a.first) && norm(a.last) && norm(a.first) === norm(b.first) && norm(a.last) === norm(b.last);
+      if (!same) continue;
+      const exact = start === from && to === end;
+      flags.add(i); if (j != null) flags.add(j);
+      if (exact) blocked = true;
+      const who = [a.first,a.last].filter(Boolean).join(' ') || 'Worker';
+      const where = j != null ? 'row '+(j+1) : 'a saved shift';
+      messages.push('Row '+(i+1)+' · '+who+' · '+fDayMDY(a.work_date)
+        +(exact ? ' repeats ' : ' overlaps ')+where+' at '+(b.company || 'an unknown site')
+        +' ('+fClock(b.clock_in)+' to '+fClock(b.clock_out)+').');
+    }
+    bucket.push({s:a,i});
+  }
+  return {flags, messages, blocked};
+}
+function showReviewConflicts(box,rv){
+  const {flags,messages,blocked} = reviewShiftConflicts(rv);
+  const note = box.querySelector('.rv-duplicates');
+  note.hidden = !messages.length;
+  note.classList.toggle('caution',!blocked);
+  note.textContent = messages.length ? (blocked ? 'Duplicate shift. Correct or uncheck the repeated row before saving.'
+    : 'Overlapping times. Check the highlighted rows before saving.')+'\n'+messages.join('\n') : '';
+  box.querySelectorAll('tr[data-i]').forEach(tr => tr.classList.toggle('rv-conflict',flags.has(+tr.dataset.i)));
+  box.querySelector('.rvbar .primary').disabled = blocked || !rv.rows.some(r => r.include);
+  return blocked;
+}
+function wireReviewConflicts(box,rv){
+  showReviewConflicts(box,rv);
+  box.oninput = e => {
+    const tr = e.target.closest('tr[data-i]');
+    if (!tr) return;
+    if (['empname','emppick','worker','category','work_date','clock_in','clock_out'].includes(e.target.dataset.f))
+      delete rv.rows[+tr.dataset.i]._duplicate;
+    showReviewConflicts(box,rv);
+  };
+}
+// A redraw or an edit during a multi-row save must not start a second batch.
+function guardReviewSave(box,rv,save){
+  return async e => {
+    if (rv.saving || showReviewConflicts(box,rv)) return;
+    const card = box.querySelector('.card');
+    rv.saving = true; card.inert = true;
+    try { await save(e); }
+    finally { rv.saving = false; card.inert = false; }
+  };
+}
+function discardReviewPhoto(rv){
+  // Once any save was attempted even a lost reply may have linked the photo.
+  if (rv.path && !rv.saveAttempted && !shifts.some(s => s.photo_path === rv.path))
+    sb.storage.from('timesheets').remove([rv.path]);
+}
 function openTsReview(res, dataUrl, path){
   const company = res.company || tsState.filter.company || '';
   const counts = {}; (res.rows||[]).forEach(r => { if (r.date) counts[r.date]=(counts[r.date]||0)+1; });
@@ -3052,6 +3179,7 @@ function drawTsReview(){
     + '<h3>Review the sheet — '+esc(rv.company||'?')+' · '+esc(fDayMDY(rv.sheet_date))+'</h3>'
     + '<div class="muted">Claude read '+rv.rows.length+' rows. Fix anything that looks off, untick rows to skip, then save.</div>'
     + missBanner
+    + '<div class="rvmiss rv-duplicates" role="status" hidden></div>'
     + '<div class="scroll"><table><thead><tr><th></th><th>Name (last first)</th><th></th><th>Company</th><th>Date</th><th>In</th><th>Out</th><th>Break</th><th class="num">Hours</th><th>Rate</th><th class="num">Total</th></tr></thead>'
     + '<tbody>'+rv.rows.map(rowHtml).join('')+'</tbody></table></div>'
     + '<div class="rvmiss" id="crew-period-warning" role="status" hidden></div>'
@@ -3061,6 +3189,7 @@ function drawTsReview(){
     + (rv.dataUrl ? '<img class="rvpic" src="'+rv.dataUrl+'">' : '')
     + '</div>';
   const ppSel = box.querySelector('.rvppsel');
+  wireReviewConflicts(box,rv);
   updateCrewReviewWarning();
   if (ppSel) ppSel.onchange = () => { rv.payTo = ppSel.value; drawTsReview(); };
   const tbody = box.querySelector('tbody');
@@ -3105,6 +3234,7 @@ function drawTsReview(){
     const cell = e.target.closest('[data-f]'); if (!cell) return;
     const r = rv.rows[+cell.closest('tr').dataset.i]; if (!r) return;
     if (cell.dataset.f === 'emppick' && cell.value){
+      delete r._duplicate;
       const parts = cell.value.trim().split(/\s+/);
       r.last = parts[0]||''; r.first = parts.slice(1).join(' ');
       const m = rosterMatch(r.last, r.first);
@@ -3114,10 +3244,11 @@ function drawTsReview(){
     }
   });
   box.querySelector('#ts-rv-cancel').onclick = () => {
-    if (rv.path) sb.storage.from('timesheets').remove([rv.path]);   // discard the orphan upload
+    discardReviewPhoto(rv);
     tsState.review = null; drawTsReview();
   };
-  box.querySelector('#ts-rv-save').onclick = async (e) => {
+  box.querySelector('#ts-rv-save').onclick = guardReviewSave(box,rv,async e => {
+    rv.saveAttempted = true;
     const btn = e.currentTarget; btn.disabled = true;
     let added = 0; const failed = [];
     for (const r of rv.rows){
@@ -3129,18 +3260,19 @@ function drawTsReview(){
         break_minutes: r.break_minutes || 0, rate: r.rate == null ? 20 : r.rate,
         pay_period: reviewPayPeriod(rv.payTo, r.work_date || rv.sheet_date),
         source: 'ocr', photo_path: rv.path || null,
-      });
+      },r);
       if (ok) added++; else failed.push(r);
     }
     if (failed.length){   // keep whatever didn't save so nothing typed is lost
       rv.rows = failed; drawTsReview();
-      toast('Saved '+added+', but '+failed.length+' row'+(failed.length===1?'':'s')+' failed — still in the review below. Check your connection and save again.', true);
+      toast('Saved '+added+'. '+failed.length+' stayed in review. '+(failed.some(r => r._duplicate)
+        ? 'Check the duplicate warning before saving again.' : 'Check your connection and save again.'), true);
     } else {
       tsState.review = null; drawTsReview();
       toast('Saved '+added+' row'+(added===1?'':'s')+' — they’re in the log below.');
     }
     renderTsFilters(); renderTsLog(); renderCombined();
-  };
+  });
 }
 /* ---- harvest notes review: parsed rows -> check -> save -------------------- */
 // A harvest row's rate follows its date: the dated raise first, else the rate the
@@ -3275,6 +3407,7 @@ function drawHarvestReview(){
     + '<h3>Review the parsed hours</h3>'
     + '<div class="muted">Claude parsed '+parsedN+' rows'+(filledN?' (of ~'+filledN+' on the '+src+')':'')+' and sorted distro from harvest/deleaf — check the Type column, fix anything off, untick rows to skip, then save. Distro rows land on the Distro Hours page.</div>'
     + countBanner + missBanner
+    + '<div class="rvmiss rv-duplicates" role="status" hidden></div>'
     + '<div class="scroll"><table><thead><tr><th></th><th>Type</th><th>Location</th><th>Date</th><th>Worker</th><th>Task</th><th>People</th><th>In</th><th>Out</th><th class="num">Break</th><th class="num">Hours</th><th>Rate</th><th class="num">Total</th><th>Note</th></tr></thead>'
     + '<tbody>'+rv.rows.map(rowHtml).join('')+'</tbody></table></div>'
     + '<datalist id="lc-hrv-roster">'+pickDlOpts+'</datalist>'
@@ -3288,6 +3421,7 @@ function drawHarvestReview(){
   const viewBtn = box.querySelector('#ts-hrv-view');
   if (viewBtn) viewBtn.onclick = () => openSheetViewer(rv.path, 'Sheet under review');
   const ppSel = box.querySelector('.rvppsel');
+  wireReviewConflicts(box,rv);
   updateCrewReviewWarning();
   if (ppSel) ppSel.onchange = () => { rv.payTo = ppSel.value; drawHarvestReview(); };
   const tbody = box.querySelector('tbody');
@@ -3329,10 +3463,10 @@ function drawHarvestReview(){
     tr.querySelector('.c-t').textContent = tsMoney(tsCalcTotal(h, r.rate!=null?+r.rate:null, r.people));
   });
   box.querySelector('#ts-hrv-cancel').onclick = () => {
-    if (rv.path) sb.storage.from('timesheets').remove([rv.path]);
+    discardReviewPhoto(rv);
     tsState.harvestReview = null; drawHarvestReview();
   };
-  box.querySelector('#ts-hrv-save').onclick = async (e) => {
+  box.querySelector('#ts-hrv-save').onclick = guardReviewSave(box,rv,async e => {
     const btn = e.currentTarget;
     // a whole batch with no names usually means the reader missed the sender's
     // name in the photo — saving it would scatter anonymous rows nobody can find
@@ -3341,6 +3475,7 @@ function drawHarvestReview(){
         !confirm('None of these rows have a worker name — they would save as anonymous crew rows (invisible on the Compare page). Type the person’s name into the Worker column first, or press OK to save them unnamed anyway.')){
       return;
     }
+    rv.saveAttempted = true;
     btn.disabled = true;
     let addedH = 0, addedD = 0, noName = 0; const failed = [];
     for (const r of rv.rows){
@@ -3384,7 +3519,7 @@ function drawHarvestReview(){
           source: rv.path ? 'ocr' : 'notes', photo_path: rv.path || null,
         };
       }
-      const ok = await insertShift(rec);
+      const ok = await insertShift(rec,r);
       if (ok){ if (r.category === 'distro') addedD++; else addedH++; } else failed.push(r);
     }
     const added = addedH + addedD;
@@ -3395,7 +3530,7 @@ function drawHarvestReview(){
       rv.rows = failed; drawHarvestReview();
       toast('Saved '+added+', but '+failed.length+' row'+(failed.length===1?'':'s')+' stayed in the review'
         + (noName ? ' — '+noName+' distro row'+(noName===1?' needs':'s need')+' a worker name' : '')
-        + (failed.length > noName ? ' (some failed to save — check your connection)' : '')+'.', true);
+        + (failed.some(r => r._duplicate) ? ' (check the duplicate warning)' : failed.length > noName ? ' (some failed to save — check your connection)' : '')+'.', true);
     } else {
       tsState.harvestReview = null; drawHarvestReview();
       const notes = document.getElementById('ts-notes'); if (notes) notes.value = '';
@@ -3403,7 +3538,7 @@ function drawHarvestReview(){
         + (addedD ? ' — '+addedD+' distro (see Distro Hours)'+(addedH ? ', '+addedH+' harvest' : '') : '')+'.');
     }
     renderTsFilters(); renderTsLog(); renderCombined();
-  };
+  });
 }
 
 // downscale a photo before upload (phone photos are huge; OCR doesn't need them)
@@ -3775,7 +3910,7 @@ async function refetch(kind){
     shifts = postedLaborShifts(data); tsEntries = shifts;
     for (const s of shifts){
       const old = shiftDirty.get(s.id);
-      if (old){ for (const f of old._dirty) if (f in old) s[f] = old[f]; s._dirty = old._dirty; s._retries = old._retries; }
+      if (old){ s._beforeEdit = {...s}; for (const f of old._dirty) if (f in old) s[f] = old[f]; s._dirty = old._dirty; s._retries = old._retries; }
     }
     renderCombined(); renderTimesheets(); renderBillingIfVisible(); refreshHoursIfVisible();
   } else if (kind === 'notes'){

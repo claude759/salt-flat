@@ -71,6 +71,54 @@ end $$;
 revoke all on function public.crew_record_paper(date,text,text,jsonb) from public,anon;
 grant execute on function public.crew_record_paper(date,text,text,jsonb) to authenticated;
 
+-- One pair per collision, including a line carried into another pay period.
+-- Only the protected review and the submission check call this helper.
+create or replace function public.crew_duplicate_pairs(p_period date) returns setof jsonb
+language sql stable security definer set search_path=public,pg_temp as $$
+  with lines as materialized (
+    select s.id,s.work_date,s.roster_id,crew_name_key(s.first) fk,crew_name_key(s.last) lk,
+           concat_ws(' ',s.first,s.last) person,s.company site,s.clock_in,s.clock_out,s.break_minutes,
+           s.hours,crew_row_period(s) period,s.photo_path,s.updated_at,
+           s.work_date+s.clock_out+(case when s.clock_out<s.clock_in then interval '1 day' else interval '0' end) ends
+      from distro_shifts s
+     where s.team ilike 'norma%' and s.company <> 'WTNY' and s.people=1 and s.clock_in<>s.clock_out
+       and crew_row_is_crew(s)
+       and (s.work_date between coalesce(p_period,date '2026-11-07') and coalesce(p_period+13,'infinity'::date)
+            or s.work_date in (select t.work_date from distro_shifts t
+                where t.pay_period>=coalesce(p_period,date '2026-11-07') and (p_period is null or t.pay_period=p_period)))
+  ), pairs as (
+    select a,b, a.roster_id is not null and b.roster_id is not null and a.roster_id<>b.roster_id as namesake
+      from lines a join lines b on a.work_date=b.work_date and a.id<b.id
+       and (a.roster_id=b.roster_id or (a.fk=b.fk and a.lk=b.lk))
+       and a.work_date+a.clock_in<b.ends and b.work_date+b.clock_in<a.ends
+     where p_period is null or p_period in (a.period,b.period)
+  )
+  select jsonb_build_object('id','duplicate:'||(a).id||':'||(b).id,'kind','duplicate',
+    'exact',not namesake and (a).clock_in=(b).clock_in and (a).clock_out=(b).clock_out,
+    'namesake',namesake,'work_date',(a).work_date,'person',(a).person,
+    'site',(a).site,'period',(a).period,'shift_id',(a).id,'updated_at',(a).updated_at,'clock_in',(a).clock_in,
+    'clock_out',(a).clock_out,'break_minutes',(a).break_minutes,'hours',(a).hours,'photo_path',(a).photo_path,
+    'other',jsonb_build_object('person',(b).person,'site',(b).site,'period',(b).period,'shift_id',(b).id,'updated_at',(b).updated_at,
+      'clock_in',(b).clock_in,'clock_out',(b).clock_out,'break_minutes',(b).break_minutes,
+      'hours',(b).hours,'photo_path',(b).photo_path))
+    from pairs;
+$$;
+revoke all on function public.crew_duplicate_pairs(date) from public,anon,authenticated;
+
+-- Protect both submit and direct approval, including older clients. A warning
+-- for a different employee with the same name never locks a period.
+create or replace function public.crew_check_submission() returns trigger
+language plpgsql security definer set search_path=public,pg_temp as $$
+begin
+  if exists (select 1 from crew_duplicate_pairs(new.pay_period) d where (d->>'exact')::boolean) then
+    raise exception 'crew_duplicate_shift: Check the repeated shift in Crew hours before submitting or approving.';
+  end if;
+  return new;
+end $$;
+revoke all on function public.crew_check_submission() from public,anon,authenticated;
+create or replace trigger crew_check_submission before insert or update of status,summary on public.crew_submissions
+  for each row execute function public.crew_check_submission();
+
 -- Read across pay periods, independently of the page's filters. For periods
 -- without submissions use Saturday 11 AM Pacific. Before the submission
 -- workflow existed, weekend entries were often paid. Use payday for those.
@@ -123,9 +171,14 @@ begin
          and s.created_at > coalesce(c.submitted_at,c.approved_at,
            (case when crew_row_period(s)<date '2026-11-21' then (crew_row_period(s)+18)::timestamp
                  else (crew_row_period(s)+14)+time '11:00' end) at time zone 'America/Los_Angeles')
+    ), items as (
+      select to_jsonb(a) item from alerts a
+      union all select * from crew_duplicate_pairs(null)
     )
-    select coalesce(jsonb_agg(to_jsonb(a) order by a.work_date,a.person,a.id),'[]'::jsonb) from alerts a
-      where not exists(select 1 from crew_pay_decisions d where d.review_key=a.id and d.evidence=to_jsonb(a))
+    select coalesce(jsonb_agg(item order by coalesce((item->>'exact')::boolean,false) desc,
+      item->>'work_date',item->>'person',item->>'id'),'[]'::jsonb) from items
+      where item->>'exact'='true' or not exists(
+        select 1 from crew_pay_decisions d where d.review_key=item->>'id' and d.evidence=item)
   );
 end $$;
 revoke all on function public.crew_pay_alerts() from public,anon;
@@ -138,6 +191,9 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare me jsonb:=crew_me();
 begin
   if not coalesce((me->>'can_approve')::boolean,false) then raise exception 'not_allowed'; end if;
+  if p_item->>'kind'='duplicate' and p_item->>'exact'='true' then
+    raise exception 'Correct the repeated line before continuing.';
+  end if;
   if coalesce(length(btrim(p_reason)),0) not between 5 and 500 then raise exception 'Enter a resolution (5 to 500 characters).'; end if;
   if not exists(select 1 from jsonb_array_elements(crew_pay_alerts()) a where a=p_item)
     then raise exception 'This item changed. Refresh the review.'; end if;
