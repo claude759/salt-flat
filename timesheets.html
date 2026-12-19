@@ -713,6 +713,10 @@
   .ed-bline.warn{border-color:var(--unpaid-line);background:var(--unpaid-bg)} .ed-bline.warn .ed-btxt{color:var(--unpaid-text)}
   .ed-bline.ok{border-color:var(--paid-line);background:var(--paid-bg)} .ed-bline.ok .ed-btxt{color:var(--paid-text)}
   .ed-bline .linkbtn{white-space:nowrap}
+  .ed-extend{flex:1 0 100%;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;
+    font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--text);padding-top:4px}
+  .ed-extend .btn{font-weight:600}
+  @media (max-width:600px),(pointer:coarse){.ed-extend .btn{min-height:42px}.ed-extend{font-size:13px}}
   .ed-histw{margin-top:16px}
   /* Notes in Gusto in the editor: the day's notes, then "+ Add a note" and its own box */
   .ed-notes{margin-top:16px}
@@ -2319,15 +2323,20 @@
   const placeInMoveAll = x => placeMovable(x) && x.look.kind === 'clear' && x.look.at === 'in';
   // The Edit panel's break lengths, from the time boxes as typed: minutes, or null until both are filled and the end is after
   // the start. A rest is paid and a meal unpaid, as on the board.
-  function breakLenMin(b) {
+  function breakLenMin(b, tz) {
+    // Resolved editor times keep an extension across midnight in the length and total.
+    if (b && b.start && b.end) {
+      const n = gustoMinute(b.end, tz) - gustoMinute(b.start, tz);
+      return n > 0 ? n : null;
+    }
     const m = t => { const x = /^(\d{1,2}):(\d{2})/.exec(String(t == null ? '' : t)); return x ? +x[1] * 60 + +x[2] : null; };
     const a = m(b && b.startT), z = m(b && b.endT);
     return a == null || z == null || z <= a ? null : z - a;
   }
-  const breakLenText = b => { const n = breakLenMin(b); return n == null ? '' : n + ' min'; };
-  function breaksTotalText(breaks) {
+  const breakLenText = (b, tz) => { const n = breakLenMin(b, tz); return n == null ? '' : n + ' min'; };
+  function breaksTotalText(breaks, tz) {
     let paid = 0, unpaid = 0;
-    for (const b of breaks || []) { const n = breakLenMin(b) || 0; if (b && b.kind === 'meal') unpaid += n; else paid += n; }
+    for (const b of breaks || []) { const n = breakLenMin(b, tz) || 0; if (b && b.kind === 'meal') unpaid += n; else paid += n; }
     const all = paid + unpaid;
     return !all ? '' : !unpaid ? 'Total ' + all + ' min paid' : !paid ? 'Total ' + all + ' min unpaid' : 'Total ' + all + ' min (' + paid + ' paid, ' + unpaid + ' unpaid)';
   }
@@ -4740,6 +4749,48 @@
     });
     return out;
   }
+  // One optional correction per short break. Keep the start and type. Site rest lengths
+  // can exceed the 10-minute flag threshold. New York offers only a flagged short meal.
+  function breakExtensions(entries, ctx, status) {
+    const st = status || editorBreakStatus(entries, ctx);
+    if (st.state !== 'missing' && st.state !== 'ok') return [];
+    const ny = (ctx.region || regionOfCompany(ctx.company)) === 'NY', tz = ctx.tz || rowTz(ctx);
+    const options = [];
+    for (const en of entries) {
+      if (en.del || en.readonly || en.split) continue;
+      const a = entryAfter(en, ctx.date, tz);
+      const check = { date: ctx.date, tz, beforeIn: en.orig && en.orig.in };
+      const invalid = validateAfter(a, check);
+      a.breaks.forEach((b, i) => {
+        const field = en.breaks[i], meal = b.kind === 'meal';
+        const min = meal ? (ny ? BREAK_POLICY_NY.meal : BREAK_POLICY.meal) : restMinFor(ctx.company);
+        const start = gustoMinute(b.start, tz), length = gustoMinute(b.end, tz) - start;
+        const item = { key: en.key, i, kind: b.kind, min, startT: field.startT };
+        if (field.extendedFrom) {
+          options.push({ ...item, undo: true, endT: field.extendedFrom });
+          return;
+        }
+        if (ny && (!meal || !st.items.some(it => it.code === 'short_meal'))) return;
+        if (!(length >= 0 && length < min && secOf(b.end) > secOf(b.start))) return;
+        if (invalid.some(e => e.brk !== i || e.code !== 'brk_len')) return;
+        const endT = hhmm((start + min) * 60000, tz);
+        const breaks = en.breaks.slice();
+        breaks[i] = { ...field, endT };
+        const after = entryAfter({ ...en, breaks }, ctx.date, tz), resized = after.breaks[i];
+        // Round-trip the wall time through the editor, especially across midnight or a clock change.
+        if (gustoMinute(resized.end, tz) !== start + min || secOf(resized.end) <= secOf(b.end)) return;
+        // Gusto sends the resized break at the start of the minute. Check that edge too,
+        // since the preceding break or clock-in may have seconds hidden in the editor.
+        const errors = validateAfter(after, check);
+        resized.start = new Date(start * 60000).toISOString();
+        errors.push(...validateAfter(after, check));
+        const why = errors.some(e => e.code === 'brk_overlap') ? 'would overlap another break'
+          : errors.length ? 'would fall outside this shift' : '';
+        options.push({ ...item, endT, extra: min - length, why });
+      });
+    }
+    return options;
+  }
   // the day after Save, for the editor's preview: worked = span - unpaid, as on the board
   function entriesPreview(entries, date, tz) {
     const t = { worked: 0, paid: 0, unpaid: 0, incomplete: false };
@@ -5365,7 +5416,7 @@
     csvCell, csvEditCell, buildCsv, csvFilename, freshness, freshSummary,
     esc, SafeHTML, h, flagsHtml,
     workedUntil, dayFlagsCA, dayFlagsNY, dayFlags, TINY_SHIFT_MS, OVERLAP_MS, RECLOCK_MS, LONG_DAY_MIN, dataFlags, MIDNIGHT_MSG, midnightFlags, midnightByRow, touchesMidnight, BREAK_NEED_CODES, BREAK_ADD_CODES, restMinFor, workedReachedAt, missingBreaks,
-    entriesShifts, breakNeedText, editorBreakStatus, freeStretches, placeBreak, suggestBreak, breakIndexFor, missingBreakAdds,
+    entriesShifts, breakNeedText, editorBreakStatus, breakExtensions, freeStretches, placeBreak, suggestBreak, breakIndexFor, missingBreakAdds,
     EDIT_ANCHOR_END, EDIT_RULES, EDIT_RUNS_PT, editWindow, canEditDate, sameMinute, snapBreaks, shiftSnap, sameBreaks, editParts,
     validateAfter, shiftOverlap, fmtTimeSec, LONG_REST_MIN, longRestText, entryBreakNotes, hhmm, parseHhmm, fmtHhmm, entryOf, entryKey, entryAfter, newEntry, editedShift, dailySplit, estOvertime,
     rebuildDay, editStatus, EDIT_STATUS_WORDS, CLEARED_BY, awaitsOk, deniedReq, missedPunchPlan, punchSavedText, replacedEdits, editShownStatus, replacedBy, EDIT_LATE_SEC, firstEditRun, partLate, editLate,
@@ -8673,6 +8724,7 @@
     // Save could only refuse (split_delete), and its note says to remove it in Gusto
     const splitKeep = !!(en.split && en.split.fix && !whole);
     const notes = raw ? C.entryBreakNotes(en, raw.work_date, tz) : [];
+    const timedBreaks = raw ? C.entryAfter(en, raw.work_date, tz).breaks : en.breaks;
     // a person who clocks in outside Pacific time: their breaks go in Gusto (C.AWAY_EDITOR_TEXT on the Breaks line)
     const away = !!raw && edCtx(raw, tz).away;
     return h`<div class="ed-shift${bad ? ' bad' : ''}" data-ek="${en.key}">
@@ -8689,12 +8741,12 @@
         ${en.breaks.length ? en.breaks.map((b, j) => h`<div class="ed-brk">
           <label class="ed-f"><span>Start</span>${tIn('bs', b.startT, label + ', break ' + (j + 1) + ' start', j)}</label>
           <label class="ed-f"><span>End</span>${tIn('be', b.endT, label + ', break ' + (j + 1) + ' end', j)}</label>
-          <div class="ed-f ed-blen"><span>Length</span><b data-blen="${en.key + ':' + j}">${C.breakLenText(b)}</b></div>
+          <div class="ed-f ed-blen"><span>Length</span><b data-blen="${en.key + ':' + j}">${C.breakLenText(timedBreaks[j], tz)}</b></div>
           <label class="ed-f"><span>Type</span><input type="text" class="pick" data-ek="${en.key}" data-ef="bt" data-bi="${j}" data-pick="bt" list="${'edBt-' + en.key}" value="${b.kind === 'meal' ? 'Unpaid meal' : 'Paid rest'}" data-ph="${b.kind === 'meal' ? 'Unpaid meal' : 'Paid rest'}" placeholder="${b.kind === 'meal' ? 'Unpaid meal' : 'Paid rest'}" autocomplete="off" spellcheck="false" aria-label="${label + ', break ' + (j + 1) + ' type'}"></label>
           <button type="button" class="btn sm ed-rm" data-act="ed-rm-brk" data-ek="${en.key}" data-bi="${j}" aria-label="${'Remove break ' + (j + 1) + ' of ' + label.toLowerCase()}">Remove</button>
           ${pickErrHtml(en.key + ':bt:' + j)}${brkMsgHtml(en, j, notes[j])}
         </div>`) : h`<p class="faint ed-none">No breaks on this shift.</p>`}
-        ${en.breaks.length ? h`<p class="ed-btot" data-btot="${en.key}">${C.breaksTotalText(en.breaks)}</p>` : ''}
+        ${en.breaks.length ? h`<p class="ed-btot" data-btot="${en.key}">${C.breaksTotalText(timedBreaks, tz)}</p>` : ''}
         ${away ? h`<span class="faint ed-none">Add breaks for this person in Gusto.</span>` : en.breaks.length < C.EDIT_RULES.maxBreaks ? h`<button type="button" class="linkbtn" data-act="ed-add-brk" data-ek="${en.key}">+ Add break</button>` : h`<span class="faint ed-none">${C.EDIT_RULES.maxBreaks} breaks is the most one shift can have.</span>`}
       </div>
       ${err}
@@ -8918,7 +8970,18 @@
     const ctx = edCtx(raw, tz), st = C.editorBreakStatus(E.entries, ctx);
     if (!st.text) return h``;
     const fix = st.state === 'missing' && !E.busy && C.missingBreakAdds(E.entries, ctx).length > 0;
-    return h`<div class="ed-bline ${st.tone}"><span class="ed-k">Breaks</span><span class="ed-btxt">${st.text}</span>${fix ? h`<button type="button" class="linkbtn" data-act="ed-add-missing">Add missing breaks</button>` : ''}</div>`;
+    const options = E.busy || E.stale ? [] : C.breakExtensions(E.entries, ctx, st);
+    const summary = st.state === 'ok' && options.some(x => !x.undo) ? 'Optional rest adjustment' : st.text;
+    return h`<div class="ed-bline ${st.tone}"><span class="ed-k">Breaks</span><span class="ed-btxt">${summary}</span>${fix ? h`<button type="button" class="linkbtn" data-act="ed-add-missing">Add missing breaks</button>` : ''}
+      ${options.map(x => {
+        const name = x.kind === 'meal' ? 'meal' : 'rest', at = C.fmtHhmm(x.startT);
+        if (x.why) return h`<div class="ed-extend">Extending the ${at} ${name} to ${x.min} min ${x.why}.</div>`;
+        const label = x.undo ? 'Undo extension' : 'Extend ' + name + ' to ' + x.min + ' min';
+        const detail = x.undo ? 'Restore ' + at + ' to ' + C.fmtHhmm(x.endT)
+          : at + ' to ' + C.fmtHhmm(x.endT) + ' · ' + (x.kind === 'meal' ? 'Paid time decreases by ' + x.extra + ' min' : 'Paid time stays the same');
+        return h`<div class="ed-extend"><button type="button" class="btn sm" data-act="ed-extend" data-ek="${x.key}" data-bi="${x.i}" data-end="${x.endT}" aria-label="${label + ' for the ' + at + ' ' + name}">${label}</button><span>${detail}</span></div>`;
+      })}
+    </div>`;
   }
   // Notes in Gusto, in the editor: the day's notes (Gusto's, and the ones added here until Gusto shows them), under their
   // shift on a day with more than one, then "+ Add a note"
@@ -9117,6 +9180,7 @@
         if (f === 'bs') b.startT = t.value; else if (f === 'be') b.endT = t.value;
       }
     }
+    if (t.dataset.bi != null && en.breaks[+t.dataset.bi]) delete en.breaks[+t.dataset.bi].extendedFrom;
     if (E.confirm === 'close' || E.confirm === 'whole') { E.confirm = ''; renderEditor(); return; }
     const raw = dayRaw(E.rowId), tz = C.rowTz(raw);
     setHTML($('edPreview'), previewHtml(raw, tz));
@@ -9125,9 +9189,10 @@
       const el = $('edForm').querySelector('[data-bw="' + en.key + ':' + j + '"]');
       if (el) { el.textContent = note; el.hidden = !note; }
     });
-    en.breaks.forEach((b, j) => { const el = $('edForm').querySelector('[data-blen="' + en.key + ':' + j + '"]'); if (el) el.textContent = C.breakLenText(b); });
+    const timedBreaks = C.entryAfter(en, raw.work_date, tz).breaks;
+    timedBreaks.forEach((b, j) => { const el = $('edForm').querySelector('[data-blen="' + en.key + ':' + j + '"]'); if (el) el.textContent = C.breakLenText(b, tz); });
     const tot = $('edForm').querySelector('[data-btot="' + en.key + '"]');
-    if (tot) tot.textContent = C.breaksTotalText(en.breaks);
+    if (tot) tot.textContent = C.breaksTotalText(timedBreaks, tz);
   }
   // the field of an entry, focused; false when it is not on the form (a deleted entry has none)
   function edFocus(k, f, bi) {
@@ -9150,6 +9215,21 @@
     const raw = dayRaw(E.rowId), en = edEntry(k); if (!raw || !en || en.breaks.length >= C.EDIT_RULES.maxBreaks) return;
     const i = edInsertBreak(raw, en, C.suggestBreak(E.entries, k, edCtx(raw))); E.confirm = '';
     renderEditor(); edFocus(k, 'bs', i);
+  }
+  // Only the chosen end field changes. Undo belongs to this draft, never the saved payload.
+  function edExtend(k, i, endT) {
+    const raw = dayRaw(E.rowId), en = edEntry(k);
+    if (!raw || !en || E.busy || E.loading || E.stale) return;
+    const x = C.breakExtensions(E.entries, edCtx(raw)).find(o => o.key === k && o.i === i);
+    if (!x || x.why || x.endT !== endT) return;
+    const b = en.breaks[i];
+    if (x.undo) delete b.extendedFrom;
+    else b.extendedFrom = b.endT;
+    b.endT = x.endT;
+    en.err = ''; en.brkErr = null; E.confirm = '';
+    renderEditor();
+    const button = $('edBreaks').querySelector('[data-act="ed-extend"][data-ek="' + k + '"][data-bi="' + i + '"]');
+    if (button) button.focus({ preventScroll: true });
   }
   // every missing meal and rest in one tap, placed the same way
   function edAddMissing() {
@@ -9926,6 +10006,7 @@
       case 'ed-open-day': edOpenDay(d.k); break;
       case 'ed-add-brk': edAddBreak(d.ek); break;
       case 'ed-add-missing': edAddMissing(); break;
+      case 'ed-extend': edExtend(d.ek, +d.bi, d.end); break;
       case 'ed-rm-brk': edRmBreak(d.ek, +d.bi); break;
       case 'ed-x': edCancelChange(d.id); break;
       case 'ed-x-yes': E.confirm = d.id; edCancelChange(d.id); break;

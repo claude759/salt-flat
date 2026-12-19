@@ -2332,6 +2332,71 @@ const CTX_F = { date: '2026-10-06', tz: C.TZ, company: 'filifera', region: 'CA' 
 const CTX_NY = { date: '2026-10-06', tz: 'America/New_York', company: 'wtny', region: 'NY' };
 const sug = (ents, key, c) => { const b = C.suggestBreak(ents, key || ents[0].key, c || CTX_F); return [b.startT, b.endT, b.kind]; };
 const applyAdds = (ents, c) => { const adds = C.missingBreakAdds(ents, c || CTX_F); for (const a of adds) ents.find(e => e.key === a.key).breaks.push(a.brk); return adds; };
+check('Extend meal previews the time cost, edits only the selected end, and can undo without a save', () => {
+  const raw = edRow([ES('s1', '09:13', '15:04', [EB('11:36', '11:51', 'rest'), EB('13:13', '13:39', 'meal')])], { company: 'slane' });
+  const E = { entries: bkEntries(raw) }, en = E.entries[0], original = C.entryKey(en);
+  const form = vm.runInNewContext(['edCtx', 'edEntry', 'breakLineHtml', 'edExtend'].map(appFn).join('\n') + '\n({breakLineHtml, edExtend})',
+    { C, E, h: C.h, dayRaw: () => raw, renderEditor() {}, $: () => ({ querySelector: () => null }) });
+  const html = () => String(form.breakLineHtml(raw, C.TZ));
+  ok(html().includes('Extend meal to 30 min') && html().includes('1:13 PM to 1:43 PM') && html().includes('Paid time decreases by 4 min'));
+  eq(C.entryKey(en), original, 'preview is read only');
+  E.stale = true; form.edExtend(en.key, 1, '13:43');
+  ok(!html().includes('ed-extend') && C.entryKey(en) === original, 'stale days have no shortcut');
+  E.stale = false; form.edExtend(en.key, 1, '13:42');
+  eq(C.entryKey(en), original, 'ignores an obsolete suggestion');
+  form.edExtend(en.key, 1, '13:43');
+  eq(C.entriesPreview(E.entries, raw.work_date, C.TZ), { worked: 321, paid: 15, unpaid: 30, incomplete: false });
+  ok(html().includes('Undo extension') && !html().includes('Meal under'));
+  const plan = C.editPlan(raw, E.entries, { now: BK_NOW });
+  eq(plan.ops.length, 1);
+  eq(plan.ops[0].after, C.shiftSnap(ES('s1', '09:13', '15:04', [EB('11:36', '11:51', 'rest'), EB('13:13', '13:43', 'meal')])), 'no extra break or draft metadata');
+  form.edExtend(en.key, 1, '13:39');
+  eq([C.entryKey(en), C.editPlan(raw, E.entries, { now: BK_NOW }).ops], [original, []]);
+});
+check('Extend rest uses company length, leaves paid minutes intact and honors region and edit restrictions', () => {
+  for (const [company, min] of Object.entries({ imperial: 10, filifera: 15, slane: 15, wafgus: 15 })) {
+    const en = NE('07:00', '12:00', [['09:00', '09:07', 'rest']]);
+    const ctx = { ...CTX_F, company }, [x] = C.breakExtensions([en], ctx);
+    eq([x.i, x.min, x.endT, x.why], [0, min, '09:' + min, '']);
+    en.breaks[0].endT = x.endT;
+    eq(C.entriesPreview([en], ctx.date, ctx.tz), { worked: 300, paid: min, unpaid: 0, incomplete: false });
+    eq(C.breakExtensions([en], ctx), []);
+  }
+  const day = NE('07:00', '15:30', [['09:00', '09:08', 'rest'], ['12:00', '12:25', 'meal']]);
+  eq(C.breakExtensions([day], CTX_NY).map(x => [x.kind, x.endT]), [['meal', '12:30']]);
+  eq(C.breakExtensions([{ ...day, outT: '13:00' }], CTX_NY), [], 'no NY meal flag');
+  for (const skip of [{ readonly: 'open' }, { readonly: 'sent' }, { del: true }, { split: {} }, { outT: '' }])
+    eq(C.breakExtensions([{ ...day, ...skip }], CTX_F), []);
+  eq(C.breakExtensions([day], { ...CTX_F, away: true }), []);
+  eq(C.breakExtensions([day], CTX_F).map(x => x.i), [0, 1], 'two independent options');
+  const typical = NE('07:00', '12:00', [['10:00', '10:12', 'rest']]);
+  eq(C.breakExtensions([typical], CTX_F)[0].endT, '10:15', 'site length can exceed the flag threshold');
+  eq(C.breakExtensions([typical], { ...CTX_F, company: 'imperial' }), [], 'never shorten a longer break');
+});
+check('Extend break respects shift endpoints, other breaks, Gusto seconds and midnight', () => {
+  const offer = (end, next) => C.breakExtensions([NE('09:00', end, [['12:00', '12:22', 'meal'], ...next])], CTX_F)[0];
+  ok(offer('12:29', []).why.includes('outside'));
+  ok(offer('15:30', [['12:29', '12:44', 'rest']]).why.includes('overlap'));
+  eq(offer('12:30', []).why, '', 'may end at clock out');
+  const en = NE('08:00', '15:30', [['10:17', '10:25', 'rest'], ['10:00', '10:17', 'rest']]);
+  en.breaks[0].orig = { start: EP('10:17').replace(':00-', ':23-') };
+  en.breaks[1].orig = { end: EP('10:17').replace(':00-', ':19-') };
+  ok(C.breakExtensions([en], CTX_F)[0].why.includes('overlap'), 'minute sent to Gusto would hit preceding seconds');
+  en.breaks.pop();
+  const x = C.breakExtensions([en], CTX_F)[0];
+  eq([x.endT, x.why], ['10:32', '']);
+  en.breaks[0].endT = x.endT;
+  eq(C.entryAfter(en, CTX_F.date, C.TZ).breaks[0].start, en.breaks[0].orig.start);
+  const night = NE('19:00', '01:00', [['23:40', '23:59', 'meal']]);
+  eq(C.breakExtensions([night], CTX_F)[0].endT, '00:10');
+  night.breaks[0].endT = '00:10';
+  const resolved = C.entryAfter(night, CTX_F.date, C.TZ).breaks;
+  eq([C.breakLenText(resolved[0], C.TZ), C.breaksTotalText(resolved, C.TZ)], ['30 min', 'Total 30 min unpaid']);
+  const tiny = NE('08:00', '12:00', [['09:00', '09:00', 'rest']]);
+  eq(C.breakExtensions([tiny], CTX_F), [], 'empty interval');
+  tiny.breaks[0].orig = { end: EP('09:00').replace(':00-', ':35-') };
+  eq(C.breakExtensions([tiny], CTX_F)[0].endT, '09:15', 'a real punch under one minute');
+});
 let bkSeed = 20261021;
 const bkRnd = k => { bkSeed = (bkSeed * 1103515245 + 12345) % 2147483648; return Math.floor(bkSeed / 2147483648 * k); };
 const hm = m => String(Math.floor(((m % 1440) + 1440) % 1440 / 60)).padStart(2, '0') + ':' + String(((m % 60) + 60) % 60).padStart(2, '0');
