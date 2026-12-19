@@ -218,6 +218,16 @@ function grab(startRe) {
     && !check({...sample,people:2}).flags.size && !check({...sample,source_id:'gusto-test'}).flags.size
     && check({...sample,category:'distro',worker:'Alma Example',location:'Portal'}).blocked,
     'unlinked OCR matches a linked shift across periods, overlapping times warn, distinct IDs, split shifts, groups and Gusto are excluded');
+  const anotherPhoto = r => ctx.reviewShiftConflicts({path:'second.jpg',rows:[r]}).blocked;
+  ctx.shifts = [{...repeat,source:'ocr',photo_path:'first.jpg',note:'[crew pay]'}];
+  const retagged = {...sample,team:'Gusto Team',roster_id:'r'};
+  const repeatAfterRosterChange = anotherPhoto(retagged);
+  ctx.shifts = [{...retagged,source:'ocr',photo_path:'first.jpg'}];
+  const oppositeOrder = anotherPhoto(sample);
+  ctx.shifts = [{...retagged,source:'import',source_id:'gusto-test'}];
+  say(repeatAfterRosterChange && oppositeOrder && !anotherPhoto(sample),
+    'a second photo of the same shift stops across team changes in either order, without blocking a real Gusto import');
+  ctx.shifts = [repeat];
   const row = {...sample}, note = {classList:{toggle(){}}}, btn = {};
   const box = {querySelector:q=>q==='.rv-duplicates'?note:btn,querySelectorAll:()=>[]};
   const review = {rows:[row]};

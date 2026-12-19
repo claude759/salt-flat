@@ -3062,16 +3062,21 @@ function reviewShiftConflicts(rv){
       Object.assign(s, {roster_id:m && m.id, first:m || distro ? first : r.worker, last:m || distro ? last : '',
         company:r.location, people:distro ? 1 : r.people, team:distro ? teamForName(m,last,first) : r.task});
     }
-    if (shiftIval(s) && s.company !== 'WTNY' && !(s.people > 1) && !isGustoPaidRow(s)) selected.push({s,i});
+    const photo = !!rv.path && !/^gusto-/i.test(s.source_id || '');
+    const crew = !isGustoPaidRow(s);
+    if (shiftIval(s) && s.company !== 'WTNY' && !(s.people > 1) && (crew || photo)) selected.push({s,i,crew,photo});
   });
   const byDay = new Map(selected.map(({s}) => [s.work_date,[]]));
   for (const s of shifts){
-    if (byDay.has(s.work_date) && s.company !== 'WTNY' && !(s.people > 1) && shiftIval(s) && !isGustoPaidRow(s))
-      byDay.get(s.work_date).push({s});
+    if (!byDay.has(s.work_date) || s.company === 'WTNY' || s.people > 1 || !shiftIval(s)) continue;
+    const photo = s.source === 'ocr' && !!s.photo_path && !/^gusto-/i.test(s.source_id || '');
+    byDay.get(s.work_date).push({s,crew:!isGustoPaidRow(s),photo});
   }
-  for (const {s:a,i} of selected){
+  for (const entry of selected){
+    const {s:a,i} = entry;
     const bucket = byDay.get(a.work_date), [from,to] = shiftIval(a);
-    for (const {s:b,i:j} of bucket){
+    for (const {s:b,i:j,crew,photo} of bucket){
+      if (!(entry.crew && crew) && !(entry.photo && photo && (entry.crew || crew))) continue;
       const [start,end] = shiftIval(b);
       if (start >= to || from >= end) continue;
       const same = a.roster_id && b.roster_id ? a.roster_id === b.roster_id
@@ -3086,7 +3091,7 @@ function reviewShiftConflicts(rv){
         +(exact ? ' repeats ' : ' overlaps ')+where+' at '+(b.company || 'an unknown site')
         +' ('+fClock(b.clock_in)+' to '+fClock(b.clock_out)+').');
     }
-    bucket.push({s:a,i});
+    bucket.push(entry);
   }
   return {flags, messages, blocked};
 }

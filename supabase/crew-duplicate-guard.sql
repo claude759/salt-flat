@@ -7,19 +7,26 @@ returns trigger language plpgsql volatile security definer set search_path = pg_
 declare
   given_key text;
   family_key text;
+  crew boolean;
+  photo boolean;
 begin
   if new.company is null or new.company = 'WTNY' or new.people <> 1
-     or new.clock_in is null or new.clock_out is null or new.clock_in = new.clock_out
-     or not public.crew_row_is_crew(new) then
+     or new.clock_in is null or new.clock_out is null or new.clock_in = new.clock_out then
     return new;
   end if;
+  crew := public.crew_row_is_crew(new);
+  -- The same paper can be photographed again after a roster change. Check
+  -- photo against photo even if the new copy now carries a Gusto team label.
+  photo := new.source='ocr' and nullif(btrim(new.photo_path),'') is not null and coalesce(new.source_id,'') !~* '^gusto-';
+  if not (crew or photo) then return new; end if;
 
   -- Editing a note, rate, pay period or lunch on an existing line does
   -- not create another shift. Still check any change into crew pay.
   if tg_op = 'UPDATE' and old.company <> 'WTNY' and old.people = 1
      and (old.work_date, old.clock_in, old.clock_out, old.roster_id, old.first, old.last)
        is not distinct from (new.work_date, new.clock_in, new.clock_out, new.roster_id, new.first, new.last)
-     and public.crew_row_is_crew(old) then
+     and crew = public.crew_row_is_crew(old)
+     and photo = (old.source='ocr' and nullif(btrim(old.photo_path),'') is not null and coalesce(old.source_id,'') !~* '^gusto-') then
     return new;
   end if;
 
@@ -36,13 +43,16 @@ begin
     select 1 from public.distro_shifts s
      where s.work_date = new.work_date and s.id <> new.id
        and s.clock_in = new.clock_in and s.clock_out = new.clock_out
-       and s.people = 1 and s.company <> 'WTNY' and public.crew_row_is_crew(s)
+       and s.people = 1 and s.company <> 'WTNY'
+       and ((crew and public.crew_row_is_crew(s)) or (photo and s.source='ocr'
+            and (crew or public.crew_row_is_crew(s))
+            and nullif(btrim(s.photo_path),'') is not null and coalesce(s.source_id,'') !~* '^gusto-'))
        and (s.roster_id = new.roster_id or (
           (s.roster_id is null or new.roster_id is null)
           and public.crew_name_key(s.first) = given_key
           and public.crew_name_key(s.last) = family_key))
   ) then
-    raise exception 'crew_duplicate_shift: A crew shift for % already exists on % from % to %. Refresh and check the existing line.',
+    raise exception 'crew_duplicate_shift: A shift for % already exists on % from % to %. Refresh and check the existing line.',
       coalesce(nullif(btrim(concat_ws(' ', new.first, new.last)), ''), 'this person'),
       to_char(new.work_date, 'Mon FMDD, YYYY'), to_char(new.clock_in, 'FMHH12:MI AM'), to_char(new.clock_out, 'FMHH12:MI AM')
       using errcode = 'P0001';

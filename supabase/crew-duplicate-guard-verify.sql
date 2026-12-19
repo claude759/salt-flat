@@ -55,6 +55,21 @@ begin
   exception when unique_violation then null;
   end;
   update public.distro_shifts set break_minutes=30 where id=base;
+  -- Rephotographed paper is still the same shift after a team change.
+  insert into public.distro_shifts(roster_id,first,last,work_date,company,team,clock_in,clock_out,source,photo_path)
+    values(a,'Test',tag,d+3,'Portal','Norma Test','09:00','17:45','ocr','original.jpg'),
+          (a,'Test',tag,d+4,'Portal','Gusto Team','09:00','17:45','ocr','original.jpg');
+  for r in select * from (values (d+3,'Gusto Team'),(d+4,'Norma Test')) as cases(day_key,crew) loop
+    begin
+      insert into public.distro_shifts(roster_id,first,last,work_date,company,team,clock_in,clock_out,source,photo_path)
+        values(a,'Test',tag,r.day_key,'Portal',r.crew,'09:00','17:45','ocr','second.jpg');
+      raise exception 'saved paper twice under different teams';
+    exception when sqlstate 'P0001' then
+      if sqlerrm not like 'crew_duplicate_shift:%' then raise; end if;
+    end;
+  end loop;
+  insert into public.distro_shifts(roster_id,first,last,work_date,company,team,clock_in,clock_out,source,source_id)
+    values(a,'Test',tag,d+3,'Portal','Gusto Team','09:00','17:45','import','gusto-test-'||tag);
   insert into public.distro_shifts(id, roster_id, first, last, work_date, company, team, clock_in, clock_out)
     values (split,a,'Test',tag,d,'Portal','Norma Test','17:45','19:00'),
            (gen_random_uuid(),a,'Test',tag,d+1,'Portal','Norma Test','10:10','17:45');
