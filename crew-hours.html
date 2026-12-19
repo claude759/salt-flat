@@ -57,6 +57,11 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
 .msg.stop{background:var(--stop-bg);color:var(--stop)}
 .msg.warn{background:var(--warn-bg);color:var(--warn)}
 .msg.ok{background:var(--acc-soft);color:var(--acc)}
+#reviewCard .msg{margin-top:10px}
+.starters{display:grid;gap:9px;overflow-wrap:anywhere}
+.starters .row{gap:6px 10px}
+.starters .row b{flex:1 1 180px}
+.starters .btn{color:var(--ink);min-height:38px}
 #payReview{scroll-margin-top:105px;border-left:4px solid var(--warn);overflow-wrap:anywhere}
 #payReview article{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:grid;gap:5px}
 #payReview .btn{min-height:34px}
@@ -183,6 +188,7 @@ input.need{border-color:var(--stop);background:var(--stop-bg)}
     <section class="card hide" id="payReview" aria-live="polite" aria-label="Duplicate and missed hours"></section>
     <div class="card">
       <h2>Add a sign-in sheet</h2>
+      <p class="muted small">Include everyone on the sheet, even people on Gusto. We check their punches separately from crew pay.</p>
       <div class="row">
         <label class="f" style="min-width:210px">Site
           <input id="siteIn" list="siteList" autocomplete="off" placeholder="Type to pick"><datalist id="siteList"></datalist></label>
@@ -315,6 +321,15 @@ const CM = (() => {
       break_minutes: l.break_minutes == null || l.break_minutes === '' || !Number.isInteger(+l.break_minutes)
         || +l.break_minutes < 0 || +l.break_minutes > 240 ? null : +l.break_minutes
     }));
+  }
+  // A start date alone does not establish attendance. Ask only when the sheet
+  // and the day's punches both lack this person. A skip is local to this sheet.
+  function firstDayChecks(roster, sh){
+    if (!sh.day || sh.loading || sh.checkErr) return [];
+    const listed = new Set(sh.lines.map(l => l.person?.id));
+    return roster.filter(p => p.active !== false && p.gusto_distro_from === sh.day && isGustoPerson(p, sh.day)
+      && !listed.has(p.id) && !sh.absent?.has(p.id)
+      && !gustoFor(sh.gusto, p).some(g => (g.shifts || []).some(s => s.in)));
   }
   function gustoIssue(l, ctx){
     const matches = gustoFor(ctx.gusto, l.person, l.last, l.first).filter(g => (g.shifts || []).some(s => s.in));
@@ -535,7 +550,7 @@ const CM = (() => {
   const payWords = ps => ps.unpriced ? 'pay not known for ' + ps.unpriced + (ps.unpriced === 1 ? ' line' : ' lines') : fmtPay(ps.pay);
   return { full, addDays, periodStart, periodEnd, periodLabel, periodChoices, defaultPeriod, canSubmit, shortDay, dayLabel,
     toMin, fmtTime, ampm, normTime, span, hours, fmtHours, rosterMatch, matchTyped, rosterSuggest, isGustoPerson, gustoFor, isCrewRow, rowPeriod,
-    overlap, shiftConflict, shiftIssue, lineIssues, gustoIssue, paperLines, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords,
+    overlap, shiftConflict, shiftIssue, lineIssues, gustoIssue, paperLines, firstDayChecks, summary, pickFrom, key, fmtPay, siteOf, paySum, groupLines, siteChoices, onSites, payWords,
     correctionKind, correctionExcerpt, duration, displayNames, lineName };
 })();
 /* END CREW MODEL */
@@ -600,16 +615,20 @@ async function loadDisplayNames(){
     S.names = CM.displayNames(data);
   } catch { S.names = new Map(); } // the original names always work
 }
-async function loadRoster(){
-  if (DEMO){ S.roster = DEMO_DATA.roster; return; }
+async function readRoster(){
+  if (DEMO) return DEMO_DATA.roster;
   const out = [];
   for (let from = 0; ; from += 1000){
     const { data, error } = await sb.from('distro_roster').select('id,last,first,team,default_rate,default_company,aliases,active,gusto_distro,gusto_distro_from').order('last').order('id').range(from, from + 999);
-    if (error) throw new Error(error.message);
-    out.push(...(data || []));
-    if (!data || data.length < 1000) break;
+    if (error || !Array.isArray(data)) throw new Error(error?.message || 'Couldn’t read the crew roster.');
+    out.push(...data);
+    if (data.length < 1000) break;
   }
-  S.roster = out;
+  return out;
+}
+function showRoster(roster){
+  S.roster = roster;
+  $('nameList').innerHTML = roster.filter(p => p.active !== false).map(p => `<option value="${esc(personName(p))}">`).join('');
 }
 async function loadSubs(){
   if (DEMO){ S.subs = DEMO_DATA.subs; return; }
@@ -681,10 +700,17 @@ async function boot(){
   try { S.me = await rpc('crew_me'); } catch (e) { toast('Couldn’t check your access: ' + e.message, 8000); return; }
   if (!S.me || !(S.me.can_enter || S.me.can_approve)){ show('vNoAccess'); return; }
   show('vApp');
-  try { await Promise.all([loadRoster(), loadDisplayNames(), loadSubs()]); } catch (e) { toast('Couldn’t load: ' + e.message, 8000); return; }
-  $('nameList').innerHTML = S.roster.filter(p => p.active !== false).map(p => `<option value="${esc(personName(p))}">`).join('');
+  try {
+    const [roster] = await Promise.all([readRoster(), loadDisplayNames(), loadSubs()]);
+    showRoster(roster);
+  } catch (e) { toast('Couldn’t load: ' + e.message, 8000); return; }
   $('siteList').innerHTML = SITES.map(s => `<option value="${esc(s.label)}">`).join('');
-  wirePicker($('siteIn'), () => SITES.map(s => s.label), v => { S.site = SITES.find(s => s.label === v) || null; });
+  wirePicker($('siteIn'), () => SITES.map(s => s.label), v => {
+    const site = SITES.find(s => s.label === v) || null;
+    if (site === S.site) return;
+    S.site = site;
+    if (S.sheet) loadSheetContext();
+  });
   // the pay period picker
   const choices = CM.periodChoices(today, 8);
   const labelOf = p => CM.periodLabel(p) + (p === CM.periodStart(today) ? ' (now)' : '') + (S.subs[p] ? ' · ' + S.subs[p].status : '');
@@ -1019,6 +1045,7 @@ function siteLabel(r){ return siteInfo(r).label; }
 async function openPhoto(path){
   if (DEMO){ toast('Photos open from the real page.'); return; }
   const w = window.open('', '_blank');
+  if (!w && S.sheet){ toast('Allow pop-ups to view the photo without losing your entries.'); return; }
   const { data, error } = await sb.storage.from('timesheets').createSignedUrl(path, 3600);
   if (error || !data){ if (w) w.close(); toast('Couldn’t open the photo: ' + (error ? error.message : 'no link')); return; }
   if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
@@ -1073,9 +1100,18 @@ function needSiteDay(){
   if ($('dayIn').value > todayLA()){ toast('That day hasn’t happened yet.'); return false; }
   return true;
 }
-$('snapBtn').onclick = () => $('photoCam').click();
-$('pickBtn').onclick = () => $('photoPick').click();
-$('typeBtn').onclick = () => { if (needSiteDay()) startSheet(null, []); };
+function canStartSheet(){
+  if (S.busy){ toast('Wait for the sheet to finish loading.'); return false; }
+  if (!S.sheet) return true;
+  if (needSiteDay()){
+    $('reviewCard').scrollIntoView({block:'center'});
+    toast('Finish or discard the open sheet before starting another.');
+  }
+  return false;
+}
+$('snapBtn').onclick = () => { if (canStartSheet()) $('photoCam').click(); };
+$('pickBtn').onclick = () => { if (canStartSheet()) $('photoPick').click(); };
+$('typeBtn').onclick = () => { if (canStartSheet() && needSiteDay()) startSheet(null, []); };
 ['photoCam', 'photoPick'].forEach(id => $(id).addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) readPhoto(f); }));
 function shrinkImage(file, maxDim){
   return new Promise((resolve, reject) => {
@@ -1103,7 +1139,7 @@ async function invokeFn(name, body){
   return r;
 }
 async function readPhoto(file){
-  if (S.busy) return;
+  if (!canStartSheet()) return;
   S.busy = true; $('readState').textContent = 'Reading the sheet… (about 20 seconds)';
   let path = null;
   try {
@@ -1112,9 +1148,10 @@ async function readPhoto(file){
     else {
       const isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name || '');
       const blob = isPdf ? file : await shrinkImage(file, 2000);
-      path = crypto.randomUUID() + (isPdf ? '.pdf' : '.jpg');
-      const up = await sb.storage.from('timesheets').upload(path, blob, { contentType: isPdf ? 'application/pdf' : 'image/jpeg' });
-      if (up.error) throw new Error('upload failed: ' + up.error.message);
+      const target = crypto.randomUUID() + (isPdf ? '.pdf' : '.jpg');
+      const up = await sb.storage.from('timesheets').upload(target, blob, { contentType: isPdf ? 'application/pdf' : 'image/jpeg' });
+      if (up.error) throw new Error(up.error.message);
+      path = target;
       const { data, error } = await invokeFn('read-timesheet', { path });
       res = data;
       if (error || !res || res.ok === false){
@@ -1130,22 +1167,21 @@ async function readPhoto(file){
     const dates = (res.rows || []).map(r => r.date).filter(Boolean);
     const common = dates.sort((a, b) => dates.filter(x => x === b).length - dates.filter(x => x === a).length)[0] || res.sheet_date;
     if (!$('dayIn').value && common && common <= todayLA()) $('dayIn').value = common;
-    if (!S.site || !$('dayIn').value){
-      toast('The sheet is read. Pick the ' + (!S.site ? 'site' : 'day') + ', then press Type the lines instead to see them.', 8000);
-    }
-    startSheet(path, res.rows || []);
+    await startSheet(path, res.rows || []);
   } catch (e) {
-    if (path && !DEMO) sb.storage.from('timesheets').remove([path]).catch(() => {});
-    toast(e.message || String(e), 9000);
+    // A successful upload is still useful evidence when the reader fails.
+    if (path && !S.sheet) await startSheet(path, []);
+    else if (!path) toast('Sheet upload failed. No photo is attached. Try again or type the lines. ' + e.message, 10000);
+    else toast(e.message || String(e), 9000);
   } finally { S.busy = false; $('readState').textContent = ''; }
 }
 async function startSheet(path, ocrRows){
-  S.sheet = { path, lines: ocrRows.map(r => lineFromOcr(r)), gusto: [], existing: [], loading: true };
+  if (S.sheet) return;
+  S.sheet = { path, typedPhoto: !!path && !ocrRows.length, lines: ocrRows.map(r => lineFromOcr(r)), gusto: [], existing: [] };
   if (!S.sheet.lines.length) S.sheet.lines.push(blankLine());
-  renderReview();
-  if (S.site && $('dayIn').value) await loadSheetContext();
+  await loadSheetContext();
 }
-function blankLine(){ return { include: true, name: '', person: null, newPerson: false, last: '', first: '', clock_in: '', clock_out: '', break_minutes: 0 }; }
+function blankLine(){ return { include: true, name: '', person: null, newPerson: false, last: '', first: '', clock_in: '', clock_out: '', break_minutes: null }; }
 function lineFromOcr(r){
   const p = CM.rosterMatch(S.roster, r.last, r.first);
   return { include: true, name: p ? personName(p) : CM.full(r.first, r.last), person: p, newPerson: false,
@@ -1153,6 +1189,7 @@ function lineFromOcr(r){
     break_minutes: r.break_minutes == null ? null : r.break_minutes, read: true };
 }
 function checkGustoLine(l){
+  if (l.person) S.sheet.absent?.delete(l.person.id);
   const exclude = !!CM.gustoIssue(l, lineCtx());
   if (exclude && !l.autoExcluded){ l.priorInclude = l.include; l.include = false; }
   if (!exclude && l.autoExcluded) l.include = l.priorInclude;
@@ -1162,11 +1199,21 @@ async function loadSheetContext(){
   const day = $('dayIn').value, sh = S.sheet;
   if (!sh) return;
   const request = sh.request = (sh.request || 0) + 1;
-  sh.loading = true; sh.checkErr = ''; sh.day = null; sh.gusto = []; sh.existing = []; renderReview();
+  const scope = day + '/' + (S.site?.key || '');
+  if (sh.scope !== scope){ sh.absent = new Set(); sh.scope = scope; }
+  sh.loading = !!(S.site && day); sh.checkErr = ''; sh.day = null; sh.gusto = []; sh.existing = []; renderReview();
+  if (!sh.loading) return;
   try {
-    const [gusto, existing] = await Promise.all([ rpc('crew_gusto_day', { p_day: day }), loadDayRows(day) ]);
+    // The roster may have changed since this tab opened, especially for a new hire.
+    const [gusto, existing, roster] = await Promise.all([rpc('crew_gusto_day', { p_day: day }), loadDayRows(day), readRoster()]);
     if (sh !== S.sheet || request !== sh.request) return;
     if (!Array.isArray(gusto)) throw new Error('Missing Gusto response.');
+    showRoster(roster);
+    for (const l of sh.lines){
+      if (l.person) l.person = roster.find(p => p.id === l.person.id) || null;
+      else if (l.name && !l.newPerson) l.person = CM.matchTyped(roster,l.name,S.names);
+      if (l.person) l.name = personName(l.person);
+    }
     sh.gusto = gusto; sh.existing = existing; sh.day = day;
     if (sh.path && existing.some(r => r.photo_path === sh.path)) sh.recorded = true;
     sh.lines.forEach(checkGustoLine);
@@ -1179,6 +1226,20 @@ async function loadSheetContext(){
 $('dayIn').addEventListener('change', () => { if (S.sheet) loadSheetContext(); });
 
 function lineCtx(){ return { day: $('dayIn').value, today: todayLA(), gusto: S.sheet.gusto, existing: S.sheet.existing, others: S.sheet.lines }; }
+function answerFirstDay(sh, id, onSheet){
+  if (sh !== S.sheet || sh.saving || sh.day !== $('dayIn').value) return;
+  const p = CM.firstDayChecks(S.roster, sh).find(p => String(p.id) === id);
+  if (!p) return;
+  if (onSheet){
+    // Reuse the blank starter row, never overwrite a partial entry or infer times.
+    const l = sh.lines.find(l => !l.read && !l.name && !l.person && !l.clock_in && !l.clock_out && l.break_minutes == null);
+    const line = l || blankLine();
+    Object.assign(line, { person:p, name:personName(p), last:p.last, first:p.first, include:false });
+    checkGustoLine(line);
+    if (!l) sh.lines.push(line);
+  } else sh.absent.add(p.id);
+  renderReview();
+}
 // a name that isn't on the roster: the closest roster names, one tap each (CM.rosterSuggest)
 function sugHTML(i, name){
   const ps = CM.rosterSuggest(S.roster, name, 3);
@@ -1196,7 +1257,7 @@ function renderReview(){
     if (l.include !== false && all.some(x => x.level === 'stop')) stops++;
     const tag = l.person ? (CM.isGustoPerson(l.person, day) ? '<span class="tag gusto">Gusto</span>' : '') : (l.newPerson ? '<span class="tag new">New person</span>' : '');
     const lunchNeed = l.break_minutes == null || l.break_minutes === '';
-    return `<tr data-i="${i}" class="${l.include === false ? 'off' : ''}">
+    return `<tr data-i="${i}" class="${l.include === false && !l.autoExcluded ? 'off' : ''}">
       <td><input type="checkbox" data-k="include" ${l.autoExcluded ? 'disabled' : ''} ${l.include === false ? '' : 'checked'} aria-label="Save this line"></td>
       <td><input data-k="name" list="nameList" value="${esc(l.name)}" placeholder="Type a name" autocomplete="off">${tag}
         ${!l.person && l.name ? sugHTML(i, l.name) : ''}
@@ -1205,23 +1266,36 @@ function renderReview(){
       <td data-l="In"><input data-k="clock_in" value="${esc(CM.ampm(l.clock_in))}" placeholder="8:00 am" class="${l.clock_in ? '' : 'need'}" style="width:7.5em"></td>
       <td data-l="Out"><input data-k="clock_out" value="${esc(CM.ampm(l.clock_out))}" placeholder="12:30 pm" class="${l.clock_out ? '' : 'need'}" style="width:7.5em"></td>
       <td data-l="Lunch"><input data-k="break_minutes" inputmode="numeric" value="${lunchNeed ? '' : esc(l.break_minutes)}" placeholder="?" class="${lunchNeed ? 'need' : ''}" style="width:4.5em"></td>
-      <td class="num" data-l="Hours">${CM.fmtHours(CM.hours(l))}</td>
+      <td class="num" data-l="Hours">${lunchNeed || !l.clock_in || !l.clock_out ? '?' : CM.fmtHours(CM.hours(l))}</td>
       <td><button class="btn sm danger" type="button" data-rm="${i}" aria-label="Remove this line">×</button></td></tr>`;
   }).join('');
   const checks = CM.paperLines(sh.lines,day).length;
+  const starters = CM.firstDayChecks(S.roster, sh);
   const saving = sh.lines.filter(l => l.include !== false).length;
+  const saveLabel = !saving && checks ? 'Save for Gusto review' :
+    'Save ' + saving + ' crew line' + (saving === 1 ? '' : 's') + (checks ? ' · Check ' + checks + ' on Gusto' : '');
   const gustoHere = (sh.gusto || []).filter(g => (g.shifts || []).some(s => !S.site || !s.site || s.site === S.site.company));
   card.innerHTML = `<div class="status"><h2 style="margin:0">Check the lines: ${esc(S.site ? S.site.label : 'pick a site')} · ${esc(day ? CM.dayLabel(day) : 'pick a day')}</h2>
       <div class="row"><button class="btn" id="addLine" type="button">Add a line</button><button class="btn" id="discard" type="button">Discard</button>
-      <button class="btn pri" id="saveSheet" type="button" ${stops || sh.loading || sh.checkErr || sh.day !== day || !S.site || !day || (!saving && !checks) ? 'disabled' : ''}>Save ${saving} crew lines${checks ? ' · Check ' + checks + ' on Gusto' : ''}</button></div></div>
+      <button class="btn pri" id="saveSheet" type="button" ${stops || starters.length || sh.loading || sh.checkErr || sh.day !== day || !S.site || !day || (!saving && !checks) ? 'disabled' : ''}>${saveLabel}</button></div></div>
+    ${sh.typedPhoto ? `<div class="msg warn" role="status">The photo uploaded, but we couldn’t read the lines. Type every name, including anyone on Gusto. The photo stays attached.
+      <button class="btn sm" type="button" id="viewUpload">View sheet</button></div>` : ''}
+    ${!S.site || !day ? '<p class="msg warn">Pick the site and day above to check these lines. Your entries stay here.</p>' : ''}
     ${sh.checkErr ? `<div class="msg stop">${esc(sh.checkErr)} <button class="btn sm" id="retryGusto">Retry</button></div>` : ''}
     ${sh.loading ? '<p class="muted small">Checking Gusto and the board for that day…</p>' : ''}
+    ${starters.length ? `<div class="msg warn starters"><strong>First day on Gusto · No clock-in found</strong>
+      <span>Check each name against this sheet. Add anyone listed for review, even if times are missing. This adds no crew pay.</span>
+      ${starters.map(p => `<div class="row"><b>${esc(personName(p))}</b>
+        <button type="button" class="btn sm" data-first-day="${esc(p.id)}" data-on-sheet="yes">Add for review</button>
+        <button type="button" class="btn sm" data-first-day="${esc(p.id)}" data-on-sheet="no">Not on this sheet</button></div>`).join('')}</div>` : ''}
     ${stops ? `<div class="msg stop">${stops} line${stops === 1 ? '' : 's'} can’t be saved yet. Fix or untick them.
       ${!sh.checkErr && !sh.loading && day ? '<button class="btn sm" id="recheckShifts">Recheck shifts</button>' : ''}</div>` : ''}
-    <p class="muted small">Times like 8:00 am or 1:30 pm. Lunch in minutes. Gusto lines stay out of crew pay. Save the sheet to flag missing punches, including on unchecked Gusto lines.</p>
+    <p class="muted small">Enter times like 8:00 am or 1:30 pm. Enter lunch in minutes, or 0 for none. For Gusto lines, leave unknown times and lunches blank. Saving flags missing punches even on unchecked Gusto lines.</p>
     <div class="wrap"><table class="tbl"><thead><tr><th></th><th>Name</th><th>In</th><th>Out</th><th>Lunch</th><th class="num">Hours</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
     ${gustoHere.length ? `<p class="gl">In Gusto that day: ${gustoHere.map(g => esc(g.name) + ' ' + g.shifts.map(s => esc(CM.fmtTime(s.in)) + '–' + esc(s.out ? CM.fmtTime(s.out) : 'still in') + (s.job ? ' (' + esc(s.job) + ')' : '')).join(', ')).join('; ')}. A wrong job is changed in the Timesheet app.</p>` : ''}`;
   if ($('retryGusto')) $('retryGusto').onclick = loadSheetContext;
+  if ($('viewUpload')) $('viewUpload').onclick = () => openPhoto(sh.path);
+  card.querySelectorAll('[data-first-day]').forEach(b => b.onclick = () => answerFirstDay(sh, b.dataset.firstDay, b.dataset.onSheet === 'yes'));
   if ($('recheckShifts')) $('recheckShifts').onclick = loadSheetContext;
   card.querySelectorAll('tr[data-i] input').forEach(inp => {
     const i = +inp.closest('tr').dataset.i, k = inp.dataset.k, l = S.sheet.lines[i];
@@ -1258,6 +1332,7 @@ async function saveSheet(){
   const sh = S.sheet, day = $('dayIn').value, site = S.site;
   if (!sh || !site || !day || sh.loading || sh.saving || sh.checkErr || sh.day !== day) return;
   if (S.busy){ toast('Wait for the sheet to finish loading before saving.'); return; }
+  if (CM.firstDayChecks(S.roster, sh).length){ toast('Check the first-day names against this sheet before saving.'); return; }
   const paper = CM.paperLines(sh.lines,day);
   const ctx = lineCtx();
   const lines = sh.lines.filter(l => l.include !== false);
@@ -1315,7 +1390,7 @@ async function saveSheet(){
         roster_id: p.id, last: p.last, first: p.first, clock_in: l.clock_in, clock_out: l.clock_out, break_minutes: Number(l.break_minutes) || 0,
         rate: p.default_rate == null ? 20 : p.default_rate, people: 1, source: sh.path ? 'ocr' : 'manual', photo_path: sh.path || null,
         source_id: photo8 ? `crew-${day}/${site.key}-${photo8}#${n + 1}` : null,
-        note: `Crew hours page: ${site.label} sheet` + (l.newPerson ? '. New person, added at $20 by ' + firstName(S.email) : '') + (payTo ? `. ${CM.periodLabel(own)} was already submitted, so it's paid with ${CM.periodLabel(payTo)}.` : ''),
+        note: `Crew hours page: ${site.label} sheet` + (sh.typedPhoto ? '. Typed from the attached photo after the reader failed.' : '') + (l.newPerson ? '. New person, added at $20 by ' + firstName(S.email) : '') + (payTo ? `. ${CM.periodLabel(own)} was already submitted, so it's paid with ${CM.periodLabel(payTo)}.` : ''),
         pay_period: payTo, entered_by: S.email.replace(/ \(demo\)$/, ''), entered_via: 'crew-hours',
       };
       made.push(row);

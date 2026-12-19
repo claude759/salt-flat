@@ -157,6 +157,79 @@ check('a Gusto roster date does not prove a punch, including on an unchecked or 
      save.indexOf("rpc('crew_record_paper'") < save.indexOf("from('distro_shifts')") && save.includes('else if (made.length)'), 'guard retries, save flags first, no empty insert');
   ok(pageFn('doSubmit').includes('await reviewReminder()') && pageFn('doApprove').includes('await reviewReminder()'), 'fresh review for both decisions');
 });
+check('first-day checks require a roster start on that date and no sheet line or clock-in, including aliases', () => {
+  const hire=roster[0], day=hire.gusto_distro_from, sh={day,lines:[],gusto:[]};
+  const list = patch => CM.firstDayChecks([...roster,{...hire,id:'inactive',active:false}], {...sh,...patch}).map(p=>p.id);
+  eq(list({}),[hire.id], 'first day');
+  for (const patch of [{day:CM.addDays(day,-1)}, {day:CM.addDays(day,1)}, {loading:true}, {checkErr:'offline'},
+                       {absent:new Set([hire.id])}, {lines:[{person:hire,include:false}]}]) eq(list(patch),[],'no extra check');
+  const g={name:'Tansiana Quincewood Fern',shifts:[{out:'12:00'}]};
+  eq(list({gusto:[g]}),[hire.id], 'a record without a clock-in is insufficient');
+  eq(list({gusto:[{...g,shifts:[{in:'07:05'}]}]}),[], 'actual clock-in');
+});
+// Exercise the real reader, date checks, review, and save with synthetic storage and RPCs.
+async function sheetChecks(){
+  const day='2026-11-30', hire={...roster[0],gusto_distro_from:day}, employee=roster[1];
+  const site={key:'olympic',company:'Olympic',label:'Olympic',category:'harvest'};
+  const S={site:null,roster:[],subs:{},sitesOff:new Set(),email:'demo'}, uploads=[], paper=[], crew=[], notices=[];
+  const card={classList:{add(){},remove(){}},querySelectorAll:()=>[],scrollIntoView(){}};
+  const els={dayIn:{value:day,closest:()=>els.entry},entry:{},reviewCard:card,siteIn:{focus(){}},readState:{},nameList:{},
+    addLine:{},discard:{},saveSheet:{},viewUpload:{},typeBtn:{}};
+  let uploadError=true, reads=0;
+  const ctx={CM,S,DEMO:false,$:id=>els[id],todayLA:()=>day,toast:t=>notices.push(t),openPeriod(){},
+    crypto:{randomUUID:()=> 'sample'},async shrinkImage(){return {};},
+    async readRoster(){return [employee,hire];},async loadDayRows(){return [];},
+    async invokeFn(){reads++;return {error:{message:'no text'}};},
+    async rpc(name,args){if(name==='crew_record_paper') paper.push(args);return [];},
+    sb:{storage:{from:()=>({upload:async path=>{uploads.push(path);return {error:uploadError?{message:'offline'}:null};}})},
+        from:()=>({insert:async lines=>{crew.push(...lines);return {};}})}};
+  vm.createContext(ctx);
+  vm.runInContext([pageConst('normTime'),pageConst('personName'),pageConst('esc'),
+    ...['canStartSheet','needSiteDay','readPhoto','startSheet','blankLine','loadSheetContext','showRoster','checkGustoLine',
+        'lineCtx','renderReview','sugHTML','answerFirstDay','saveSheet'].map(pageFn),
+    pagePiece(/^\$\('typeBtn'\)\.onclick.*$/m,'typeBtn')].join('\n'),ctx);
+  await ctx.readPhoto({});
+  ok(!S.sheet && !reads && notices[0].includes('No photo is attached'), 'failed upload leaves no imaginary attachment');
+  uploadError=false;
+  await Promise.all([ctx.readPhoto({}),ctx.readPhoto({})]);
+  const sh=S.sheet;
+  ok(uploads.length===2 && reads===1 && sh.path==='sample.jpg' && sh.typedPhoto && card.innerHTML.includes('View sheet'),
+     'one upload for two taps, saved photo survives OCR failure');
+  S.site=site; await ctx.loadSheetContext();
+  els.typeBtn.onclick(); await ctx.readPhoto({});
+  ok(S.sheet===sh && uploads.length===2 && sh.lines[0].break_minutes===null, 'opening the form again keeps the photo and unknown lunch');
+  ok(card.innerHTML.includes('Add for review') && card.innerHTML.includes('Not on this sheet'), 'fresh roster checked');
+  Object.assign(sh.lines[0],{name:'Bramble Puddlefoot',person:employee,clock_in:'07:00',clock_out:'15:00',break_minutes:30});
+  await ctx.saveSheet();
+  eq([crew.length,paper.length],[0,0], 'unanswered first-day check blocks save');
+  ctx.answerFirstDay(sh,hire.id,false);
+  ok(!CM.firstDayChecks(S.roster,sh).length && !CM.paperLines(sh.lines,day).length, 'absence creates no hours or evidence');
+  S.site={...site,key:'portal',company:'Portal'};
+  await ctx.loadSheetContext();
+  eq(CM.firstDayChecks(S.roster,sh).length,1, 'new site asks independently');
+  S.site=site; await ctx.loadSheetContext();
+  ctx.answerFirstDay(sh,hire.id,true); ctx.answerFirstDay(sh,hire.id,true);
+  eq([sh.lines.length,sh.lines[1].include,sh.lines[1].autoExcluded],[2,false,true],'review never duplicates or pays the person');
+  sh.lines[1].clock_in='07:00';
+  await Promise.all([ctx.saveSheet(),ctx.saveSheet()]);
+  eq(paper,[{p_day:day,p_site:'Olympic',p_photo:'sample.jpg',p_lines:[{roster_id:hire.id,clock_in:'07:00',clock_out:null,break_minutes:null}]}],
+     'unknown end and lunch preserved in evidence');
+  eq(crew.map(r=>[r.roster_id,r.photo_path]),[[employee.id,'sample.jpg']],'only crew paid with photo attached');
+  await ctx.startSheet(null,[]);
+  ctx.answerFirstDay(S.sheet,hire.id,true);
+  ok(card.innerHTML.includes('Save for Gusto review') && !card.innerHTML.includes('Save 0 crew lines'), 'Gusto-only hand entry offers a review');
+  await ctx.saveSheet();
+  eq([paper.length,crew.length,paper[1].p_lines[0].clock_in,paper[1].p_lines[0].break_minutes],[2,1,null,null],
+     'a review with unknown times never inserts a crew shift');
+  let release;
+  ctx.readRoster=()=>new Promise(resolve=>{release=resolve;});
+  const old=ctx.startSheet(null,[]);
+  els.dayIn.value=CM.addDays(day,-1); ctx.readRoster=async()=>[employee];
+  await ctx.loadSheetContext(); release([hire]); await old;
+  eq([S.sheet.day,S.roster[0].id],[CM.addDays(day,-1),employee.id],'older lookup cannot restore a stale day or roster');
+}
+const sheetError = await sheetChecks().catch(e=>e);
+check('failed photo read, manual fallback, scoped first-day review, and concurrent attempts',()=>{if (sheetError) throw sheetError;});
 check('what stops a line and what only warns', () => {
   const base = { day: '2026-11-24', today: '2026-11-28', gusto: [], existing: [], others: [] };
   const L = o => Object.assign({ include: true, name: 'Bramble Puddlefoot', person: roster[1], clock_in: '08:00', clock_out: '12:30', break_minutes: 0 }, o);
@@ -200,7 +273,7 @@ async function tryShiftWrite(mode){
   const day='2026-12-08', person=roster[1], row={id:'one',work_date:day,roster_id:person.id,first:person.first,last:person.last,
     clock_in:'08:00',clock_out:'12:30',break_minutes:0,company:'Portal'};
   const line={name:'Bramble Puddlefoot',person,include:true,clock_in:'08:00',clock_out:'12:30',break_minutes:0};
-  const sh={day,lines:[line],existing:[],gusto:[]}, S={rows:[row],sheet:sh,site:{key:'portal',company:'Portal'},subs:{},sitesOff:new Set(),email:'test'};
+  const sh={day,lines:[line],existing:[],gusto:[]}, S={roster,rows:[row],sheet:sh,site:{key:'portal',company:'Portal'},subs:{},sitesOff:new Set(),email:'test'};
   const els={dayIn:{value:day,closest:()=>els.entry},entry:{},reviewCard:{},saveSheet:{}}, messages=[], writes=[];
   const prompts=['8 am','12:30 pm','0'];
   let sequence=0;
