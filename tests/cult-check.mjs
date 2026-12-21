@@ -135,28 +135,40 @@ for (const f of ['cult_task_mark', 'cult_zones_set', 'cult_room_set', 'cult_stra
 ok(/<section id="view-rooms"/.test(markup) && /<section id="view-room"/.test(markup), 'the page has the rooms and the room views');
 ok(/\.select\('license,location,strain,state,day,plants'\)/.test(html), 'the Metrc read asks only for the columns it uses (egress)');
 {
-  const source = html.slice(html.indexOf('function setFresh() {'), html.indexOf('/* ----- Growlink:', html.indexOf('function setFresh() {')));
-  const el = {}, S = { loadedAt: true, rooms: [{ site: 'S', license: 's' }, { site: 'F', license: 'f' }], meta: [] };
+  const source = html.slice(html.indexOf('const checkClock ='), html.indexOf("$('fresh').addEventListener('click'"));
+  const S = { loadedAt: true, rooms: [{ site: 'S', license: 's', id: 'S1' }, { site: 'F', license: 'f', id: 'F1' }], checkTimes: {} };
   const now = Date.parse('2026-12-21T16:50:00Z');
-  const run = new Function('S', '$', 'siteName', 'Date', source + '\nsetFresh();');
   class Clock extends Date { static now() { return now; } }
-  const refresh = () => run(S, () => el, id => id === 'S' ? '23rd St' : '25th St', Clock);
-  S.meta = [{ license: 's', synced_at: '2026-12-21T16:00:00Z' }, { license: 'f', synced_at: '2026-12-21T16:15:00Z' }];
+  const stamp = (license, synced_at) => ({ license, synced_at, changed_at: '2026-12-21T16:48:00Z' });
+  const el = { setAttribute(k,v) { this[k] = v; } }, rows = {}, msg = {};
+  const nodes = { fresh: el, 'metrc-checks': { open: true, close() { this.open = false; } }, 'metrc-rows': rows, 'metrc-info': msg };
+  const run = new Function('S', '$', 'siteName', 'Date', 'CM', 'ovOn', 'genPg', 'esc', source + '\nsetFresh();');
+  const refresh = () => run(S, id => nodes[id], id => id === 'S' ? '23rd St' : '25th St', Clock,
+    { todayLA: d => d.toLocaleDateString('en-CA',{ timeZone:'America/Los_Angeles' }) },
+    () => !S.room && !S.veg && !S.strainsPg, () => ({hunt:5}), String);
+  S.checkTimes.flower = [stamp('s','2026-12-21T16:00:00Z'),stamp('f','2026-12-21T16:15:00Z'),stamp('not-visible','2026-12-21T16:47:00Z')];
+  S.checkTimes.veg = [stamp('s','2026-12-21T16:01:00Z'),stamp('f','2026-12-21T16:15:00Z')];
   refresh();
-  assert.equal(el.textContent, 'Metrc 35–50 min ago');
-  assert.match(el.title, /23rd St \(:00\).*8:00 AM/);
-  assert.match(el.title, /25th St \(:15\).*8:15 AM/);
-  S.meta[0].synced_at = '2026-12-21T08:00:00Z';
-  refresh();
-  assert.equal(el.className, 'stale');
-  S.meta.shift();
-  refresh();
-  assert.equal(el.textContent, 'Metrc 35 min ago');
-  assert.equal(el.className, '');
-  S.meta = [];
-  refresh();
-  assert.equal(el.title, '');
-  ok(true, 'Metrc shows the range of site ages, Pacific check times and the oldest-site warning');
+  assert.match(el.innerHTML,/Metrc · 25th St.*8:15 AM PT/);
+  assert.match(el.title,/23rd St \(:00\).*8:00 AM.*8:01 AM/);
+  assert.match(rows.innerHTML,/8:00 AM.*50 min ago.*8:01 AM.*8:15 AM/);
+  assert.doesNotMatch(rows.innerHTML,/8:47 AM|8:48 AM/);
+  assert.equal(el.className,'btn');
+  S.room='S1'; refresh(); assert.match(el.innerHTML,/23rd St.*8:00 AM PT/);
+  S.room=null; S.veg='S'; refresh(); assert.match(el.innerHTML,/23rd St.*8:01 AM PT/);
+  S.veg=null; S.ovf='S'; refresh(); assert.match(el.innerHTML,/23rd St.*8:01 AM PT/);
+  S.ovf='all'; S.strainsPg=true; S.gen={hunts:[{id:5,site:'S'}]}; refresh();
+  assert.match(el.innerHTML,/23rd St.*8:01 AM PT/);
+  S.strainsPg=false;
+  S.checkTimes.flower[0].synced_at = '2026-12-21T07:00:00Z'; refresh();
+  assert.match(el.className,/stale/); assert.match(rows.innerHTML,/11:00 PM.*Dec 20/);
+  S.checkTimes.flower.shift(); refresh(); assert.match(rows.innerHTML,/No check/);
+  S.checkTimes.veg=[]; S.checkTimes.flower=[stamp('s','bad-date')]; refresh();
+  assert.match(el.innerHTML,/No check yet/); assert.doesNotMatch(rows.innerHTML,/Invalid|NaN/);
+  S.checkTimes.failed=true; refresh(); assert.match(msg.textContent,/could not be refreshed/);
+  S.me={evalOnly:true}; refresh(); assert.ok(el.hidden && !nodes['metrc-checks'].open);
+  ok(html.includes('aria-controls="metrc-checks"') && html.includes('Promise.all([READS.meta(), READS.vegMeta()])'),
+    'Metrc status shows only accessible facilities and Pacific check times by room, veg and hunt, including older reads and refresh failures');
 }
 ok(/15 \* 60e3/.test(html) && /visibilityState === 'visible'/.test(html), 'the page re-reads at most every 15 minutes, and only while it is on screen');
 

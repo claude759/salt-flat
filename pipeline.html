@@ -54,6 +54,9 @@
   .status .dot{width:7px;height:7px;border-radius:50%;background:var(--t-harvest);display:inline-block}
   .status .dot.stale{background:var(--t-trim)}
   .status .dot.bad{background:var(--red)}
+  .status .source-times{display:contents}
+  body:is([data-view="batches"],[data-view="batches2"]) .status .source-times{display:grid;grid-template-columns:7px minmax(0,1fr);column-gap:8px;align-items:center}
+  #st-metrc{grid-column:2;font-weight:600;font-variant-numeric:tabular-nums}
 
   main{max-width:1600px;margin:0 auto;padding:14px 16px 60px}
   .alert{background:rgba(239,77,86,.1);border:1px solid rgba(239,77,86,.4);color:#ffb4ae;border-radius:10px;padding:10px 12px;margin-bottom:12px}
@@ -1896,8 +1899,11 @@
     </nav>
     <div class="spacer"></div>
     <div class="status">
-      <span class="dot" id="st-dot"></span>
-      <span id="st-text">Loading...</span>
+      <span class="source-times">
+        <span class="dot" id="st-dot"></span>
+        <span id="st-text">Loading...</span>
+        <span id="st-metrc" hidden></span>
+      </span>
       <button class="btn ghost" type="button" data-act="refresh" title="Reload from the sheet">Refresh</button>
       <a class="btn ghost" id="sheet-link" href="#" target="_blank" rel="noopener" hidden>Open sheet</a>
       <button class="btn ghost" type="button" data-act="signout" id="signout-btn">Sign out</button>
@@ -3873,6 +3879,16 @@ const BAT = (() => {
    each is shown, saying the name is used at more than one site. Never a made-up harvest. */
 const HARV = (() => {
   const CHECK_TIMING = 'Metrc checks run hourly except from midnight to 4 AM Pacific.';
+  // The earliest successful cutoff across all harvest lists. A partial sync
+  // can advance synced_at while one facility still has an older cutoff.
+  function through(meta, now = Date.now(), full = false) {
+    const at = Date.parse(meta && meta.covered_to || '');
+    if (!Number.isFinite(at)) return '';
+    const timeZone = 'America/Los_Angeles';
+    const day = n => new Date(n).toLocaleDateString('en-US', { timeZone, month: 'short', day: 'numeric', year: 'numeric' });
+    const time = new Date(at).toLocaleTimeString('en-US', { timeZone, hour: 'numeric', minute: '2-digit' });
+    return (full || day(at) !== day(now) ? day(at) + ', ' : '') + time + ' PT';
+  }
   const SITE = { S: '23RD', F: '25TH', I: '15TH', O: 'OLYMPIC' };   // a harvest row's site letter, as BAT.decode names sites
   const G_PER_LB = 453.59237;
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -3987,7 +4003,7 @@ const HARV = (() => {
         { text: `New batches must first appear in the hourly copy of the Batch Label Sheet. ${CHECK_TIMING}`, tone: 'quiet', print: true }] };
     const sections = entries.map(e => Object.assign(section(e, inp.ctx), { sibs: inp.sibs ? inp.sibs(e) : [] }));
     const notes = entries.length > 1 ? [{ text: `A blend: Metrc lists ${entries.length} source harvests for this batch.`, tone: '' }] : [];
-    if (inp.read) notes.push({ text: `From Metrc, read ${inp.read}.`, tone: 'quiet' });
+    if (inp.read) notes.push({ text: `Metrc harvests through ${inp.read}.`, tone: 'quiet' });
     return { state: 'ok', entries, sections, notes, print: true };
   }
   // the printable report: one page, built from what the page already has; loads nothing (no links, images or scripts).
@@ -4010,9 +4026,9 @@ const HARV = (() => {
       `${(R.sections || []).length ? `<div class="hv-grid${many ? ' many' : ''}">${R.sections.map(card).join('')}</div>` : ''}</section>` +
       (sibs.size ? `<section class="hv-sec"><h2>Other batches on the sheet from ${many ? 'these harvests' : 'this harvest'}</h2><ul class="hv-sib">` +
         [...sibs.values()].map(o => `<li>${esc(o.text)}${many ? ` <small>${esc(o.from.join(', '))}</small>` : ''}</li>`).join('') + '</ul></section>' : '') +
-      `<footer class="hv-ft">${esc([d.read ? `From Metrc, read ${d.read}` : 'From Metrc', d.generated ? `printed ${d.generated}` : '', 'Production Pipeline, Batches'].join(' · '))}</footer></article>`;
+      `<footer class="hv-ft">${esc([d.read ? `Metrc harvests through ${d.read}` : 'From Metrc', d.generated ? `printed ${d.generated}` : '', 'Production Pipeline, Batches'].join(' · '))}</footer></article>`;
   }
-  return { SITE, G_PER_LB, CHECK_TIMING, uid, nameDay, weight, labState, pick, groupKey, section, report, printHTML };
+  return { SITE, G_PER_LB, CHECK_TIMING, through, uid, nameDay, weight, labState, pick, groupKey, section, report, printHTML };
 })();
 /* ===== HARVEST MODEL END ===== */
 
@@ -9696,7 +9712,7 @@ function harvestReport(row) {
     : { state: 'loading', notes: [{ text: 'Reading the Metrc harvest...', tone: 'quiet' }] };
   const ix = hvIndex(), u = HARV.uid(row.metrc_uid), me = ix.rows.get(row) || btHarvSite(row);
   return Object.assign({ siteKey: me.site, siteFrom: me.from }, HARV.report({ uid: u, links: S.hv.links.get(u) || [], byName: S.hv.byName, site: me.site, day: me.day,
-    read: S.hv.meta && S.hv.meta.synced_at ? hvWhen(S.hv.meta.synced_at) : '',
+    read: HARV.through(S.hv.meta, Date.now(), true),
     ctx: { site: me.site, siteFrom: me.from, label: hvSiteLabel, strain: row.strain ? sLabel(PIPE.strainKey(row.strain)) : '', coveredFrom: S.hv.coveredFrom, today: todayISO() },
     sibs: e => { const k = HARV.groupKey(e, me.site);
       const seen = new Set([u]);
@@ -10056,7 +10072,7 @@ function openHarvestPrint(key) {
   const R = f.report, flower = f.fromCode || (!f.site && R.siteKey && R.siteFrom) || '';
   const where = [f.site ? f.site + (f.siteTitle ? ` (${f.siteTitle})` : '') : R.siteKey ? hvSiteLabel(R.siteKey) : '', f.room ? 'room ' + f.room : ''].filter(Boolean).join(', ');
   const doc = HARV.printHTML({ title: f.strain, code: f.code, kind: f.kind, uid: f.uid, where: where + (where && flower ? ` (flower batch ${flower})` : ''),
-    report: f.report, steps, generated: hvWhen(Date.now()), read: S.hv && S.hv.meta && S.hv.meta.synced_at ? hvWhen(S.hv.meta.synced_at) : '' });
+    report: f.report, steps, generated: hvWhen(Date.now()), read: HARV.through(S.hv && S.hv.meta, Date.now(), true) });
   const el = $('hv-print');
   el.innerHTML = `<div class="hv-bar"><b>Harvest report</b><button type="button" class="btn pri" data-act="hv-print">Print / Save as PDF</button>` +
     `<button type="button" class="btn" data-act="hv-close">Close</button></div><div class="hv-paper">${doc}</div>`;
@@ -13530,7 +13546,7 @@ async function b2LoadMetrc(quiet) {
   b2HvLoading = true;
   let fresh = false;
   try {
-    const m = await sb.from('pipeline_harvests_meta').select('changed_at').maybeSingle();
+    const m = await sb.from('pipeline_harvests_meta').select('changed_at,covered_to').maybeSingle();
     if (m.error) throw m.error;
     const changed = (m.data && m.data.changed_at) || '', forced = !quiet && Date.now() - (B2.hvAt || 0) > HV_FORCE_MS;
     if (!H || forced || H.changed !== changed || from < H.from || to > H.to) {
@@ -13552,11 +13568,13 @@ async function b2LoadMetrc(quiet) {
       // the lineage's last read failed: try it again on each poll (one small read), not only when the harvests change
       try { H.links = await b2ReadLinks(); B2.linksErr = ''; fresh = true; } catch (e) { B2.linksErr = e.message || String(e); }
     }
+    B2.hv.meta = m.data || {};
     B2.hvErr = '';
   } catch (e) {
     const msg = e.message || String(e);
     B2.hvErr = /does not exist|schema cache|relation/i.test(msg) ? "the harvest tables aren't set up on the server yet" : msg;   // a failed re-read keeps the rows already shown
   } finally { b2HvLoading = false; B2.hvAt = Date.now(); }
+  if (S.view === 'batches2') renderHarvestStatus();
   if (S.view === 'batches2' && (fresh || B2.hvErr !== err || B2.linksErr !== lerr)) render();
 }
 // the Metrc lineage of every batch tag (pipeline_batch_harvests: the harvests a package came from, about 200 rows), for
@@ -16019,7 +16037,17 @@ function renderGoHome() {
   if (away) btn.innerHTML = away < 0 ? `${word} <span aria-hidden="true">›</span>` : `<span aria-hidden="true">‹</span> ${word}`;
   btn.setAttribute('aria-label', month ? 'Back to this month' : 'Back to this week');
 }
+function renderHarvestStatus() {
+  const el = $('st-metrc'), src = S.view === 'batches2' ? B2 : S.view === 'batches' ? S : null;
+  el.hidden = !sb || !src;
+  if (el.hidden) return;
+  const through = HARV.through(src.hv && src.hv.meta);
+  el.textContent = through ? 'Metrc harvests through ' + through + (src.hvErr ? ' · Refresh failed' : '')
+    : !src.hv && !src.hvErr && !S.batErr ? 'Loading Metrc harvest time…' : 'Metrc harvest time unavailable';
+  el.title = 'Last complete harvest check across all sites. ' + HARV.CHECK_TIMING;
+}
 function renderStatus() {
+  renderHarvestStatus();
   const dot = $('st-dot'), t = $('st-text'), sup = S.view === 'supplies';
   if (S.wb) $('sheet-link').href = `https://docs.google.com/spreadsheets/d/${S.wb}/edit#gid=${sup ? SUP_TABS[0].gid : S.view === 'batches' ? BAT_GID : GID}`;
   // the Batch Label Sheet is a tab of this workbook (since Nov 11); the Delivery/Visit schedule is the BA app's, not this workbook
@@ -16289,6 +16317,7 @@ async function loadHarvests(quiet) {
     S.hvErr = /does not exist|schema cache|relation/i.test(msg) ? "the harvest tables aren't set up on the server yet" : msg;
     fresh = !S.hv;   // a failed re-read keeps the harvests already shown
   } finally { hvLoading = false; S.hvAt = Date.now(); }
+  if (S.view === 'batches') renderHarvestStatus();
   if (fresh && S.view === 'batches') render();
 }
 // the task tracker (labor-calculator.html) logs what the crew did each day in packaging_tasks, which any

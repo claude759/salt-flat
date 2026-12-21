@@ -1716,6 +1716,13 @@ if (realPipe) {
 // sections, the weights, the cases with nothing to show, and the printable report (made-up licenses and harvests)
 {
   assert.deepEqual(HARV.SITE, BAT.SITE, "a harvest's site letter means what a batch code's does");
+  const checked = { covered_to: '2026-12-21T16:05:00Z', synced_at: '2026-12-21T17:05:01Z', changed_at: '2026-12-20T22:20:00Z' };
+  const clock = Date.parse('2026-12-21T17:07:00Z');
+  assert.equal(HARV.through(checked, clock), '8:05 AM PT', 'use the successful cutoff even when a later job saved partial progress');
+  assert.equal(HARV.through(checked, clock, true), 'Dec 21, 2026, 8:05 AM PT', 'the printed timestamp always includes the day');
+  assert.equal(HARV.through({ covered_to: '2026-12-21T07:05:00Z' }, clock), 'Dec 20, 2026, 11:05 PM PT', 'show the prior Pacific day during the overnight pause');
+  assert.equal(HARV.through({ covered_to: '2026-06-01T16:05:00Z' }, Date.parse('2026-06-01T17:05Z')), '9:05 AM PT', 'observe daylight time');
+  for (const covered_to of [undefined, null, 'bad time']) assert.equal(HARV.through({ ...checked, covered_to }, clock), '');
   const hv = (license, site, name, x = {}) => Object.assign({ license, site, name, room: name.split('-')[0], strain_code: name.split('-')[1], strain: null,
     start_date: HARV.nameDay(name), finished_date: null, archived_date: null, plant_count: 62, wet_weight: 51110, packaged_weight: 7013.1847, waste_weight: 0,
     current_weight: 44096.8153, unit: 'Grams', package_count: 2, lab_state: 'NotSubmitted', harvest_type: 'WholePlant', drying_location: 'Dry Room', on_hold: false }, x);
@@ -1789,7 +1796,7 @@ if (realPipe) {
   const R = HARV.report({ uid: ' 1a40x ', links: [{ name: NAME, license: 'LIC-S' }, { name: 'F1-2554-07252026', license: null }], byName: idx(sA, fA), site: '23RD',
     ctx: ctx('23RD'), read: 'Nov 13, 2026, 5:15 PM', sibs: x => x.state === 'found' ? [{ uid: '1A40Y', text: 'Antidote · 1g pre-roll · A-102926-1 · …000Y' }] : [] });
   assert.deepEqual([R.state, R.print, R.sections.map(x => [x.name, x.state, x.sibs.length])], ['ok', true, [['F1-2554-07252026', 'unread', 0], [NAME, 'found', 1]]]);
-  assert.deepEqual(R.notes.map(n => n.text), ['A blend: Metrc lists 2 source harvests for this batch.', 'From Metrc, read Nov 13, 2026, 5:15 PM.']);
+  assert.deepEqual(R.notes.map(n => n.text), ['A blend: Metrc lists 2 source harvests for this batch.', 'Metrc harvests through Nov 13, 2026, 5:15 PM.']);
   // 7b. a blend mixes sites by design: the batch's site (and its mismatch flag) holds only for the part harvested on the
   // batch's own day; the other parts go by the linked license, else their only harvest (no warning), else every candidate
   const T1 = 'F1-2424-07252026', T2 = 'FB-2424-07192026', T3 = 'F2-2424-09132026';
@@ -1831,19 +1838,59 @@ if (realPipe) {
     generated: 'Nov 13, 2026, 5:20 PM', read: 'Nov 13, 2026, 5:15 PM' });
   assert.ok(doc.includes('Antidote &lt;b&gt;') && !doc.includes('Antidote <b>'), 'the report escapes what it shows');
   ['Metrc harvest report', 'F2-102926-A-S', 'Metrc tag 1A40X', 'Source harvests (2)', NAME, 'F1-2554-07252026', '112.7 lb', '51,110 g', 'Not read from Metrc yet',
-    'Other batches on the sheet from these harvests', 'A-102926-1', 'From Metrc, read Nov 13, 2026, 5:15 PM', 'printed Nov 13, 2026, 5:20 PM', '≈ Nov 18 expected', 'planned', 'passed']
+    'Other batches on the sheet from these harvests', 'A-102926-1', 'Metrc harvests through Nov 13, 2026, 5:15 PM', 'printed Nov 13, 2026, 5:20 PM', '≈ Nov 18 expected', 'planned', 'passed']
     .forEach(t => assert.ok(doc.includes(t), `the report shows ${t}`));
   assert.ok(!/https?:|@|<script|<img|<link|<iframe|\bsrc=|\bhref=|url\(/i.test(doc), 'the report loads nothing, links nowhere and carries no e-mail address');
   const docNone = HARV.printHTML({ title: 'Potion', report: none, steps: [] });
   assert.ok(docNone.includes('Source harvest') && docNone.includes('No Metrc harvest is linked to this batch yet.') && !docNone.includes('hv-grid'));
   assert.ok(docNone.includes('hourly copy of the Batch Label Sheet') && docNone.includes(checkTiming),
     'the printed report explains the sheet delay and the overnight pause');
-  assert.ok(!HARV.printHTML({ title: 'P', report: R, steps: [] }).includes('From Metrc, read Nov 13, 2026, 5:15 PM.</p>'), 'other quiet notes stay off paper');
+  assert.ok(!HARV.printHTML({ title: 'P', report: R, steps: [] }).includes('Metrc harvests through Nov 13, 2026, 5:15 PM.</p>'), 'other quiet notes stay off paper');
   // the page side: read only when signed in, only the harvests linked to the sheet's batches, again only when the job changed something
   const fnSrc = name => { const i = html.indexOf(`function ${name}(`); assert.ok(i >= 0, name); return html.slice(i, html.indexOf('\n}\n', i)); };
   assert.ok(fnSrc('b2MetrcHTML').includes('HARV.CHECK_TIMING') && HARV.CHECK_TIMING === checkTiming,
     'Batch V2 uses the same Metrc schedule as the Harvest card');
   const lh = fnSrc('loadHarvests');
+  // Exercise both real poll functions with only the one-row meta response. No harvests changed.
+  {
+    let failed = false;
+    const el = {}, reads = [], row = { ...checked };
+    const db = { from: table => ({ select: cols => ({ maybeSingle: async () => {
+      reads.push([table, cols]);
+      return failed ? { error: new Error('offline') } : { data: { ...row } };
+    } }) }) };
+    const S = { view: 'batches', bat: { rows: [] }, hv: { changed: row.changed_at, links: new Map() } };
+    const B2 = { M: { from: '2026-12-01', to: '2026-12-30' }, hvErr: '', linksErr: '',
+      hv: { changed: row.changed_at, links: new Map(), from: '2026-11-01', to: '2026-12-31' } };
+    const make = new Function('HARV', 'PIPE', 'S', 'B2', 'sb', '$', `
+      let hvLoading = false, b2HvLoading = false;
+      function render() {}
+      ${fnSrc('renderHarvestStatus')}}
+      async ${lh}}
+      async ${fnSrc('b2LoadMetrc')}}
+      return { loadHarvests, b2LoadMetrc, renderHarvestStatus };
+    `);
+    const jobs = make(HARV, PIPE, S, B2, db, () => el);
+    for (const [view, poll] of [['batches', jobs.loadHarvests], ['batches2', jobs.b2LoadMetrc]]) {
+      S.view = view;
+      row.covered_to = checked.covered_to;
+      await poll(true);
+      assert.equal(el.hidden, false);
+      assert.match(el.textContent, /^Metrc harvests through .*8:05 AM PT$/);
+      row.covered_to = '2026-12-21T17:05:00Z';
+      await poll(true);
+      assert.match(el.textContent, /9:05 AM PT$/, 'a successful unchanged check advances the time');
+      failed = true;
+      await poll(true);
+      assert.match(el.textContent, /9:05 AM PT · Refresh failed$/, 'a failed poll retains the last confirmed time');
+      failed = false;
+    }
+    assert.equal(reads.length, 6);
+    assert.ok(reads.every(([table, cols]) => table === 'pipeline_harvests_meta' && cols.includes('covered_to')));
+    make(HARV, PIPE, S, B2, null, () => el).renderHarvestStatus();
+    assert.ok(el.hidden, 'signed out');
+    S.view = 'week'; jobs.renderHarvestStatus(); assert.ok(el.hidden, 'the sheet status stays independent');
+  }
   assert.ok(/if \(hvLoading \|\| !sb \|\| !S\.bat\) return;/.test(lh), 'harvests are read with the signed-in client, once the batches are in');
   assert.ok(lh.includes("H.changed !== (meta.changed_at || '')") && lh.includes(".in('name', part)") && lh.includes('S.bat.rows.forEach(r => (links.get('), 'only linked harvests, reloaded when the job changes them');
   // a not-quiet read right after the last one (the first open's loadBatches finishing after render() started a quiet

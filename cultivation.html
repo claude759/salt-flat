@@ -240,8 +240,23 @@
   @media (max-width:640px){ .seg.topnav{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none} .seg.topnav::-webkit-scrollbar{display:none} .seg.topnav>button{flex:0 0 auto} }
   .seg button{background:none;border:0;padding:5px 10px;cursor:pointer;color:var(--muted)}
   .seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--text)}
-  #fresh{font-size:12px;color:var(--muted)}
-  #fresh.stale{color:var(--amber)}
+  #fresh{display:grid;grid-template-columns:auto auto;align-items:center;gap:1px 9px;padding:4px 9px;font-size:12px;text-align:left;font-variant-numeric:tabular-nums}
+  #fresh span{font-size:11px;color:var(--muted);white-space:nowrap}
+  #fresh b{grid-column:1;white-space:nowrap}
+  #fresh::after{content:"";grid-column:2;grid-row:1/3;width:6px;height:6px;border:solid var(--accent);border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+  #fresh.stale,#fresh.stale span,#metrc-checks .stale{color:var(--amber)}
+  #fresh.stale{border-color:var(--amber)}
+  #metrc-checks{width:min(460px,94vw)}
+  #metrc-checks header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  #metrc-checks h2{margin:0}
+  #metrc-checks table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+  #metrc-checks th,#metrc-checks td{text-align:right;padding:10px 0;border-bottom:1px solid var(--line)}
+  #metrc-checks th:first-child{text-align:left}
+  #metrc-checks thead th{padding-top:0;color:var(--muted);font-size:12px}
+  #metrc-checks time{white-space:nowrap;font-weight:600}
+  #metrc-checks tr.current th{color:var(--accent)}
+  #metrc-checks .metrc-hours{margin:14px 0 0}
+  #metrc-checks p:empty{display:none}
 
   main{max-width:1500px;margin:0 auto;padding:16px}
   .gate{max-width:420px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;text-align:center;box-shadow:var(--shadow)}
@@ -2292,7 +2307,7 @@
     <span class="seg topnav" id="topnav" role="group" aria-label="Pages" hidden><button type="button" data-pg="overview">Overview</button><button type="button" data-pg="schedule">Schedule</button><button type="button" data-pg="notes">Notes</button><button type="button" data-pg="photos">Photos</button><button type="button" data-pg="strains">Strains</button><button type="button" data-pg="trims">Trim Yields</button><button type="button" data-pg="alerts">Alerts<b class="anum" id="anum" hidden></b></button><button type="button" data-pg="timesheets" hidden>Timesheets</button><button type="button" data-pg="people" hidden>People</button></span>
     <div class="grow"></div>
     <span class="seg gview" id="gview" role="group" aria-label="Grower view" hidden></span>
-    <span id="fresh" aria-live="polite"></span>
+    <button id="fresh" type="button" class="btn" aria-haspopup="dialog" aria-controls="metrc-checks" hidden></button>
     <button class="btn ghost" id="refresh" type="button" hidden>Refresh</button>
     <div class="seg" role="group" aria-label="Look"><button type="button" data-look="light">Light</button><button type="button" data-look="dark">Dark</button></div>
     <button class="btn ghost" id="signout" type="button" hidden>Sign out</button>
@@ -2322,6 +2337,18 @@
   <section id="view-room" hidden></section>
 </main>
 <div id="pop" hidden role="dialog" aria-label="Details"></div>
+<dialog id="metrc-checks" class="sc-review" aria-labelledby="metrc-title">
+  <header><div><h2 id="metrc-title">Last Metrc checks</h2><small>Successful reads · Pacific time</small></div>
+    <button type="button" class="btn" id="metrc-close" autofocus>Close</button></header>
+  <section>
+    <table aria-label="Last Metrc check by facility, Pacific time">
+      <thead><tr><th scope="col">Facility</th><th scope="col">Flower</th><th scope="col">Veg</th></tr></thead>
+      <tbody id="metrc-rows"></tbody>
+    </table>
+    <p id="metrc-info" aria-live="polite"></p>
+    <p class="metrc-hours">Each site checks hourly from 4 AM to midnight. Refresh reloads saved data without contacting Metrc.</p>
+  </section>
+</dialog>
 <dialog id="score-dialog" class="sc" aria-labelledby="sc-title"></dialog>
 <dialog id="ev-dialog" class="ev" aria-labelledby="ev-title"></dialog>
 <dialog class="sc-review" id="fixture-dialog" aria-labelledby="fixture-title"></dialog>
@@ -6878,7 +6905,9 @@ function setLook(v) {
 /* ----- data ----- */
 // Reads name their columns (egress). only: the tables a save changed (else everything). Metrc's rows are read again
 // only when the job changed them since the last read (cult_metrc_meta.changed_at), or on Refresh (force).
+S.checkTimes = { flower: null, veg: null };
 const READS = {
+  vegMeta: () => sb.from('cult_metrc_veg_meta').select('license,synced_at,note'),
   rooms: () => sb.from('cult_rooms').select('id,site,name,license,metrc_location,harvest_day,turnover_days,flip_date,env,tasks,veg_tasks,lights,layout,layout_source,notes,active,fixture_counts,updated_at').order('sort'),
   zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updated_at,updated_by'),
   codes: () => sb.from('cult_strain_codes').select('license,code,name,source'),
@@ -6921,8 +6950,8 @@ async function loadAll(quiet, only, force) {
   }
   if (bad) {
     if (!quiet) throw new Error(/does not exist|schema cache|relation/i.test(bad.error.message) ? "The cultivation tables aren't on the server yet. Ask Gianni." : "Couldn't reach the database. Check your connection and refresh.");
+    S.checkTimes.roomsFailed = true;
     setFresh();
-    if (S.loadedAt) { $('fresh').textContent = "Couldn't read the rooms again: showing the last copy. Press Refresh."; $('fresh').className = 'stale'; }
     return false;
   }
   // the rooms switched on have pages; the Overview also lists the other rooms of their sites (Gianni, 2026-11-25: "Show
@@ -6930,7 +6959,11 @@ async function loadAll(quiet, only, force) {
   if (got.rooms) { const all = got.rooms.data || []; S.allRooms = all; S.rooms = all.filter(r => r.active !== false); S.ovAll = all.filter(r => S.rooms.some(x => x.site === r.site)); }
   if (got.zones) S.zones = got.zones.data || [];
   if (got.codes) { S.codeRows = got.codes.data || []; S.codes = Object.fromEntries(S.codeRows.map(x => [`${x.license}|${x.code}`, x])); }
-  if (got.meta) S.meta = got.meta.data || [];
+  if (got.meta) {
+    S.meta = got.meta.data || [];
+    S.checkTimes.flower = S.meta;
+    S.checkTimes.roomsFailed = false;
+  }
   if (got.done) S.done = got.done.data || [];
   if (got.oneoffs) S.oneoffs = got.oneoffs.data || [];
   if (got.runoff) S.runoff = got.runoff.data || [];
@@ -6939,26 +6972,85 @@ async function loadAll(quiet, only, force) {
   setFresh();
   return true;
 }
-function setFresh() {
-  const el = $('fresh');
-  const synced = S.meta.map(m => Date.parse(m.synced_at)).filter(isFinite);
-  if (!synced.length) { el.textContent = S.loadedAt ? 'Metrc: not read yet' : ''; el.className = S.loadedAt ? 'stale' : ''; el.title = ''; return; }
-  const now = Date.now(), oldest = Math.min(...synced), newest = Math.max(...synced);
-  const age = t => Math.max(1, Math.round((now - t) / 60000));
-  const first = age(newest), last = age(oldest);
-  const label = m => m < 120 ? m + ' min' : Math.round(m / 60) + ' h';
-  const range = label(first) === label(last) ? label(last) : (last < 120 ? first : label(first)) + '–' + label(last);
-  el.textContent = 'Metrc ' + range + ' ago';
-  el.className = now - oldest > 7 * 36e5 ? 'stale' : '';
-  const schedule = { S: ':00', F: ':15', I: ':30', O: ':45' };
-  const details = S.meta.map(m => {
-    const id = (S.allRooms || S.rooms).find(r => r.license === m.license)?.site;
-    const site = schedule[id] ? siteName(id) + ' (' + schedule[id] + ')' : m.license;
-    const time = m.synced_at ? new Date(m.synced_at).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never';
-    return site + ' · ' + time + (m.note ? ' (' + m.note + ')' : '');
-  });
-  el.title = ['Each site checks hourly from 4 AM to midnight Pacific.', ...details].join('\n');
+// Display actual site reads, never the browser's load time or a record's last edit.
+// Status-only reads stay separate from the plant data used for decisions and alerts.
+const checkClock = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
+const checkDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' });
+function metrcChecks(rooms, flower, veg, focus, kind, now) {
+  const slots = { S: ':00', F: ':15', I: ':30', O: ':45' };
+  const today = CM.todayLA(new Date(now));
+  const stamp = (list, license) => {
+    const m = list?.find(x => x.license === license);
+    const at = Date.parse(m?.synced_at || '');
+    if (!Number.isFinite(at) || at > now + 60000) return { label: list ? 'No check' : 'Unavailable', warn: !!list };
+    const day = CM.todayLA(new Date(at));
+    const date = day === today ? '' : checkDate.format(at) + (day.slice(0,4) === today.slice(0,4) ? '' : ', ' + day.slice(0,4));
+    const clock = checkClock.format(at);
+    const minutes = Math.max(0, Math.floor((now - at) / 60000));
+    const partial = /ran out before|refused part of|still has .* to read/i.test(m.note || '');
+    const age = partial ? 'Partial' : minutes < 1 ? 'Just now' : minutes < 120 ? minutes + ' min ago' :
+      minutes < 1440 ? Math.floor(minutes / 60) + ' hr ago' : Math.floor(minutes / 1440) + ' d ago';
+    return { at, clock, date, label: (date ? date + ' ' : '') + clock, age, note: m.note, warn: partial || now - at > 7 * 36e5 };
+  };
+  const rows = [];
+  for (const site of Object.keys(slots)) {
+    const room = rooms.find(r => r.site === site && r.license);
+    if (!room) continue;
+    rows.push({ site, name: siteName(site), slot: slots[site], flower: stamp(flower, room.license), veg: stamp(veg, room.license) });
+  }
+  const targets = rows.some(r => r.site === focus) ? rows.filter(r => r.site === focus) : rows;
+  const checks = targets.flatMap(r => (kind ? [r[kind]] : [r.flower, r.veg]).map(x => ({ ...x, name: r.name })));
+  const latest = checks.filter(x => x.at).sort((a, b) => b.at - a.at)[0];
+  return { rows, latest, warn: checks.some(x => x.warn) || !latest };
 }
+function setFresh() {
+  const el = $('fresh'), dlg = $('metrc-checks');
+  el.hidden = !S.loadedAt || !S.rooms.length || !!S.me?.evalOnly;
+  if (el.hidden) { if (dlg.open) dlg.close(); return; }
+  const hunt = S.strainsPg && genPg().hunt;
+  const overview = ovOn();
+  const site = S.rooms.find(r => r.id === S.room)?.site || S.veg ||
+    (S.strainsPg && (hunt ? S.gen.hunts?.find(h => h.id === hunt)?.site : S.gen.site)) || (overview && S.ovf);
+  const kind = S.room ? 'flower' : S.veg || (overview && S.ovf === 'veg') ? 'veg' : null;
+  const info = S.checkTimes;
+  const { rows, latest, warn } = metrcChecks(S.rooms, info.flower, info.veg, site, kind, Date.now());
+  const label = latest ? 'Metrc · ' + latest.name : 'Metrc';
+  const time = latest ? latest.label + ' PT' : 'No check yet';
+  const problem = info.roomsFailed ? 'Room refresh failed. Showing the last saved copy.' :
+    info.failed ? 'Check times could not be refreshed. Showing the last saved times.' :
+    info.vegFailed && kind !== 'flower' ? 'Veg refresh failed. Showing the last saved copy.' : '';
+  el.className = 'btn' + (warn || problem ? ' stale' : '');
+  el.innerHTML = '<span>' + esc(problem ? 'Metrc · Refresh failed' : label) + '</span><b>' + esc(time) + '</b>';
+  el.setAttribute('aria-label', [label, 'Last check ' + time, problem, 'View checks by facility'].filter(Boolean).join('. '));
+  el.title = [problem, 'Last Metrc checks · Pacific time', ...rows.map(r =>
+    r.name + ' (' + r.slot + ') · Flower ' + r.flower.label + ' · Veg ' + r.veg.label)].filter(Boolean).join('\n');
+  if (!dlg.open) return;
+  const cell = c => '<td' + (c.warn ? ' class="stale"' : '') + '>' + (c.at ?
+    '<time datetime="' + new Date(c.at).toISOString() + '">' + esc(c.clock) + '</time><small>' +
+      esc([c.date, c.age].filter(Boolean).join(' · ')) + '</small>' : esc(c.label)) + '</td>';
+  $('metrc-rows').innerHTML = rows.map(r => '<tr' + (r.site === site ? ' class="current"' : '') +
+    '><th scope="row">' + esc(r.name) + '<small>Hourly at ' + r.slot + '</small></th>' +
+    cell(r.flower) + cell(r.veg) + '</tr>').join('');
+  const msg = $('metrc-info');
+  msg.className = problem ? 'stale' : '';
+  msg.textContent = info.busy ? 'Checking saved times…' : [problem, ...rows.flatMap(r => ['flower', 'veg'].map(k =>
+    r[k].note && r.name + ' ' + k + ' · ' + r[k].note))].filter(Boolean).join(' ');
+}
+$('fresh').addEventListener('click', async () => {
+  const info = S.checkTimes;
+  $('metrc-checks').showModal();
+  if (info.busy) return setFresh();
+  info.busy = true;
+  setFresh();
+  try {
+    const [flower, veg] = await Promise.all([READS.meta(), READS.vegMeta()]);
+    info.failed = !!(flower.error || veg.error);
+    if (!flower.error) info.flower = flower.data || [];
+    if (!veg.error) info.veg = veg.data || [];
+  } catch { info.failed = true; }
+  finally { info.busy = false; setFresh(); }
+});
+$('metrc-close').addEventListener('click', () => $('metrc-checks').close());
 /* ----- Growlink: the open room's live readings. The job on Gianni's Mac reads Growlink (read only) every 5 minutes into
    cult_growlink_now / _log / _meta; the page reads the open room's row, its log since the last read and the job's last
    run, every 5 minutes while the room is open and the page is visible. ----- */
@@ -7656,6 +7748,7 @@ function render() {
   if (ts) requestAnimationFrame(tsFit);   // after the top bar is drawn again below
   ckSubscribe();
   ntSubscribe();
+  if (!ovOn() && !strains) setFresh();
   topNav();
   $('home').title = 'Overview';
   document.title = one ? `${one.name} · Cultivation` : vsite ? `${vsite.name} Veg · Cultivation` : trims ? 'Trim Yields · Cultivation' : alerts ? 'Alerts · Cultivation' : check ? 'Checklists · Cultivation' : people ? 'People · Cultivation' : notes ? 'Notes · Cultivation' : photos ? 'Photos · Cultivation' : strains ? 'Strains · Cultivation' : ts ? 'Timesheets · Cultivation' : S.schedule ? 'Schedule · Cultivation' : 'Overview · Cultivation';
@@ -7829,6 +7922,7 @@ function renderRooms() {
   const groups = ovShown(today), views = groups.flatMap(g => g.rooms), veg = S.ovf === 'veg';
   const ovfs = OVF.filter(([k]) => k === 'all' || k === 'veg' || (S.allRooms || S.rooms).some(r => r.site === k));
   if (!ovfs.some(([k]) => k === S.ovf)) S.ovf = 'all';   // a facility kept on the device that isn't theirs (now)
+  setFresh();
   const seg = `<span class="seg ovf" role="group" aria-label="Show">${ovfs.map(([k, l]) => `<button type="button" data-ovf="${k}" aria-pressed="${S.ovf === k}">${esc(l)}</button>`).join('')}</span>`;
   const sub = veg ? `Veg · ${groups.length} ${groups.length === 1 ? 'facility' : 'facilities'}` : `${views.length} room${views.length === 1 ? '' : 's'}`;
   let h = `<div class="rhead"><div><h1>Overview</h1><div class="sub">${esc(`${sub} · ${CM.wday(today)}`)}</div></div><span class="grow"></span>${seg}</div>`;
@@ -8224,11 +8318,14 @@ async function ovVegLoad(force) {
   if (!sb || G.busy || (!force && G.rows && Date.now() - G.at < 10 * 60e3) || (!force && G.err && Date.now() - G.at < 60e3)) return;
   G.busy = true;
   const res = await Promise.all([sb.from('cult_metrc_veg').select('license,location,kind,strain,planted,count').limit(5000),
-    sb.from('cult_metrc_veg_meta').select('license,synced_at,note')]).catch(e => [{ error: { message: String(e && e.message || e) } }]);
+    READS.vegMeta()]).catch(e => [{ error: { message: String(e && e.message || e) } }]);
   G.busy = false; G.at = Date.now();
   const bad = res.find(x => !x || x.error);
   if (bad) G.err = /does not exist|schema cache|relation/i.test(bad.error ? bad.error.message : '') ? 'none' : 'read';
   else { G.err = null; G.rows = res[0].data || []; G.meta = res[1].data || []; }
+  S.checkTimes.vegFailed = !!bad;
+  if (!bad) S.checkTimes.veg = G.meta;
+  setFresh();
   if (S.veg && !S.room) { const v = SITES.find(x => x.id === S.veg); if (v && !formOpen()) renderVeg(v); }
   else if (S.strainsPg && !S.room) genSoon();
   else if (!S.room && !S.trims && S.ovf === 'veg') { if (!formOpen()) render(); }
@@ -17970,6 +18067,7 @@ function renderStrains() {
   const el = $('view-room'), today = CM.todayLA(), pg = genPg(), pk = pg.hunt ? `h${pg.hunt}` : pg.calendar ? 'calendar' : pg.hunts ? 'hunts' : 'strains';
   genLoad(); ovVegLoad();
   if (S.gen.site && !genSites().some(x => x.id === S.gen.site)) S.gen.site = '';   // a facility no longer theirs
+  setFresh();
   if (S.gen.pk !== pk) { S.gen.pk = pk; window.scrollTo(0, 0); }   // another of its pages: from the top
   if (pg.hunt) {
     el.innerHTML = huntPageHTML(pg.hunt, today);
@@ -19963,7 +20061,10 @@ document.addEventListener('pointermove', e => {
 // back to a tab left in the background: Growlink's readings at once, if the last read is over 5 minutes old
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible' && S.loadedAt && S.room && Date.now() - S.gl.at > 5 * 60e3 && await loadGrowlink(S.room)) glRefresh();
-  if (document.visibilityState === 'visible' && S.loadedAt && !S.room) ovGlLoad();
+  if (document.visibilityState === 'visible' && S.loadedAt) {
+    setFresh();
+    if (!S.room) ovGlLoad();
+  }
 });
 window.addEventListener('resize', (() => { let t = 0, w = window.innerWidth; return () => { clearTimeout(t); t = setTimeout(() => { if (window.innerWidth === w) return; w = window.innerWidth; if (S.loadedAt && S.room && !formOpen()) renderRoom(S.rooms.find(r => r.id === S.room)); }, 250); }; })());
 

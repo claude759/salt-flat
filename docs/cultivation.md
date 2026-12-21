@@ -135,8 +135,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Each hour starts with 23rd St, followed by 25th St at :15, 15th St at :30 and Olympic at :45.
   Keep plant, veg and trace reads on the same site even if a job has to wait. Keep the other
   sites' timestamps intact. Each site resumes from its previous Metrc window after the overnight pause.
-  The header shows the range of read ages and lists each site's time on hover. The Refresh button
-  still reloads the database copy. Distro Pipeline checks for harvest updates hourly during the same hours.
+  Distro Pipeline checks for harvest updates hourly during the same hours.
+- **Last Metrc checks (2026-12-21).** The button beside Refresh shows the facility and latest successful
+  check in Pacific time. Follow the selected facility, room or hunt. Show the date for earlier days.
+  Open the button to see flower and veg times separately for each facility the viewer can access,
+  along with the hourly schedule and any delays. Use the two Metrc tables' `synced_at` values even
+  when no plants changed. Read only the saved timestamps and notes when opening the panel.
+  Keep status reads separate from the data used by alerts. Refresh still reloads the database copy.
 
 - **Evaluations and rerun follow-ups (2026-12-15).** On the reviewer screen, show ready samples,
   scores that need a decision, finished decisions and other samples. Use a recorded harvest on

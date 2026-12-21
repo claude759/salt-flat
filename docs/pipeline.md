@@ -112,6 +112,10 @@ launch. The check fails if one of the three pieces is missing.
 - **Metrc timing (2026-12-21).** Schedule Pipeline's Metrc harvest, package and lab manifest checks
   hourly, with a pause from midnight to 4 AM Pacific. The hourly sheet and COA email imports continue
   overnight. Use `HARV.CHECK_TIMING` on the Harvest card, its printed report and Batch V2.
+  Signed-in Batches and Batch V2 show “Metrc harvests through” below the sheet status, even on phones.
+  The Pacific time comes from `pipeline_harvests_meta.covered_to`, the latest point covered across all
+  harvest lists. A partial job can advance `synced_at` while a site lags. Refresh the time on the existing
+  metadata poll even when `changed_at` stays the same. The Harvest card and printout use the same cutoff.
 - **New batch timing.** A new batch can appear on the live sheet before the hourly copy reaches
   `pipeline_batches`. The harvest job uses that copy for Metrc lookups. Explain both steps without
   promising a match within an hour.
