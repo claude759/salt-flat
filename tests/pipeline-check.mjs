@@ -1783,7 +1783,8 @@ if (realPipe) {
   assert.deepEqual([s.sub, s.tag, s.notes[0].text], ['', 'Not read from Metrc yet', 'Not read from Metrc yet (older harvests are still being read; check back tomorrow).']);
   assert.deepEqual(s.lines, [['Harvested', 'May 6', 'from the harvest name']]);
   [e] = HARV.pick([{ name: 'F2-2501-11092026', license: null }], idx(sA), '23RD');
-  assert.match(HARV.section(e, ctx('23RD')).notes[0].text, /every 3 hours/);
+  const checkTiming = 'Metrc checks run hourly except from midnight to 4 AM Pacific.';
+  assert.equal(HARV.section(e, ctx('23RD')).notes[0].text, 'Not read from Metrc yet. ' + checkTiming);
   // 7. a blend: one section per source harvest, oldest first, and says it is a blend
   const R = HARV.report({ uid: ' 1a40x ', links: [{ name: NAME, license: 'LIC-S' }, { name: 'F1-2554-07252026', license: null }], byName: idx(sA, fA), site: '23RD',
     ctx: ctx('23RD'), read: 'Nov 13, 2026, 5:15 PM', sibs: x => x.state === 'found' ? [{ uid: '1A40Y', text: 'Antidote · 1g pre-roll · A-102926-1 · …000Y' }] : [] });
@@ -1812,7 +1813,7 @@ if (realPipe) {
   // an unread blend part not held to the batch's site keys on its license alone
   assert.equal(HARV.groupKey(HARV.pick([{ name: 'Z-1-01012026' }, { name: 'Z-2-01022026' }], new Map(), '23RD', '2026-03-03')[0], '23RD'), 'n:?|Z-1-01012026');
   // 8. no link at all (a vape from another maker, a batch the job hasn't looked up yet), and no tag: said, never guessed.
-  // "None linked yet", never "Metrc has none": a batch new to the sheet reaches the job in up to about 4 hours
+  // A new batch on the live sheet might still be waiting for the hourly sheet copy or its first Metrc check.
   const none = HARV.report({ uid: '1A40X', links: [], byName: idx(sA), site: '23RD', ctx: ctx('23RD') });
   assert.deepEqual([none.state, none.print, none.sections.length, none.notes[0].text], ['none', true, 0, 'No Metrc harvest is linked to this batch yet.']);
   assert.ok(!/Metrc names no harvest/.test(JSON.stringify(none)));
@@ -1835,10 +1836,13 @@ if (realPipe) {
   assert.ok(!/https?:|@|<script|<img|<link|<iframe|\bsrc=|\bhref=|url\(/i.test(doc), 'the report loads nothing, links nowhere and carries no e-mail address');
   const docNone = HARV.printHTML({ title: 'Potion', report: none, steps: [] });
   assert.ok(docNone.includes('Source harvest') && docNone.includes('No Metrc harvest is linked to this batch yet.') && !docNone.includes('hv-grid'));
-  assert.ok(docNone.includes('looked up in Metrc within about 3 hours'), "the printed report keeps the hedge for a batch not looked up yet");
+  assert.ok(docNone.includes('hourly copy of the Batch Label Sheet') && docNone.includes(checkTiming),
+    'the printed report explains the sheet delay and the overnight pause');
   assert.ok(!HARV.printHTML({ title: 'P', report: R, steps: [] }).includes('From Metrc, read Nov 13, 2026, 5:15 PM.</p>'), 'other quiet notes stay off paper');
   // the page side: read only when signed in, only the harvests linked to the sheet's batches, again only when the job changed something
   const fnSrc = name => { const i = html.indexOf(`function ${name}(`); assert.ok(i >= 0, name); return html.slice(i, html.indexOf('\n}\n', i)); };
+  assert.ok(fnSrc('b2MetrcHTML').includes('HARV.CHECK_TIMING') && HARV.CHECK_TIMING === checkTiming,
+    'Batch V2 uses the same Metrc schedule as the Harvest card');
   const lh = fnSrc('loadHarvests');
   assert.ok(/if \(hvLoading \|\| !sb \|\| !S\.bat\) return;/.test(lh), 'harvests are read with the signed-in client, once the batches are in');
   assert.ok(lh.includes("H.changed !== (meta.changed_at || '')") && lh.includes(".in('name', part)") && lh.includes('S.bat.rows.forEach(r => (links.get('), 'only linked harvests, reloaded when the job changes them');

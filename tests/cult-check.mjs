@@ -134,6 +134,30 @@ ok(!/\.(?:insert|update|upsert|delete)\(/.test(html), 'the page never writes a t
 for (const f of ['cult_task_mark', 'cult_zones_set', 'cult_room_set', 'cult_strain_code_set']) ok(html.includes(`sb.rpc('${f}'`), `the page saves through ${f}`);
 ok(/<section id="view-rooms"/.test(markup) && /<section id="view-room"/.test(markup), 'the page has the rooms and the room views');
 ok(/\.select\('license,location,strain,state,day,plants'\)/.test(html), 'the Metrc read asks only for the columns it uses (egress)');
+{
+  const source = html.slice(html.indexOf('function setFresh() {'), html.indexOf('/* ----- Growlink:', html.indexOf('function setFresh() {')));
+  const el = {}, S = { loadedAt: true, rooms: [{ site: 'S', license: 's' }, { site: 'F', license: 'f' }], meta: [] };
+  const now = Date.parse('2026-12-21T16:50:00Z');
+  const run = new Function('S', '$', 'siteName', 'Date', source + '\nsetFresh();');
+  class Clock extends Date { static now() { return now; } }
+  const refresh = () => run(S, () => el, id => id === 'S' ? '23rd St' : '25th St', Clock);
+  S.meta = [{ license: 's', synced_at: '2026-12-21T16:00:00Z' }, { license: 'f', synced_at: '2026-12-21T16:15:00Z' }];
+  refresh();
+  assert.equal(el.textContent, 'Metrc 35–50 min ago');
+  assert.match(el.title, /23rd St \(:00\).*8:00 AM/);
+  assert.match(el.title, /25th St \(:15\).*8:15 AM/);
+  S.meta[0].synced_at = '2026-12-21T08:00:00Z';
+  refresh();
+  assert.equal(el.className, 'stale');
+  S.meta.shift();
+  refresh();
+  assert.equal(el.textContent, 'Metrc 35 min ago');
+  assert.equal(el.className, '');
+  S.meta = [];
+  refresh();
+  assert.equal(el.title, '');
+  ok(true, 'Metrc shows the range of site ages, Pacific check times and the oldest-site warning');
+}
 ok(/15 \* 60e3/.test(html) && /visibilityState === 'visible'/.test(html), 'the page re-reads at most every 15 minutes, and only while it is on screen');
 
 // ---- the pure model
@@ -4378,7 +4402,7 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     html.includes('cult_hunt_metrc: a => {'),
     "a new run starts from the pheno's own Metrc run; the preview answers the Metrc read");
   ok(/if \(!isFinite\(at\) \|\| Date\.now\(\) - at > 7 \* 3600e3\) x \+= `<p class="warn" style="margin:8px 0 0">\$\{isFinite\(at\) \? `Metrc's plant tags were last read /.test(html),
-    "the hunt page says when the trace job last read Metrc, once that is over 7 hours ago (it runs every 3)");
+    "the hunt page flags Metrc data over 7 hours old for its facility");
 }
 // the veg rooms' maps (Gianni, 2026-12-10: "Can we make the veg room pages look a bit more like the grow room where we can see
 // the shape of the room and what strains are in there", then "Yes, build it"): the crew put strains on tables, the rest fill in

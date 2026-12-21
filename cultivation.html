@@ -10,7 +10,7 @@
 <!--
   Cultivation app: the flower rooms of the four grows, one page per room, replacing the [Location] Room # tabs of the
   cultivation sheet. What Metrc says is in each room (plants, strains, the days they went into flower) comes from
-  cult_metrc_plants, copied every 3 hours by ~/ar-automation/cult-metrc-sync.mjs on Gianni's Mac. Each room's harvests
+  cult_metrc_plants, copied one site per quarter hour by ~/ar-automation/cult-metrc-sync.mjs. Each room's harvests
   and trims come from the Production Pipeline's copies of Metrc's harvests and the trim sheets, through
   cult_room_history() (pounds only). The rooms, their
   zones, their weekly targets and task calendars, and the room maps traced from the premises / lighting diagrams live
@@ -6942,11 +6942,22 @@ async function loadAll(quiet, only, force) {
 function setFresh() {
   const el = $('fresh');
   const synced = S.meta.map(m => Date.parse(m.synced_at)).filter(isFinite);
-  if (!synced.length) { el.textContent = S.loadedAt ? 'Metrc: not read yet' : ''; el.className = S.loadedAt ? 'stale' : ''; return; }
-  const oldest = Math.min(...synced), h = (Date.now() - oldest) / 36e5;
-  el.textContent = `Metrc read ${h < 1 ? Math.max(1, Math.round(h * 60)) + ' min' : Math.round(h) + ' h'} ago`;
-  el.className = h > 7 ? 'stale' : '';
-  el.title = S.meta.map(m => `${m.license}: ${m.synced_at ? new Date(m.synced_at).toLocaleString() : 'never'}${m.note ? ' (' + m.note + ')' : ''}`).join('\n');
+  if (!synced.length) { el.textContent = S.loadedAt ? 'Metrc: not read yet' : ''; el.className = S.loadedAt ? 'stale' : ''; el.title = ''; return; }
+  const now = Date.now(), oldest = Math.min(...synced), newest = Math.max(...synced);
+  const age = t => Math.max(1, Math.round((now - t) / 60000));
+  const first = age(newest), last = age(oldest);
+  const label = m => m < 120 ? m + ' min' : Math.round(m / 60) + ' h';
+  const range = label(first) === label(last) ? label(last) : (last < 120 ? first : label(first)) + '–' + label(last);
+  el.textContent = 'Metrc ' + range + ' ago';
+  el.className = now - oldest > 7 * 36e5 ? 'stale' : '';
+  const schedule = { S: ':00', F: ':15', I: ':30', O: ':45' };
+  const details = S.meta.map(m => {
+    const id = (S.allRooms || S.rooms).find(r => r.license === m.license)?.site;
+    const site = schedule[id] ? siteName(id) + ' (' + schedule[id] + ')' : m.license;
+    const time = m.synced_at ? new Date(m.synced_at).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never';
+    return site + ' · ' + time + (m.note ? ' (' + m.note + ')' : '');
+  });
+  el.title = ['Each site checks hourly from 4 AM to midnight Pacific.', ...details].join('\n');
 }
 /* ----- Growlink: the open room's live readings. The job on Gianni's Mac reads Growlink (read only) every 5 minutes into
    cult_growlink_now / _log / _meta; the page reads the open room's row, its log since the last read and the job's last
@@ -8205,7 +8216,7 @@ function renderVeg0(site) {
   }
   el.innerHTML = h + cutsH;
 }
-/* The Overview's veg: Metrc's veg rooms of each site shown (cult_metrc_veg, written every 3 hours by the veg job on
+/* The Overview's veg: Metrc's veg rooms of each site shown (cult_metrc_veg, updated with each site's plant check on
    Gianni's Mac), read when the Overview opens, again after 10 minutes, and on Refresh. */
 S.ovVeg = { rows: null, meta: [], err: null, at: 0, busy: false };
 async function ovVegLoad(force) {
@@ -18541,8 +18552,11 @@ function huntPageHTML(id, today) {
   else x += genPhenoTable(h, T, w, today, PM);
   const MT = G.mts[id];
   if (MT && MT.err) x += `<p class="muted" style="margin:8px 0 0">${MT.err === 'none' ? "Each pheno's Metrc trace isn't on the server yet. Ask Gianni." : "Couldn't read each pheno's Metrc trace. Press Refresh."}</p>`;
-  else if (MT && MT.data && Object.keys(PM).length) {   // the trace job runs every 3 hours: say so when it stopped
-    const at = Date.parse(MT.data.synced || '');
+  else if (MT && MT.data && Object.keys(PM).length) {
+    // The trace heartbeat covers all sites. Another site's turn cannot freshen this hunt.
+    const license = (S.allRooms || S.rooms).find(r => r.site === h.site)?.license;
+    const at = Math.min(Date.parse(MT.data.synced || ''), ...[S.meta, S.ovVeg.meta].flatMap(list =>
+      (list || []).filter(m => m.license === license && m.synced_at).map(m => Date.parse(m.synced_at))));
     if (!isFinite(at) || Date.now() - at > 7 * 3600e3) x += `<p class="warn" style="margin:8px 0 0">${isFinite(at) ? `Metrc's plant tags were last read ${esc(CM.glClock(at, Date.now()))}` : "Metrc's plant tags haven't been read yet"}</p>`;
   }
   if (w) {

@@ -3872,6 +3872,7 @@ const BAT = (() => {
    else the only harvest of that name, flagged when its site isn't the batch's. Several and none at the batch's site:
    each is shown, saying the name is used at more than one site. Never a made-up harvest. */
 const HARV = (() => {
+  const CHECK_TIMING = 'Metrc checks run hourly except from midnight to 4 AM Pacific.';
   const SITE = { S: '23RD', F: '25TH', I: '15TH', O: 'OLYMPIC' };   // a harvest row's site letter, as BAT.decode names sites
   const G_PER_LB = 453.59237;
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -3939,7 +3940,7 @@ const HARV = (() => {
       const d = nameDay(e.name), old = !!(d && ctx.coveredFrom && d < ctx.coveredFrom);
       s.tag = 'Not read from Metrc yet';   // a folded section's one line; open, the note says it
       s.notes.push({ text: old ? 'Not read from Metrc yet (older harvests are still being read; check back tomorrow).'
-        : "Not read from Metrc yet (the app reads Metrc's harvests every 3 hours).", tone: '' });
+        : `Not read from Metrc yet. ${CHECK_TIMING}`, tone: '' });
       add('Harvested', d ? day(d, ctx.today) : '', d ? 'from the harvest name' : '');
       return s;
     }
@@ -3979,11 +3980,11 @@ const HARV = (() => {
     if (!uid(inp.uid)) return { state: 'nouid', entries: [], sections: [], print: false,
       notes: [{ text: "No Metrc UID on the Batch Label Sheet, so the app can't look up this batch's Metrc harvest.", tone: '' }] };
     const entries = pick(inp.links, inp.byName, inp.site, inp.day);
-    // no links can mean "looked up, none" or "not looked up yet" (a batch new to the sheet reaches the job in up to
-    // about 4 hours), so it never says Metrc has none; the hedge prints too
+    // The harvest job reads tags from the hourly sheet copy. A new batch can appear on the live sheet
+    // before its first Metrc check. Keep that timing on the printed report too.
     if (!entries.length) return { state: 'none', entries, sections: [], print: true,
       notes: [{ text: 'No Metrc harvest is linked to this batch yet.', tone: '' },
-        { text: 'A batch new to the sheet is looked up in Metrc within about 3 hours.', tone: 'quiet', print: true }] };
+        { text: `New batches must first appear in the hourly copy of the Batch Label Sheet. ${CHECK_TIMING}`, tone: 'quiet', print: true }] };
     const sections = entries.map(e => Object.assign(section(e, inp.ctx), { sibs: inp.sibs ? inp.sibs(e) : [] }));
     const notes = entries.length > 1 ? [{ text: `A blend: Metrc lists ${entries.length} source harvests for this batch.`, tone: '' }] : [];
     if (inp.read) notes.push({ text: `From Metrc, read ${inp.read}.`, tone: 'quiet' });
@@ -4011,7 +4012,7 @@ const HARV = (() => {
         [...sibs.values()].map(o => `<li>${esc(o.text)}${many ? ` <small>${esc(o.from.join(', '))}</small>` : ''}</li>`).join('') + '</ul></section>' : '') +
       `<footer class="hv-ft">${esc([d.read ? `From Metrc, read ${d.read}` : 'From Metrc', d.generated ? `printed ${d.generated}` : '', 'Production Pipeline, Batches'].join(' · '))}</footer></article>`;
   }
-  return { SITE, G_PER_LB, uid, nameDay, weight, labState, pick, groupKey, section, report, printHTML };
+  return { SITE, G_PER_LB, CHECK_TIMING, uid, nameDay, weight, labState, pick, groupKey, section, report, printHTML };
 })();
 /* ===== HARVEST MODEL END ===== */
 
@@ -9663,7 +9664,7 @@ function batchTrimWhy(r) {
   return { why: 'no-sheet' };
 }
 // The Metrc harvest(s) behind a batch, for the Harvest step's card and its printable report (HARV, from S.hv: the job on
-// Gianni's Mac copies them from Metrc every 3 hours). A batch's site is its code's; a pre-roll code names none, so it is
+// Gianni's Mac copies them on the schedule in HARV.CHECK_TIMING). A batch's site is its code's; a pre-roll code names none, so it is
 // that of the one flower batch it was rolled from (btFlowerOf). Null when not signed in (nothing is read here then).
 // day: the batch's harvest day, which picks the part of a blend the batch's site applies to (HARV.pick).
 function btHarvSite(r) {
@@ -14175,7 +14176,7 @@ function b2MetrcHTML(h) {
   if (!sb && !B2.hv) return '';
   if (!B2.hv) return `<p class="b2-note">${B2.hvErr ? `Couldn't read the Metrc harvests: ${esc(B2.hvErr)}.` : 'Reading the Metrc harvests...'}</p>`;
   const m = B2.met.get(h.id);
-  if (!m || !m.list.length) return h.date > todayISO() ? '' : `<p class="b2-note">No Metrc harvest read for this site, room and day yet. The app reads Metrc's harvests every 3 hours.</p>`;
+  if (!m || !m.list.length) return h.date > todayISO() ? '' : `<p class="b2-note">No Metrc harvest read for this site, room and day yet. ${esc(HARV.CHECK_TIMING)}</p>`;
   const rows = m.list.map(r => `<li><b>${esc(r.strain || (r.code ? 'Strain ' + r.code : 'Strain not named'))}</b><span>${r.lb != null ? `${esc(lb1(r.lb))} lb wet` : 'no wet weight'}</span>` +
     `<code>${esc(r.name)}</code>${r.plants != null || r.start !== h.date ? `<small>${esc([r.plants != null ? `${fmtN(r.plants)} plants` : '', r.start !== h.date ? `harvested ${b2Day(r.start)} in Metrc` : ''].filter(Boolean).join(' · '))}</small>` : ''}</li>`);
   return `<div class="b2-sec"><h4>From Metrc · ${m.lb != null ? `${esc(lb0(m.lb))} lbs wet` : 'no wet weight'}</h4><ul class="b2-bl">${rows.join('')}</ul>` +
@@ -16212,7 +16213,7 @@ async function loadBatches(quiet) {
   else if (S.view === 'week') loadLabs(true);   // the schedule checks each Nabis pickup's lab results
   if (liveOk) edRead('batch', true);   // an open batch card follows the read; saves waiting to show are checked
 }
-// lab results per batch tag (pipeline_batch_labs, hourly from Metrc lab manifests + the Excelbis COA e-mails): the
+// Lab results per batch tag (pipeline_batch_labs, hourly COA email reads plus Metrc manifests outside the overnight pause): the
 // Batches view fills its blank Test / COA / THC cells from them. Reloaded only when a run changed them.
 let labsLoading = false;
 async function loadLabs(quiet) {
@@ -16237,7 +16238,7 @@ async function loadLabs(quiet) {
   } finally { labsLoading = false; }
   if (fresh && (S.view === 'batches' || S.view === 'week' || S.view === 'batches2')) render();
 }
-// the Metrc harvest behind each batch (pipeline_harvests and pipeline_batch_harvests, every 3 hours from the job on
+// the Metrc harvest behind each batch (pipeline_harvests and pipeline_batch_harvests, see HARV.CHECK_TIMING for the job on
 // Gianni's Mac), for the Harvest step's card and its printable report. Egress: the one-row meta at each Batches read;
 // the links (small) and only the harvest rows linked to batches on the sheet, and those again only when the job changed
 // something (meta.changed_at moved) or the sheet gained a batch whose harvests weren't asked for yet.

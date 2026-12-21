@@ -27,7 +27,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     yet, below), only through the `cult_*` functions.
   - `cult_metrc_plants` and `cult_metrc_meta`: Metrc's flowering plants per license, location, strain and flowering day,
     plus what was harvested or destroyed in the last 120 days (by that day, and again as `left` by the day those plants
-    went into flower, so a harvest never moves a crop's flip). Written every 3 hours by
+    went into flower, so a harvest never moves a crop's flip). Written on each facility's turn by
     `~/ar-automation/cult-metrc-sync.mjs` (launchd `com.wizardtrees.cult-metrc`; read-only, the shared Metrc lock and
     monthly ledger) through the token-gated `cult_metrc_save()`; each send replaces that license's rows. Metrc lists
     plants only by LastModified window, so the job keeps its own copy of every plant (`data/cult/`), with each plant's
@@ -44,7 +44,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     in an approval can read its `cult_schedule_changes` row or restore it.
   - `cult_metrc_veg` and `cult_metrc_veg_meta` (`supabase/cult-veg.sql`, applied from Gianni's Mac): what each license has
     in veg now, by Metrc location, kind ('clones': active plant batches, counted untagged; 'plants': tagged plants still in
-    veg), strain and planted day. Written every 3 hours by `~/ar-automation/cult-veg-sync.mjs` (run by cult-metrc-sync.sh
+    veg), strain and planted day. Written on the same turn by `~/ar-automation/cult-veg-sync.mjs` (run by cult-metrc-sync.sh
     after the plant job; its own store `data/cult/veg-store.json` and windows, backfill 120 days, tests
     `test-cult-veg.mjs`) through the token-gated `cult_metrc_veg_save()`. A tagged veg plant counts until the plant job
     has a newer copy of it (in flower, harvested or destroyed). Mothers are flowering plants in a mom location, so they
@@ -54,7 +54,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     planted, flowering, harvested and destroyed days, its plant batch, Metrc's harvest Id, its wet grams, its destroy note)
     and every plant batch (name, strain, type, location, planted, `src`: the source plant the crew entered, untagged,
     tagged and destroyed counts). Row security on, no policies, revoked from everyone: nobody reads them directly. Written
-    every 3 hours by `~/ar-automation/cult-trace-sync.mjs` (third in cult-metrc-sync.sh; its own store
+    on the same turn by `~/ar-automation/cult-trace-sync.mjs` (third in cult-metrc-sync.sh; its own store
     `data/cult/trace-store.json`, windows and sent signatures; read-only, the shared Metrc lock, at most 100 calls a run;
     tests `test-cult-trace.mjs`) through the token-gated `cult_metrc_trace_save()` (an older copy never overwrites a newer
     one). The plant and veg jobs keep a pheno's harvest Id, wet grams, destroy note, batch and the batch's source plant for
@@ -64,7 +64,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     and the harvests they went into (`pipeline_harvests` by Metrc Id). History back to 2026-03-01 at 25th and 15th was
     read once on 2026-12-10 (about 1,350 Metrc calls).
   - Each room's harvests and trims come through `cult_room_history(p_room)` (end of `supabase/cultivation.sql`, owned by
-    postgres): the room's Metrc harvests from `pipeline_harvests` (the pipeline's 3-hourly copy) and its trim sheet lines
+    postgres): the room's Metrc harvests from `pipeline_harvests` (hourly outside the overnight pause) and its trim sheet lines
     from `pipeline_trims` (hourly), plus what places lines (Olympic's other lines, lines that name the room, the license's
     other rooms' harvest days and strain numbers). Weights in grams for any Wizard Trees sign-in; never buyers, packages
     or money. The pipeline tables themselves stay pipeline-only.
@@ -130,6 +130,13 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     emails or tokens in the public repo or page.
 
 ## Decisions already made (add new ones here)
+
+- **Metrc rotation (2026-12-21).** Check one site every 15 minutes from 4 AM to midnight Pacific.
+  Each hour starts with 23rd St, followed by 25th St at :15, 15th St at :30 and Olympic at :45.
+  Keep plant, veg and trace reads on the same site even if a job has to wait. Keep the other
+  sites' timestamps intact. Each site resumes from its previous Metrc window after the overnight pause.
+  The header shows the range of read ages and lists each site's time on hover. The Refresh button
+  still reloads the database copy. Distro Pipeline checks for harvest updates hourly during the same hours.
 
 - **Evaluations and rerun follow-ups (2026-12-15).** On the reviewer screen, show ready samples,
   scores that need a decision, finished decisions and other samples. Use a recorded harvest on
@@ -1394,7 +1401,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   whose cross is "<hunt> #<num>" (Metrc's name for it or the start of it: "King Tide" for King Tide 23), and nothing below
   a batch that doesn't fit counts; the others show as "+n batches of other strains". A keeper's runs after its call are
   production and stay off its rows. The hunt's Order of operations counts these too (clones cut, flowered, harvested, a
-  rerun in flower). When the trace job last read Metrc over 7 hours ago (it runs every 3), the hunt page says when.
+  rerun in flower). When a hunt's Metrc data is over 7 hours old, the hunt page says when it was last read.
 - **A row per run, its trim from the trim sheets, its test from the lab** (Gianni, 2026-12-10: "in the case of a rerun,
   shouldn't there be like a second row starting at 6 flower since it will come from a diff harvest and diff trim ect?" and
   "why is trim and test blank, isn't this the brainfreeze trim? Can you not see the test results in my emails?", then

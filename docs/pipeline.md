@@ -109,6 +109,12 @@ launch. The check fails if one of the three pieces is missing.
 
 ## Decisions already made (add new ones here, so both Claudes know them)
 
+- **Metrc timing (2026-12-21).** Schedule Pipeline's Metrc harvest, package and lab manifest checks
+  hourly, with a pause from midnight to 4 AM Pacific. The hourly sheet and COA email imports continue
+  overnight. Use `HARV.CHECK_TIMING` on the Harvest card, its printed report and Batch V2.
+- **New batch timing.** A new batch can appear on the live sheet before the hourly copy reaches
+  `pipeline_batches`. The harvest job uses that copy for Metrc lookups. Explain both steps without
+  promising a match within an hour.
 - **The board reads like the sheet.** Light page, days across, one lane per kind of work, solid
   fills like the sheet (trim light green, testing pale yellow). Trim and Who's on are one bubble
   per day; strain rows show the sheet's amounts in a pill ("500 5pk · 450 1g"). Details only on
@@ -219,7 +225,7 @@ launch. The check fails if one of the three pieces is missing.
   order e-mail matched only by strain never overrides it, and says so when it is all there is.
 - **The Harvest step shows the Metrc harvest, with a printable report** (Gianni, 2026-11-13: "Harvest (pdf harvest
   report from Metrc)"). Metrc's API has no harvest PDF, so the page draws its own from `pipeline_harvests` and
-  `pipeline_batch_harvests` (filled every 3 hours by the job on Gianni's Mac). Pure part: the HARVEST MODEL block
+  `pipeline_batch_harvests` (filled by the scheduled Metrc job on Gianni's Mac). Pure part: the HARVEST MODEL block
   (`HARV`); page part: `harvestReport(row)`, `loadHarvests`, `bpopHvHTML`, `openHarvestPrint`. Harvest names repeat
   across sites, so a linked name is the harvest under the batch's own site (its code's; a pre-roll's is the one flower
   batch it was rolled from, `btFlowerOf`), else under the license the job linked, else the only harvest of that name,
@@ -227,8 +233,8 @@ launch. The check fails if one of the three pieces is missing.
   site: each is shown, saying the name is used at more than one site. A blend mixes sites by design, so the batch's
   site (and that flag) applies only to the part harvested on the batch's own day; its other parts go by the linked
   license, else their only harvest (no flag), else every candidate. A linked name with no harvest row says "Not read
-  from Metrc yet"; a tag with no link says "No Metrc harvest is linked to this batch yet" plus the 3-hour hedge, on
-  paper too (a batch new to the sheet reaches the job in up to about 4 hours, so never "Metrc has none"). Strain:
+  from Metrc yet". For a tag with no link, show "No Metrc harvest is linked to this batch yet" with the
+  sheet import delay and Metrc check schedule, including on paper. Strain:
   Metrc's, else the sheet's (strain codes without names exist). Weights in pounds first, grams small; a finished
   harvest's current weight is "Left at finish (moisture loss)", never "Still in harvest" (Metrc writes it off at the
   finish). A blend lists one folded section per harvest, oldest first. Each section lists the other batches on the sheet from that harvest; a click
