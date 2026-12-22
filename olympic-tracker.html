@@ -230,6 +230,27 @@ tfoot th{border-top:1px solid var(--text2)}
 .sbox .srow.ssub{font-size:11.5px;color:var(--text2);padding-left:14px;margin:1px 0}
 .sbox .srow.snext{font-size:11.5px;color:var(--muted);margin-top:8px}
 .sbox .srow.sbtot{border-top:1.5px solid var(--line);padding-top:5px;margin-top:6px;font-weight:700;font-size:14px}
+/* Filifera's payments apply to the whole balance, across all manifests. */
+.paycard,.payline,.payhistory{--pay-ink:color-mix(in srgb,var(--olyDot) 48%,var(--text));font-variant-numeric:tabular-nums}
+.paycard,.payline{background:var(--bubble);cursor:pointer}
+.paycard:hover,.payline:hover{background:color-mix(in srgb,var(--olyDot) 15%,var(--bubble))}
+.paycard:focus-visible,.payline:focus-visible,.payline:focus-within{outline:2px solid var(--pay-ink);outline-offset:-2px}
+.paycard.hero{border-color:var(--bubbleline);text-align:left;display:flex;flex-direction:column;align-items:flex-start}
+.paycard .lbl,.paycard .val,.paylink{color:var(--pay-ink);font-weight:700}
+.paylink{display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:3px}
+.paylink::after{content:"";flex:none;width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);margin:0 3px 0 6px}
+.paycard .paylink{margin-top:auto;padding-top:8px;font-size:12px}
+.payline td,.sbox button.payline{padding:10px;font-weight:700;font-size:13px}
+.payline td:first-child,.sbox button.payline{box-shadow:inset 3px 0 var(--bubbleline)}
+.payline button{border:0;padding:0;background:none;text-align:left;white-space:nowrap}
+.sbox button.payline{width:100%;border:0;border-radius:5px;text-align:left}
+.payhistory .payhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;background:var(--bubble);border-radius:8px;color:var(--pay-ink);font-weight:600}
+.payhead strong{font-size:19px}
+.payhistory table{margin-top:10px}
+.payhistory td{font-weight:600;vertical-align:top}
+.payhistory td:first-child{white-space:normal;overflow-wrap:anywhere}
+.payhistory .paynote{font-size:12px;font-weight:400;color:var(--text2)}
+.payhistory p{margin:12px 0 0;font-size:13px;color:var(--text2)}
 .fn li{margin-bottom:4px}
 @media (max-width:700px){body{padding:16px 10px 50px}}
 @media (max-width:620px){
@@ -269,7 +290,7 @@ tfoot th{border-top:1px solid var(--text2)}
 <div class="heroes" id="heroes"></div>
 <div id="mixNotice"></div>
 <div id="board"></div>
-<div id="overlay" style="display:none"><div class="modal" id="modalBox"></div></div>
+<div id="overlay" style="display:none"><div class="modal" id="modalBox" role="dialog" aria-labelledby="modalTitle"></div></div>
 
 <div class="card">
   <h2>Payments back to Olympic</h2>
@@ -1525,13 +1546,23 @@ function renderModal(){
   const [title,ent]=lineK?[(xl?XLINE[lineK]:LINE[lineK])[0],'oly']:MODAL_KINDS[modal.kind];
   const body=team?(lineK?(xl?xBody(lineK):lineBody(sc,lineK)):modal.kind==='comm'?commBody(sc):wageBody(sc)):modal.kind==='src'?srcBody(p):modal.kind==='pack'?packBody(p):modal.kind==='nabis'?nabisBody(p):modal.kind==='retail'?retailBody(p):modal.kind==='remit'?remitBody(p):modal.kind==='next'?nextBody(p):settleBody(p);
   const box=document.getElementById('modalBox');
-  box.className='modal m-'+ent+((team||modal.kind==='nabis'||modal.kind==='retail')?' wide':'');
-  box.innerHTML=`<div class="mtitle"><span style="color:var(--${ent}Dot)">${xl?'':esc(team?sc.label:p.strain)+' &middot; '}${title}</span>
-    <button class="small" data-act="closeModal">&#10005;</button></div>${xl&&lineK!=='xbal'?'':mixNotice(team?sc.pkgs:[p],true)}${body}`;
+  box.className='modal m-'+ent+((team&&lineK!=='xpaid'||modal.kind==='nabis'||modal.kind==='retail')?' wide':'');
+  box.innerHTML=`<div class="mtitle"><span id="modalTitle" style="color:var(--${ent}Dot)">${xl?'':esc(team?sc.label:p.strain)+' &middot; '}${title}</span>
+    <button class="small" data-act="closeModal" aria-label="Close">&#10005;</button></div>${xl&&lineK!=='xbal'?'':mixNotice(team?sc.pkgs:[p],true)}${body}`;
   ov.style.display='flex';
+  if(lineK==='xpaid') box.querySelector('[data-act="closeModal"]').focus();
 }
-function openModal(pkg,kind){modal={pkg,kind};renderModal();refreshCalc();}
-function closeModal(){modal=null;renderModal();}
+function openModal(pkg,kind){
+  modal={pkg,kind};
+  if(kind==='line-xpaid') modal.opener=document.activeElement;
+  renderModal();
+  if(kind!=='line-xpaid') refreshCalc(); // the read-only payment history needs no editor refresh
+}
+function closeModal(){
+  const opener=modal?.opener;
+  modal=null;renderModal();
+  if(opener) (opener.isConnected?opener:document.querySelector('.paycard'))?.focus({preventScroll:true});
+}
 let ovDown=null; // close only when the PRESS started on the backdrop; a drag-select ending outside the dialog must not close it
 document.getElementById('overlay').addEventListener('pointerdown',e=>{ovDown=e.target;});
 document.getElementById('overlay').addEventListener('click',e=>{if(e.target.id==='overlay'&&ovDown&&ovDown.id==='overlay')closeModal();});
@@ -1541,6 +1572,9 @@ document.addEventListener('focusin',e=>{ // keep a keyboard-focused cell clear o
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&modal){closeModal();return;}
+  if(e.key==='Tab'&&modal?.kind==='line-xpaid'){
+    e.preventDefault();document.querySelector('#modalBox [data-act="closeModal"]').focus();return;
+  }
   const td=e.target.closest&&e.target.closest('td[data-modal]');
   if(td&&(e.key==='Enter'||e.key===' ')){e.preventDefault();const [pkg,kind]=td.dataset.modal.split(':');openModal(pkg,kind);}
 });
@@ -1935,10 +1969,24 @@ const XKIND=[['deleaf','Deleaf crew wages','The deleaf and harvest crew’s hour
   ['','Other costs','Other bills Filifera paid for Olympic, each with its receipt.']];
 const XLINE=Object.fromEntries([...XKIND.map(([k,l,w])=>['x'+(k||'other'),[l,w,k]]),
   ['xheld',['Olympic money Filifera holds','Money of Olympic’s that Filifera holds, which goes back to Olympic with the balance.']],
-  ['xpaid',['Payments to Olympic','What Filifera has paid Olympic so far.']],
+  ['xpaid',['Payments to Olympic','Each payment from Filifera reduces the balance owed to Olympic.']],
   ['xbal',['Balance now','What Filifera owes Olympic today: owed from sales, less the costs Filifera paid for Olympic and the payments made to Olympic, plus any Olympic money Filifera holds.']]]);
-function xRows(k,M=stmtModel()){ // a cost line's rows: Filifera's open ones of that kind (or the money held, or the payments)
-  if(k==='xpaid') return [...state.payments].sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(p=>({date:p.date,what:p.note||'Payment',amount:p.amount||0,files:[]}));
+function paymentRow(value,manifestCount=0){
+  const gap=manifestCount>1?'<td></td>'.repeat(manifestCount):'';
+  return `<tr class="payline" data-modal="*:line-xpaid"><td><button type="button" class="paylink" aria-haspopup="dialog" aria-label="View payments to Olympic by date and amount">&minus; Payments to Olympic</button></td>${gap}<td>${value}</td></tr>`;
+}
+function paymentHistory(M){
+  // Add payment creates a dated input before an amount is entered.
+  const paid=state.payments.filter(p=>cents(p.amount||0)!==0).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const count=paid.length;
+  return `<div class="payhistory">
+    <div class="payhead"><span>Total paid &middot; ${count} payment${count===1?'':'s'}</span><strong>${money(M.paid/100)}</strong></div>
+    ${count?`<table><thead><tr><th>Date paid</th><th>Amount</th></tr></thead><tbody>
+      ${paid.map(p=>`<tr><td>${esc(usDate(p.date)||'Date missing')}${p.note?`<div class="paynote">${esc(p.note)}</div>`:''}</td><td>${money(p.amount)}</td></tr>`).join('')}
+      </tbody></table><p>${XLINE.xpaid[1]}</p>`:'<p>No payments from Filifera to Olympic are recorded in the tracker yet.</p>'}
+  </div>`;
+}
+function xRows(k,M=stmtModel()){ // a cost line's rows: Filifera's open ones of that kind or the money held
   if(k==='xheld') return M.fx.filter(e=>e.dir==='held');
   const kind=XLINE[k]&&XLINE[k][2]; if(kind==null) return [];
   return M.fx.filter(e=>e.dir==='owes'&&(XKIND.some(([x])=>x&&x===e.kind)?e.kind:'')===kind).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
@@ -1946,12 +1994,12 @@ function xRows(k,M=stmtModel()){ // a cost line's rows: Filifera's open ones of 
 function xBody(k){
   const X=XLINE[k]; if(!X) return '';
   const M=stmtModel(), A=M.all;
+  if(k==='xpaid') return paymentHistory(M);
   if(k==='xbal'){
     const L=[['Owed to Olympic from sales',A.owed/100]];
     for(const [kind,l] of XKIND){const r=xRows('x'+(kind||'other'),M); if(r.length) L.push(['&minus; '+l,-r.reduce((a,e)=>a+(e.amount||0),0)]);}
     if(M.expHeld) L.push(['+ Olympic money Filifera holds',M.expHeld/100]);
-    L.push(['&minus; Payments to Olympic',-M.paid/100]);
-    return `<p class="hint" style="margin:0 0 8px">${X[1]}</p><table class="mtab tline"><tbody>${L.map(([l,v])=>`<tr><td style="text-align:left">${l}</td><td>${money(Math.abs(v))}</td></tr>`).join('')}</tbody>
+    return `<p class="hint" style="margin:0 0 8px">${X[1]}</p><table class="mtab tline"><tbody>${L.map(([l,v])=>`<tr><td style="text-align:left">${l}</td><td>${money(Math.abs(v))}</td></tr>`).join('')}${paymentRow(money(M.paid/100))}</tbody>
       <tfoot><tr><th style="text-align:left">${M.balance>=0?'= Filifera owes Olympic':'= Olympic owes Filifera'}</th><th>${money(Math.abs(M.balance)/100)}</th></tr></tfoot></table>`;
   }
   const rows=xRows(k), tot=rows.reduce((a,e)=>a+(e.amount||0),0);
@@ -2033,7 +2081,7 @@ function renderPayments(){
     <td style="text-align:left"><input type="text" style="width:100%;min-width:180px" value="${esc(p.note)}" data-pf="note" data-id="${p.id}"${dis}></td>
     <td><input type="number" step="0.01" style="width:120px;text-align:right" value="${p.amount??''}" data-pf="amount" data-id="${p.id}"${dis}></td>
     <td><button class="small danger editonly" data-act="delPay" data-id="${p.id}">&#10005;</button></td></tr>`).join('')
-    ||'<tr><td colspan="4" style="color:var(--muted)">No payments yet</td></tr>';
+    ||'<tr><td colspan="4" style="color:var(--muted)">No payments recorded yet</td></tr>';
 }
 
 // non-destructive recompute of every calculated readout (safe while typing)
@@ -2049,7 +2097,7 @@ function refreshCalc(){withRates(()=>{
     <div class="hero"><div class="lbl">Cash to Filifera</div><div class="val">${$('cash')}</div><div class="note">${t.collected>0.005?`${$('nabis')} remitted by Nabis (after ${money(t.nabisFees)} fees${A.feesEst!==0?`, ${$('feesEst')} of them estimated`:''})${A.direct!==0?` + ${$('direct')} paid by stores`:''}`:'nothing collected yet'}${state.nabisNext?`<br>Next from Nabis &asymp; ${dollars(nabisNextAll())} on ${usDate(state.nabisNext.due)}, ${dollars(t.nextPay||0)} of it Olympic`:''}</div></div>
     <div class="hero"><div class="lbl">Sold to retailers</div><div class="val">${$('gross')}</div><div class="note">${cnt(t.unitsSold)} ${M.pre?'units':'jars'} delivered &middot; &minus;${$('cd')} credits &amp; discounts${t.pipelineGross?` &middot; ${money(t.pipelineGross)} on order`:''}</div></div>
     <div class="hero"><div class="lbl">Owed to Olympic</div><div class="val">${$('owed')}</div><div class="note">${$('cash')} cash to Filifera &minus; packaging &minus; ${$('comm')} sales team commission &minus; ${$('wage')} sales team wages${A.wageEst!==0?` (${$('wageEst')} est.)`:''}${A.unrec>0?(n=>` &middot; ${n===1?'1 transfer owes $0 until its cash covers its costs':`${n} transfers owe $0 until their cash covers their costs`}`)(M.cols.filter(c=>!c.transit&&c.k.unrec>0).length):''}</div></div>
-    <div class="hero"><div class="lbl">Paid so far</div><div class="val">${money(M.paid/100)}</div><div class="note">Balance: <b class="${M.balance>0?'neg':'pos'}"${A.wageEst!==0?` title="After ${$('wageEst')} of estimated sales team wages (sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, until Gusto has that payroll)"`:''}>${money(M.balance/100)}</b>${M.expOwes||M.expHeld?` <span title="Owed ${$('owed')} − paid ${money(M.paid/100)} − ${money(M.expOwes/100)} expenses Filifera covered + ${money(M.expHeld/100)} Olympic money Filifera holds">after expenses</span>`:''}${t.goingBack.length?`<br>${t.goingBack.map(e=>`${money(e.amount)} ${e.dir==='held'?'going back to Olympic':'being repaid'} by ${usDate(e.back.date)}`).join(' &middot; ')}`:''}</div></div>`;
+    <button type="button" class="hero paycard" data-modal="*:line-xpaid" aria-haspopup="dialog"><span class="lbl">Paid so far</span><span class="val">${money(M.paid/100)}</span><span class="note">Balance: <b class="${M.balance>0?'neg':'pos'}"${A.wageEst!==0?` title="After ${$('wageEst')} of estimated sales team wages (sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, until Gusto has that payroll)"`:''}>${money(M.balance/100)}</b>${M.expOwes||M.expHeld?` <span title="Owed ${$('owed')} − paid ${money(M.paid/100)} − ${money(M.expOwes/100)} expenses Filifera covered + ${money(M.expHeld/100)} Olympic money Filifera holds">after expenses</span>`:''}${t.goingBack.length?`<br>${t.goingBack.map(e=>`${money(e.amount)} ${e.dir==='held'?'going back to Olympic':'being repaid'} by ${usDate(e.back.date)}`).join(' &middot; ')}`:''}</span><span class="paylink">View payment history</span></button>`;
 
   const BD=boardDollars(M);
   for(const p of allPackages()){
@@ -2280,7 +2328,7 @@ function renderSummary(t,M=stmtModel()){
     ['sec','Costs Filifera paid for Olympic, and payments'],
     ...xKinds,
     ...(M.expHeld?[['row','+ Olympic money Filifera holds',prog(money(M.expHeld/100)),'Click for each one','line-xheld']]:[]),
-    ['row','&minus; Payments to Olympic',prog(state.payments.length?money(M.paid/100):'<span class="dim">none yet</span>'),'Click for each payment','line-xpaid'],
+    ['payline'],
     ['owe',xBal>=0?'= Balance: Filifera owes Olympic':'= Balance: Olympic owes Filifera',prog(`<span class="${xBal>=0?'pos':'neg'}">${money(Math.abs(xBal)/100)}</span>`),'Owed to Olympic from sales, less the costs Filifera paid for Olympic and the payments to Olympic','line-xbal'],
     ['sec','When everything has sold (estimate)'],
     ['row','Est. owed to Olympic',col=>`<span class="pos">${dollars(col?col.estD:A.estD)}</span>`,'Each strain’s Est. sold out on the board, added up (click one there for how it is worked out)'],
@@ -2291,24 +2339,26 @@ function renderSummary(t,M=stmtModel()){
   const head=`<tr><th></th>${cols.map(({tr})=>`<th title="${esc(tr.packages.map(p=>p.strain).join(', '))}">${esc(usDate(tr.date))}<span class="mn">Manifest ${esc(tr.manifest)}</span><span class="mn">${tr.packages.length} strain${tr.packages.length===1?'':'s'}</span></th>`).join('')}${n>2?`<th class="tc">All manifests<span class="mn">&nbsp;</span><span class="mn">${cols.reduce((a,c)=>a+c.tr.packages.length,0)} strains</span></th>`:''}</tr>`;
   const dm=(mk,tok)=>mk?` data-modal="${esc(tok)}:${mk}" tabindex="0"`:''; // the sales team rows open their dialog: a manifest's cell for it, the label and All manifests for all
   const body=R.map(([k,l,f,tip,mk])=>k==='sec'?`<tr class="sec"><td colspan="${n+1}">${l}</td></tr>`
+    :k==='payline'?paymentRow(state.payments.length?money(M.paid/100):'None recorded',cols.length)
     :`<tr class="${k}"${tip?` title="${esc(tip)}"`:''}><td${dm(mk,'*')}>${l}</td>${cols.map(col=>{const v=f(col); return `<td${col.transit||v===''?'':dm(mk,col.tr.id)}>${v}</td>`;}).join('')}${n>2?`<td class="tc"${dm(mk,'*')}>${f(null)}</td>`:''}</tr>`).join('');
   // the balance: now, and when everything has sold (Filifera's own expense rows; another company's are settled with it)
   const fx=M.fx, pays=[...state.payments].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   const held=fx.filter(e=>e.dir==='held'), owes=fx.filter(e=>e.dir==='owes');
   const line=(l,v,cls,tip)=>`<div class="srow${cls?' '+cls:''}"${tip?` title="${esc(tip)}"`:''}><span>${l}</span><span>${v}</span></div>`;
+  const payLine=(label,value)=>`<button type="button" class="srow payline" data-modal="*:line-xpaid" aria-haspopup="dialog"><span class="paylink">${label}</span><span>${pays.length?value:'none yet'}</span></button>`;
   const expL=e=>`${esc(e.what||e.vendor)} <span class="dim">${esc(usDate(e.date))}${e.back?` &middot; ${e.dir==='held'?'going back to Olympic':'being repaid'} by ${esc(usDate(e.back.date))}`:''}</span>`;
   const payL=p=>`${esc(usDate(p.date))}${p.note?` <span class="dim">${esc(p.note)}</span>`:''}`;
   const bal=M.balance, likely=M.likelyD;
   const now=[line('Owed to Olympic from sales',money(A.owed/100),'',A.wageEst!==0?`After ${money(A.wage/100)} of sales team wages, ${money(A.wageEst/100)} of them estimated (sales after ${state.salesWagesMeta?usDate(state.salesWagesMeta.through):'the last processed payroll'}, until Gusto has that payroll)`:''),
     line('+ Olympic money Filifera holds',held.length?money(M.expHeld/100):D),...held.map(e=>line(expL(e),money(e.amount),'ssub')),
     line('&minus; Costs Filifera paid for Olympic',owes.length?money(M.expOwes/100):D),...owes.map(e=>line(expL(e),money(e.amount),'ssub')),
-    line('&minus; Payments to Olympic',pays.length?money(M.paid/100):'none yet'),...pays.map(p=>line(payL(p),money(p.amount||0),'ssub')),
+    payLine('&minus; Payments to Olympic',money(M.paid/100)),...pays.map(p=>line(payL(p),money(p.amount||0),'ssub')),
     line(bal>=0?'= Filifera owes Olympic':'= Olympic owes Filifera',`<span class="${bal>=0?'pos':'neg'}">${money(Math.abs(bal)/100)}</span>`,'sbtot'),
     ...(state.nabisNext&&(t.nextPay||0)>0.5?[line(`Not in this balance yet: Olympic’s sales in Nabis’s next payment, due ${esc(usDate(state.nabisNext.due))}`,'&asymp; '+dollars(t.nextPay),'snext','What Nabis is due to pay Filifera for Olympic’s sales, before packaging, sales team commission and wages come off')]:[])];
   const later=[line('Est. owed to Olympic from sales',dollars(A.estD)), // whole dollars, each line rounded on its own, so the box adds up
     ...(M.keepHeld!==0?[line('+ Olympic money Filifera holds',dollars(M.keepHeld/100))]:[]),
     ...(M.keepOwes!==0?[line('&minus; Costs Filifera paid for Olympic',dollars(M.keepOwes/100))]:[]),
-    line('&minus; Payments to Olympic so far',pays.length?dollars(M.paid/100):'none yet'),
+    payLine('&minus; Payments to Olympic so far',dollars(M.paid/100)),
     ...fx.filter(e=>e.back).map(e=>line(`${esc(e.what||e.vendor)} ${e.dir==='held'?'goes back to Olympic':'is repaid'} by ${esc(usDate(e.back.date))}: not in this figure`,dollars(e.amount),'ssub')),
     line(likely>=0?'= Likely owed to Olympic':'= Olympic likely owes Filifera',`<span class="${likely>=0?'pos':'neg'}">${dollars(Math.abs(likely))}</span>`,'sbtot')];
   el.innerHTML=`<p class="srule">Each Metrc transfer is settled on its own: Filifera owes Olympic the cash it has received for that transfer’s product, less packaging and the sales team’s commission and wages, and nothing on it until that cash is more than those costs.</p>${mixNotice(allPackages())}<table class="stmt"><thead>${head}</thead><tbody>${body}</tbody></table>
