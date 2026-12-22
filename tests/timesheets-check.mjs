@@ -5304,26 +5304,44 @@ await acheck('crew corrections follow the assigned pay period without copying ho
 // Open crew review items live outside the date-filtered board. Only synthetic data enters these stand-ins.
 function crewReviewFixture(options = {}) {
   const calls = [], dom = { hoursLink: { hidden: true }, menuHours: { hidden: true }, crewReview: { hidden: true } };
-  const S = { me: { active: true }, viewer: null, from: '2026-12-05', to: '2026-12-18', ...options.state };
+  Object.defineProperty(dom.crewReview, 'textContent', {
+    get() { return this.innerHTML || ''; }, set(value) { this.innerHTML = value; },
+  });
+  const people = [
+    { company:'filifera', employee_uuid:'a', department:'Packing', name:'Payroll Alias' },
+    { company:'slane', employee_uuid:'b', department:'Packing', name:'Test Gamma' },
+    { company:'wtny', employee_uuid:'a', department:'Packing', name:'Test Alpha' },
+  ];
+  const views = [
+    { id:'crew', members:[{company:'filifera',employee_uuid:'a'}, {company:'slane',employee_uuid:'b'}] },
+    { id:'one', members:[{company:'filifera',employee_uuid:'a'}] },
+    { id:'other', members:[{company:'slane',department:'Packing'}] },
+    { id:'unrelated', members:[{company:'filifera',employee_uuid:'x'}] },
+  ];
+  const S = { me: { active: true, is_admin:true }, viewer: null, region:'CA', views, people, crew:'crew',
+    from: '2026-12-05', to: '2026-12-18', ...options.state };
   const sb = { rpc: async (...args) => {
     calls.push(args);
     if (args[0] === 'crew_me') return { data: options.access || { can_enter: true } };
     return options.read ? options.read() : { data: [
-      { kind: 'paper', person: 'Test <Alpha>', work_date: '2026-10-12', site: 'Site A', hours: '6.500', note: 'hidden-note', photo_path: 'hidden-photo' },
-      { kind: 'late', person: 'Test Beta', work_date: '2026-11-03', site: 'Site B', hours: 4 },
-      { kind: 'hold', person: 'Test Gamma', work_date: '2026-12-05', site: 'Site C', hours: null },
+      { kind: 'paper', company:'filifera', employee_uuid:'a', person: 'Test <Alpha>', work_date: '2026-10-12', site: 'Slane', hours: '6.500', note: 'hidden-note', photo_path: 'hidden-photo' },
+      { kind: 'late', crew_only:true, person: 'Test Beta', work_date: '2026-11-03', site: 'Site B', hours: 4 },
+      { kind: 'hold', company:'slane', employee_uuid:'b', person: 'Test Gamma', work_date: '2026-12-05', site: 'Site C', hours: null },
     ] };
   } };
-  const run = new Function('sb', 'S', '$', 'DEMO', 'INAPP', 'C', 'h', 'let crewRead = 0;\n' +
-    ['isSetupError', 'setHTML', 'renderCrewReview', 'showHoursLink'].map(appFn).join('\n') + '\nreturn showHoursLink;')(
+  const api = new Function('sb', 'S', '$', 'DEMO', 'INAPP', 'C', 'h',
+    'let crewRead = 0, crewReviewRows = []; const NG = {views:["crew"]}, viewer = () => resolved(S.viewer || S.me);\n' +
+    ['isSetupError', 'setHTML', 'resolved', 'crewInfo', 'currentCrew', 'activeView', 'crewOn', 'crewReviewAllowed',
+      'visibleCrewReview', 'renderCrewReview', 'showHoursLink'].map(appFn).join('\n') +
+    '\nreturn { run:showHoursLink, paint:renderCrewReview };')(
       sb, S, id => dom[id], !!options.demo, !!options.inapp, C, C.h);
-  return { run, calls, dom, S };
+  return { ...api, calls, dom, S };
 }
 await acheck('missed hours show original dates, names, hours and statuses across periods for crew entry and approval accounts only', async () => {
   for (const access of [{ can_enter: true }, { can_approve: true }]) {
     const f = crewReviewFixture({ access });
     await f.run();
-    eq(f.calls, [['crew_me'], ['crew_pay_alerts']], 'access before unfiltered read');
+    eq(f.calls, [['crew_me'], ['crew_board_alerts']], 'access before scoped read');
     const el = f.dom.crewReview, html = el.innerHTML;
     ok(!el.hidden && !f.dom.menuHours.hidden && !f.dom.hoursLink.hidden, 'review and links visible');
     for (const label of ['3 shifts to review', 'Test &lt;Alpha&gt;', 'Oct 12, 2026', '6h 30m', 'Missing Gusto punch',
@@ -5335,8 +5353,46 @@ await acheck('missed hours show original dates, names, hours and statuses across
   ok(/class="crew-review no-print" id="crewReview" aria-label="Duplicate and missed hours to review" aria-live="polite" hidden/.test(markup), 'private section, not printed');
   for (const fn of ['openApp', 'reload', 'startPreview', 'exitPreview', 'wire']) ok(appFn(fn).includes('showHoursLink()'), fn);
 });
+await acheck('crew review follows the CA employee and active view across dates, including aliases and department grants', async () => {
+  const f = crewReviewFixture({state:{crew:'one'}});
+  await f.run();
+  const html = () => f.dom.crewReview.innerHTML;
+  ok(html().includes('Alpha') && html().includes('1 shift to review') && !/Beta|Gamma/.test(html()), 'roster identity, not name or site');
+  f.S.crew = 'other'; f.paint();
+  ok(html().includes('Gamma') && !/Alpha|Beta/.test(html()), 'other company department');
+  f.S.crew = 'unrelated'; f.paint();
+  ok(f.dom.crewReview.hidden && !html(), 'no names in unrelated view');
+  f.S.crew = ''; f.paint();
+  ok(/Alpha/.test(html()) && /Gamma/.test(html()) && !/Beta/.test(html()), 'Everyone sees Gusto alerts, crew-only stays in crew view');
+  f.S.coSel = ['slane']; f.paint();
+  ok(!/Alpha/.test(html()) && /Gamma/.test(html()), 'company filter');
+  f.S.coSel = []; f.S.me = {active:true,views:[{id:'one'}]}; f.paint();
+  ok(/Alpha/.test(html()) && !/Gamma/.test(html()), 'manager sees only granted person');
+  f.S.people = f.S.people.filter(p => p.company === 'wtny'); f.paint();
+  ok(!html(), 'NY namesake cannot stand in for a CA roster entry');
+  eq(f.calls.length, 2, 'repaint does not refetch');
+  ok(appFn('render').includes('renderCrewReview()') && appFn('enterRegion').includes('showHoursLink()'), 'wired to tabs');
+});
+await acheck('NY never loads crew alerts, clears CA names, and rejects delayed replies until returning to CA', async () => {
+  const f = crewReviewFixture({state:{region:'NY'}});
+  await f.run();
+  eq(f.calls, []);
+  f.S.region = 'CA'; await f.run();
+  ok(!f.dom.crewReview.hidden, 'CA returns');
+  f.S.region = 'NY'; await f.run();
+  ok(Object.values(f.dom).every(el => el.hidden) && !f.dom.crewReview.innerHTML, 'cleared immediately');
+  let finish;
+  const g = crewReviewFixture({read:() => new Promise(resolve => {finish = resolve;})});
+  const late = g.run(); await Promise.resolve();
+  g.S.region = 'NY'; await g.run();
+  finish({data:[{person:'Stale',kind:'paper',company:'filifera',employee_uuid:'a',work_date:'2026-12-02'}]});
+  await late;
+  ok(g.dom.crewReview.hidden && !g.dom.crewReview.innerHTML, 'delayed CA reply ignored');
+  const open = appFn('openApp'), exit = appFn('exitPreview');
+  ok(open.indexOf('startApp();') < open.indexOf('showHoursLink()') && exit.indexOf('S.region =') < exit.indexOf('showHoursLink()'), 'restore region before reading');
+});
 await acheck('crew duplicates are shown as pairs with no extra hours, pay or source details',async () => {
-  const pair = {kind:'duplicate',work_date:'2026-12-08',person:'Example <Test>',site:'A',clock_in:'10:10',clock_out:'17:45',
+  const pair = {kind:'duplicate',crew_only:true,work_date:'2026-12-08',person:'Example <Test>',site:'A',clock_in:'10:10',clock_out:'17:45',
     hours:7.083,exact:true,other:{site:'B',clock_in:'10:10',clock_out:'17:45',photo_path:'hidden-photo',note:'hidden-note'}};
   const f = crewReviewFixture({read:async()=>({data:[pair,{...pair,exact:false,other:{...pair.other,clock_in:'11:05'}}]})});
   await f.run();

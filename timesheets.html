@@ -6821,7 +6821,7 @@
   function compact() { return !!(PHONE_MQ && PHONE_MQ.matches) && !S.printing; }
   function render() {
     const regs = regionKeys();
-    if (!regs.includes(S.region)) { S.region = regs[0]; S.coSel = []; S.dept = ''; }
+    if (!regs.includes(S.region)) { S.region = regs[0]; S.coSel = []; S.dept = ''; showHoursLink(); }
     const lay = layout();
     if (!lay.companyChips) S.coSel = [];          // a hidden control must not keep filtering
     if (!lay.deptSelect) S.dept = '';
@@ -6838,6 +6838,7 @@
     renderPolicy(vis, lay);
     renderPlaceBar(rows);
     renderCrewBar();
+    renderCrewReview();
     renderMissedBar();
     renderFresh();
     renderLoadErr();
@@ -7856,7 +7857,7 @@
   // page does not have yet). The chosen region is remembered in this browser (not during a preview).
   function enterRegion(key) {
     if (!regionKeys().includes(key)) return;
-    if (key !== S.region) { S.region = key; S.coSel = []; S.dept = ''; }
+    if (key !== S.region) { S.region = key; S.coSel = []; S.dept = ''; showHoursLink(); }
     if (!S.viewer) store.set('region', key);
     regionRange();
   }
@@ -8160,9 +8161,9 @@
     }
     if (S.viewer && S.viewer.email === email) {
       S.viewer = null;
-      showHoursLink();
       if (S.crewBeforePreview != null) S.crew = S.crewBeforePreview;
       if (S.regionBeforePreview != null) S.region = S.regionBeforePreview;
+      showHoursLink();
       S.crewBeforePreview = null; S.regionBeforePreview = null;
     }
     A.confirm = ''; A.err = ''; renderAdmin(); render();
@@ -8183,9 +8184,9 @@
   }
   function exitPreview() {
     S.viewer = null;
-    showHoursLink();
     if (S.crewBeforePreview != null) S.crew = S.crewBeforePreview;
     if (S.regionBeforePreview != null) S.region = C.pickRegion(regionKeys(), [S.regionBeforePreview]);
+    showHoursLink();
     S.crewBeforePreview = null; S.regionBeforePreview = null; S.coSel = []; S.dept = '';
     regionRange();
   }
@@ -10395,15 +10396,28 @@
     const ok = await loadAll();
     if (!ok) { gateRetry('Signed in, but the timesheets did not load. ' + (S.loadErr || '')); S.loadErr = ''; return; }
     const g = $('login-gate'); if (g) g.classList.add('hidden');
-    if (!INAPP) showHoursLink();
     startApp();
+    if (!INAPP) showHoursLink();
   }
   // Crew hours (crew-hours.html, 2026-11-28): the deleaf crew's hours that aren't on Gusto, entered there and approved once
   // a pay period. The button shows only to the accounts crew_me() lets in (supabase/crew-hours.sql); same sign-in as here.
-  // These open items belong to Crew hours across all periods. Keep them out of day rows, paid
-  // off-cycle cards, exports and totals. Only the actual crew sign-in can open the review.
-  function renderCrewReview(rows) {
+  // The server returns only authorized, displayable fields. Check the active view again on
+  // every render, including switches while a read is in flight. A missing punch can mean
+  // there is no day row, so use the roster across periods, never the sheet name or site.
+  let crewRead = 0, crewReviewRows = [];
+  function crewReviewAllowed() {
+    return !DEMO && !INAPP && S.region === 'CA' && !S.viewer && S.me && S.me.active;
+  }
+  function visibleCrewReview() {
+    if (!crewReviewAllowed() || !crewReviewRows || !crewReviewRows.length) return [];
+    if (crewInfo().pending.length) return [];
+    const people = C.filterRows(S.people, { viewer: viewer(), view: activeView(), companies: S.coSel, department: S.dept });
+    const ids = new Set(people.filter(p => p.employee_uuid && C.regionOfCompany(p.company, S.companies) === 'CA').map(C.pairKey));
+    return crewReviewRows.filter(r => r.crew_only === true ? crewOn() : ids.has(C.pairKey(r)));
+  }
+  function renderCrewReview() {
     const el = $('crewReview');
+    const rows = crewReviewRows === null && crewReviewAllowed() ? null : visibleCrewReview();
     if (rows && !rows.length) { el.hidden = true; el.textContent = ''; return; }
     const status = { paper: 'Missing Gusto punch', late: 'Late crew entry', hold: 'Confirm hours' };
     const hasPairs = rows && rows.some(r => r.kind === 'duplicate');
@@ -10427,18 +10441,17 @@
       })}</ul>` : ''}`);
     el.hidden = false;
   }
-  let crewRead = 0;
   async function showHoursLink() {
     const request = ++crewRead;
-    const allowed = () => !DEMO && !INAPP && !S.viewer && S.me && S.me.active;
     const hide = () => {
       $('hoursLink').hidden = $('menuHours').hidden = true;
-      renderCrewReview([]);
+      crewReviewRows = [];
+      renderCrewReview();
     };
-    if (!allowed()) { hide(); return; }
+    if (!crewReviewAllowed()) { hide(); return; }
     try {
       const { data, error } = await sb.rpc('crew_me');
-      if (request !== crewRead || !allowed()) return;
+      if (request !== crewRead || !crewReviewAllowed()) return;
       if (error || !data || !(data.can_enter === true || data.can_approve === true)) { hide(); return; }
       $('hoursLink').hidden = $('menuHours').hidden = false;
     } catch (e) {
@@ -10446,13 +10459,15 @@
       return;
     }
     try {
-      const { data, error } = await sb.rpc('crew_pay_alerts');
-      if (request !== crewRead || !allowed()) return;
+      const { data, error } = await sb.rpc('crew_board_alerts');
+      if (request !== crewRead || !crewReviewAllowed()) return;
       if (error) throw error;
-      renderCrewReview(Array.isArray(data) ? data : null);
+      crewReviewRows = Array.isArray(data) ? data : null;
     } catch (e) {
-      if (request === crewRead && allowed()) renderCrewReview(isSetupError(e) ? [] : null);
+      if (request !== crewRead || !crewReviewAllowed()) return;
+      crewReviewRows = isSetupError(e) ? [] : null;
     }
+    renderCrewReview();
   }
   async function onGoogleCredential(resp) {
     loginErr('');
