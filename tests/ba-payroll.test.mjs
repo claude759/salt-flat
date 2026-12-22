@@ -618,6 +618,39 @@ const page = (() => {
 // the words as the list reads (every tag a break: the rows lay their parts out side by side)
 const textOf = h => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
+test('NY paystub descriptions keep a prior correction separate from this claim, even after a payday moves', () => {
+  const paydays = PAYDAYS.map(p => p.payroll_uuid==='pr-w-1209' ? {...p,check_date:'2026-12-11'} : p);
+  const adj = A({id:'fix',profile_id:'p-ava',cents:950,source_check_date:'2026-11-25',reason:'Internal reference'});
+  const c = plain(company({paydays,day:'2026-12-11',adjustments:[adj]}));
+  const r = c.rows.find(x=>x.profileId==='p-ava');
+  assert.deepEqual(r.descriptions, [
+    {cents:950,label:'Nov 25 correction for Nov 7-20 BA reimbursement'},
+    {cents:4180,label:'Nov 21-Dec 4 BA mileage and expenses'},
+  ]);
+  assert.equal(r.descriptions.reduce((s,l)=>s+l.cents,0),r.type);
+  const html = page.payrollRowHtml(c,r,TODAY);
+  for(const l of r.descriptions) assert.ok(html.includes('data-paycopy="'+l.label+'"'));
+  assert.ok(!/data-paycopy="[^"]*Internal/.test(html));
+  assert.match(html,/data-paycopy="51.30"/);
+});
+
+test('NY offsets describe only the net claim, including reversals and zero balances', () => {
+  const adj = (id,cents)=>A({id,profile_id:'p-ava',cents,source_check_date:'2026-11-25'});
+  const labels = (adjustments,opts={})=>plain(company({adjustments,...opts})).rows.find(r=>r.profileId==='p-ava').descriptions;
+  assert.deepEqual(labels([adj('off',-1200),adj('carry',200)]),[
+    {cents:3180,label:'Nov 21-Dec 4 BA mileage and expenses $41.80 less $10.00 Nov 25 correction'},
+  ]);
+  assert.deepEqual(labels([adj('off',-1200),adj('reverse',1200)],{E:[]}),[
+    {cents:3030,label:'Nov 21-Dec 4 BA mileage'},
+  ]);
+  assert.deepEqual(labels([],{T:[]}),[{cents:1150,label:'Nov 21-Dec 4 BA expenses'}]);
+  assert.deepEqual(labels([adj('off',-5000)]),[]);
+  assert.deepEqual(labels([],{subs:[]}),[]);
+  assert.equal(labels([{...adj('unknown',300),source_check_date:null}]),null);
+  assert.equal(labels([],{day:'2026-11-25'}),undefined);
+  assert.ok(company({company:'filifera'}).rows.every(r=>r.descriptions===undefined));
+});
+
 test('a row: the person, the period, the state, the approved amount, each adjustment with its reason, Type in Gusto with Copy', () => {
   const c = company();
   const [ava, ben, dee, gus] = c.rows;

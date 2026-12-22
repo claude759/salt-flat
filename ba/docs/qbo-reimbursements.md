@@ -165,6 +165,12 @@ here is for bookers only (`ba_qbo_can_book()`), like the rest of this page.
 
 ### The Payroll tab
 
+For open Wizard Trees NY payrolls, **Copy description** copies suggested paystub text for each reimbursement line.
+Match the amount and period to the existing Gusto entry before pasting. Positive corrections have a separate
+description with the original check date and claim period when available. Offsets use the net reimbursement line
+and describe the approved amount and the reduction. These are suggested entries based on the BA records.
+Copying text leaves Gusto unchanged. Internal adjustment notes stay out of the description.
+
 - A tab after Review. It never uses the shared pay period picker: it keeps its own check date.
 - The check date is a typable picker over every check date of the three companies' regular paydays (`ba_qbo_paydays`)
   and any payroll the Mac checked (`ba_payroll_checks`, the other payrolls too). Each choice says the period it pays and

@@ -471,7 +471,7 @@ const state = {
   period: null, periods: [], dispensaries: [],
   baTab: 'home', adminTab: 'dash', adminRegion: 'all', dispOpen: {}, preview: null, gridMode: 'miles', recentPlaces: [],
 };
-const APP_VERSION = '2026-12-17.3';   // shown top-left; bump on each deploy so we can confirm the live build
+const APP_VERSION = '2026-12-22.1';   // shown top-left; bump on each deploy so we can confirm the live build
 const REGIONS = ['CA','FL','NY'];
 // profile types map to role|region: Universal Admin = admin|, {R} Admin = admin|{R}, {R} BA = ba|{R}
 const isRegionalAdmin = ()=> state.profile?.role==='admin' && !!state.profile?.region;   // admin scoped to one state
@@ -5442,8 +5442,42 @@ function payrollClaimsBy(T,E){
   const by=new Map(), slot=x=>{ const k=x.ba_id+'|'+x.period_id; let v=by.get(k); if(!v){ v={ T:[], E:[] }; by.set(k,v); } return v; };
   (T||[]).forEach(t=>{ if(t && t.ba_id && t.period_id) slot(t).T.push(t); });
   (E||[]).forEach(e=>{ if(e && e.ba_id && e.period_id) slot(e).E.push(e); });
-  const out=new Map(); by.forEach((v,k)=>out.set(k, payrollClaim(v.T,v.E)));
+  const out=new Map(); by.forEach((v,k)=>out.set(k, {...payrollClaim(v.T,v.E), mileage:payrollClaim(v.T,[]).approved}));
   return out;
+}
+
+// Suggested paystub text for open NY reimbursements. A positive correction
+// gets its own line. An offset describes the net line, never a negative entry.
+// Never copy the internal reason into an employee-facing description.
+function payrollDescriptions(r,runs,day){
+  if(!r.gustoUuid || r.type<=0) return [];
+  const range=(a,b)=>a.slice(0,7)===b.slice(0,7)
+    ? payrollMD(a)+'-'+Number(b.slice(8))+(a.slice(0,4)===day.slice(0,4)?'':', '+a.slice(0,4))
+    : payrollMD(a,day)+'-'+payrollMD(b,day);
+  const bySource=new Map();
+  for(const a of r.adj){
+    const key=a.source_check_date;
+    bySource.set(key,(bySource.get(key)||0)+a.cents);
+  }
+  const lines=[], offsets=[];
+  for(const [source,cents] of bySource){
+    if(!cents) continue;
+    if(!payrollIso(source)) return null;
+    const origin=payrollMD(source,day);
+    if(cents<0){ offsets.push(qboUsd(-cents)+' '+origin+' correction'); continue; }
+    const prior=runs.filter(p=>p.check_date===source && p.processed && payrollIso(p.row.period_end));
+    const period=prior.length===1 ? range(prior[0].period_start,prior[0].row.period_end)+' ' : '';
+    lines.push({cents, label:origin+' correction for '+period+'BA reimbursement'});
+  }
+  const net=r.type-lines.reduce((s,l)=>s+l.cents,0);
+  if(offsets.length && net<=0) return null;
+  if(net>0){
+    if(!r.counted || !payrollIso(r.start) || !payrollIso(r.end)) return null;
+    const what=r.mileage>0 ? (r.mileage===r.counted ? 'mileage' : 'mileage and expenses') : 'expenses';
+    const less=offsets.length ? ' '+qboUsd(r.counted)+' less '+offsets.join(' and ') : '';
+    lines.push({cents:net, label:range(r.start,r.end)+' BA '+what+less});
+  }
+  return lines;
 }
 
 // One company's part of a check date: its payday, the Mac's check of it, a row for everyone ba_qbo_people links to the
@@ -5497,7 +5531,7 @@ function payrollCompany(o){
     const adj=mine.map(a=>{ const fam=payrollCancelFamily(all,a.id);
       const canCancel=open && fam.every(f=>payrollDayOpen(f.company,f.check_date,paydays,checks));
       const gone=fam.some(f=>!(paydays||[]).some(r=>r && r.company===f.company && r.check_date===f.check_date));
-      return { id:a.id, cents:payrollInt(a.cents), reason:String(a.reason||''), carried:!!a.carried_from, day:a.check_date, moved:a.check_date!==day,
+      return { id:a.id, cents:payrollInt(a.cents), source_check_date:a.source_check_date, reason:String(a.reason||''), carried:!!a.carried_from, day:a.check_date, moved:a.check_date!==day,
         family:fam.map(f=>({ id:f.id, day:f.check_date, cents:payrollInt(f.cents) })),
         canCancel, lock:canCancel ? null : (gone ? 'moved' : 'ran') }; });
     const adjust=adj.reduce((s,a)=>s+a.cents,0), raw=counted+adjust, type=Math.max(0,raw);
@@ -5536,6 +5570,10 @@ function payrollCompany(o){
       approved:claim.approved, counted, held, waiting:claim.waiting, adj, adjust, raw, type, short:raw<0 ? -raw : 0, settled,
       carry:(raw<0 && open) ? payrollCarry({ raw, adjustments:mine, all, next, movable:a=>payrollDayOpen(company,a.check_date,paydays,checks) }) : null,
       late, lateRest:late.reduce((s,i)=>s+i.rest,0), paid, quiet:!has };
+    if(company==='wtny' && open){
+      r.mileage=claim.mileage||0;
+      r.descriptions=payrollDescriptions(r,runs,day);
+    }
     r.pw=payrollPaidWords(r,today); r.same=r.pw ? r.pw.ok : null;
     rows.push(r);
   });
@@ -6423,6 +6461,11 @@ function payrollRowHtml(c, r, today){
         : a.lock==='moved' ? '<div class="small muted">The app can’t cancel it, since its payday moved. To undo it, add the opposite amount here with Add or take off.</div>'
         : '<div class="small muted">Part of it is on a payday Gusto already ran, so it stays.</div>'}</div>`).join('');
   const pw=r.pw!==undefined ? r.pw : payrollPaidWords(r,today);
+  const labels=r.descriptions===null ? '<div class="small qbo-warn">Check the original adjustment date and amount before labeling this reimbursement in Gusto.</div>'
+    : r.descriptions?.length ? `<div class="pay-adj"><b class="small">Suggested Gusto description${r.descriptions.length>1?'s':''}</b>
+        ${r.descriptions.length>1?'<div class="small muted">These lines make up the total above. Check for existing entries before adding any.</div>':''}
+        ${r.descriptions.map(l=>`<div class="pay-kv"><span>${esc(l.label)}</span><span>${esc(qboUsd(l.cents))}</span></div>
+          <button type="button" class="qbo-link" data-paycopy="${esc(l.label)}" aria-label="Copy description for ${esc(qboUsd(l.cents))}">Copy description</button>`).join('')}</div>` : '';
   const paid=pw ? `<div class="small ${pw.ok?'qbo-good':'qbo-warn'}" style="margin-top:4px">${pw.ok?'✓':'⚠'} ${esc(pw.main)}</div>${pw.note ? `<div class="small ${pw.ok?'muted':'qbo-warn'}">${esc(pw.note)}</div>` : ''}` : '';
   return `<div class="pay-row" data-pid="${esc(r.profileId)}">
     <div class="pay-who"><div><b>${esc(r.name)}</b> <span class="badge ${badge}">${esc(r.words)}</span>${inactive}</div>
@@ -6431,7 +6474,7 @@ function payrollRowHtml(c, r, today){
       <div class="pay-kv"><span class="muted">Approved</span><span>${esc(qboUsd(counted))}</span></div>
       ${held}${adj}
       <div class="pay-kv pay-type"><b>Type in Gusto</b><span><b class="v">${esc(qboUsd(r.type))}</b><button type="button" class="btn sm ghost pay-copy" data-paycopy="${(r.type/100).toFixed(2)}" aria-label="Copy ${esc(qboUsd(r.type))}">Copy</button></span></div>
-      ${r.short ? payrollShortHtml(c, r, today) : ''}${payrollLateHtml(c, r, today)}${paid}${add ? `<div style="margin-top:6px">${add}</div>` : ''}
+      ${labels}${r.short ? payrollShortHtml(c, r, today) : ''}${payrollLateHtml(c, r, today)}${paid}${add ? `<div style="margin-top:6px">${add}</div>` : ''}
     </div></div>`;
 }
 // an earlier approved claim still owed (payrollLedger): what is left of it, where adjustments already add it, and while
