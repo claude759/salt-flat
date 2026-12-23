@@ -1356,7 +1356,9 @@
   .vg-m:is(:hover,:focus-visible){outline:2px solid var(--vi);outline-offset:1px}
   .vg-over{position:absolute;top:calc(var(--ot-row) - 23px);height:18px;box-sizing:border-box;border-radius:5px;padding:0 6px;background:#bb142d;border:1px solid var(--conflict);color:white;font-size:11px;font-weight:700;line-height:16px;white-space:nowrap;overflow:clip;z-index:2;cursor:pointer}
   .vg-over span{position:sticky;left:calc(var(--ot-fw) + var(--ot-rw) + 7px)}
+  .vg-over:is(.r,.l){overflow:visible} .vg-over:is(.r,.l) span{position:absolute;color:var(--conflict)} .vg-over.r span{left:calc(100% + 4px)} .vg-over.l span{left:auto;right:calc(100% + 4px)}
   .vg-over.past{background:color-mix(in srgb,var(--conflict) 12%,var(--bg));border-color:color-mix(in srgb,var(--conflict) 38%,var(--bg));color:var(--muted);font-weight:600}
+  .vg-over.past span{color:var(--muted)}
   .vg-over:is(:hover,:focus-visible){outline:2px solid var(--conflict);outline-offset:1px}
   .ot-g.hide-clones :is(.vg-b.clones,.vg-m.cut),.ot-g.hide-veg :is(.vg-b.veg,.vg-m.transplant),
   .ot-g.hide-start .vg-m.flower,.ot-g.hide-over .vg-over:not(.ot-hit){display:none}
@@ -4468,15 +4470,40 @@ const CM = (() => {
      Metrc's day the clones were entered when it is at least CUT_SEEN days before the flip (a later one was entered late).
      The rest are worked out from its flip, so a round fills in, and moves, with the flower schedule. ----- */
   const CUT_SEEN = 28;
+  // The calendar's other clone cuts, by what each cuts ("CUT ZANGBANGER", a week before CUT CLONES in the five rooms that have
+  // it; Gianni, 2026-12-23: "yes, show the early Zangbanger cuts too"), and how many days before CUT CLONES it is
+  const CUT_ALL = /^CUT CLONES\b/i, CUT_ANY = /^CUT\b/i;
+  const cutName = text => { const t = String(text || '').trim(), n = CUT_ANY.test(t) && !CUT_ALL.test(t) ? nice(t.replace(CUT_ANY, '')).trim() : ''; return n.charAt(0).toUpperCase() + n.slice(1); };
+  function sideCuts(room) {
+    const cal = (room && Array.isArray(room.tasks) ? room.tasks : []).filter(t => t && +t.day > 0), main = cal.find(t => CUT_ALL.test(String(t.text || '').trim()));
+    return main ? cal.filter(t => cutName(t.text)).map(t => ({ key: taskKey(t), name: cutName(t.text), day: +t.day, gap: +main.day - +t.day })) : [];
+  }
   function vegRounds(row, today) {
-    const { cutLead, turn } = row.RN.usual;
-    return row.RN.runs.map((r, ri) => {
+    const { cutLead, turn } = row.RN.usual, runs = row.RN.runs, nx = runs.find(r => r.kind === 'next'), sides = sideCuts(row.room), C = row.V && row.V.C;
+    // The next round's other cuts are the calendar's own tasks, moved or marked done; a later round's are as many days before its
+    // clone cut as the calendar's; a round in flower or done has only one that was marked done.
+    const tick = (day, at) => { const k = at ? todayLA(new Date(at)) : today; return minDay(minDay(day, isDay(k) ? k : today), today); };   // cut on the check-off's day if that came first
+    const sideOf = (r, ri, cut, flip) => sides.map(s => {
+      let x = { d: addDays(cut.d, -s.gap), src: 'est', done: false };
+      if (r.kind !== 'next') {
+        const from = ri && runs[ri - 1].flip && runs[ri - 1].flip.d;
+        const k = isDay(from) && (row.done || []).find(t => t && t.room_id === row.id && t.task_key === s.key && (t.status || 'done') === 'done' && isDay(t.cycle) && Math.abs(diff(from, t.cycle)) <= 21);
+        if (!k) return null;
+        x = { d: tick(isDay(k.moved_to) ? k.moved_to : addDays(from, s.day - 1), k.done_at), src: 'tick', done: true };
+      } else if (r === nx && C && C.flip) {
+        const t = (row.V.T || []).find(t => t.src === 'cal' && t.key === s.key), done = !!t && t.status === 'done';
+        if (t && t.status === 'skipped') return null;
+        if (t) x = { d: done ? tick(t.date, t.doneAt) : t.date, src: done ? 'tick' : 'task', done };
+      }
+      return x.d < flip ? { key: s.key, name: s.name, ...x } : null;
+    }).filter(Boolean).sort((p, q) => cmpDay(p.d, q.d));
+    return runs.map((r, ri) => {
       const flip = r.flip && r.flip.d;
       if (!isDay(flip)) return null;
       const own = x => x && isDay(x.d) && x.d <= flip && x.src !== 'est' && (x.src !== 'metrc' || diff(x.d, flip) >= CUT_SEEN) ? x : null;
       const cut = own(r.cut) || { d: addDays(flip, -cutLead), src: 'est' };
-      const tr = own(r.tr) || { d: vegIn(cut.d, flip, turn), src: 'est' };
-      return { ri, run: r, n: r.n, key: r.key || null, cut, tr, flip, forecast: !!r.forecast, planned: r.flip.src === 'plan',
+      const tr = own(r.tr) || { d: vegIn(cut.d, flip, turn), src: 'est' }, early = sideOf(r, ri, cut, flip);
+      return { ri, run: r, n: r.n, key: r.key || null, cut, early, from: [cut.d, ...early.map(e => e.d)].sort(cmpDay)[0], tr, flip, forecast: !!r.forecast, planned: r.flip.src === 'plan',
         stage: today >= flip ? 'done' : today >= tr.d ? 'veg' : today >= cut.d ? 'clones' : 'planned' };
     }).filter(Boolean);
   }
@@ -6929,7 +6956,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, harvestChecks, runCut, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, VEG_DAYS, vegIn, vegRounds, vegOverlaps, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, VEG_DAYS, vegIn, vegRounds, vegOverlaps, cutName, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     huntActivity, huntDateInfo, huntDateOrder, huntRunSamples,
     evalPaper, evalPages, evalScores, evalMatch, evalRow, evalCheck, evalQueue, evalDirect, evalDecision, evalDraft, evalRestore, vegHandoff, huntCalls, huntCalendarCalls, huntCallEstimate,
@@ -12668,7 +12695,7 @@ function renderSchedule() {
     ${sched.message ? `<div role="status" class="sc-msg">${esc(sched.message)}</div>` : ''}
     ${preview ? `<div class="sc-changes"><b>Preview only · ${preview} unsaved</b>${trial ? '<strong class="sc-try">Forecast and suggested dates cannot be saved.</strong>' : scheduleEditor() ? `<button type="button" id="sc-apply" class="btn primary"${ready ? '' : ' disabled'}>${sched.manual.length ? 'Review changes' : 'Apply suggested schedule'}</button>` : ''}
       <button type="button" class="sc-show" id="sc-show">What changed · ${diff.length} ${diff.length === 1 ? 'date' : 'dates'}</button>
-      ${lastEdit ? `<span class="sc-latest">Last edit · ${esc(byId.get(lastEdit.room)?.room.name)} · ${SC_LABEL[lastEdit.kind]} ${CM.short(lastEdit.from)} → ${CM.short(lastEdit.to)}</span>` : ''}
+      ${lastEdit ? `<span class="sc-latest">Last edit · ${esc(byId.get(lastEdit.room)?.room.name)} · ${esc(scName(lastEdit))} ${CM.short(lastEdit.from)} → ${CM.short(lastEdit.to)}</span>` : ''}
       ${ready ? `<span>${cleared} cleared · ${added} new</span>${shared.length ? jump(shared[0], `Future work on ${shared.length} fixed conflict ${shared.length === 1 ? 'day' : 'days'}`) : after.size === fixed.size ? '<b>No conflicts for movable work</b>' : ''}` : ''}
       ${shiftsList.length ? `<button type="button" class="lnk" id="sc-see-pulls">${shiftsList.length} leaf pull changes ↓</button>` : ''}
       ${changed.length ? `${panel('sc-delayed', 'Delayed · ' + changed.length + (changed.length === 1 ? ' run start' : ' run starts'))}<div class="sc-date-links">
@@ -12881,7 +12908,7 @@ function scheduleDiff(changes, rows = []) {
   return (manual.length ? `<h3>Schedule edits · ${manual.length}</h3>` + manual.map(c => {
     const x = rows.find(x => x.id === c.room);
     const detail = x && ['flip','plan','harvest'].includes(c.kind) ? scheduleDates(x,c.ri) : '';
-    return line(c, [SC_LABEL[c.kind],detail].filter(Boolean).join(' · '));
+    return line(c, [scName(c),detail].filter(Boolean).join(' · '));
   }).join('') : '') + (starts.length ? `<h3>Flower starts · ${starts.length}</h3>` + starts.map(c => {
     const r = rows.find(x => x.id === c.room)?.RN.next[0];
     return line(c, r ? `Harvest ${CM.short(r.harvest.d)} · Clean ${CM.short(r.cleaning)} · Trim ${r.trim ? scheduleSpan(r.trim.a,r.trim.z) : '–'}` : '');
@@ -13967,6 +13994,8 @@ function roomCard(V, today) {
    round's clone cut and transplant are set from their cards, a saved date at a time (cult_schedule_apply), and History &
    restore puts one back. It never shows Cult Schedule's unsaved preview. ----- */
 Object.assign(SC_LABEL, { cut: 'Clone cut', transplant: 'Transplant' });
+// a saved date's name: a calendar cut of its own says what it cuts ("11|CUT ZANGBANGER")
+const scName = c => { const n = c.kind === 'cut' && c.cycle ? CM.cutName(String(c.key).replace(/^\d+\|/, '')) : ''; return n ? `${n} cut` : SC_LABEL[c.kind]; };
 const VG_ICON = {
   cut: '<svg class="ot-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3.2"/><circle cx="6" cy="18" r="3.2"/><path d="M8.8 8 21 20M8.8 16 21 4"/></svg>',
   transplant: '<svg class="ot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14l-2 8H7zM12 14V8M12 9C12 5 9 3 4.5 3 4.5 7 7.5 9 12 9M12 8c0-3 2.5-5 7-5 0 4-3 5-7 5"/></svg>',
@@ -13986,10 +14015,10 @@ function vgData(today) {
     // a round flipping after the last day can be cut or in veg before it: the forecast runs on for those
     const row = CM.crewRoom({ ...x, done: S.done, through: CM.addDays(finish, 60) }, today);
     const held = sched.skip23rd && x.room.site === 'S';   // as Cult Schedule: 23rd keeps the work it has, nothing new is projected
-    return { ...row, rounds: CM.vegRounds(row, today).filter(v => !held || v.flip <= today || v.cut.d <= today || v.planned) };
+    return { ...row, rounds: CM.vegRounds(row, today).filter(v => !held || v.flip <= today || v.cut.d <= today || v.planned || v.early.some(e => e.done)) };
   }) })).filter(g => g.rooms.length);
   const rows = groups.flatMap(g => g.rooms), start = otStart(today), back = CM.addDays(start, -7 * OT_BACK);
-  const first = rows.flatMap(x => x.rounds.map(v => v.cut.d)).concat(start).sort()[0], W0 = otMon(first < back ? back : first);
+  const first = rows.flatMap(x => x.rounds.map(v => v.from)).concat(start).sort()[0], W0 = otMon(first < back ? back : first);
   for (const g of groups) g.over = CM.vegOverlaps(g.rooms, W0, finish);
   const pending = rows.some(x => [S.hist[x.id], S.runsBy[x.id]].some(e => !e || e.busy || !e.at));
   const failed = rows.filter(x => S.hist[x.id]?.err || S.runsBy[x.id]?.err);
@@ -14015,15 +14044,18 @@ const vgWho = o => `${vgSite(o.site)} ${o.on.map(p => ovxShort(vgRoom(p.id))).jo
 function vgRoomDates(x, today) {
   const v = x.rounds.find(r => r.flip > today || r.run.kind === 'next');
   if (!v) return '<small class="ot-empty">No round planned</small>';
-  const next = v.stage === 'planned' ? 'cut' : v.stage === 'clones' ? 'transplant' : 'flower';
+  const next = v.stage === 'planned' ? 'cut' : v.stage === 'clones' ? 'transplant' : 'flower', side = v.early.find(e => !e.done && e.d >= today && e.d < v.cut.d);
   const cell = (k, label, d) => `<span class="vd${k === next ? ' next' : ''}" title="${esc(`${label} · ${scheduleDay(d)}`)}">${d.slice(5).replace('-', '/')}</span>`;
   const at = (a, z) => `day ${CM.diff(a, today) + 1} of ${CM.diff(a, z)}`;
-  const say = v.flip <= today ? `Flower start ${v.flip === today ? 'today' : `due ${CM.short(v.flip)}`}` : v.stage === 'planned' ? `Cut ${otWhen(v.cut.d, today)}` : v.stage === 'clones' ? `Clones · ${at(v.cut.d, v.tr.d)}` : `Veg · ${at(v.tr.d, v.flip)}`;
+  const say = v.flip <= today ? `Flower start ${v.flip === today ? 'today' : `due ${CM.short(v.flip)}`}` : v.stage === 'planned' ? `${side ? side.name + ' cut' : 'Cut'} ${otWhen((side || v.cut).d, today)}` : v.stage === 'clones' ? `Clones · ${at(v.cut.d, v.tr.d)}` : `Veg · ${at(v.tr.d, v.flip)}`;
   return cell('cut', 'Clone cut', v.cut.d) + cell('transplant', 'Transplant', v.tr.d) + cell('flower', 'Flower start', v.flip) + `<small class="ot-state">${esc(say)}</small>`;
 }
 function vgLane(x, over) {
   const bars = [], marks = [];
   for (const v of x.rounds) {
+    // a cut of its own ahead of the clone cut (Zangbanger): its clones root from that day
+    // (one on the clone cut's own day is that cut)
+    for (const e of v.early) { if (e.d < v.cut.d) bars.push({ k: 'clones', a: e.d, z: v.cut.d, v, e }); if (e.d !== v.cut.d) marks.push({ k: 'cut', d: e.d, v, e }); }
     if (v.tr.d > v.cut.d) bars.push({ k: 'clones', a: v.cut.d, z: v.tr.d, v });
     if (v.flip > v.tr.d) bars.push({ k: 'veg', a: v.tr.d, z: v.flip, v });
     marks.push({ k: 'cut', d: v.cut.d, v }, { k: 'transplant', d: v.tr.d, v }, { k: 'flower', d: v.flip, v });
@@ -14039,28 +14071,38 @@ function vgLaneHTML(id, L, W0, N, today) {
   L.bars.forEach((b, i) => {
     const a = x(b.a), w = x(b.z) - a - 2, n = CM.diff(b.a, b.z);
     if (w <= 0) return;
-    const now = b.a <= today && b.z > today, days = now ? `day ${CM.diff(b.a, today) + 1} of ${n}` : ovxDays(n), name = vgName(b.v), say = VG_SAY[b.k];
+    const now = b.a <= today && b.z > today, days = now ? `day ${CM.diff(b.a, today) + 1} of ${n}` : ovxDays(n), name = vgName(b.v), say = b.e ? b.e.name : VG_SAY[b.k];
     const label = [`${name} · ${say} · ${days}`, `${say} · ${days}`, say].find(t => otTw(t, true) + OT_DW + 12 <= w) || '';
-    h += `<div class="ot-b vg-b ${b.k}${now ? ' on' : b.z <= today ? ' past' : ''}" style="left:${a + 1}px;width:${w}px" ${act(`b${i}`, `${name} · ${say} · ${vgDays(b.a, CM.addDays(b.z, -1))} · ${days}`)}><span>${esc(label)}</span></div>`;
+    h += `<div class="ot-b vg-b ${b.k}${b.e ? ' side' : ''}${now ? ' on' : b.z <= today ? ' past' : ''}" style="left:${a + 1}px;width:${w}px" ${act(`b${i}`, `${name} · ${say} · ${vgDays(b.a, CM.addDays(b.z, -1))} · ${days}`)}><span>${esc(label)}</span></div>`;
   });
-  L.over.forEach((o, i) => {
-    const a = x(o.a), w = x(CM.addDays(o.z, 1)) - a - 2, n = CM.diff(o.a, o.z) + 1;
-    if (w <= 0) return;
-    const mates = o.on.filter(p => p.id !== id).map(p => ovxShort(vgRoom(p.id))).join(' + ');
-    const label = [`with ${mates} · ${ovxDays(n)}`, `with ${mates}`, mates].find(t => otTw(t, true) + 15 <= w) || '';
-    taken.push([a, a + w]);
-    h += `<div class="vg-over${o.z < today ? ' past' : ''}" data-over="${o.a}" style="left:${a + 1}px;width:${w}px" ${act(`o${i}`, `In veg with ${mates} · ${vgDays(o.a, o.z)} · ${ovxDays(n)}`)}><span>${esc(label)}</span></div>`;
-  });
+  const strips = L.over.map((o, i) => ({ o, i, a: x(o.a), w: x(CM.addDays(o.z, 1)) - x(o.a) - 2 })).filter(t => t.w > 0);
+  for (const t of strips) taken.push([t.a, t.a + t.w]);
   L.marks.forEach((m, i) => {
     const at = CM.diff(W0, m.d);
     if (at < 0 || at >= N) return;
-    const left = at * OT_DW + 1, label = `${VG_SAY[m.k]} ${CM.short(m.d)}`, w = otTw(label, true) + 2, end = left + OT_DW - 2;
-    // its date under it, running on to the right, else back to the left, else just before an overlap that starts that day
-    const at3 = [[' r', left, left + w], [' l', end - w, end], [' b', left - 4 - w, left - 4]].find(([, a, z]) => free(a, z)), side = at3 ? at3[0] : '';
+    // a cut of its own is named here when its bar is too short to
+    const say = m.e && otTw(m.e.name, true) + OT_DW + 12 > x(m.v.cut.d) - x(m.d) - 2 ? m.e.name : VG_SAY[m.k];
+    const left = at * OT_DW + 1, label = `${say} ${CM.short(m.d)}`, w = otTw(label, true) + 2, end = left + OT_DW - 2;
+    // its date under it, running on to the right, else back to the left (first when the next symbol is that close), else just
+    // before an overlap that starts that day
+    const spots = [[' r', left, left + w], [' l', end - w, end], [' b', left - 4 - w, left - 4]], near = L.marks.some(q => q.d > m.d && CM.diff(m.d, q.d) * OT_DW < w + 3);
+    const at3 = (near ? [spots[1], spots[2], spots[0]] : spots).find(([, a, z]) => free(a, z)), side = at3 ? at3[0] : '';
     if (at3) taken.push(at3.slice(1));
-    const title = `${vgName(m.v)} · ${m.k === 'cut' ? 'Clone cut' : m.k === 'flower' ? 'Flower start' : 'Transplant'} · ${CM.wday(m.d)}`;
+    const title = `${vgName(m.v)} · ${m.e ? `${m.e.name} cut` : m.k === 'cut' ? 'Clone cut' : m.k === 'flower' ? 'Flower start' : 'Transplant'} · ${CM.wday(m.d)}`;
     h += `<div class="vg-m ${m.k}${m.d < today ? ' past' : ''}${side}" style="left:${left}px" ${act(`m${i}`, title)}>${VG_ICON[m.k]}${side ? `<span>${esc(label)}</span>` : ''}</div>`;
   });
+  // The red strips say which room they are with: inside when that fits, else beside a short one, where the dates leave space
+  // (Gianni, 2026-12-23: "I don't understand the little unlabeled red squares").
+  for (const { o, i, a, w } of strips) {
+    const n = CM.diff(o.a, o.z) + 1, names = o.on.filter(p => p.id !== id).map(p => ovxShort(vgRoom(p.id))), mates = names.join(' + ');
+    let label = [`with ${mates} · ${ovxDays(n)}`, `with ${mates}`, mates].find(t => otTw(t, true) + 15 <= w) || '', side = '';
+    if (!label) for (const t of [`with ${mates}`, mates]) {
+      const tw = otTw(t, true) + 2, spot = [[' r', a + w + 4, a + w + 4 + tw], [' l', a - 4 - tw, a - 4]].find(([, p, z]) => free(p, z));
+      if (spot) { label = t; side = spot[0]; taken.push(spot.slice(1)); break; }
+    }
+    if (!label && names.length > 1) label = [names.map(t => t.replace(/^Room /, '')).join(' + '), `${names.length} rooms`].find(t => otTw(t, true) + 15 <= w) || '';
+    h += `<div class="vg-over${o.z < today ? ' past' : ''}${side}" data-over="${o.a}" style="left:${a + 1}px;width:${w}px" ${act(`o${i}`, `In veg with ${mates} · ${vgDays(o.a, o.z)} · ${ovxDays(n)}`)}><span>${esc(label)}</span></div>`;
+  }
   return h;
 }
 function vgTlHTML(D, days) {
@@ -14135,7 +14177,7 @@ function renderVegSchedule() {
     <div id="ov-tl" class="ovtl-all">${vgTlHTML(D, all.days)}</div>
     ${ready ? panel('vg-over', `Veg overlaps · ${list.length}`, `<ul>${list.map(o => `<li>${jump(o.a < today ? today : o.a, CM.wday(o.a))}<b>${esc(vgSite(o.site))}</b><span>${esc(`${o.on.map(p => ovxShort(vgRoom(p.id))).join(' + ')} · ${vgShort(o.a, o.z)} · ${ovxDays(CM.diff(o.a, o.z) + 1)}`)}</span></li>`).join('') || '<li>No overlaps in these rounds</li>'}</ul>`) : ''}
     ${panel('vg-rounds', `Rounds · ${rounds.length}`, `<div class="ovx-w"><table><thead><tr><th>Room</th><th>Clone cut</th><th>Transplant</th><th>Flower start</th><th>Rooting</th><th>Veg</th><th>In veg with</th></tr></thead><tbody>${rounds.map(({ x, v }) =>
-      `<tr><th>${esc(`${x.room.name} · ${vgName(v)}`)}</th><td>${date(v.cut.d)}</td><td>${date(v.tr.d)}</td><td>${date(v.flip)}</td><td>${CM.diff(v.cut.d, v.tr.d)}d</td><td>${CM.diff(v.tr.d, v.flip)}d</td><td>${esc(mates(x, v)) || '–'}</td></tr>`).join('')}</tbody></table></div>`)}`;
+      `<tr><th>${esc(`${x.room.name} · ${vgName(v)}`)}</th><td>${date(v.cut.d)}${v.early.map(e => `<br><small>${esc(e.name)}</small> ${date(e.d)}`).join('')}</td><td>${date(v.tr.d)}</td><td>${date(v.flip)}</td><td>${CM.diff(v.cut.d, v.tr.d)}d</td><td>${CM.diff(v.tr.d, v.flip)}d</td><td>${esc(mates(x, v)) || '–'}</td></tr>`).join('')}</tbody></table></div>`)}`;
   otKeep();
   el.innerHTML = h;
   otPlace();
@@ -14271,8 +14313,13 @@ function vgCard(X, item, kind, today) {
     rows: item.on.map(p => { const Y = S.otCtx.get(p.id), v = Y.rounds.find(r => r.ri === p.ri); return { name: ovxShort(Y.room), sw: VG_SW.veg, right: `Veg ${vgShort(v.tr.d, CM.addDays(v.flip, -1))}` }; }),
     facts: [['Together', ovxDays(CM.diff(item.a, item.z) + 1)]] });
   const { v } = item, r = v.run, sw = otSw(V), last = d => CM.addDays(d, -1), base = { room, k: kind, rows: otRunRows(X, r, sw, false), empty: otRunNone(X, r) };
+  if (kind === 'side') {
+    const { e } = item, mine = base.rows.filter(s => CM.key(s.name).includes(CM.key(e.name)));   // only the strain that was pressed
+    return otCard({ room, k: 'clones', tag: `${e.name} · ${vgName(v)}`, day: CM.wday(e.d), when: [otWhen(e.d, today), ''], ...(mine.length ? { rows: mine } : {}),
+      facts: [['From', e.src === 'est' ? `${ovxDays(CM.diff(e.d, v.cut.d))} before the clone cut` : vgFrom(e, v)], ['Clone cut', CM.wday(v.cut.d), 'c-clones'], ['Transplant', CM.wday(v.tr.d), 'c-veg']] });
+  }
   if (kind === 'clones') return otCard({ ...base, tag: `Clones · ${vgName(v)}`, day: vgDays(v.cut.d, last(v.tr.d)), when: [away(v.cut.d, last(v.tr.d)), ''],
-    facts: [['Clone cut', CM.wday(v.cut.d), 'c-clones'], ['From', vgFrom(v.cut, v)], ['Rooting', ovxDays(CM.diff(v.cut.d, v.tr.d))], ['Transplant', CM.wday(v.tr.d), 'c-veg']] });
+    facts: [['Clone cut', CM.wday(v.cut.d), 'c-clones'], ...v.early.filter(e => e.d === v.cut.d).map(e => [e.name, 'Same day']), ['From', vgFrom(v.cut, v)], ['Rooting', ovxDays(CM.diff(v.cut.d, v.tr.d))], ['Transplant', CM.wday(v.tr.d), 'c-veg']] });
   if (kind === 'veg') return otCard({ ...base, tag: `Veg · ${vgName(v)}`, day: vgDays(v.tr.d, last(v.flip)), when: [away(v.tr.d, last(v.flip)), ''],
     facts: [['Transplant', CM.wday(v.tr.d), 'c-veg'], ['From', vgFrom(v.tr, v)], ['In veg', ovxDays(CM.diff(v.tr.d, v.flip))], ['Flower start', CM.wday(v.flip), 'c-fl'],
       ...X.L.over.filter(o => o.on.some(p => p.id === X.id && p.ri === v.ri)).map(o => ['Overlap', `${o.on.filter(p => p.id !== X.id).map(p => ovxShort(vgRoom(p.id))).join(' + ')} · ${vgShort(o.a, o.z)}`, 'c-over'])] });
@@ -14281,7 +14328,10 @@ function vgCard(X, item, kind, today) {
 // The next round's clone cut or transplant (a later run's too, once it has a plan). Where the day is kept: on the run's plan
 // when it is there, else the room calendar's own task, moved, so every page shows the same day, else on the plan. A forecast
 // round follows the flower schedule, and a cut marked done keeps its day.
-function vgField(X, v, kind) {
+function vgField(X, v, kind, e) {
+  // a cut of its own (Zangbanger) is the room calendar's task: the next round's moves there, a later round's follows its clone cut
+  if (kind === 'side') return scheduleEditor() && e.src === 'task' && X.V.C.flip
+    ? { label: `${e.name} cut`, from: e.d, min: X.V.C.flip, max: CM.addDays(v.flip, -1), change: { room: X.id, kind: 'cut', key: e.key, from: e.d, cycle: X.V.C.flip } } : null;
   const key = kind === 'clones' ? 'cut' : kind === 'veg' ? 'transplant' : null, r = v && v.run;
   if (!key || !scheduleEditor() || v.forecast || r.kind !== 'next' || !r.key) return null;
   const d = key === 'cut' ? v.cut : v.tr, kept = key === 'cut' ? r.cut : r.tr;
@@ -14296,7 +14346,7 @@ function vgOpen(t) {
   if (t.dataset.otfac) return vgFacPop(t.dataset.otfac, today, t);
   const X = S.otCtx.get(t.closest('[data-otr]')?.dataset.otr), k = t.dataset.otk, item = X && k && ({ b: X.L.bars, m: X.L.marks, o: X.L.over })[k[0]][+k.slice(1)];
   if (!item) return;
-  const kind = k[0] === 'o' ? 'over' : ({ cut: 'clones', transplant: 'veg' })[item.k] || item.k, f = vgField(X, item.v, kind);
+  const kind = k[0] === 'o' ? 'over' : item.e ? 'side' : ({ cut: 'clones', transplant: 'veg' })[item.k] || item.k, f = vgField(X, item.v, kind, item.e);
   showPop(vgCard(X, item, kind, today) + (f ? `<form class="sc-date"><label for="sc-date">${esc(f.label)} · Change date</label>
     <div><input id="sc-date" type="date" min="${f.min}" max="${f.max}" value="${f.from}" required><button class="btn primary" type="submit" disabled>Save</button></div><div role="alert"></div></form>` : ''), t, { card: true });
   const p = $('pop'), go1 = p.querySelector('[data-otgo]'), form = p.querySelector('form.sc-date');
@@ -14330,6 +14380,8 @@ function vgOpen(t) {
 function vgOn(x, d) {
   for (const v of x.rounds) {
     if (d === v.flip) return { k: 'flower', w: 'Flower start' };
+    const e = d < v.cut.d && v.early.filter(e => e.d <= d).pop();
+    if (e) return { k: 'clones', w: d === e.d ? `${e.name} cut` : `${e.name} clones · day ${CM.diff(e.d, d) + 1}` };
     if (d < v.cut.d || d > v.flip) continue;
     if (d === v.tr.d) return { k: 'veg', w: 'Transplant' };
     if (d === v.cut.d) return { k: 'clones', w: 'Clone cut' };
@@ -14345,9 +14397,9 @@ function vgFacPop(id, today, anchor) {
   if (anchor.getAttribute('aria-expanded') === 'true') return closePop();
   const F = S.otSites.get(id), Xs = F ? F.ids.map(k => S.otCtx.get(k)) : [];
   if (!Xs.length) return;
-  const next = pick => Xs.flatMap(X => X.rounds.map(v => ({ X, d: pick(v) }))).filter(e => e.d >= today).sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0))[0];
-  const say = e => `${ovxShort(e.X.room)} · ${CM.wday(e.d)}`, n = k => Xs.filter(X => vgOn(X, today)?.k === k).length;
-  const [cut, tr, fl] = [v => v.cut.d, v => v.tr.d, v => v.flip].map(next), o = F.over.find(y => y.z >= today);
+  const next = pick => Xs.flatMap(X => X.rounds.flatMap(v => pick(v).map(e => ({ X, d: e.d || e, name: e.name })))).filter(e => e.d >= today).sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0))[0];
+  const say = e => `${ovxShort(e.X.room)}${e.name ? ` · ${e.name}` : ''} · ${CM.wday(e.d)}`, n = k => Xs.filter(X => vgOn(X, today)?.k === k).length;
+  const [cut, tr, fl] = [v => [v.cut.d, ...v.early.filter(e => !e.done)], v => [v.tr.d], v => [v.flip]].map(next), o = F.over.find(y => y.z >= today);
   showPop(otCard({ title: vgSite(F.site), k: 'fac', tag: F.site.sub || '', facts: [['Rooms', `${Xs.length} · ${n('veg')} in veg · ${n('clones')} in clones`],
     o ? ['Next overlap', `${o.on.map(p => ovxShort(vgRoom(p.id))).join(' + ')} · ${vgShort(o.a, o.z)}`, 'c-over'] : null,
     cut ? ['Next clone cut', say(cut), 'c-clones'] : null, tr ? ['Next transplant', say(tr), 'c-veg'] : null, fl ? ['Next flower start', say(fl), 'c-fl'] : null] }), anchor, { card: true });

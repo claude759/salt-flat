@@ -94,13 +94,14 @@ begin
       saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind',stage,'key',k,
         'from',a,'to',b,'existing',is_plan,'previous',plan.flip_on));
     elsif stage in ('cut','transplant') and item ? 'cycle' then
-      -- The room calendar holds the day: move its CUT CLONES or TRANSPLANT task, as Move to does on the room's page.
+      -- The room calendar holds the day: move its TRANSPLANT, CUT CLONES or a cut of its own (CUT ZANGBANGER, a week
+      -- ahead; Gianni, 2026-12-23), as Move to does on the room's page.
       flip := (item->>'cycle')::date;
       if flip is null or flip < today - 200 or flip > today + 400 or b < flip or b > flip + 200 then
         raise exception 'Choose a date in this cycle';
       end if;
       select count(*) into matches from jsonb_array_elements(rm.tasks) t
-        where t->>'text' ~* (case stage when 'cut' then '^\s*cut clones\M' else '^\s*transplant\M' end)
+        where t->>'text' ~* (case stage when 'cut' then '^\s*cut\M' else '^\s*transplant\M' end)
         and left(coalesce(nullif(t->>'key',''),(t->>'day') || '|' ||
           upper(btrim(regexp_replace(t->>'text','\s+',' ','g')))),200) = k;
       if matches <> 1 then raise exception 'Calendar task changed. Refresh and review again.'; end if;

@@ -2152,6 +2152,19 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       [['2026-07-29', 'metrc'], ['2026-07-16', 'est'], ['2026-07-16', 'est'], ['2026-08-10', 'tick'], ['2026-07-16', 'est']],
       "clones entered in Metrc under 4 weeks before the flip were entered late: that day isn't the cut"); n++;
     assert.deepEqual(CM.vegRounds({ RN: { usual: { cutLead: 41, turn: 2 }, runs: [{ kind: 'next', n: 1, flip: null }] } }, today), [], 'no flower start, no round'); n++;
+    // a cut of its own on the calendar, ahead of CUT CLONES (Gianni, 2026-12-23: "yes, show the early Zangbanger cuts too"): the
+    // next round's is its task, later ones as many days ahead, past ones only when they were marked done
+    {
+      const zang = { day: 17, kind: 'ACTION', text: 'CUT  ZANGBANGER' }, key = '17|CUT ZANGBANGER', roomZ = { ...room, site: 'S', tasks: [...room.tasks, zang] };
+      const rs = (done = []) => { const T = CM.tasks(roomZ, C, done, today, []); return CM.vegRounds({ id: roomZ.id, ...CM.crewRoom({ room: roomZ, V: { C, T }, RN: run({ room: roomZ, T }), through: CM.forecastThrough(today), done }, today), V: { C, T }, done }, today); };
+      const says = l => l.map(v => v.early.map(e => [e.name, e.d, e.src, e.done].join(' ')).join());
+      const tick = (cycle, o) => ({ room_id: room.id, cycle, task_key: key, status: 'open', done_at: null, ...o });
+      assert.deepEqual(says(rs().slice(0, 6)), ['', '', '', '', 'Zangbanger 2026-11-14 task false', 'Zangbanger 2027-01-17 est false'], 'the early cut: the calendar task for the next round, a week before the clone cut after that, none invented for rounds past'); n++;
+      assert.deepEqual([rs()[4].from, rs()[4].cut.d, rs()[4].stage], ['2026-11-14', '2026-11-21', 'clones'], "a round starts at its first cut; the main one is still the round's clone cut"); n++;
+      assert.deepEqual([says(rs([tick('2026-10-29', { moved_to: '2026-11-17' })]))[4], says(rs([tick('2026-10-29', { status: 'done', done_at: '2026-11-13T20:00:00Z' })]))[4], says(rs([tick('2026-10-29', { status: 'skipped' })]))[4], says(rs([tick('2026-08-26', { status: 'done', done_at: '2026-09-12T20:00:00Z' })]))[3]],
+        ['Zangbanger 2026-11-17 task false', 'Zangbanger 2026-11-13 tick true', '', 'Zangbanger 2026-09-11 tick true'], 'moved, marked done and skipped follow the task; a past round shows one that was marked done'); n++;
+      assert.deepEqual(['CUT ZANGBANGER', ' cut small strains ', 'CUT CLONES', 'Cut Clones - 230', 'CUTTINGS', 'TRANSPLANT', null].map(CM.cutName), ['Zangbanger', 'Small strains', '', '', '', '', ''], 'only a cut other than CUT CLONES has a name of its own'); n++;
+    }
     // two rooms of a facility in veg on the same days
     const X = (id, ...r) => ({ id, rounds: r.map(([a, z], ri) => ({ ri, cut: { d: CM.addDays(a, -18) }, tr: { d: a }, flip: z })) });
     const A = X('A', ['2026-12-09', '2027-01-01']), B = X('B', ['2026-12-31', '2027-01-23']), D = X('D', ['2027-01-01', '2027-01-10']);
@@ -2411,16 +2424,16 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && !/<h1>Schedule<\/h1>|>Schedule<\/button>/.test(html), 'two schedule pages, Cult Schedule and Veg Schedule, each with its own tab and address');
     ok(/if \(!S\.vegSched\) scheduleTimeLoad\(force\);/.test(html) && !/sched\.manual|sched\.delays|scheduleRows\(/.test(vegUI),
       "Veg Schedule is drawn from the saved dates, never Cult Schedule's unsaved preview");
-    ok(/CM\.vegRounds\(row, today\)\.filter\(v => !held \|\| v\.flip <= today \|\| v\.cut\.d <= today \|\| v\.planned\)/.test(vegUI) && /held = sched\.skip23rd && x\.room\.site === 'S'/.test(vegUI),
+    ok(/CM\.vegRounds\(row, today\)\.filter\(v => !held \|\| v\.flip <= today \|\| v\.cut\.d <= today \|\| v\.planned \|\| v\.early\.some\(e => e\.done\)\)/.test(vegUI) && /held = sched\.skip23rd && x\.room\.site === 'S'/.test(vegUI),
       'Skip 23rd is one choice for both pages: 23rd keeps the rounds already cut or planned');
     ok(/\n  \.pg-schedule\{--clones:#007a9c;[^}]*--veg:#467a10;[^}]*\}/.test(html) && /\n  :root\[data-look="dark"\] \.pg-schedule\{--clones:#0b7b9f;[^}]*--veg:#4b8218;[^}]*\}/.test(html), 'clones and veg have their own colours in light and dark');
     ok(/<input type="text" id="sc-match" list="sc-match-days"/.test(vegUI) && !/<select/.test(vegUI), 'the overlap picker is typed into, not a plain dropdown');
 
     const me = { edit: true }, sites = { F: { id: 'F', short: '25th St' } }, S = { otCtx: new Map() }, today = '2026-12-23';
     const vg = new Function('CM','S','esc','otWhen','runName','ovxShort','ovxDays','scheduleDay','otTw','OT_DW','scheduleEditor','SC_LABEL','sched',
-      vegUI + '\nreturn { vgRoomDates, vgLane, vgLaneHTML, vgField, vgStops, vgOn, vgWho };')(CM, S, String, (d, t) => `in ${CM.diff(t, d)} days`, r => 'Run ' + r.n,
+      html.match(/\nconst scName = .*/)[0] + '\n' + vegUI + '\nreturn { vgRoomDates, vgLane, vgLaneHTML, vgField, vgStops, vgOn, vgWho, scName };')(CM, S, String, (d, t) => `in ${CM.diff(t, d)} days`, r => 'Run ' + r.n,
       r => r.name.replace(/^25th /, ''), n => `${n} day${n === 1 ? '' : 's'}`, d => d, t => t.length * 6, 24, () => me.edit, { cut: 'Clone cut', transplant: 'Transplant' }, { skip23rd: true });
-    const V = (cut, tr, flip, o = {}) => ({ ri: 0, n: 9, key: 'f' + flip.replace(/-/g, ''), cut: { d: cut, src: 'est' }, tr: { d: tr, src: 'est' }, flip, forecast: false, planned: false,
+    const V = (cut, tr, flip, o = {}) => ({ ri: 0, n: 9, key: 'f' + flip.replace(/-/g, ''), cut: { d: cut, src: 'est' }, early: [], tr: { d: tr, src: 'est' }, flip, forecast: false, planned: false,
       stage: today >= flip ? 'done' : today >= tr ? 'veg' : today >= cut ? 'clones' : 'planned', run: { kind: 'next', n: 9, key: 'f' + flip.replace(/-/g, '') }, ...o });
     const words = v => vg.vgRoomDates({ rounds: [].concat(v) }, today).replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
     assert.deepEqual([words(V('2027-01-03','2027-01-21','2027-02-13')), words(V('2026-12-13','2026-12-31','2027-01-23')), words(V('2026-11-21','2026-12-09','2027-01-01')), words([])],
@@ -2441,10 +2454,27 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     ok((l3.match(/class="ot-b vg-b clones on"/g) || []).length === 1 && (l3.match(/class="ot-b vg-b veg"/g) || []).length === 1 && /Run 9 · Clones · day 11 of 18/.test(l3) && /Run 9 · Veg · 23 days/.test(l3)
       && ['cut', 'transplant', 'flower'].every(k => new RegExp(`class="vg-m ${k}`).test(l3)), 'a round is drawn as clones then veg, with its cut, transplant and flower start');
     ok(/class="ot-b vg-b veg on"/.test(l1) && /style="left:1px;width:190px"[^>]*Clones/.test(l1), 'a round under way is solid; one cut before the window starts at its edge');
-    ok(/data-over="2026-12-31" style="left:721px;width:22px"[^>]*title="In veg with Room 1 · Thu 12\/31 · 1 day"[^>]*><span><\/span>/.test(l3) && /data-over="2027-01-10"[^>]*><span>with Room 2 · 13 days<\/span>/.test(l3) && !/data-over="2027-01-10"/.test(l1),
-      "red under the veg on the days another room is in veg too, with that room's name when it fits");
+    ok(/class="vg-over r" data-over="2026-12-31" style="left:721px;width:22px"[^>]*title="In veg with Room 1 · Thu 12\/31 · 1 day"[^>]*><span>with Room 1<\/span>/.test(l3) && /class="vg-over l" data-over="2026-12-31"[^>]*><span>with Room 3<\/span>/.test(l1) && /data-over="2027-01-10"[^>]*><span>with Room 2 · 13 days<\/span>/.test(l3) && !/data-over="2027-01-10"/.test(l1),
+      "red under the veg on the days another room is in veg too, naming that room inside, or beside it when it is only a day or two");
     ok(/class="vg-m transplant b"/.test(l3) || /class="vg-m transplant l"/.test(l3), "a date steps aside for an overlap that starts under it");
     ok(!vg.vgLane(F1, []).over.length && vg.vgLane(F1, over).over.length === 1, "a lane has only its own room's overlaps");
+    {
+      const G = [['2026-12-09', '2027-01-02'], ['2026-12-20', '2027-01-02'], ['2027-01-01', '2027-01-24']].map(([tr, flip], i) => room('G' + (i + 1), 'Room ' + (i + 1), V(CM.addDays(tr, -18), tr, flip))), all3 = (G.forEach(x => S.otCtx.set(x.id, x)), CM.vegOverlaps(G, '2026-12-01', '2027-03-01'));
+      ok(/class="vg-over r" data-over="2027-01-01" style="left:745px;width:22px"[^>]*><span>with Room 1 \+ Room 2<\/span>/.test(vg.vgLaneHTML('G3', vg.vgLane(G[2], all3), '2026-12-01', 90, today)), 'three rooms on one day: both others are named');
+      const Z = (d, o = {}) => V('2027-01-03', '2027-01-21', '2027-02-13', { early: [{ key: '11|CUT ZANGBANGER', name: 'Zangbanger', d, src: 'task', done: false }], ...o });
+      const lz = d => { const x = room('F2', 'Room 2', Z(d)); return vg.vgLaneHTML('F2', vg.vgLane(x, []), '2026-12-01', 90, today); };
+      ok(/class="ot-b vg-b clones side" style="left:625px;width:166px"[^>]*title="Run 9 · Zangbanger · [^"]*7 days"[^>]*><span>Zangbanger · 7 days<\/span>/.test(lz('2026-12-27')) && /class="vg-m cut r"[^>]*title="Run 9 · Zangbanger cut · Sun 12\/27"[^>]*>.*?<span>Cut 12\/27<\/span>/.test(lz('2026-12-27'))
+        && /class="vg-m cut l"[^>]*title="Run 9 · Zangbanger cut · Fri 1\/1"[^>]*>.*?<span>Zangbanger 1\/1<\/span>/.test(lz('2027-01-01')) && /title="Run 9 · Clone cut · Sun 1\/3"[^>]*>.*?<span>Cut 1\/3<\/span>/.test(lz('2027-01-01')) && !/Zangbanger/.test(lz('2027-01-03')),
+        "an early cut has its own symbol and a bar to the clone cut, named on the bar or by its date; on the clone cut's day it is that cut");
+      assert.deepEqual([words(Z('2026-12-27')), words(Z('2026-12-20'))].map(t => t.split('|').filter(Boolean).pop()), ['Zangbanger cut in 4 days', 'Cut in 11 days'], "the room's line says the early cut while it is next"); n++;
+      const X = { id: 'IA', V: { C: { flip: '2026-12-09' } } }, field = (e, on = true) => { me.edit = on; const r = vg.vgField(X, Z('2026-12-27'), 'side', e); me.edit = true; return r && [r.label, r.from, r.min, r.max, r.change]; };
+      const e = { key: '11|CUT ZANGBANGER', name: 'Zangbanger', d: '2026-12-19', src: 'task', done: false };
+      assert.deepEqual([field(e), field(e, false), field({ ...e, src: 'est' }), field({ ...e, src: 'tick', done: true })],
+        [['Zangbanger cut', '2026-12-19', '2026-12-09', '2027-02-12', { room: 'IA', kind: 'cut', key: '11|CUT ZANGBANGER', from: '2026-12-19', cycle: '2026-12-09' }], null, null, null], 'the next early cut is changed on the room calendar, by a room editor; later ones follow their clone cut'); n++;
+      assert.deepEqual([vg.vgOn(room('F2', 'Room 2', Z('2026-12-27')), '2026-12-27').w, vg.vgOn(room('F2', 'Room 2', Z('2026-12-27')), '2026-12-29').w], ['Zangbanger cut', 'Zangbanger clones · day 3'], 'and it is named on its days'); n++;
+      assert.deepEqual([vg.scName({ kind: 'cut', key: '11|CUT ZANGBANGER', cycle: '2026-12-09' }), vg.scName({ kind: 'cut', key: '18|CUT CLONES', cycle: '2026-12-09' }), vg.scName({ kind: 'cut', key: 'f20270206' }), vg.scName({ kind: 'transplant', key: '35|TRANSPLANT CLONES', cycle: '2026-12-09' })],
+        ['Zangbanger cut', 'Clone cut', 'Clone cut', 'Transplant'], 'History & restore says which cut was moved'); n++;
+    }
     const g = [{ site: sites.F, rooms: [F1, F2, F3], over }], stops = vg.vgStops(g, today);
     assert.deepEqual([stops.days.size, stops.stops.map(s => [s.a, s.z, s.on.map(vg.vgWho).join()]), vg.vgStops(g, '2027-01-12').stops.map(s => [s.a, s.z]), vg.vgStops(g, today, 'O').stops.length],
       [14, [['2026-12-31', '2026-12-31', '25th St Room 1 + Room 3'], ['2027-01-10', '2027-01-22', '25th St Room 2 + Room 3']], [['2027-01-12', '2027-01-22']], 0],
@@ -2471,7 +2501,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       && /id="sc-history"/.test(vegUI) && /scheduleEditor\(\) \? '<button class="btn" id="sc-history"/.test(vegUI), 'a changed date goes through the schedule save, so History & restore has it');
     const sql = readFileSync(new URL('../supabase/cult-schedule.sql', import.meta.url), 'utf8');
     ok(/if stage in \('cut','transplant'\) then[\s\S]{0,400}jsonb_array_length\(p_changes\) <> 1\s+or b not between today - 120 and today \+ 400/.test(sql)
-      && /case stage when 'cut' then '\^\\s\*cut clones\\M' else '\^\\s\*transplant\\M' end/.test(sql) && /prior\.status = 'done' or prior\.moved_to <> a or exists/.test(sql)
+      && /case stage when 'cut' then '\^\\s\*cut\\M' else '\^\\s\*transplant\\M' end/.test(sql) && /prior\.status = 'done' or prior\.moved_to <> a or exists/.test(sql)
       && /\(not is_plan and k !~ '\^f\[0-9\]\{8\}\$'\) or was <> a/.test(sql), 'the server takes one clone cut or transplant a save, refuses a stale or done one, and allows a past day to be corrected');
     ok(/is distinct from b then\s+raise exception 'The date has changed since\. Nothing restored\.'/.test(sql) && /moved_to=b and status<>'done'/.test(sql)
       && /plan\.zones = '\[\]' then\s+perform public\.cult_run_delete\(rid,k\);/.test(sql), 'a restore puts back only the date saved, keeps what else the plan has, and removes a plan left empty');

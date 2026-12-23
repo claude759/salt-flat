@@ -1772,7 +1772,17 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     does a room out the day the next goes in. Red under the bars, a red dot under the date, the days per location and month
     at the top, arrows and a typed date and room picker between them, and two lists at the bottom (Veg overlaps, Rounds).
     It is a fact, not a fault: no lane is flagged late and nothing suggests moving it.
-  - Skip 23rd / All sites is one choice for both pages. Skip 23rd keeps 23rd's rounds already cut or planned.
+  - **Early cuts** (Gianni, 2026-12-23: "yes, show the early Zangbanger cuts too"). A calendar task that starts CUT and isn't
+    CUT CLONES is a cut of its own: today CUT ZANGBANGER, 7 days before CUT CLONES in 15th Rooms A and B and all three 23rd
+    rooms. It has its own symbol and a bar named Zangbanger up to the clone cut. The next round's is the calendar's task,
+    moved or checked off as it stands; later rounds put it as many days before their clone cut as the calendar does; a
+    round already in flower shows one only if it was checked off, so none is invented. It never counts as an overlap and
+    never moves the clone cut or the transplant. A room editor changes the next one's day from its card, saved and restored
+    like the other dates. Add or remove one on the room's calendar and this page follows.
+  - **Red strips say who with** (Gianni, 2026-12-23: "I don't understand the little unlabeled red squares"): inside when it
+    fits, else beside the strip. No strip is left blank where there is any room for words.
+  - Skip 23rd / All sites is one choice for both pages. Skip 23rd keeps 23rd's rounds already cut or planned (an early cut
+    counts once it is checked off).
   - It draws saved dates only, never Cult Schedule's unsaved preview.
   - A planned flower start whose day has come stays on its room as "Flower start due <day>" until Metrc has the plants in
     flower (23rd Room 1, 12/22: Metrc's copy was days behind).
