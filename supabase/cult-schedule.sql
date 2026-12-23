@@ -47,7 +47,7 @@ declare
   today date := (now() at time zone 'America/Los_Angeles')::date;
   item jsonb; rid text; k text; a date; b date; flip date; calendar_day int; matches int;
   rm public.cult_rooms; prior public.cult_task_done; plan public.cult_runs;
-  stage text; is_plan boolean;
+  stage text; is_plan boolean; was date;
   saved jsonb := '[]'; changed text[] := '{}'; starts text[] := '{}'; batch bigint;
 begin
   if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
@@ -65,7 +65,14 @@ begin
     select * into rm from public.cult_rooms where id = rid and id = any(ids) and active;
     if not found then raise exception 'Room unavailable or outside your facilities'; end if;
     stage := item->>'kind';
-    if a is null or b is null or k is null or a = b or b > today + 400 or a < today or b < today
+    if stage in ('cut','transplant') then
+      -- Veg Schedule (Liz, 2026-12-23): the next round's clone cut or transplant, one date a save. The day may be past:
+      -- the growers correct when they cut.
+      if a is null or b is null or k is null or a = b or jsonb_array_length(p_changes) <> 1
+         or b not between today - 120 and today + 400 then
+        raise exception 'Choose another date';
+      end if;
+    elsif a is null or b is null or k is null or a = b or b > today + 400 or a < today or b < today
        or (stage in ('start','plan','flip') and least(a,b) <= today) or (stage = 'pull' and a <= today) then
       raise exception 'Invalid or expired schedule dates';
     end if;
@@ -86,6 +93,36 @@ begin
       perform public.cult_run_save(rid,jsonb_build_object('run_key',k,'flip_on',b));
       saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind',stage,'key',k,
         'from',a,'to',b,'existing',is_plan,'previous',plan.flip_on));
+    elsif stage in ('cut','transplant') and item ? 'cycle' then
+      -- The room calendar holds the day: move its CUT CLONES or TRANSPLANT task, as Move to does on the room's page.
+      flip := (item->>'cycle')::date;
+      if flip is null or flip < today - 200 or flip > today + 400 or b < flip or b > flip + 200 then
+        raise exception 'Choose a date in this cycle';
+      end if;
+      select count(*) into matches from jsonb_array_elements(rm.tasks) t
+        where t->>'text' ~* (case stage when 'cut' then '^\s*cut clones\M' else '^\s*transplant\M' end)
+        and left(coalesce(nullif(t->>'key',''),(t->>'day') || '|' ||
+          upper(btrim(regexp_replace(t->>'text','\s+',' ','g')))),200) = k;
+      if matches <> 1 then raise exception 'Calendar task changed. Refresh and review again.'; end if;
+      select * into prior from public.cult_task_done where room_id=rid and task_key=k and abs(cycle-flip)<=21
+        order by abs(cycle-flip),cycle limit 1;
+      if found and (prior.status = 'done' or prior.moved_to <> a or exists (
+        select from public.cult_task_done where room_id=rid and task_key=k and abs(cycle-flip)<=21 and cycle<>prior.cycle
+      )) then raise exception 'This date has changed or the task is done. Refresh and try again.'; end if;
+      perform public.cult_task_set(rid,coalesce(prior.cycle,flip),k,jsonb_build_object('moved_to',b));
+      saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind',stage,'key',k,'cycle',flip,
+        'anchor',coalesce(prior.cycle,flip),'from',a,'to',b,'previous',prior.moved_to));
+    elsif stage in ('cut','transplant') then
+      -- Otherwise the day goes on the run going into the room. A plan made here holds no flower start, so the run still
+      -- follows the harvest before it.
+      select * into plan from public.cult_runs where room_id=rid and run_key=k and deleted_at is null;
+      is_plan := found; was := case stage when 'cut' then plan.cut_by else plan.transplant_on end;
+      if (not is_plan and k !~ '^f[0-9]{8}$') or was <> a then
+        raise exception 'Plan changed. Refresh and review again.';
+      end if;
+      perform public.cult_run_save(rid,jsonb_build_object('run_key',k,
+        case stage when 'cut' then 'cut_by' else 'transplant_on' end,b));
+      saved := saved || jsonb_build_array(jsonb_build_object('room',rid,'kind',stage,'key',k,'from',a,'to',b,'previous',was));
     elsif stage in ('leaf','clean','dry','harvest','trim') then
       flip := (item->>'cycle')::date;
       if flip is null or flip < today - 200 or flip > today + 400 or b < flip or b > flip + 200 then
@@ -159,7 +196,7 @@ end $$;
 create or replace function public.cult_schedule_restore(p_id bigint) returns bigint
 language plpgsql security definer set search_path = '' set lock_timeout = '4s' as $$
 declare
-  batch public.cult_schedule_changes; item jsonb; rid text; k text; b date;
+  batch public.cult_schedule_changes; item jsonb; rid text; k text; b date; plan public.cult_runs; cut boolean;
   today date := (now() at time zone 'America/Los_Angeles')::date;
 begin
   if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
@@ -170,6 +207,32 @@ begin
   if not found then raise exception 'Approval unavailable or already restored'; end if;
   for item in select value from jsonb_array_elements(batch.changes) loop
     rid := item->>'room'; k := item->>'key'; b := (item->>'to')::date;
+    if item->>'kind' in ('cut','transplant') then
+      -- One date, put back while it is still the one saved, past or not and whatever else the plan or task has since.
+      cut := item->>'kind' = 'cut';
+      if not exists(select from public.cult_rooms where id=rid and active) then raise exception 'This room is inactive'; end if;
+      if item ? 'anchor' then
+        if not exists(select from public.cult_task_done where room_id=rid and task_key=k and cycle=(item->>'anchor')::date
+          and moved_to=b and status<>'done') then
+          raise exception 'The date has changed since or the task is done. Nothing restored.';
+        end if;
+        perform public.cult_task_set(rid,(item->>'anchor')::date,k,jsonb_build_object('moved_to',item->'previous'));
+        continue;
+      end if;
+      select * into plan from public.cult_runs where room_id=rid and run_key=k and deleted_at is null;
+      if not found or (case when cut then plan.cut_by else plan.transplant_on end) is distinct from b then
+        raise exception 'The date has changed since. Nothing restored.';
+      end if;
+      -- A plan left with nothing on it goes too, so the run is unplanned again.
+      if coalesce(item->'previous','null') = 'null' and (case when cut then plan.transplant_on else plan.cut_by end) is null
+         and plan.flip_on is null and plan.plants_per_light is null and plan.note is null and plan.zones = '[]' then
+        perform public.cult_run_delete(rid,k);
+      else
+        perform public.cult_run_save(rid,jsonb_build_object('run_key',k,
+          case when cut then 'cut_by' else 'transplant_on' end,item->'previous'));
+      end if;
+      continue;
+    end if;
     if least(b,(item->>'from')::date) < today
        or (item->>'kind' in ('start','plan','flip') and least(b,(item->>'from')::date) <= today)
        or not exists(select from public.cult_rooms where id=rid and active) then

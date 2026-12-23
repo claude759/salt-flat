@@ -41,7 +41,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     kept) and `cult_rooms.turnover_days` (1 to 3, set through `cult_room_set()`).
   - `supabase/cult-schedule.sql` follows `cultivation.sql`. Schedule approvals use `cult_schedule_revision()`,
     `cult_schedule_apply()` and `cult_schedule_restore()`. Only people with room setup access to every room
-    in an approval can read its `cult_schedule_changes` row or restore it.
+    in an approval can read its `cult_schedule_changes` row or restore it. Veg Schedule saves a clone cut or a
+    transplant through the same two (2026-12-23, below).
   - `cult_metrc_veg` and `cult_metrc_veg_meta` (`supabase/cult-veg.sql`, applied from Gianni's Mac): what each license has
     in veg now, by Metrc location, kind ('clones': active plant batches, counted untagged; 'plants': tagged plants still in
     veg), strain and planted day. Written on the same turn by `~/ar-automation/cult-veg-sync.mjs` (run by cult-metrc-sync.sh
@@ -418,8 +419,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   `CM.runs` and `CM.runStages` (pure, in the check). Past runs are the room's crops (`CM.history`), numbered from the oldest
   crop Metrc has (25th Room 1's current run is Run 8); each flips on the first day with a tenth of its plants in flower
   (`cult_metrc_batches`), else its harvest less the flower days; its clone cut is the planted day half its plants had
-  (Metrc's PlantedDate, the day clones were entered, a few days after the real cut); its transplant 14 days later (Metrc
-  has no transplant day; worked out, shown "≈"); its dry and trim from the trim sheets. The next run flips on this harvest
+  (Metrc's PlantedDate, the day clones were entered, a few days after the real cut); its transplant 21 days before the
+  harvest that empties the room for it (its flip less the turnover days: `CM.vegIn`; Metrc has no transplant day; worked
+  out, shown "≈"; it was 14 days after the cut until 2026-12-23, below); its dry and trim from the trim sheets. The next run flips on this harvest
   plus the room's turnover days (1 to 3, the Runs switch), its clones cut on the calendar's CUT CLONES day (the card's
   "Tick: clones cut" ticks that task; ticked = rooting). Plans (`cult_runs`, Plan run, Same as last run, Edit flip date,
   + Plan new run) queue in flip order: each holds strains and lights per zone, clones = lights x plants per light (the
@@ -795,7 +797,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   through `cult_room_set`'s `veg_tasks`; seeded from the sheet's tab as of 2026-11-24 by
   `~/claude-sql/pending/cult-veg-seed.sql`: 23rd Room 1 has its own, the other 25th, 23rd and 15th rooms share one, Olympic
   has none on the sheet). `CM.vegSchedule` dates it from the transplant of the run going into the room (the plan's
-  transplant day, the calendar's TRANSPLANT, else 14 days after the clone cut, "≈" in the room's line and Clone cuts);
+  transplant day, the calendar's TRANSPLANT, else worked out from the flip (`CM.vegIn`, under Veg Schedule below), "≈" in
+  the room's line and Clone cuts);
   Mark complete stores `VEG|day|TEXT` ticks in `cult_task_done` under the room and the run's flip (a tick counts within 3
   weeks of it). A facility's Veg page (`#veg=<site>`) has Clone cuts (each room's next run: cut, transplant, flip; the
   sheet's ROOM / CUTTING DAY list, from the runs, not the sheet's typed days) and Veg schedule (each room's tasks, Edit per
@@ -1570,7 +1573,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     preview beside the run. Offer Undo preview in Stage dates and the preview dialogs too. Clear all previews
     applies to the runs in the current filters. A hunt coming from No dates returns there on undo.
     A preview never books a room, writes a hunt, changes a draft or contacts the team.
-- **Schedule** (2026-12-11). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
+- **Schedule** (2026-12-11; its tab and title are **Cult Schedule** since 2026-12-23, when Veg Schedule was added next to
+  it: "Schedule" in the notes below is this page). The room timeline moved from Overview into `#schedule`. Show all active rooms in scope,
   every day, a vertical guide on hover, a separate harvest bubble after each flower bar and leaf pulls on their dates.
   Room columns stay visible. Stage labels scroll with their dates. Overview keeps its readings, tasks and Next trims.
   - The pinned columns (2026-12-15) show Room, Day, Harvest and Trim on one line. Show the current
@@ -1707,7 +1711,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     inside that bar. Use a numeric date for two days and add the weekday when it fits. A single visible
     day shows only the scissors. Hover, the accessible label and the detail card give the full dates.
     Omit clone cuts from Schedule and its cards.
-    Leave them in the room records and Overview.
+    Leave them in the room records, Overview and Veg Schedule.
     A red dot below the date selects only that day's crew and dry room conflicts.
     Highlight the booked tasks and their rooms in red,
     including every affected day of a leaf pull or trim. The room shortcuts above the grid reveal offscreen work.
@@ -1749,6 +1753,38 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     including work that moves with a run. Undo goes back one preview action. Reset preview shows saved
     dates and can itself be undone. Only the confirmation in the review saves. History & restore handles
     saved batches, preserving previous manual dates, notes and existing run plans on restore.
+- **Veg Schedule** (2026-12-23). `#vegschedule`, the tab next to Cult Schedule (Liz: "make us a "veg schedule" tab next to the
+  schedule tab and have that display our veg layouts in the same format as the flower so we can see overlapping veg's in
+  the same location please ... have it autofill each round"; Gianni: "we can have two schedule pages cult schedule and veg
+  schedule"). The same timeline, rooms, facility colours, history and 12-month window. Limited reviewers don't get it.
+  - A round before every run (`CM.vegRounds`): clones from the cut to the transplant, veg from the transplant to the day
+    before the flower start. A lane is a flower room, since that is where the round goes. Solid under way, dashed to come,
+    gray past. Each room's pinned columns show its next round: cut, transplant, flower start, and where it is.
+  - **Autofill.** Every round follows its flower start, forecast rounds included, so a flower date moved on Cult Schedule
+    and saved moves its round. A cut or transplant someone set wins: the run plan's, else the room calendar's CUT CLONES or
+    TRANSPLANT, a check-off, or the day Metrc has the clones entered if that is 28 days or more before the flower start (a
+    later one was entered late). Otherwise the cut is the room's usual days before the flower start, and the transplant is
+    `CM.vegIn`: 21 days before the harvest that empties the room (the flower start less the turnover), never under 14 days
+    after the cut. 21 is the median of the 48 rounds on the growers' sheet (VEG - ALL LOCATIONS) and what 23rd Room 3's and
+    15th Room A's own TRANSPLANT CLONES days give. The old rule, 14 days after the cut, ran 3 to 4 days early. The same day
+    shows on the room's Runs cards and timeline, and dates its veg tasks (`CM.vegSchedule`, day 1 the transplant).
+  - **Overlap** (`CM.vegOverlaps`): two or more rooms of one facility in veg on the same day. Clones rooting don't count, nor
+    does a room out the day the next goes in. Red under the bars, a red dot under the date, the days per location and month
+    at the top, arrows and a typed date and room picker between them, and two lists at the bottom (Veg overlaps, Rounds).
+    It is a fact, not a fault: no lane is flagged late and nothing suggests moving it.
+  - Skip 23rd / All sites is one choice for both pages. Skip 23rd keeps 23rd's rounds already cut or planned.
+  - It draws saved dates only, never Cult Schedule's unsaved preview.
+  - A planned flower start whose day has come stays on its room as "Flower start due <day>" until Metrc has the plants in
+    flower (23rd Room 1, 12/22: Metrc's copy was days behind).
+  - **Changing a date.** A room editor presses a cut, clones, transplant or veg on a round not yet in flower and picks a day.
+    It is kept where the app already keeps it: the run's plan if that has the date, else the calendar's own CUT CLONES or
+    TRANSPLANT (as Move to does, so the calendar moves too), else the run's plan. Forecast rounds, flower starts and clones
+    already marked cut have no date to change here. A past day is allowed: it corrects the record. The server
+    (`cult_schedule_apply`) takes one such date a save and refuses it if the date or the task changed meanwhile.
+  - History & restore is Cult Schedule's: one list for both pages. A veg date restores on its own as long as it is still the
+    day that was saved, whatever else the plan has gained since; a plan left with nothing on it is removed.
+  - A date saved on the plan makes a plan row for that round. Its flower start stays automatic, but Suggest delays on Cult
+    Schedule leaves a run with a plan where it is.
 - **Calls & scores at the top of Pheno hunts** (2026-12-14). All hunts shows every active sample updated
   today in Los Angeles. Separate the current decisions into Keepers, Fast track, Reruns, Kills and Score only,
   with recent updates first within each group. A batch saved at once has one byline. Each result shows the
