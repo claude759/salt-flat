@@ -2225,6 +2225,7 @@ function applySharedCore(d){
       Object.keys(FILES).forEach(k=>FILES[k]=null); renderChips();
       rebuild(); any=true;
     }
+    if(data.custDir){ CUST_DIR=custDirFromWire(data.custDir); CUST_BY_LEGAL=null; }   // customer directory (legal name / address / license); before conc: the credits tables join stores through it
     if(data.conc && ((data.conc.events&&data.conc.events.length) || (data.conc.rows&&data.conc.rows.length))){
       CONC_META=data.conc.meta||null;
       // Default the Credits/Discounts window to a rolling last-12-months on every load (relative to
@@ -2259,7 +2260,6 @@ function applySharedCore(d){
     if(data.pistilAsOf) PISTIL_ASOF=data.pistilAsOf;
     if(data.pistilPos && data.pistilPos.length){ PISTIL_POS=pistilPosFromWire(data.pistilPos); any=true; }   // true POS units overlay
     if(data.pistilPosAsOf) PISTIL_POS_ASOF=data.pistilPosAsOf;
-    if(data.custDir){ CUST_DIR=custDirFromWire(data.custDir); CUST_BY_LEGAL=null; }   // customer directory (legal name / address / license)
     if(data.salesRep) SALES_REP=salesRepFromWire(data.salesRep);   // who sold each account last (Automated Emails rep fallback)
     if(data.ny && data.ny.length){ NY_ORDERS_ALL=nyFromWire(data.ny); nyApplyAccepted(); any=true; }
     if(data.nyItems && data.nyItems.length){ NY_ITEMS_ALL=nyItemsFromWire(data.nyItems); nyApplyAccepted(); any=true; }
@@ -3300,23 +3300,28 @@ function brandOf(name){
 }
 const CONC_NUM=['grossList','billed',...CONC_FORMATS.map(f=>'pu_'+f.key),'puTotal','samplesList','pouch','invoiceDisc','creditMemos','totalConc','otherU'];
 function computeBrandRollup(){
-  const m={};
-  CONC.forEach(r=>{ const b=brandOf(r.customer); const g=m[b]||(m[b]={customer:b,sources:new Set(),members:[]});
+  const m={}, stores={};
+  CONC.forEach(r=>{ const b=brandOf(r.customer); (stores[b]||(stores[b]=new Set())).add(storeKey(tierNorm(r.customer))); });
+  // a store billed under two names sits under one brand: of its names' brands, the one with the most stores
+  const nStores=b=>stores[b]?stores[b].size:0, brandFor=name=>storeNames(name).map(brandOf).reduce((a,b)=>nStores(b)>nStores(a)?b:a);
+  CONC.forEach(r=>{ const b=brandFor(r.customer); const g=m[b]||(m[b]={customer:b,sources:new Set(),bySrc:{}});
     CONC_NUM.forEach(k=>g[k]=(g[k]||0)+(r[k]||0)); g.sources.add(r.source);
-    g.members.push({customer:r.customer,source:r.source,grossList:r.grossList,billed:r.billed,totalConc:r.totalConc,pctGross:r.pctGross,orders:(r.detail&&r.detail.orders)||[]}); });
+    (g.bySrc[r.source]||(g.bySrc[r.source]=[])).push(r); });
   CONC_BRAND=Object.values(m).map(g=>{ g.source=[...g.sources].sort().join(' + '); delete g.sources;
+    g.members=Object.values(g.bySrc).flatMap(rows=>mergeConcRows(rows)).map(r=>({customer:r.customer,source:r.source,grossList:r.grossList,billed:r.billed,
+      totalConc:r.totalConc,pctGross:r.pctGross,orders:r.detail.orders})); delete g.bySrc;   // one line per store and system
     g.pctGross=g.grossList?g.totalConc/g.grossList:0; g.members.sort((a,b)=>b.totalConc-a.totalConc);
     g.detail={members:g.members}; return g; });
 }
 
-// Merge per-source dispensary rows that are really the SAME dispensary (normalized name):
+// Merge per-source dispensary rows that are really the SAME dispensary (storeKey: one store, however many names):
 // "Goat Global Westwood" (Distru) + "Goat Global - Westwood" (QuickBooks) + a Nabis variant
 // → one row, sources joined, numbers + drill detail summed. Runs AFTER the source filter, so
 // picking "Distru" in the dropdown still shows that system's numbers alone.
 function mergeConcRows(rows){
   const m={}; const emptyDet=()=>({formats:[],pouchU:0,pouchVal:0,pouchList:0,orders:[],invoiceLines:[],creditLines:[],otherU:0,otherBill:0});
   rows.forEach(r=>{
-    const key=tierNorm(r.customer)||String(r.customer);
+    const key=storeKey(tierNorm(r.customer))||String(r.customer);
     const det=r.detail||emptyDet();
     let g=m[key];
     if(!g){ g=m[key]={...r,_names:{},_srcs:new Set(),detail:{...det,
@@ -3334,7 +3339,8 @@ function mergeConcRows(rows){
     g.detail.otherU=(g.detail.otherU||0)+(det.otherU||0); g.detail.otherBill=(g.detail.otherBill||0)+(det.otherBill||0);
   });
   return Object.values(m).map(g=>{
-    g.customer=Object.entries(g._names).sort((a,b)=>b[1]-a[1])[0][0];   // display the biggest-billing spelling
+    g.customer=storeName(Object.entries(g._names).sort((a,b)=>b[1]-a[1])[0][0]);   // the store's one name
+    g.names=[...new Set([...storeNames(g.customer),...Object.keys(g._names)])];
     g.source=[...g._srcs].sort().join(' + ');
     delete g._names; delete g._srcs;
     g.pctGross=g.grossList?g.totalConc/g.grossList:0;
@@ -3347,8 +3353,9 @@ function mergeConcRows(rows){
 function concFilterSort(rows, searchId, sourceId, sortState, mergeByName){
   const sEl=$('#'+searchId), q=(sEl?sEl.value:'').trim().toLowerCase();
   const srcEl=sourceId?$('#'+sourceId):null, src=srcEl?srcEl.value:'';
-  let out=rows.filter(r=>{ if(src&&r.source!==src) return false; if(q&&!String(r.customer).toLowerCase().includes(q)) return false; return true; });
+  let out=src?rows.filter(r=>r.source===src):rows.slice();
   if(mergeByName) out=mergeConcRows(out);
+  if(q) out=out.filter(r=>(r.names||[r.customer]).some(n=>String(n).toLowerCase().includes(q)));   // after the merge: a match on any name keeps the whole store
   const k=sortState.key,d=sortState.dir;
   out.sort((a,b)=>{ let av=a[k],bv=b[k]; if(typeof av==='string'){av=av.toLowerCase();bv=(bv||'').toLowerCase();} return av<bv?-d:av>bv?d:0; });
   return out;
@@ -3386,7 +3393,7 @@ function concRowHtml(r,i,kind){
   }
   return `<tr class="parent" data-i="${i}">
     <td><span class="caret">▶</span></td>
-    <td>${esc(r.customer)}${r.otherU?` <span class="rep" title="units in formats with no list-price mapping">+${r.otherU} other</span>`:''}</td>
+    <td${alsoTitle(r)}>${esc(r.customer)}${r.otherU?` <span class="rep" title="units in formats with no list-price mapping">+${r.otherU} other</span>`:''}</td>
     <td><span class="src ${String(r.source||'').replace(/[^A-Za-z]/g,'')}">${esc(r.source)}</span></td>
     <td class="num money">${fmt$(r.billed)}</td>
     <td class="num money">${fmt$(r.grossList)}</td>
@@ -6861,12 +6868,16 @@ function eventConc(e, A){
   const conc=parts.unitDisc+parts.samples+parts.pouches+parts.invD+parts.cred+parts.sampBillAdj;
   return {grossList, conc, parts};
 }
-// CA outstanding/overdue per normalized account name (from the live invoice model) — shared by
-// Customer Tiers and the New Customers report's Overdue column.
+// CA outstanding/overdue per normalized account name (from the live invoice model).
 function arByAccount(){
   const ar={};
   (INVOICES||[]).forEach(x=>{ if(!(x.outstanding>0.005)) return; const k=tierNorm(x.dispensary);
     const a=ar[k]||(ar[k]={out:0,over:0}); a.out+=x.outstanding; if(x.dpd>0) a.over+=x.outstanding; });
+  return ar;
+}
+// The same per store, for Customer Tiers and the New Customers report's Overdue column.
+function arByStore(){
+  const ar={}; Object.entries(arByAccount()).forEach(([k,v])=>{ const h=storeKey(k), a=ar[h]||(ar[h]={out:0,over:0}); a.out+=v.out; a.over+=v.over; });
   return ar;
 }
 // NY overdue per account: recon invoices (real outstanding) past their due date.
@@ -7164,7 +7175,7 @@ function storeKeyGroups(groups){
 }
 // Which store a billing name belongs to: key → {key, name, names}. Built over every name we have
 // billed, not just a report's window, so a store keeps one name everywhere (its biggest biller, as on
-// Automated Emails). Customer Tiers and the BA Report read it (Victoria, 2026-12-23: "looks like
+// Automated Emails). Customer Tiers, the BA Report, Customers, New Customers and Credits/Discounts read it (Victoria, 2026-12-23: "looks like
 // theres 2 evergreens": Distru's Evergreen OC and Nabis's Evergreen are one license). California only:
 // Michigan's company list can carry a processor's address on several stores, which would join strangers.
 let STORE_IX={};
@@ -7179,13 +7190,15 @@ function storeIndex(){
       const names=ks.flatMap(k=>groups[k]).sort((a,b)=>Math.abs(b.rev)-Math.abs(a.rev)).map(m=>m.name);
       const st={key:baRowKey(names[0]), name:names[0], names};
       names.forEach(n=>{ by.set(baRowKey(n),st); by.set(tierNorm(n),st); }); });
+    // old QuickBooks customers written "(Store) Legal name" (Credits/Discounts history)
+    (CONC_EVENTS||[]).forEach(e=>{ if(e.s!=='QuickBooks') return; const m=/^\s*\(([^)]+)\)/.exec(e.c||''), st=m&&by.get(tierNorm(m[1])), k=tierNorm(e.c); if(st&&!by.has(k)) by.set(k,st); });
   }
   STORE_IX={ev:CONC_EVENTS, dir:CUST_DIR, by}; return by;
 }
 function storeName(name){ const st=storeIndex().get(baRowKey(name)); return st?st.name:name; }
 function storeNames(name){ const st=storeIndex().get(baRowKey(name)); return st?st.names:[name]; }
 function storeKey(k){ const st=storeIndex().get(k); return st?st.key:k; }   // k = a tierNorm / baRowKey / sales_key
-const alsoBilled=r=>(r.names||[]).filter(n=>n!==r.name).join(', ');
+const alsoTitle=r=>{ const o=(r.names||[]).filter(n=>n!==(r.name||r.customer)).join(', '); return o?` title="Also billed as ${esc(o)}"`:''; };
 function emailsData(){
   const acc={};
   (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return;
@@ -7671,7 +7684,7 @@ function tierData(monthsOv){
     CONC_FORMATS.forEach(f=>{ const c=e.fmt&&e.fmt[f.key]; if(c){ const t=g.fmt[f.key]||(g.fmt[f.key]={paidU:0,bill:0,sampU:0}); t.paidU+=c.paidU||0; t.bill+=c.bill||0; t.sampU+=c.sampU||0; } });
     g.otherBill+=e.otherBill||0; g.sampBill+=e.sampBill||0; g.pouchU+=e.pouchU||0; g.pouchBill+=e.pouchBill||0; g.invD+=e.invoiceDisc||0; g.cred+=e.creditMemos||0; });
   // AR (outstanding + overdue) by normalized account name — best-effort name match.
-  const ar={}; Object.entries(arByAccount()).forEach(([k,v])=>{ const h=storeKey(k), a=ar[h]||(ar[h]={out:0,over:0}); a.out+=v.out; a.over+=v.over; });
+  const ar=arByStore();
   // PAD/EDU visits (the Reports tab's schedule data) in the SAME window, joined by normalized
   // name — same best-effort match as AR (schedule names are hand-typed). Stiiizy-branded
   // stores roll up to "STIIIZY" (visitGroupKey), matching the corporate Distru account.
@@ -7731,7 +7744,7 @@ function renderTiers(){
   const thead=cols.map(([key,lbl,n])=>`<th class="${n?'num':''}" data-k="${key}">${lbl}</th>`).join('');
   const body=view.map(r=>`<tr class="parent" data-name="${esc(r.name)}">
     <td><span class="tier-badge t${r.tier}">Tier ${r.tier}</span></td>
-    <td${alsoBilled(r)?` title="Also billed as ${esc(alsoBilled(r))}"`:''}>${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
+    <td${alsoTitle(r)}>${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
     <td><span class="src ${String(r.source||'').replace(/[^A-Za-z]/g,'')}">${esc(r.source)}</span></td>
     <td class="num money disc-link" title="Click to see this account's orders">${fmt$(r.rev)}</td>
     <td class="num money">${(r.totalConc||0)>0.005?`<span style="color:var(--orange)">${fmt$(r.totalConc)}</span>`:'<span class="neg">—</span>'}</td>
@@ -8416,24 +8429,27 @@ function stateOrders(){
 
 // --- Customers (channel + net revenue over a date range) ---
 let custSort={key:'net',dir:-1};
-function customersData(range){
-  const {start,end}=range||repRange('cust');
+// byStore: one row per store, however many names it is billed under (the Customers page and the missing-address check).
+// Without it, one row per billing name: the Store Locator's saved listings and the BA app's sales feed are keyed by name.
+function customersData(range,byStore){
+  const {start,end}=range||repRange('cust'), ny=APP_STATE==='NY', join=byStore&&!ny;   // storeKey knows California's names only
   // aggregate per order first (channel/order-count reflect only orders with real net —
   // a sample-only / fully-discounted order shouldn't add a channel or an order to a customer).
   const acc={};
   stateOrders().forEach(o=>{ if(o.date==null||o.date<start||o.date>end) return; if(Math.abs(o.net)<0.005) return;
-    const key=tierNorm(o.cust); if(!key) return;
+    const nk=tierNorm(o.cust), key=join?storeKey(nk):nk; if(!key) return;
     const g=acc[key]||(acc[key]={names:{},src:{},orders:0,net:0,first:null,last:null});
     g.names[o.cust]=(g.names[o.cust]||0)+Math.abs(o.net); g.src[o.src]=true; g.orders++; g.net+=o.net;
     if(g.first==null||o.date<g.first)g.first=o.date; if(g.last==null||o.date>g.last)g.last=o.date; });
   return {start,end,rows:Object.values(acc).filter(g=>Math.abs(g.net)>0.005).map(g=>{
-    const name=Object.entries(g.names).sort((a,b)=>b[1]-a[1])[0][0];
-    const info=custInfo(name);   // legal name / address / license / region (Distru company list + Nabis)
-    const ny=APP_STATE==='NY';
+    const top=Object.entries(g.names).sort((a,b)=>b[1]-a[1])[0][0], name=join?storeName(top):top, names=join?storeNames(top):[top];
+    // legal name / address / license / region (Distru company list + Nabis), from the first of its names that has it
+    const first=f=>{ for(const n of names){ const v=f(n); if(v) return v; } return ''; };
+    const addr=ny?{address:nyAddrFor(name),note:''}:(first(n=>{ const a=caAddrInfo(n,custInfo(n)); return a.address?a:null; })||{address:'',note:''});
     return {
-      ...(ny?{address:nyAddrFor(name), addrNote:''}:(({address,note})=>({address, addrNote:note}))(caAddrInfo(name,info))),
-      name, legal:ny?nyLegalFor(name):(realVal(info.legal)||caRegVal(name,'legal_name')),
-      license:realVal(info.license)||(ny?'':caRegVal(name,'license')), region:info.region||'',
+      address:addr.address, addrNote:addr.note, names,
+      name, legal:ny?nyLegalFor(name):(first(n=>realVal(custInfo(n).legal))||first(n=>caRegVal(n,'legal_name'))),
+      license:first(n=>realVal(custInfo(n).license))||(ny?'':first(n=>caRegVal(n,'license'))), region:first(n=>custInfo(n).region),
       channel:g.src.LeafLink?'LeafLink':(g.src.Distru&&g.src.Nabis?'Distru + Nabis':g.src.Distru?'Distru':'Nabis'),
       orders:g.orders, net:g.net, first:g.first, last:g.last }; })};
 }
@@ -8447,7 +8463,7 @@ async function custAddrGaps(days=180){
   if(!NY_ADDR_LOADED) await loadNyAddr();
   const keep=APP_STATE, end=Date.now(), start=end-days*864e5, out={};
   try{ for(const st of ['CA','NY']){ APP_STATE=st;
-    out[st]=customersData({start,end}).rows.filter(r=>!r.address).sort((a,b)=>b.net-a.net)
+    out[st]=customersData({start,end},true).rows.filter(r=>!r.address).sort((a,b)=>b.net-a.net)
       .map(r=>({name:r.name, channel:r.channel, net:Math.round(r.net), last:r.last?new Date(r.last).toISOString().slice(0,10):''})); } }
   finally{ APP_STATE=keep; }
   return out;
@@ -8777,7 +8793,7 @@ function renderBaReport(){
     const pTxt=pistilInventoryCell(p,q);
     return `<tr class="parent" data-name="${esc(r.name)}">
     <td><span class="tier-badge t${r.tier}">Tier ${r.tier}</span></td>
-    <td${multiStore?` class="ba-acct-exp" title="Click to ${expanded?'collapse':'expand'} the stores under this account"`:alsoBilled(r)?` title="Also billed as ${esc(alsoBilled(r))}"`:''}>${caret}${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
+    <td${multiStore?` class="ba-acct-exp" title="Click to ${expanded?'collapse':'expand'} the stores under this account"`:alsoTitle(r)}>${caret}${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
     ${NY?'':`<td><span class="src ${String(r.source||'').replace(/[^A-Za-z]/g,'')}">${esc(r.source)}</span></td>`}
     <td class="num money disc-link" title="Click to see this account's orders">${fmt$(r.rev)}</td>
     <td class="num${r.last?' ba-order-link':''}"${r.last?' title="Click to open the most recent order"':''}>${fmtD(r.last)||'<span class="neg">—</span>'}</td>
@@ -9111,6 +9127,8 @@ function regFor(name){
   if(MI_ON || APP_STATE==='MI') return st.length ? {g:st[0], n:st.length} : null;
   return {g:(st[0]||c[0]), n:(st.length||c.length)};
 }
+// a store billed under several names: the registry row its main name is linked to, else any of its names
+function regForAny(names){ for(const n of names){ const hit=regFor(n); if(hit) return hit; } return null; }
 function regMissing(g){
   const miss=[];
   if(!g.legal_name) miss.push('legal');
@@ -9119,9 +9137,9 @@ function regMissing(g){
   if(!g.license) miss.push('license');
   return miss;
 }
-function regCell(name){
+function regCell(names){
   if(!REG_BYKEY) return '<span class="muted">…</span>';
-  const hit=regFor(name);
+  const hit=regForAny(names);
   if(!hit) return '<span class="regchip none" title="No row in the central store registry — add it in the BA app (Locations)">✗ not linked</span>';
   const miss=regMissing(hit.g);
   const multi=hit.n>1?`<span class="regchip multi" title="${hit.n} registry stores share this billing account">×${hit.n}</span>`:'';
@@ -9294,12 +9312,12 @@ function renderCustomers(){
   if(APP_STATE==='NY' && !NY_ADDR_LOADED) loadNyAddr();
   loadRegistry();
   const wrap=$('#cust-wrap'), note=$('#cust-note'); if(!wrap) return;
-  const {rows,start,end}=customersData();
+  const {rows,start,end}=customersData(null,true);
   if(!rows.length){ note.innerHTML=''; wrap.innerHTML=`<div class="empty">No customers with sales in ${fmtRangeLabel(start,end)}.</div>`; return; }
   const q=(($('#cust-search')||{}).value||'').trim().toLowerCase();
-  let view=q?rows.filter(r=>r.name.toLowerCase().includes(q)||(r.legal||'').toLowerCase().includes(q)||(APP_STATE==='NY'&&nyLegalFor(r.name).toLowerCase().includes(q))):rows.slice();
+  let view=q?rows.filter(r=>r.names.some(n=>n.toLowerCase().includes(q))||(r.legal||'').toLowerCase().includes(q)||(APP_STATE==='NY'&&nyLegalFor(r.name).toLowerCase().includes(q))):rows.slice();
   // registry join: attach missing-info count for the Registry column + sort + filter
-  view.forEach(r=>{ const hit=REG_BYKEY?regFor(r.name):null;
+  view.forEach(r=>{ const hit=REG_BYKEY?regForAny(r.names):null;
     r.registry = !REG_BYKEY ? -1 : (hit ? regMissing(hit.g).length : 99); });
   if(($('#cust-missing')||{}).checked) view=view.filter(r=>r.registry>0);
   const k=custSort.key,dir=custSort.dir;
@@ -9311,8 +9329,8 @@ function renderCustomers(){
   const showDir=APP_STATE!=='NY';
   const thead=cols.map(([key,lbl,n])=>`<th class="${n?'num':''}" data-k="${key}">${lbl}</th>`).join('');
   const dirCols=APP_STATE==='NY'||showDir;   // both states show Legal name + Address now
-  const body=view.map(r=>`<tr class="parent" data-name="${esc(r.name)}" title="Click for this customer's orders + contents"><td>${esc(r.name)}</td>${dirCols?`<td>${esc(r.legal||'—')}</td><td class="addr">${esc(r.address||'—')}${r.addrNote?`<div class="muted" style="font-size:11px;line-height:1.3;margin-top:2px">${esc(r.addrNote)}</div>`:''}</td>`:''}<td><span class="src ${r.channel.replace(/[^A-Za-z]/g,'')}">${esc(r.channel)}</span></td>
-    <td class="reg">${regCell(r.name)}</td>
+  const body=view.map(r=>`<tr class="parent" data-name="${esc(r.name)}" title="Click for this customer's orders + contents"><td${alsoTitle(r)}>${esc(r.name)}</td>${dirCols?`<td>${esc(r.legal||'—')}</td><td class="addr">${esc(r.address||'—')}${r.addrNote?`<div class="muted" style="font-size:11px;line-height:1.3;margin-top:2px">${esc(r.addrNote)}</div>`:''}</td>`:''}<td><span class="src ${r.channel.replace(/[^A-Za-z]/g,'')}">${esc(r.channel)}</span></td>
+    <td class="reg">${regCell(r.names)}</td>
     <td class="num">${r.orders}</td><td class="num money">${fmt$(r.net)}</td><td class="num">${fmtD(r.first)}</td><td class="num">${fmtD(r.last)}</td></tr>`).join('');
   const tot=view.reduce((a,r)=>({net:a.net+r.net,orders:a.orders+r.orders}),{net:0,orders:0});
   const nD=view.filter(r=>r.channel==='Distru').length, nN=view.filter(r=>r.channel==='Nabis').length, nB=view.filter(r=>r.channel==='Distru + Nabis').length;
@@ -9325,19 +9343,19 @@ function renderCustomers(){
   const gapNote=!noAddr.length?'':(REG_BYKEY?`<div class="neg" style="margin:0 0 6px;font-weight:600">⚠ ${noAddr.length} customer${noAddr.length!==1?'s have':' has'} no address on file: ${noAddr.slice(0,8).map(r=>esc(r.name)).join(', ')}${noAddr.length>8?`, +${noAddr.length-8} more`:''}. Add it in the BA app (Locations), or link the billing name to the store there.</div>`:'');
   note.innerHTML=gapNote+(APP_STATE==='NY'
     ? `All New York customers with sales in <b>${fmtRangeLabel(start,end)}</b> — ${view.length}, from LeafLink order totals (cancelled/rejected excluded). <b>Customer (DBA)</b> and <b>Legal name</b> are the two halves of the LeafLink buyer name (trade name + the legal LLC in parentheses). <b>Address</b> comes from the NY dispensary directory (OCM license + workbook); a store with no directory match shows “—”. Click a row for the customer's orders and contents.`
-    : `All customers with net sales in <b>${fmtRangeLabel(start,end)}</b> — ${view.length} (${nD} Distru, ${nN} Nabis, ${nB} Distru + Nabis). <b>Channel</b> = which system(s) billed them; <b>Net Revenue</b> = billed − discounts/credits. QuickBooks history excluded; accounts selling through both systems under slightly different names are merged by normalized name. <b>Registry</b> = the central store directory (BA app database, one row per store: DBA + legal + Pistil name + address + license) — ⚠ chips mark what that store's row is still missing, <b>✗ not linked</b> means no registry row matches this customer yet; use the checkbox above to hunt them down.`);
+    : `All customers with net sales in <b>${fmtRangeLabel(start,end)}</b> — ${view.length} (${nD} Distru, ${nN} Nabis, ${nB} Distru + Nabis). <b>Channel</b> = which system(s) billed them; <b>Net Revenue</b> = billed − discounts/credits. QuickBooks history excluded; a store billed under more than one name is one row. <b>Registry</b> = the central store directory (BA app database, one row per store: DBA + legal + Pistil name + address + license) — ⚠ chips mark what that store's row is still missing, <b>✗ not linked</b> means no registry row matches this customer yet; use the checkbox above to hunt them down.`);
 }
 $('#cust-export').onclick=()=>{
-  const {rows}=customersData(); const q=(($('#cust-search')||{}).value||'').trim().toLowerCase();
+  const {rows}=customersData(null,true); const q=(($('#cust-search')||{}).value||'').trim().toLowerCase();
   const ny=APP_STATE==='NY';
-  const regCols=r=>{ const hit=REG_BYKEY?regFor(r.name):null;
+  const regCols=r=>{ const hit=REG_BYKEY?regForAny(r.names):null;
     return hit?[hit.g.name,hit.g.legal_name||'',hit.g.pistil_name||'',hit.g.address||'',hit.g.license||'',regMissing(hit.g).join('; ')]
               :['','','','','','not in registry']; };
   const regHead=['Registry name','Registry legal','Pistil name','Registry address','Registry license','Registry missing'];
   const out=[ny
     ? ['Customer (DBA)','Legal name','Address','Channel','Orders','Net Revenue','First order','Last order',...regHead]
     : ['Customer (DBA)','Legal name','Address','Address note','Retailer License','Region','Channel','Orders','Net Revenue','First order','Last order',...regHead]];
-  (q?rows.filter(r=>r.name.toLowerCase().includes(q)):rows).sort((a,b)=>b.net-a.net)
+  (q?rows.filter(r=>r.names.some(n=>n.toLowerCase().includes(q))):rows).sort((a,b)=>b.net-a.net)
     .forEach(r=>{ const d=r.first?new Date(r.first).toISOString().slice(0,10):'', l=r.last?new Date(r.last).toISOString().slice(0,10):'';
       out.push(ny
         ? [r.name,nyLegalFor(r.name),nyAddrFor(r.name),r.channel,r.orders,r.net.toFixed(2),d,l,...regCols(r)]
@@ -9346,14 +9364,14 @@ $('#cust-export').onclick=()=>{
 };
 
 // --- New Customers: a dispensary whose FIRST order in the range had NO order in the 9 months
-//     before it. Catches net-new accounts AND ones reactivated after ≥9 months dormant. The
+//     before it, under any name it is billed as. Catches net-new accounts AND ones reactivated after ≥9 months dormant. The
 //     9-month lookback uses the full live order history (Distru+Nabis, QBO excluded). ---
 let ncSort={key:'first',dir:-1};
 function newCustomersData(){
   const {start,end}=repRange('nc');
-  // per-order (source|ref) with net + delivery date, then per dispensary (normalized name)
-  const byDisp={};
-  stateOrders().forEach(o=>{ if(Math.abs(o.net)<0.005||o.date==null) return; const key=tierNorm(o.cust); if(!key) return;
+  // per-order (source|ref) with net + delivery date, then per store (New York: per normalized name)
+  const byDisp={}, ny=APP_STATE==='NY';
+  stateOrders().forEach(o=>{ if(Math.abs(o.net)<0.005||o.date==null) return; const nk=tierNorm(o.cust), key=ny?nk:storeKey(nk); if(!key) return;
     const g=byDisp[key]||(byDisp[key]={names:{},orders:[]}); g.names[o.cust]=(g.names[o.cust]||0)+Math.abs(o.net);
     g.orders.push({cust:o.cust, s:o.src, net:o.net, d:o.date}); });
   const rows=[];
@@ -9364,20 +9382,20 @@ function newCustomersData(){
     const lb=new Date(F); lb.setMonth(lb.getMonth()-9);   // 9 calendar months before the first in-range order
     const prior=g.orders.filter(o=>o.d<F);
     if(prior.some(o=>o.d>=lb.getTime())) return;           // ordered within the prior 9 months → not new
-    const name=Object.entries(g.names).sort((a,b)=>b[1]-a[1])[0][0];
+    const top=Object.entries(g.names).sort((a,b)=>b[1]-a[1])[0][0], name=ny?top:storeName(top), names=ny?[top]:storeNames(top);
     const srcs=new Set(inRange.map(o=>o.s));
-    rows.push({ name, channel:srcs.has('LeafLink')?'LeafLink':(srcs.has('Distru')&&srcs.has('Nabis')?'Distru + Nabis':srcs.has('Distru')?'Distru':'Nabis'),   // NY orders are LeafLink — the old fallback mislabeled them "Nabis"
+    rows.push({ name, names, channel:srcs.has('LeafLink')?'LeafLink':(srcs.has('Distru')&&srcs.has('Nabis')?'Distru + Nabis':srcs.has('Distru')?'Distru':'Nabis'),   // NY orders are LeafLink — the old fallback mislabeled them "Nabis"
       first:F, orders:inRange.length, net:inRange.reduce((s,o)=>s+o.net,0),
       prev:prior.length?prior[prior.length-1].d:null, status:prior.length?'Reactivated':'New' });
   });
-  // Overdue balance per account: CA from the live invoice model, NY from recon invoices past due.
-  const od=APP_STATE==='NY'?nyOverdueByAccount():null, ca=APP_STATE==='NY'?null:arByAccount();
-  rows.forEach(r=>{ const k=tierNorm(r.name); r.over=od?(od[k]||0):((ca[k]||{}).over||0); });
+  // Overdue balance: CA per store from the live invoice model, NY per account from recon invoices past due.
+  const od=ny?nyOverdueByAccount():null, ca=ny?null:arByStore();
+  rows.forEach(r=>{ const k=tierNorm(r.name); r.over=od?(od[k]||0):((ca[storeKey(k)]||{}).over||0); });
   // Who made the sale (CA): Distru/Nabis stamp every order with its rep, and SALES_REP holds the
   // account's most recent one — for a NEW customer that IS the landing sale (they have one or two
   // orders, all in range). Shown by FIRST NAME, whoever it was: this report credits the seller,
   // so Victoria and Neil appear as themselves, not as "missing".
-  rows.forEach(r=>{ const sr=SALES_REP[baRowKey(r.name)]||{};
+  rows.forEach(r=>{ const sr=r.names.map(n=>SALES_REP[baRowKey(n)]).filter(Boolean).sort((a,b)=>(b.d||0)-(a.d||0))[0]||{};
     r.repFull=sr.raw||''; r.rep=(sr.raw||'').trim().split(/\s+/)[0]||''; r.repD=sr.d||0; r.repSrc=sr.src||''; });
   return {start,end,rows};
 }
@@ -9386,7 +9404,7 @@ function renderNewCustomers(){
   const {rows,start,end}=newCustomersData();
   if(!rows.length){ note.innerHTML=''; wrap.innerHTML=`<div class="empty">No new customers in ${fmtRangeLabel(start,end)}.</div>`; return; }
   const q=(($('#nc-search')||{}).value||'').trim().toLowerCase();
-  let view=q?rows.filter(r=>r.name.toLowerCase().includes(q)||(r.legal||'').toLowerCase().includes(q)||(APP_STATE==='NY'&&nyLegalFor(r.name).toLowerCase().includes(q))):rows.slice();
+  let view=q?rows.filter(r=>r.names.some(n=>n.toLowerCase().includes(q))||(r.legal||'').toLowerCase().includes(q)||(APP_STATE==='NY'&&nyLegalFor(r.name).toLowerCase().includes(q))):rows.slice();
   const k=ncSort.key,dir=ncSort.dir;
   view.sort((a,b)=>{ let av=a[k],bv=b[k]; if(av==null)av=-Infinity; if(bv==null)bv=-Infinity; if(typeof av==='string'){av=av.toLowerCase();bv=(''+bv).toLowerCase();} return av<bv?-dir:av>bv?dir:(b.first-a.first); });
   const fmtD=ms=>ms?new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'—';
@@ -9395,7 +9413,7 @@ function renderNewCustomers(){
               ...(CA?[['rep','Rep',0]]:[]),
               ['first','First order',1],['orders','Orders',1],['net','Net Revenue',1],['over','Overdue',1],['prev','Previous order',1]];
   const thead=cols.map(([key,lbl,n])=>`<th class="${n?'num':''}" data-k="${key}">${lbl}</th>`).join('');
-  const body=view.map(r=>`<tr class="parent" data-name="${esc(r.name)}" title="Click for this customer's orders + contents"><td>${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td><td><span class="src ${r.channel.replace(/[^A-Za-z]/g,'')}">${esc(r.channel)}</span></td>
+  const body=view.map(r=>`<tr class="parent" data-name="${esc(r.name)}" title="Click for this customer's orders + contents"><td${alsoTitle(r)}>${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td><td><span class="src ${r.channel.replace(/[^A-Za-z]/g,'')}">${esc(r.channel)}</span></td>
     <td><span class="tier-badge ${r.status==='New'?'t1':'t2'}">${r.status}</span></td>
     ${CA?`<td title="${r.repFull?`${esc(r.repFull)} sold this account's most recent order (${esc(r.repSrc)}${r.repD?`, ${new Date(r.repD).toLocaleDateString('en-US',{month:'short',day:'numeric'})}`:''})`:'no rep stamped on this account\'s orders'}">${r.rep?esc(r.rep):'<span class="neg">—</span>'}</td>`:''}
     <td class="num">${fmtD(r.first)}</td><td class="num">${r.orders}</td><td class="num money">${fmt$(r.net)}</td>
@@ -9413,7 +9431,7 @@ function renderNewCustomers(){
 $('#nc-export').onclick=()=>{
   const {rows}=newCustomersData(); const q=(($('#nc-search')||{}).value||'').trim().toLowerCase();
   const out=[['Customer','Channel','Status','Rep','First order','Orders','Net Revenue','Overdue','Previous order']];
-  (q?rows.filter(r=>r.name.toLowerCase().includes(q)):rows).sort((a,b)=>b.first-a.first)
+  (q?rows.filter(r=>r.names.some(n=>n.toLowerCase().includes(q))):rows).sort((a,b)=>b.first-a.first)
     .forEach(r=>out.push([r.name,r.channel,r.status,r.repFull||'',new Date(r.first).toISOString().slice(0,10),r.orders,r.net.toFixed(2),(r.over||0).toFixed(2),r.prev?new Date(r.prev).toISOString().slice(0,10):'first ever']));
   downloadCSV('new-customers.csv',out);
 };
@@ -9561,8 +9579,9 @@ function customerOrdersDrill(name,start,end,aliasKeys){
     rows:orders.map(o=>[o.ref,o.s,drillDt(o.d),o.net]), rowDetails:orders.map(o=>contentsTable(o)),
     totalLabel:'Total', total:orders.reduce((s,o)=>s+o.net,0) });
 }
-$('#cust-wrap').onclick=(ev)=>{ const tr=ev.target.closest?ev.target.closest('tr.parent'):null; if(!tr||!$('#cust-wrap').contains(tr))return; const r=repRange('cust'); customerOrdersDrill(tr.getAttribute('data-name'),r.start,r.end); };
-$('#nc-wrap').onclick=(ev)=>{ const tr=ev.target.closest?ev.target.closest('tr.parent'):null; if(!tr||!$('#nc-wrap').contains(tr))return; const r=repRange('nc'); customerOrdersDrill(tr.getAttribute('data-name'),r.start,r.end); };
+const storeOrderKeys=name=>APP_STATE==='NY'?null:storeNames(name).map(tierNorm);
+$('#cust-wrap').onclick=(ev)=>{ const tr=ev.target.closest?ev.target.closest('tr.parent'):null; if(!tr||!$('#cust-wrap').contains(tr))return; const r=repRange('cust'), n=tr.getAttribute('data-name'); customerOrdersDrill(n,r.start,r.end,storeOrderKeys(n)); };
+$('#nc-wrap').onclick=(ev)=>{ const tr=ev.target.closest?ev.target.closest('tr.parent'):null; if(!tr||!$('#nc-wrap').contains(tr))return; const r=repRange('nc'), n=tr.getAttribute('data-name'); customerOrdersDrill(n,r.start,r.end,storeOrderKeys(n)); };
 $('#sales-wrap').onclick=(ev)=>{ const tr=ev.target.closest?ev.target.closest('tr.parent'):null; if(!tr||!$('#sales-wrap').contains(tr))return; orderDrill(tr.getAttribute('data-k')); };
 $('#pay-wrap').onclick=(ev)=>{ const tr=ev.target.closest?ev.target.closest('tr.parent'):null; if(!tr||!$('#pay-wrap').contains(tr))return; orderDrill(tr.getAttribute('data-k')); };
 
