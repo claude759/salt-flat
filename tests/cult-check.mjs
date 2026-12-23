@@ -2186,6 +2186,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       assert.deepEqual([says(false, { tasks: [add(40, 'Check pH')] }).slice(0, 3), says(false, { tasks: [add(20, 'Check pH')] }).slice(0, 2), says(false, { tasks: [{ day: 40, kind: 'ACTION', text: 'Check pH' }] })],
         [['2026-12-07 Check pH', '2027-02-09 Check pH', '2027-04-14 Check pH'], ['2027-01-20 Check pH', '2027-03-25 Check pH'], []],
         "one for every cycle: this run's when its day was still to come when it was added, then each run's after it, the forecast ones too; the calendar's own tasks are not drawn"); n++;
+      const ec = o => look({ tasks: [add(12, 'CUT SMALL STRAINS', o)] }).row.rounds.filter(v => v.run.kind === 'next').slice(0, 3).map(v => v.early.map(e => `${e.name} ${CM.diff(e.d, v.cut.d)}`).join());
+      assert.deepEqual([ec(), ec({ from: undefined, add: undefined })], [['', 'Small Strains 12', 'Small Strains 12'], ['Small Strains 12', 'Small Strains 12', 'Small Strains 12']],
+        'an early cut added for every cycle is on the rounds from its date on, as many days before their clone cut; not on one already past'); n++;
       const vt = [add(9, 'Top plants')];
       assert.deepEqual([says(true, { veg_tasks: vt }).slice(0, 2), says(false, { veg_tasks: vt }), look({ veg_tasks: vt }).row.rounds.slice(4, 6).map(v => v.tr.d)],
         [['2026-12-17 Top plants', '2027-02-19 Top plants'], [], ['2026-12-09', '2027-02-11']], "one for every veg round counts from that round's transplant"); n++;

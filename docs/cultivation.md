@@ -1811,7 +1811,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     moved or checked off as it stands; later rounds put it as many days before their clone cut as the calendar does; a
     round already in flower shows one only if it was checked off, so none is invented. It never counts as an overlap and
     never moves the clone cut or the transplant. A room editor changes the next one's day from its card, saved and restored
-    like the other dates. Add or remove one on the room's calendar and this page follows.
+    like the other dates. Add or remove one on the room's calendar and this page follows. One added with Add a task
+    (words starting CUT, Every cycle) is on the rounds from its date on, never on one before it.
   - **Red strips say who with** (Gianni, 2026-12-23: "I don't understand the little unlabeled red squares"): inside when it
     fits, else beside the strip. No strip is left blank where there is any room for words.
   - Skip 23rd / All sites is one choice for both pages. Skip 23rd keeps 23rd's rounds already cut or planned (an early cut
