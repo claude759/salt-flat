@@ -759,7 +759,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
 // what applies to whom (2026-12-02, Gianni, of the hourly growers: alerts "just for their facility and only if it applies to
 // them, like the new run thing is only for admins"): room setup items go only to those who set up rooms
 { ok(/const setupMine = \(\) => !!\(S\.me && S\.me\.edit\) && !vegAlerts\(\);/.test(html)
-    && /const appliesTo = \(a, setup\) => \(vegAlerts\(\) \? a\.k === 'missed' && CM\.vegTask\(a\.task\) : setup \|\| a\.k === 'missed' \|\| a\.k === 'runoff'\);/.test(html)
+    && /const appliesTo = \(a, setup\) => \(vegAlerts\(\) \? a\.k === 'missed' && \(a\.veg \|\| CM\.vegTask\(a\.task\)\) : setup \|\| a\.k === 'missed' \|\| a\.k === 'runoff'\);/.test(html)
     && /const setup = setupMine\(\), nr = setup \? nextRunItem\(x\) : null, mc = setup \? metrcItems\(x, today\) : \[\], use = tasksInUse\(x\.room\.site\);/.test(html)
     && /\.filter\(a => \(use \|\| a\.k === 'runoff' \|\| a\.flush\) && !\(nr && a\.k === 'empty'\) && appliesTo\(a, setup\)\)/.test(html)
     && /roomAttn\(V, RN, today, warns\)\.filter\(a => \(use \|\| a\.k !== 'missed' \|\| a\.flush\) && appliesTo\(a, canEdit\)\)/.test(html)
@@ -1510,7 +1510,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   const cur = R.cur;
   assert.deepEqual([cur.state, cur.flip.d, cur.flip.src, cur.cut.d, cur.harvest.d, cur.trim.a, cur.trim.z, cur.trim.src],
     ['flowering', '2026-10-29', 'typed', '2026-09-28', '2026-12-30', '2027-01-09', '2027-01-10', 'est'], 'the current run: its cycle, its clones, then the usual dry and trim'); n++;
-  assert.deepEqual(R.usual, { dry: 10, trimDays: 2, cutLead: 41, turn: 2, H: 63 }, "this room's usual dry and trim days; clones cut 41 days before the next flip (the calendar's day 24)"); n++;
+  assert.deepEqual(R.usual, { dry: 10, trimDays: 2, cutLead: 41, turn: 2, H: 63, veg: 21 }, "this room's usual dry and trim days; clones cut 41 days before the next flip (the calendar's day 24)"); n++;
   const nx = R.next[0];
   assert.deepEqual([nx.flip.d, nx.flip.src, nx.lined, nx.cut.d, nx.cut.src, nx.cut.late, nx.cut.done, nx.state, nx.harvest.d, nx.key],
     ['2027-01-01', 'lined', true, '2026-11-21', 'task', true, false, 'planned', '2027-03-04', 'f20270101'], 'the next run: lined up on this harvest + 2 days, its clones on the calendar'); n++;
@@ -2165,6 +2165,50 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         ['Zangbanger 2026-11-17 task false', 'Zangbanger 2026-11-13 tick true', '', 'Zangbanger 2026-09-11 tick true'], 'moved, marked done and skipped follow the task; a past round shows one that was marked done'); n++;
       assert.deepEqual(['CUT ZANGBANGER', ' cut small strains ', 'CUT CLONES', 'Cut Clones - 230', 'CUTTINGS', 'TRANSPLANT', null].map(CM.cutName), ['Zangbanger', 'Small strains', '', '', '', '', ''], 'only a cut other than CUT CLONES has a name of its own'); n++;
     }
+    // what people add themselves (Gianni, 2026-12-23: "I feel like we should have a add button? ... that thing will show up on
+    // tasks lists and other places it might be needed", then "so they can handle all the scheduling and task themselves")
+    {
+      const one = (id, due, text, o) => ({ id, room_id: room.id, due, kind: 'ACTION', text, status: 'open', created_by: 'liz', ...o });
+      const add = (day, text, o) => ({ day, kind: 'ACTION', text, add: true, from: today, ...o });
+      const look = ({ tasks = [], veg_tasks = [], ones = [], done = [], usual, day = today } = {}) => {
+        const rm = { ...room, site: 'S', veg_tasks, tasks: [...room.tasks, ...tasks], ...(usual ? { usual } : {}) }, TA = CM.tasks(rm, C, done, day, ones), near = CM.nextOfSeries(TA, day), V = { C, T: near, TA };
+        const row = CM.crewRoom({ room: rm, V, RN: run({ room: rm, T: near, today: day, vegDone: CM.transplantChecks(done, rm.id) }), through: CM.forecastThrough(day), done }, day), all = { ...row, id: rm.id, room: rm, V, done };
+        return { V, row: { ...all, rounds: CM.vegRounds(all, day) } };
+      };
+      const says = (veg, o) => CM.addedWork(look(o).row, veg, o.done || [], o.day || today).map(t => `${t.date} ${t.text}`), both = o => [says(true, o), says(false, o)];
+      assert.deepEqual(both({ ones: [one(1, '2026-12-10', 'Flush lines', { veg: true }), one(2, '2026-12-11', 'Check pH'), one(3, '2026-12-12', 'Clean clone trays'), one(4, '2026-12-13', 'Runoff high', { created_by: 'runoff check' }), one(5, '2026-12-14', 'Old', { status: 'skipped' })] }),
+        [['2026-12-10 Flush lines', '2026-12-12 Clean clone trays'], ['2026-12-11 Check pH']],
+        "an added task is on the schedule it is about: Veg's by its mark or its words, the rest on Cult Schedule; the runoff check's and skipped ones on neither"); n++;
+      const wk = [0, 7, 14].map((d, i) => one(i + 1, CM.addDays('2026-11-26', d), 'Swap filters', { series: 9 })), onList = ones => look({ ones }).V.T.filter(t => t.series).map(t => t.date);
+      assert.deepEqual([says(false, { ones: wk }), onList(wk), onList([{ ...wk[0], status: 'done' }, wk[1], wk[2]]), onList([{ ...wk[0], due: '2026-11-20' }, wk[1], wk[2]])],
+        [['2026-11-26 Swap filters', '2026-12-03 Swap filters', '2026-12-10 Swap filters'], ['2026-11-26'], ['2026-11-26', '2026-12-03'], ['2026-11-20', '2026-12-03']],
+        'a weekly task: every date on the schedule; on the lists the next one still to do, with the done and the late ones'); n++;
+      assert.deepEqual([says(false, { tasks: [add(40, 'Check pH')] }).slice(0, 3), says(false, { tasks: [add(20, 'Check pH')] }).slice(0, 2), says(false, { tasks: [{ day: 40, kind: 'ACTION', text: 'Check pH' }] })],
+        [['2026-12-07 Check pH', '2027-02-09 Check pH', '2027-04-14 Check pH'], ['2027-01-20 Check pH', '2027-03-25 Check pH'], []],
+        "one for every cycle: this run's when its day was still to come when it was added, then each run's after it, the forecast ones too; the calendar's own tasks are not drawn"); n++;
+      const vt = [add(9, 'Top plants')];
+      assert.deepEqual([says(true, { veg_tasks: vt }).slice(0, 2), says(false, { veg_tasks: vt }), look({ veg_tasks: vt }).row.rounds.slice(4, 6).map(v => v.tr.d)],
+        [['2026-12-17 Top plants', '2027-02-19 Top plants'], [], ['2026-12-09', '2027-02-11']], "one for every veg round counts from that round's transplant"); n++;
+      assert.deepEqual([both({ tasks: [add(41, 'Deleaf row 2'), add(42, 'Harvest tags'), add(43, 'Trim samples'), add(44, 'Wash fans')] }).map(l => l.slice(0, 2)), both({ ones: [one(1, '2026-12-10', 'Deleaf row 2')] })],
+        [[[], ['2026-12-11 Wash fans', '2027-02-13 Wash fans']], [[], ['2026-12-10 Deleaf row 2']]], 'a calendar task the schedule already draws as a leaf pull, a harvest or a trim is not drawn twice; one added for a day always is'); n++;
+      // the room's own usual days move everything worked out from them
+      const days = o => { const L = look(o), c = L.row.RN.cur; return [L.V.T.find(t => t.text === 'TRIM').date, c.trim.a, c.trim.z, ...L.row.rounds.slice(4, 6).map(v => v.tr.d)]; };
+      assert.deepEqual([days(), days({ usual: { veg: 25, dry: 12, trim: 4 } })], [['2027-01-09', '2027-01-09', '2027-01-11', '2026-12-09', '2027-02-11'], ['2027-01-11', '2027-01-11', '2027-01-14', '2026-12-05', '2027-02-07']],
+        "a room's own drying, trim and transplant days: its TRIM task, its run and its veg rounds follow them"); n++;
+      assert.deepEqual([CM.usualOf({ usual: { veg: 2, dry: 31, trim: '3' } }), CM.usualOf({}), CM.usualOf({ usual: { dry: 12 } }), CM.usualAuto({ id: 'F2' }), CM.usualAuto(room)],
+        [{ veg: null, dry: null, trim: null }, { veg: null, dry: null, trim: null }, { veg: null, dry: 12, trim: null }, { veg: 21, dry: 10, trim: 2 }, { veg: 21, dry: 10, trim: 3 }], 'usual days outside their limits are nobody\'s; the standard ones'); n++;
+      // a transplant marked done (from Veg Schedule or the Veg page)
+      const tick = { room_id: room.id, cycle: '2027-01-01', task_key: 'VEG|1|TRANSPLANT', status: 'done', done_at: '2026-12-08T20:00:00Z' };
+      assert.deepEqual([[tick], [{ ...tick, done_at: '2026-12-11T20:00:00Z' }], [{ ...tick, status: 'progress' }], [{ ...tick, room_id: 'F8' }]].map(done => { const v = look({ done, day: '2026-12-15' }).row.rounds[4]; return [v.tr.d, v.tr.src, !!v.tr.done, v.stage]; }),
+        [['2026-12-08', 'tick', true, 'veg'], ['2026-12-09', 'tick', true, 'veg'], ['2026-12-09', 'est', false, 'veg'], ['2026-12-09', 'est', false, 'veg']], 'a transplant marked done is that day, or the day it was planned for when it was marked later'); n++;
+      // Every cycle keeps the day picked, on either side of a harvest that isn't on the calendar's day
+      const back = (H, date) => { const p = CM.calDay(room, '2026-10-29', H, date), k = { ...add(p.day, 'Swap socks'), ...('hv' in p ? { hv: p.hv } : {}) }; return CM.tasks({ ...room, tasks: [...room.tasks, k] }, { ...C, H }, [], today, []).find(t => t.text === 'Swap socks').date; };
+      for (const [H, d] of [[63, '2026-12-07'], [56, '2026-12-07'], [56, '2026-12-22'], [56, '2026-12-23'], [56, '2026-12-28'], [70, '2027-01-03'], [70, '2027-01-05'], [70, '2027-01-06'], [70, '2027-01-08']]) { assert.equal(back(H, d), d, `every cycle, picked on ${d}, harvest day ${H}`); n++; }
+      const FT = [{ id: 1, site: 'S', day: '2026-12-01', text: 'Order trays', status: 'todo', place: 'veg' }, { id: 2, site: 'S', day: '2026-11-20', text: 'Fix gate', status: 'todo', section: 'fix' }, { id: 3, site: 'S', day: today, text: 'Swap filters', status: 'progress', place: 'dry' },
+        { id: 4, site: 'T', day: today, text: 'Other', status: 'todo' }, { id: 5, site: 'S', day: today, text: 'Mist', status: 'todo', section: 'veg' }, { id: 6, site: 'S', day: today, text: 'No', status: 'skipped' }, { id: 7, site: 'S', day: today, text: 'Daily', status: 'todo', daily: true }];
+      assert.deepEqual([true, false].map(veg => CM.facilityWork(FT, 'S', veg, today).map(t => `${t.date} ${t.text} ${t.status}`)), [['2026-11-24 Mist today', '2026-12-01 Order trays next'], ['2026-11-20 Fix gate late', '2026-11-24 Swap filters progress']],
+        "a facility's own tasks: the veg room's on Veg Schedule, the dry room's and the whole facility's on Cult Schedule, only its own site's"); n++;
+    }
     // two rooms of a facility in veg on the same days
     const X = (id, ...r) => ({ id, rounds: r.map(([a, z], ri) => ({ ri, cut: { d: CM.addDays(a, -18) }, tr: { d: a }, flip: z })) });
     const A = X('A', ['2026-12-09', '2027-01-01']), B = X('B', ['2026-12-31', '2027-01-23']), D = X('D', ['2027-01-01', '2027-01-10']);
@@ -2217,7 +2261,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /function public\.cult_run_delete\(p_room text, p_key text\)[\s\S]*?if not public\.cult_can_edit\(\) then raise exception 'not allowed'/.test(sql), 'saving or deleting a run needs edit');
   ok(/function public\.cult_metrc_batches_save\(p_token text[\s\S]*?raise exception 'bad token'/.test(sql) && /revoke insert, update, delete on table public\.cult_metrc_batches from anon, authenticated/.test(sql),
     "Metrc's batch rows come only from the job (token first)");
-  ok(/'turnover_days', 'env', 'tasks', 'veg_tasks', 'lights'\)\) then/.test(sql) && /check \(turnover_days between 1 and 3\)/.test(sql), 'turnover days: 1 to 3, set through cult_room_set');
+  ok(/'turnover_days', 'env', 'tasks', 'veg_tasks', 'lights', 'usual'\)\) then/.test(sql) && /check \(turnover_days between 1 and 3\)/.test(sql), 'turnover days: 1 to 3, set through cult_room_set');
 }
 
 // ---- step 4 on the page: the Now box, Growlink's tiles and the map on top, then the room timeline, the runs, the panels
@@ -2385,7 +2429,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && !/data-pg="check"/.test(html) && /location\.hash = `check&site=\$\{site\}&kind=\$\{kind\}&day=\$\{day\}`;/.test(html),
     'the top bar has buttons for Overview, Cult Schedule, Veg Schedule, Notes, Photos, Strains, Trim Yields and Alerts (they replaced the page selector); the checklists have no button there and open from the Overview rows');
   ok(/const nowBig = \(C, RN\) =>/.test(html), 'a room harvested lately has its words (nowBig) again');
-  ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /\[\['once', 'Once'\], \['every', 'Every cycle'\]\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl\)/.test(html),
+  ok(/id="tm-rm">Remove from calendar<\/button>/.test(html) && /const CAL_KEEP = \/\^\(FLIP\|HARVEST\)\\b\/i/.test(html) && /const opts = \[\['once', 'Once'\], [\s\S]{0,60}\['week', 'Weekly'\], [\s\S]{0,50}\['every', 'Every cycle'\]/.test(html) && /data-atrep="\$\{k\}"/.test(html) && /async function calSave\(room, fn, msgEl, list = 'tasks'\)/.test(html),
     'tasks from the Overview: a calendar task removed for good (never the flip or harvest), one added for every cycle');
   ok(/<div id="ov-gl" class="ovx-all">\$\{ovRoomsHTML\(groups, today\)\}/.test(html) && /<i class="dot"><\/i>Air<\/th>/.test(html) && /<i class="dot"><\/i>Root zone<\/th>/.test(html) && /from\('cult_growlink_now'\)\.select\('room_id,growlink,reading_at,lights,setpoints,sensors,alerts,note'\)\.in\('room_id', ids\)/.test(html)
     && /from\('cult_substrate_now'\)\.select\('room_id,source,reading_at,sensors,note,lights'\)\.in\('room_id', ids\)/.test(html) && /function ovGlMerge\(\)/.test(html)
@@ -2498,7 +2542,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     assert.deepEqual([viewer, f(own(), 'flower'), f(own(), 'over'), f(own({ forecast: true }), 'clones'), f(own({}, { kind: 'cur' }), 'clones'), f(own({}, { key: null }), 'clones'), f(own({ cut: { d: '2026-12-01', src: 'tick', done: true } }), 'clones')],
       Array(7).fill(null), "no date to change for viewers, flower starts, overlaps, forecast rounds, runs in flower or clones marked cut"); n++;
     ok(/sb\.rpc\('cult_schedule_revision'\)/.test(vegUI) && /sb\.rpc\('cult_schedule_apply', \{ p_revision: r\.data, p_changes: \[\{ \.\.\.f\.change, to \}\] \}\)/.test(vegUI) && !/sb\.from\(/.test(vegUI)
-      && /id="sc-history"/.test(vegUI) && /scheduleEditor\(\) \? '<button class="btn" id="sc-history"/.test(vegUI), 'a changed date goes through the schedule save, so History & restore has it');
+      && /id="sc-history"/.test(vegUI) && /scheduleEditor\(\) \|\| canAdd\(\) \? '<button class="btn" id="sc-history"/.test(vegUI), 'a changed date goes through the schedule save, so History & restore has it');
     const sql = readFileSync(new URL('../supabase/cult-schedule.sql', import.meta.url), 'utf8');
     ok(/if stage in \('cut','transplant'\) then[\s\S]{0,400}jsonb_array_length\(p_changes\) <> 1\s+or b not between today - 120 and today \+ 400/.test(sql)
       && /case stage when 'cut' then '\^\\s\*cut\\M' else '\^\\s\*transplant\\M' end/.test(sql) && /prior\.status = 'done' or prior\.moved_to <> a or exists/.test(sql)
@@ -2547,8 +2591,8 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const filters = new Function(scheduleUI.slice(scheduleUI.indexOf('function scheduleFilters('),
       scheduleUI.indexOf('function scheduleWire(')) + 'return scheduleFilters;')();
     const keys = [...scheduleUI.matchAll(/<button type="button" data-stage="(\w+)"/g)].map(m => m[1]);
-    ok(keys.join() === 'all,flower,future,leaf,harvest,clean,dry,trim', 'Schedule has a button for each stage and All');
-    ok(/data-stage="trim"[^<]*<\/button>\s*<\/div>\s*<div id="ov-tl"/.test(scheduleUI),
+    ok(keys.join() === 'all,flower,future,leaf,harvest,clean,dry,trim,tasks', 'Schedule has a button for each stage, one for added tasks, and All');
+    ok(/data-stage="tasks"[^<]*<\/button>\s*<\/div>\s*<div id="ov-tl"/.test(scheduleUI),
       'the task filters sit directly above the timeline');
     const buttons = keys.map(stage => ({ dataset: { stage }, setAttribute(k, v) { this[k] = v; } }));
     const stages = [], hidden = {};
@@ -2696,7 +2740,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /data-work="Trim /.test(html) && /data-work="Leaf pull /.test(html) && /data-work="Harvest /.test(html)
     && /node\.dataset\.work === `\$\{j\.k\} \$\{j\.start\}`/.test(html),
     'conflict dots are buttons distinct from the day, highlighting the specific jobs through the end of each task');
-  ok(/const t = e\.target\.closest\('\[data-otk\],\[data-otday\],\[data-otfac\]'\); if \(t && og\.contains\(t\)\) \{ e\.stopPropagation\(\); otOpen\(t\); \}/.test(html)
+  ok(/const t = e\.target\.closest\('\[data-otk\],\[data-otday\],\[data-otfac\]'\); if \(t && og\.contains\(t\)\) \{ e\.stopPropagation\(\); otOpen\(t\); return; \}\n      otAddAt\(e, og\);/.test(html)
     && ['otFlowerHTML', 'otHvHTML', 'otDoneHTML', 'otPlanHTML', 'otDryHTML', 'otMarkHTML', 'otDayPop', 'otFacPop'].every(f => html.includes(`function ${f}(`))
     && /data-otday="\$\{d\}"/.test(html) && /data-otfac="\$\{esc\(g\.site\.id\)\}"/.test(html) && /data-otr="\$\{esc\(room\.id\)\}"/.test(html),
     "every bar, harvest, dry line and mark on the timeline, each day and each facility opens a card about only that");
@@ -2727,14 +2771,14 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     && /const otNow = \(V, sw\) => ovNowRows\(V\)\.map\(z => \(\{ name: z\.name, sw: sw\(z\.name\), right: ovPlantsWords\(z\) \}\)\);/.test(html)
     && /total: full \? otCropTotal\(c\) : P && P\.total != null \? \['Expected', `\u2248 \$\{lbFmt\(P\.total, 1\)\} lb`\] : null,/.test(html),
     "the timeline's cards in the Next trims cards' look: the room's name (it opens the room), the day in bold, a row a strain with its plants and lights, or its pounds once trimmed; a trim to come, its expected pounds");
-  ok(/const W0 = otFirst\(groups, today\), W1 = CM\.addDays\(finish, 1\)/.test(html) && /<div class="ot-g" data-w0="\$\{W0\}"/.test(html)
+  ok(/const W0 = otFirst\(groups, today\), W1 = CM\.addDays\(finish, 1\)/.test(html) && /<div class="ot-g\$\{canAdd\(\) \? ' can-add' : ''\}" data-w0="\$\{W0\}"/.test(html)
     && /otKeep\(\);\n  el\.innerHTML = h;\n  otPlace\(\);/.test(html)
     && /loadHistory\(room\.id, force\);/.test(html) && /loadRuns\(room, force\)\.then/.test(html) && /if \(S\.schedule\) scheduleSoon\(\);/.test(html),
     "the timeline reaches back to the rooms' earliest run on record (up to a year), opens on last week, keeps its place by its days, and reads each room's history while open");
   ok(!/\.ovtl\s+\.ovx-w\s*\{[^}]*max-height/.test(html) && html.includes('grid-auto-rows:var(--ot-row)')
     && scheduleUI.includes('--ot-rows:${Math.max(1,S.otCtx.size)}') && !scheduleUI.includes('w.scrollTop'),
     'Schedule fits the visible rooms and leaves vertical scrolling to the page on desktop and mobile');
-  ok(/<div class="ot-site" data-otsite="\$\{esc\(g.site.id\)\}">/.test(scheduleUI)
+  ok(/<div class="ot-site" data-otsite="\$\{esc\(g.site.id\)\}"\$\{fit\.style\}>/.test(scheduleUI)
     && scheduleUI.includes('Math.max(0,groups.length - 1)') && html.includes('var(--ot-gaps) * var(--ot-gap)')
     && html.includes('.ot-site+.ot-site{border-top:var(--ot-gap)') && html.includes('otFacilityFocus(anchor);')
     && html.includes('otFacilityFocus();') && html.includes('.ot-ln:not(:has(.ot-hit))'),
@@ -2821,7 +2865,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/sb\.rpc\('cult_room_set', \{ p_room: room\.id, p_set: \{ env: out \} \}\)/.test(html) && /\(k === 'env' && !!S\.editEnv\)/.test(html) && /if \(pb && !S\.editEnv\) pb\.innerHTML = envBody/.test(html),
     'Environment targets can be edited, the form kept through redraws');
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
-    ok(/'turnover_days', 'env', 'tasks', 'veg_tasks', 'lights'\)\) then/.test(sql) && /env = case when p_set \? 'env' then p_set->'env' else env end/.test(sql), 'cult_room_set saves the weekly targets (env)'); }
+    ok(/'turnover_days', 'env', 'tasks', 'veg_tasks', 'lights', 'usual'\)\) then/.test(sql) && /env = case when p_set \? 'env' then p_set->'env' else env end/.test(sql), 'cult_room_set saves the weekly targets (env)'); }
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
     ok(/tasks = case when p_set \? 'tasks' then p_set->'tasks' else tasks end/.test(sql) && /two tasks share a key/.test(sql), 'cult_room_set saves the task calendar, keys unique'); }
   ok(/sb\.rpc\('cult_room_set', \{ p_room: room\.id, p_set: set \}\)/.test(html) && /\(k === 'tasks' && !!S\.editCal\)/.test(html) && /list="cal-kinds"/.test(html) && /pickFrom\(KINDS, inp\.value\)/.test(html),
@@ -3005,7 +3049,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
         && /create policy cult_notes_daily_select on public\.cult_notes_daily for select to authenticated using \(public\.cult_can_view\(\) and site = any/.test(nt)
         && /revoke insert, update, delete on table public\.cult_notes_meetings, public\.cult_notes_people, public\.cult_notes_tasks, public\.cult_notes_daily from anon, authenticated;/.test(nt)
         && /foreach t in array array\['cult_notes_tasks', 'cult_notes_daily'\]/.test(nt), 'Notes: read in your own facilities, written only through the functions, saves kept to your facilities');
-      for (const f of ['cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision)', 'cult_notes_send(date, text[], boolean)', 'cult_note_set(bigint, jsonb)', 'cult_note_daily(bigint, date, text)', 'cult_notes_meeting_set(date, text, text)', 'cult_notes_person_add(text)', 'cult_notes_person_set(text, boolean)'])
+      for (const f of ['cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision, boolean, int, date)', 'cult_notes_send(date, text[], boolean)', 'cult_note_set(bigint, jsonb)', 'cult_note_daily(bigint, date, text)', 'cult_notes_meeting_set(date, text, text)', 'cult_notes_person_add(text)', 'cult_notes_person_set(text, boolean)'])
         ok(nt.includes(`revoke all on function public.${f} from public, anon;`) && nt.includes(`grant execute on function public.${f} to authenticated;`), `${f}: signed-in callers only`);
       ok((nt.match(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/g) || []).length === 6 && (nt.match(/cult_notify\(/g) || []).length === 1 && !/net\.http_post/.test(nt)
         && /function public\.cult_notes_send\(p_day date, p_sites text\[\], p_dry boolean default false\)[\s\S]{0,500}if not public\.cult_can_edit\(\) then raise exception 'not allowed';[\s\S]*?perform public\.cult_notify\('notes', nid\);/.test(nt)
@@ -3056,9 +3100,9 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
       assert.equal(CM.mergeLines('a', 'a', 'a\nt'), 'a\nt', 'I typed nothing: theirs'); n++;
       // the Overview (2026-12-02: "I want these Notes tasks to be visible hear on the overview ... (maybe the daily tasks are indentented)")
       ok(/for \(const n of ovNtList\(today\)\) if \(on\.has\(n\.site\)\) list\.push\(\{ t: \{ date: n\.ovDay, nt: n \}, x: null \}\);/.test(html)
-        && /: t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">DAILY<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
+        && /: t\.nt \? ovNtRow\(t\.nt, canWork, today, band, first\)/.test(html) && /<td class="ov-k ovnt-k">\$\{t\.dated \? 'TASK' : 'DAILY'\}<\/td>/.test(html) && /\.ovk tr\.ovnt td\.ovnt-loc\{text-align:left;padding-left:30px/.test(html)
         && /localStorage\.setItem\('cult\.ovNotes', ns\.checked \? '1' : '0'\)/.test(html) && /data-ntst="\$\{t\.id\}" data-ntday="\$\{esc\(day\)\}" data-ntdo="\$\{to\}"/.test(html),
-        "the Overview: each day's Notes tasks indented under its room tasks, tagged DAILY, with their own status; the Daily tasks box hides them");
+        "the Overview: each day's Notes tasks indented under its room tasks, tagged DAILY (one with a day of its own, TASK), with their own status; the Daily tasks box hides them");
       // rollover (2026-12-03): a task not done rolls over to the next day when its facility's closing checklist for the day was
       // submitted (closed: 'site|day'), and on while each day's closing is in; never a task from before 12/3
       const C = new Set(['S|2026-12-03', 'S|2026-12-04']), tk = o => ({ id: 1, site: 'S', day: '2026-12-03', status: 'todo', daily: false, ...o }), T9 = '2026-12-09';
@@ -3103,7 +3147,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/id="tp-room" list="tp-rooms"/.test(html) && /id="tp-add" list="tp-names"/.test(html) && /pickFrom\(names, add\.value\)/.test(html), "Plan a room's pickers are typable");
   ok(/showPop\(trimDetailHTML\(M\), c, \{ wide: true \}\)/.test(html) && /p\.classList\.toggle\('wide', !!\(o && o\.wide\)\)/.test(html) && !/id="ty-detail"/.test(html), "a trim's strains open in a bubble beside it");
   { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');
-    ok(/k not in \('status', 'note', 'due', 'delete', 'kind', 'text'\)/.test(sql), "a one-off task's kind and words can be saved"); }
+    ok(/k not in \('status', 'note', 'due', 'delete', 'kind', 'text', 'veg', 'later'\)/.test(sql), "a one-off task's kind and words can be saved"); }
   ok(/data-veg="\$\{esc\(g\.site\.id\)\}">Veg<\/button>/.test(html) && /for \(const x of dry\) body \+= `<tr><td class="rm"><span class="nm plain">\$\{esc\(x\.p\.name\)\}<\/span><\/td>\$\{dashes\}` \+ sensors\(x\.p\.id, placeName\(x\.p\), x\.gv, noRead\)/.test(html), "the Overview's Rooms list each site's Veg room under its rooms, then its dry rooms");
   // (2026-12-04, Gianni: "yes" to the veg rooms' Growlink readings on the Veg rows and pages, "yes" to Olympic's two dry rooms
   // on the Overview) places: Growlink's veg and dry rooms, read with the rooms' readings, shown in the same cells and graph
@@ -3134,7 +3178,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(!/READS = \{[\s\S]*?cult_runs[\s\S]*?\};/.test(html.match(/const READS = \{[\s\S]*?\n\};/)[0]) && /async function loadRuns\(room, force\)/.test(html), "the runs are read apart from loadAll: the page works while they can't be read");
   ok(/sb\.from\('cult_runs'\)\.select\('room_id,run_key,flip_on,cut_by,transplant_on,plants_per_light,zones,note,updated_at,updated_by'\)\.eq\('room_id', room\.id\)/.test(html)
     && /sb\.from\('cult_metrc_batches'\)\.select\('license,location,flowering_day,batch,planted,flowering,harvested,destroyed'\)\.eq\('license', room\.license\)\.eq\('location', room\.metrc_location\)/.test(html), "one room's runs and batches, named columns only");
-  ok(/harvest_day,turnover_days,flip_date/.test(html), 'the rooms read their turnover days');
+  ok(/harvest_day,turnover_days,usual,flip_date/.test(html), 'the rooms read their turnover days and their own usual days');
   ok(/list="plan-strains"/.test(html) && /pickFrom\(list, t\)/.test((html.match(/function wirePlanForm[\s\S]*?\n\}/) || [''])[0]), "the plan's strain boxes are typable and take only a strain on the list");
   ok(/data-runact="cut" data-task=/.test(html) && !/class="tick"[^>]*data-runact/.test(html), "the run card's clone tick is a button of its own (Needs attention's task routing finds only the Tasks list's boxes)");
   ok(/if \(map\.dataset\.plan\) return;/.test(html), "the map's planned view opens no zone card (that would be this run's)");
@@ -4679,6 +4723,51 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     db.includes('revision is distinct from d.rev') && db.includes("public.cult_eval_draft(case when remaining is null") &&
     db.includes('x.updated_at is distinct from') && db.includes('return public.cult_pheno_save(p)'),
     'private rescoped and versioned drafts, atomic retirement, guarded tag-only saves');
+}
+
+// ---- added tasks, usual days and their history (Gianni, 2026-12-23: "we should have a add button? ... that thing will show up on
+// tasks lists and other places it might be needed"; "so they can handle all the scheduling and task themselves")
+{ const cut = (a, b) => { const i = html.indexOf(a), j = html.indexOf(b, i); assert.ok(i > 0 && j > i, a); return html.slice(i, j); }, S = { otx: [], me: null, dated: [], done: [] }, today = '2026-12-23';
+  const esc = x => String(x).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'), tidy = x => String(x || '');
+  const X = new Function('CM', 'S', 'esc', 'tidy', 'otTw', 'OT_DW', 'ntWhere', 'NT_WHOLE', cut('const OT_TASK = ', '\nconst schedAdd = ') + '\nreturn { otxHTML, otxFacility, otxFit, canAdd };')
+    (CM, S, esc, tidy, t => t.length * 6, 24, r => r.place || 'Whole facility', 'Whole facility');
+  const it = (date, text, status = 'next') => ({ t: { date, text, status }, where: 'Room 1' }), marks = h => [...h.matchAll(/class="ot-x([^"]*)"[^>]*style="left:(-?\d+)px;--xl:(\d+)"[^>]*aria-label="([^"]*)"[^>]*><svg[\s\S]*?<\/svg><span>([^<]*)<\/span>/g)].map(m => [m[1].trim(), +m[2], +m[3], m[4], m[5]]);
+  const d = X.otxHTML([it('2026-12-24', 'Flush lines'), it('2026-12-25', 'Top "A"', 'late'), it('2027-01-04', 'Swap filters', 'done'), it('2027-01-05', 'Last'), it('2027-02-20', 'Off the chart')], '2026-12-21', 16);
+  assert.deepEqual([marks(d.h), d.n], [[['', 73, 0, 'Room 1 · Flush lines · Thu 12/24', 'Flush lines'], ['late', 97, 1, 'Room 1 · Top &quot;A&quot; · Fri 12/25 · Not done', 'Top &quot;A&quot;'], ['done l', 337, 0, 'Room 1 · Swap filters · Mon 1/4 · Done', 'Swap filters'], ['l', 361, 1, 'Room 1 · Last · Tue 1/5', 'Last']], 2],
+    'every added task has its words beside its square, on another line when they would run into the next, to the left at the chart\'s end; none outside the days drawn'); n++;
+  S.dated = [{ id: 1, site: 'F', day: '2026-12-28', text: 'Order trays', status: 'todo', place: 'veg' }, { id: 2, site: 'F', day: '2026-12-29', text: 'Fix gate', status: 'todo', section: 'fix' }];
+  const fac = v => X.otxFacility({ id: 'F', short: '25th St' }, v, '2026-12-21', 30, today), none = X.otxFacility({ id: 'O', short: 'Olympic' }, true, '2026-12-21', 30, today);
+  assert.deepEqual([[true, false].map(v => (fac(v).row.match(/<span class="nm plain">([^<]*)</) || [])[1]), [true, false].map(v => marks(fac(v).row).map(m => m[4])), none.row, none.px], [['Veg room', 'Whole facility'], [['Order trays'], ['Fix gate']], '', 0],
+    'a facility\'s own tasks are on a line below its rooms, which it has only when it has some'); n++;
+  assert.deepEqual([X.otxFit([{ n: 0 }, { n: 2 }], { px: 28 }), X.otxFit([{ n: 0 }], { px: 0 })], [{ sum: 72, style: ' style="grid-template-rows:var(--ot-row) calc(var(--ot-row) + var(--otx,1)*44px) calc(var(--otx,1)*28px)"' }, { sum: 0, style: '' }], 'a room\'s line grows by its added tasks, the others stay'); n++;
+  assert.deepEqual([null, { work: true }, { edit: true }, { work: true, preview: true }, {}].map(me => { S.me = me; return X.canAdd(); }), [false, true, true, false, false], 'whoever checks off tasks can add them; nobody in a preview'); n++;
+  const keep = new Function(cut('function calKeep(old, day) {', '\nfunction ') + '\nreturn calKeep;')(), old = { day: 9, kind: 'ACTION', text: 'Top plants', add: true, from: '2026-12-01', veg: true, hv: false };
+  assert.deepEqual([keep(old, 9), keep(old, 12), keep(null, 9), keep({ day: 9, text: 'x' }, 9)], [{ add: true, from: '2026-12-01', veg: true, hv: false }, { add: true, from: '2026-12-01', veg: true }, {}, {}], 'editing a calendar keeps what an added task carries'); n++;
+  ok((html.match(/\{ \.\.\.calKeep\(old, day\), day, kind: kd\.value\.toUpperCase\(\), text, key \}/g) || []).length === 2, 'both calendar editors do');
+  ok((html.match(/\$\{canAdd\(\) \? '<button class="btn primary" type="button" id="sc-add">Add a task<\/button>' : ''\}/g) || []).length === 2 && (html.match(/data-stage="tasks" class="task-key"/g) || []).length === 2
+    && /data-vadd="\$\{esc\(groups\[0\]\.site\.id\)\}">Add a task</.test(html) && /canAdd\(\) \? '<button class="btn" type="button" data-vadd="">Add a task<\/button>'/.test(html), 'Add a task is on both schedules, a site\'s Veg page and the Overview\'s Veg list');
+  ok(/if \(!ln \|\| !og\.contains\(ln\) \|\| !canAdd\(\) \|\| !\$\('pop'\)\.hidden \|\| Math\.hypot\(e\.clientX - x, e\.clientY - y\) > 4\) return;/.test(html) && /if \(due < CM\.todayLA\(\)\) return;/.test(cut('function otAddAt(e, og) {', '\n}')), 'a press on an empty day adds there: not a drag, not with a card open, not a past day');
+  ok(/p_place: where\.place, p_dated: repeat !== 'day', \.\.\.wk \}\)/.test(html) && /p_text: text, p_veg: isVeg, \.\.\.wk \}\)/.test(html) && /wk = \{ p_every: n, p_until: end \};/.test(html), 'a weekly task is saved as its dates, a facility\'s for its day');
+  ok(/const stage = \(\/\^\(\?:FLIP\|HARVEST\|TRIM\|TRANSPLANT\|CUT CLONES\)\\b\/i\.exec\(text\)/.test(html), 'an every-cycle task can\'t take the words the dates are worked out from');
+  ok(/loadAll\(false, \['rooms','done','oneoffs','dated'\]\)/.test(html) && /await loadAll\(true, only \|\| \['rooms', 'done', 'oneoffs', 'dated'\]\);/.test(html) && (html.match(/=> readPages\(\(\) => sb\.from\(/g) || []).length === 2, 'every list reads them again after a change, past the server\'s 1,000 rows');
+  ok(/const undoBatch = batch => \(batch \? async \(\) => \{ const r = await sb\.rpc\('cult_task_restore', \{ p_batch: batch \}\)/.test(html) && /await ntCall\('cult_task_restore', \{ p_batch: data\[\+btn\.dataset\.restoreTask\]\.L\[0\]\.batch \}\)/.test(html), 'Undo and History & restore put a change back');
+  const mk = cut('function vgMark(X, v, kind, e) {', '\n}');
+  ok(/!canAdd\(\) \|\| v\.forecast \|\| r !== X\.RN\.next\[0\] \|\| CM\.diff\(CM\.todayLA\(\), d\.d\) > 14\) return null;/.test(mk), 'a cut or transplant is marked done on the next round, from two weeks before it, by whoever checks off tasks');
+
+  const [sql, nt, th, sc] = ['cultivation', 'cult-notes', 'cult-task-history', 'cult-schedule'].map(k => readFileSync(new URL(`../supabase/${k}.sql`, import.meta.url), 'utf8')), U = k => `${k} ${CM.USUAL_MIN[k]} to ${CM.USUAL_MAX[k]}`;
+  ok(sql.includes(`usual days: ${['veg', 'dry', 'trim'].map(U).join(', ')}`) && /case e\.key when 'trim' then 1 else 3 end and case e\.key when 'veg' then 60 when 'dry' then 30 else 14 end/.test(sql) && /await sb\.rpc\('cult_room_set', \{ p_room: id, p_set: \{ usual \} \}\)/.test(html)
+    && /tasks, usual\) order by id\)/.test(sc), 'a room\'s usual days: the same limits on the page and the server, and a schedule open elsewhere knows they changed');
+  ok(/alter table public\.cult_task_changes enable row level security;\nrevoke all on table public\.cult_task_changes from public, anon, authenticated;\ngrant select on table public\.cult_task_changes to authenticated;/.test(th)
+    && /site = any\(\(select public\.cult_my_sites\(\)\)::text\[\]\) and \(room_id is null or room_id = any\(\(select public\.cult_my_rooms\(\)\)::text\[\]\)\)\);/.test(th), 'the history is read only, a person\'s own sites and rooms');
+  ok(/revoke all on function public\.cult_task_fields\(text, jsonb\) from public, anon, authenticated;/.test(th) && /revoke all on function public\.cult_task_log\([^)]*\) from public, anon, authenticated;/.test(th)
+    && /revoke all on function public\.cult_task_restore\(bigint\) from public, anon;\ngrant execute on function public\.cult_task_restore\(bigint\) to authenticated;/.test(th), 'only the server writes it');
+  const rs = th.slice(th.indexOf('function public.cult_task_restore('));
+  ok(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/.test(rs) && /if not public\.cult_can_edit\(\) then raise exception 'Only someone who sets up rooms/.test(rs) && /if not \(public\.cult_can_edit\(\) or t\.created_by = me\)/.test(rs)
+    && (rs.match(/It has changed again since\. Nothing was put back\./g) || []).length === 3, 'put back by whoever may change it, and only while nothing has changed it since');
+  for (const [src, fn, sig] of [[sql, 'cult_room_task_add', 'text, date, text, text, boolean, int, date'], [nt, 'cult_note_add', 'text, date, text, text, text, text[], boolean, text, text, double precision, boolean, int, date']])
+    ok(src.includes(`revoke all on function public.${fn}(${sig}) from public, anon;\ngrant execute on function public.${fn}(${sig}) to authenticated;`) && /or n >= 60;/.test(src) && /p_every not between 1 and 12/.test(src), `${fn}: once or weekly, 60 dates at most, for signed-in people`);
+  ok(/public\.cult_task_log\(bt, 'room', x\.id, st, x\.room_id, 'delete'/.test(sql) && /public\.cult_task_log\(bt, 'note', o\.id, o\.site, o\.room_id, 'delete'/.test(nt) && /'cal', null, r\.site, r\.id, 'edit', b, a\)/.test(sql), 'a deleted task and a changed calendar are kept');
+  ok(/and not t\.dated   -- added ahead/.test(nt), 'a task added ahead for a day does not stop the meeting notes for it');
 }
 
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);

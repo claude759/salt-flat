@@ -772,11 +772,43 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   facility drop down, for growers, the dropdown would be fixed to their facility"): Add a task on the Overview opens with
   Facility, a typable box of the facilities the person sees (`ntSites()`; the one the Overview is filtered to is picked; fixed,
   shown as words, when there is only one, a grower's own), then Room with the Notes page's choices there (`ntPlaces`: Whole
-  facility first and picked, each room, Veg, Dry room). A room adds a room task as before (Once, or Every cycle for who may set
-  up rooms). Whole facility, Veg or Dry room adds a task to that facility's Notes list for the due day (today to 2 weeks
-  ahead, `cult_note_add`), so it is one of the Overview's "Whole facility" rows: its Kind box becomes Section (Flower tasks,
-  Veg tasks for the veg, To fix / build) and Repeat is Once or Every day. Adding one turns the Daily tasks switch on for the
-  visit. A room page's Add a task still adds to its own room.
+  facility first and picked, each room, Veg, Dry room). A room adds a room task as before (Once or Weekly, or Every cycle for who
+  may set up rooms). Whole facility, Veg or Dry room adds a task to that facility's Notes list for the due day (today to a year
+  ahead, 2 weeks for Every day, `cult_note_add`), so it is one of the Overview's "Whole facility" rows: its Kind box becomes
+  Section (Flower tasks, Veg tasks for the veg, To fix / build) and Repeat is Once, Every day or Weekly. Adding one turns the
+  Daily tasks switch on for the visit. A room page's Add a task still adds to its own room.
+- **Added tasks: from the schedules, weekly, undone** (Gianni, 2026-12-23, of Veg Schedule: "I feel like we should have a add
+  button? what if they want to add something directly here? and then that thing will show up on tasks lists and other places it
+  might be needed", then "Can we try to predict whatever features they might need so they can handle all the scheduling and task
+  themselves without having to ask me for stuff"). Whoever checks off tasks can add one; the same form (`addTaskPop`) everywhere.
+  - **Where.** Add a task at the top of both schedules, on a day's and a facility's card, a press on an empty day of a line (that
+    room and day filled in; a drag is not a press), each site's Veg page and the Overview's Veg list.
+  - **How often.** Once; Weekly (every 1 to 12 weeks to a last date, a row for each date sharing `series`, 60 at most); Every
+    cycle (room setup only): the room's calendar, or its veg calendar when the day picked is in one of its rounds of veg on Veg
+    Schedule. An every-cycle entry carries `add`, `from` (not before that date), `veg` (it is the veg's, whatever its words say)
+    and `hv` (which side of the harvest it is on, when the calendar's harvest day isn't the room's); both calendar editors keep
+    them (`calKeep`). It can't start with FLIP, HARVEST, TRIM, TRANSPLANT or CUT CLONES when the calendar has that task: the
+    app works its dates out from those words.
+  - **Where it shows.** The task lists there already were (Overview, room page, Notes, Veg page) and one schedule: Veg Schedule
+    for the veg's (added there, or veg words), Cult Schedule for the rest (`CM.addedWork`, `CM.facilityWork`). On a schedule: a
+    square on its day with its words beside it, under the room's bars, or on a line of the facility's own below its rooms (Veg
+    room there, Whole facility and Dry room here). Every date is drawn; the lists show a weekly one's next date still to do,
+    with the late, started and done ones (`CM.nextOfSeries`). The runoff check's tasks and the calendars' own are not drawn. Tasks
+    is one of the stage buttons above the timeline.
+  - A facility's task added for its day (`cult_notes_tasks.dated`) is tagged TASK, stays listed until done, can move to another
+    day, and doesn't stop the meeting notes for that day. A line typed on the Notes list is as before.
+  - **Editing.** Press one: every part of it, Mark complete, Delete. A weekly one asks "This one" or "This and later ones"
+    (`later`); done and past dates stay. Status and note are always that date's own.
+  - **Undo.** After an add or a delete a bar at the foot offers Undo for 12 seconds (`did`), so Delete no longer asks first.
+    `cult_task_changes` keeps what was added, changed or deleted (a room's, a facility's) and every change of a room's calendars,
+    flower days, turnover days and usual days; what one save changed is one `batch`. History & restore on either schedule lists
+    them with the saved dates, and Undo this change puts one back (`cult_task_restore`) while nothing has changed it since. An
+    editor for a calendar's; for a room task someone else added, whoever added it or an editor. Checking off isn't kept there: it
+    has its own Undo. SQL: `supabase/cult-task-history.sql`, applied after `cultivation.sql` and `cult-notes.sql`.
+- **A room's usual days** (2026-12-23, the same ask). Runs and plans, for room setup: Transplant (days before the harvest that
+  empties the room), Dry and Trim, kept in `cult_rooms.usual` ({veg 3 to 60, dry 3 to 30, trim 1 to 14}, whole each time). An
+  empty box is the standard, shown in it: 21, 10, and 2 or 3 to trim (`CM.usualAuto`). Every date worked out for the room
+  follows, on every page (`CM.usualOf`); recorded, moved and typed dates stay.
 - **Almost everything on the page is editable** (Gianni, 2026-11-25: "This should also be editable. Almost everything will
   need to be editable"). Build each new panel with an edit path, and give an existing one that has none an Edit button
   when it is touched. Environment targets: Edit targets (each week's day / night temperature and humidity, VPD, CO2 with
@@ -1600,7 +1632,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     Use each room's actual calendar and cycle moves for both current and future leaf pulls, two days at 23rd
     and Olympic and one elsewhere. Without matching calendar tasks show days 18, 32 and 45 as estimates
     only. Trim starts ten days after harvest unless recorded or moved: drying is 10 days at every site, not each room's
-    past gaps (the growers, 2026-12-18: "Can you make sure all facilities are 10 days dry ?").
+    past gaps (the growers, 2026-12-18: "Can you make sure all facilities are 10 days dry ?"), unless a room editor gave the
+    room its own (A room's usual days, above).
     The harvest is Metrc's, unless the room's HARVEST task was checked off up to 7 days before it: then the run was cut
     on the check-off's day (LA), its harvest shows that day and its drying counts from it (2026-12-18, of 25th Room 2's
     grower: "we harvested in the 8th of this month and trim start today 18, for some reason it says it starts on the 19";
@@ -1765,7 +1798,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     TRANSPLANT, a check-off, or the day Metrc has the clones entered if that is 28 days or more before the flower start (a
     later one was entered late). Otherwise the cut is the room's usual days before the flower start, and the transplant is
     `CM.vegIn`: 21 days before the harvest that empties the room (the flower start less the turnover), never under 14 days
-    after the cut. 21 is the median of the 48 rounds on the growers' sheet (VEG - ALL LOCATIONS) and what 23rd Room 3's and
+    after the cut, or the room's own number of days (A room's usual days, above). 21 is the median of the 48 rounds on the growers' sheet (VEG - ALL LOCATIONS) and what 23rd Room 3's and
     15th Room A's own TRANSPLANT CLONES days give. The old rule, 14 days after the cut, ran 3 to 4 days early. The same day
     shows on the room's Runs cards and timeline, and dates its veg tasks (`CM.vegSchedule`, day 1 the transplant).
   - **Overlap** (`CM.vegOverlaps`): two or more rooms of one facility in veg on the same day. Clones rooting don't count, nor
@@ -1791,6 +1824,10 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     TRANSPLANT (as Move to does, so the calendar moves too), else the run's plan. Forecast rounds, flower starts and clones
     already marked cut have no date to change here. A past day is allowed: it corrects the record. The server
     (`cult_schedule_apply`) takes one such date a save and refuses it if the date or the task changed meanwhile.
+  - **Mark done** (2026-12-23). The next round's cut, early cut or transplant can be marked done from its card, from 14 days
+    before it, by whoever checks off tasks, and undone there. It is the same check-off as the Overview's and the Veg page's. A
+    transplant marked done is that day, or the day it was planned for if it was marked later (`CM.transplantChecks`), and keeps
+    its day once the round is in flower.
   - History & restore is Cult Schedule's: one list for both pages. A veg date restores on its own as long as it is still the
     day that was saved, whatever else the plan has gained since; a plan left with nothing on it is removed.
   - A date saved on the plan makes a plan row for that round. Its flower start stays automatic, but Suggest delays on Cult

@@ -26,7 +26,7 @@ declare
 begin
   if public.cult_can_edit() is not true then raise exception 'Room setup access required'; end if;
   return md5(jsonb_build_array(today,
-    (select jsonb_agg(jsonb_build_array(id, active, site, harvest_day, turnover_days, flip_date, tasks) order by id)
+    (select jsonb_agg(jsonb_build_array(id, active, site, harvest_day, turnover_days, flip_date, tasks, usual) order by id)
        from public.cult_rooms where id = any(ids)),
     (select jsonb_agg(jsonb_build_array(room_id, run_key, updated_at, flip_on) order by room_id, run_key)
        from public.cult_runs where room_id = any(ids) and deleted_at is null),

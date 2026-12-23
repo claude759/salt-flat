@@ -58,6 +58,10 @@ alter table public.cult_notes_tasks alter column sort type double precision;
 do $$ begin
   alter table public.cult_notes_tasks add constraint cult_notes_tasks_one_place check (room_id is null or place is null);
 exception when duplicate_object then null; end $$;
+-- added for its day from Add a task (dated: a schedule's or the Overview's, not a line typed on the Notes list), and a weekly
+-- task's rows, which share the first one's id (series); Gianni, 2026-12-23
+alter table public.cult_notes_tasks add column if not exists dated boolean not null default false;
+alter table public.cult_notes_tasks add column if not exists series bigint;
 create table if not exists public.cult_notes_daily (
   task_id   bigint not null references public.cult_notes_tasks(id) on delete cascade,
   day       date not null,
@@ -108,19 +112,27 @@ do $$ begin
 end $$;
 
 -- a task: today or up to 2 weeks ahead (a "tomorrow" line), in its facility's room, veg or dry room (or the whole facility),
--- for people on the crew list; p_sort places it between two lines (else last)
+-- for people on the crew list; p_sort places it between two lines (else last). Added for its day from a schedule or the Overview
+-- (p_dated), up to a year ahead, once or every p_every weeks until p_until: a row for each date.
 drop function if exists public.cult_note_add(text, date, text, text, text, text[], boolean, text);
+drop function if exists public.cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision);
 create or replace function public.cult_note_add(p_site text, p_day date, p_section text, p_text text, p_room text default null,
   p_who text[] default '{}', p_daily boolean default false, p_ref text default null, p_place text default null,
-  p_sort double precision default null) returns jsonb
+  p_sort double precision default null, p_dated boolean default false, p_every int default null, p_until date default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare t text := btrim(coalesce(p_text, '')); today date := (now() at time zone 'America/Los_Angeles')::date; bad text; nid bigint;
+declare t text := btrim(coalesce(p_text, '')); today date := (now() at time zone 'America/Los_Angeles')::date; bad text;
+  x public.cult_notes_tasks; f bigint; d date := p_day; n int := 0; bt bigint := nextval('public.cult_task_batch');
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
   if not exists (select 1 from public.cult_rooms r where r.site = p_site) then raise exception 'no such facility'; end if;
   if coalesce(p_section, '') not in ('flower', 'veg', 'fix') then raise exception 'the section is flower, veg or fix'; end if;
   if t = '' or length(t) > 500 then raise exception 'a task is 1 to 500 characters'; end if;
-  if p_day is null or p_day < today or p_day > today + 14 then raise exception 'add tasks to today or up to 2 weeks ahead'; end if;
+  if p_day is null or p_day < today or p_day > today + (case when p_dated then 400 else 14 end) then
+    raise exception 'add tasks to today or up to %', case when p_dated then 'a year ahead' else '2 weeks ahead' end;
+  end if;
+  if p_every is not null and (p_dated is not true or p_daily or p_every not between 1 and 12 or p_until is null or p_until < p_day or p_until > today + 400) then
+    raise exception 'every 1 to 12 weeks, until a day within a year';
+  end if;
   if p_room is not null and not exists (select 1 from public.cult_rooms r where r.id = p_room and r.site = p_site) then
     raise exception 'that room is not at this facility';
   end if;
@@ -131,36 +143,59 @@ begin
    where not exists (select 1 from public.cult_notes_people p where p.name = w and p.active);
   if bad is not null then raise exception 'not on the crew list: %', bad; end if;
   if p_ref is not null and (length(p_ref) > 200 or p_ref !~ '^cal\|') then raise exception 'not a calendar task'; end if;
-  insert into public.cult_notes_tasks (site, section, text, room_id, place, who, daily, day, ref, sort, created_by, updated_by)
-  values (p_site, p_section, t, p_room, p_place, coalesce(p_who, '{}'::text[]), coalesce(p_daily, false), p_day, p_ref,
-    coalesce(p_sort, (select max(x.sort) + 1 from public.cult_notes_tasks x where x.site = p_site and x.section = p_section and x.deleted_at is null), 0),
-    public.cult_jwt_email(), public.cult_jwt_email())
-  returning id into nid;
-  return jsonb_build_object('ok', true, 'id', nid);
+  loop
+    insert into public.cult_notes_tasks (site, section, text, room_id, place, who, daily, day, ref, sort, dated, series, created_by, updated_by)
+    values (p_site, p_section, t, p_room, p_place, coalesce(p_who, '{}'::text[]), coalesce(p_daily, false), d, p_ref,
+      coalesce(p_sort, (select max(o.sort) + 1 from public.cult_notes_tasks o where o.site = p_site and o.section = p_section and o.deleted_at is null), 0),
+      coalesce(p_dated, false), f, public.cult_jwt_email(), public.cult_jwt_email())
+    returning * into x;
+    if f is null then
+      f := x.id;
+      if p_every is not null then update public.cult_notes_tasks set series = f where id = f; end if;
+    end if;
+    perform public.cult_task_log(bt, 'note', x.id, p_site, p_room, 'add', null, public.cult_task_fields('note', to_jsonb(x)));
+    n := n + 1;
+    exit when p_every is null or d + 7 * p_every > p_until or n >= 60;
+    d := d + 7 * p_every;
+  end loop;
+  return jsonb_build_object('ok', true, 'id', f, 'n', n, 'batch', bt);
 end $$;
-revoke all on function public.cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision) from public, anon;
-grant execute on function public.cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision) to authenticated;
+revoke all on function public.cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision, boolean, int, date) from public, anon;
+grant execute on function public.cult_note_add(text, date, text, text, text, text[], boolean, text, text, double precision, boolean, int, date) to authenticated;
 
 -- change a task: its status (one that isn't every-day), words, section, room or place, who, every day, note, its place in
--- the list (sort), or delete it (kept) and restore it (the page's Undo)
+-- the list (sort), or delete it (kept) and restore it (the page's Undo). A task added for its day (dated) moves to another
+-- (day); later: true changes, moves or deletes the weekly task's later dates still to do with it.
 create or replace function public.cult_note_set(p_id bigint, p_set jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare x public.cult_notes_tasks; me text := public.cult_jwt_email(); today date := (now() at time zone 'America/Los_Angeles')::date; bad text;
+declare x public.cult_notes_tasks; o public.cult_notes_tasks; y public.cult_notes_tasks; f jsonb; later boolean; shift int := 0; n int := 0; bt bigint := nextval('public.cult_task_batch'); me text := public.cult_jwt_email(); today date := (now() at time zone 'America/Los_Angeles')::date; bad text;
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
   if jsonb_typeof(p_set) is distinct from 'object'
-     or exists (select 1 from jsonb_object_keys(p_set) k where k not in ('status', 'text', 'section', 'room_id', 'place', 'who', 'daily', 'note', 'sort', 'delete', 'restore')) then
-    raise exception 'only status, text, section, room_id, place, who, daily, note, sort, delete or restore';
+     or exists (select 1 from jsonb_object_keys(p_set) k where k not in ('status', 'text', 'section', 'room_id', 'place', 'who', 'daily', 'note', 'sort', 'delete', 'restore', 'day', 'later')) then
+    raise exception 'only status, text, section, room_id, place, who, daily, note, sort, day, later, delete or restore';
   end if;
   select * into x from public.cult_notes_tasks where id = p_id and (deleted_at is null or p_set ? 'restore');
   if x.id is null then raise exception 'no such task'; end if;
   if p_set ? 'restore' then
     update public.cult_notes_tasks set deleted_at = null, deleted_by = null, updated_by = me, updated_at = now() where id = p_id;
+    if x.deleted_at is not null then perform public.cult_task_log(bt, 'note', x.id, x.site, x.room_id, 'back', null, public.cult_task_fields('note', to_jsonb(x))); end if;
     return jsonb_build_object('ok', true);
   end if;
+  if p_set ? 'later' and jsonb_typeof(p_set->'later') <> 'boolean' then raise exception 'later is true or false'; end if;
+  later := coalesce((p_set->>'later')::boolean, false) and x.series is not null;
   if p_set ? 'delete' then
-    update public.cult_notes_tasks set deleted_at = now(), deleted_by = me where id = p_id;
-    return jsonb_build_object('ok', true);
+    for o in select * from public.cult_notes_tasks where deleted_at is null and (id = p_id or (later and series = x.series and day > x.day and status = 'todo')) order by day, id for update loop
+      update public.cult_notes_tasks set deleted_at = now(), deleted_by = me where id = o.id;
+      perform public.cult_task_log(bt, 'note', o.id, o.site, o.room_id, 'delete', public.cult_task_fields('note', to_jsonb(o)), null);
+      n := n + 1;
+    end loop;
+    return jsonb_build_object('ok', true, 'n', n, 'batch', bt);
+  end if;
+  if p_set ? 'day' then
+    if not x.dated or x.daily then raise exception 'only a task added for its day can move to another'; end if;
+    if coalesce(p_set->>'day', '') !~ '^\d{4}-\d{2}-\d{2}$' or (p_set->>'day')::date not between today and today + 400 then raise exception 'move it to today or up to a year ahead'; end if;
+    shift := (p_set->>'day')::date - x.day;
   end if;
   if p_set ? 'status' then
     if x.daily then raise exception 'an every-day task is checked off day by day'; end if;
@@ -184,22 +219,29 @@ begin
   end if;
   if p_set ? 'daily' and jsonb_typeof(p_set->'daily') <> 'boolean' then raise exception 'every day is true or false'; end if;
   if p_set ? 'note' and length(coalesce(p_set->>'note', '')) > 500 then raise exception 'a note is up to 500 characters'; end if;
-  update public.cult_notes_tasks set
-    status = case when p_set ? 'status' then p_set->>'status' else status end,
-    status_by = case when p_set ? 'status' then me else status_by end,
-    status_at = case when p_set ? 'status' then now() else status_at end,
-    done_day = case when p_set ? 'status' then case when p_set->>'status' in ('done', 'skipped') then greatest(today, day) end else done_day end,
+  for o in select * from public.cult_notes_tasks where deleted_at is null and (id = p_id or (later and series = x.series and day > x.day and status = 'todo')) order by day, id for update loop
+   f := public.cult_task_fields('note', to_jsonb(o));
+   update public.cult_notes_tasks set
+    -- the status and the note are this date's own
+    status = case when p_set ? 'status' and id = p_id then p_set->>'status' else status end,
+    status_by = case when p_set ? 'status' and id = p_id then me else status_by end,
+    status_at = case when p_set ? 'status' and id = p_id then now() else status_at end,
+    done_day = case when p_set ? 'status' and id = p_id then case when p_set->>'status' in ('done', 'skipped') then greatest(today, day) end else done_day end,
+    day = day + shift,
     text = case when p_set ? 'text' then btrim(p_set->>'text') else text end,
     section = case when p_set ? 'section' then p_set->>'section' else section end,
     room_id = case when p_set ? 'room_id' then nullif(p_set->>'room_id', '') when nullif(p_set->>'place', '') is not null then null else room_id end,
     place = case when p_set ? 'place' then nullif(p_set->>'place', '') when nullif(p_set->>'room_id', '') is not null then null else place end,
     who = case when p_set ? 'who' then array(select jsonb_array_elements_text(p_set->'who')) else who end,
     daily = case when p_set ? 'daily' then (p_set->>'daily')::boolean else daily end,
-    note = case when p_set ? 'note' then nullif(btrim(coalesce(p_set->>'note', '')), '') else note end,
-    sort = case when p_set ? 'sort' then (p_set->>'sort')::double precision else sort end,
+    note = case when p_set ? 'note' and id = p_id then nullif(btrim(coalesce(p_set->>'note', '')), '') else note end,
+    sort = case when p_set ? 'sort' and id = p_id then (p_set->>'sort')::double precision else sort end,
     updated_by = me, updated_at = now()
-   where id = p_id;
-  return jsonb_build_object('ok', true);
+   where id = o.id returning * into y;
+   perform public.cult_task_log(bt, 'note', o.id, o.site, y.room_id, 'edit', f, public.cult_task_fields('note', to_jsonb(y)));
+   n := n + 1;
+  end loop;
+  return jsonb_build_object('ok', true, 'n', n, 'batch', bt);
 end $$;
 revoke all on function public.cult_note_set(bigint, jsonb) from public, anon;
 grant execute on function public.cult_note_set(bigint, jsonb) to authenticated;
@@ -380,7 +422,7 @@ language plpgsql security definer set search_path = public as $$
 declare
   today date := (now() at time zone 'America/Los_Angeles')::date;
   s text; it jsonb; k text; want text[]; r record; m public.cult_notes_meetings;
-  n_add int := 0; n_del int := 0; n_keep int := 0; app text[] := '{}';
+  n_add int := 0; n_del int := 0; n_keep int := 0; n_roll int := 0; app text[] := '{}';
 begin
   if not exists (select 1 from public.cult_job_secret where token_hash = encode(sha256(convert_to(coalesce(p_token, ''), 'utf8')), 'hex')) then
     raise exception 'bad token';
@@ -401,6 +443,7 @@ begin
   for s in select jsonb_object_keys(coalesce(p_doc->'sites', '{}'::jsonb)) loop
     if s not in ('F', 'S', 'I', 'O') then continue; end if;
     if exists (select 1 from public.cult_notes_tasks t where t.site = s and t.day = p_day and not t.daily and t.deleted_at is null
+               and not t.dated   -- added ahead for its day from a schedule: not someone typing this day's list
                and coalesce(t.created_by, '') not like 'meeting notes%') then
       app := app || s; continue;   -- someone typed this facility's day in the app
     end if;
@@ -415,6 +458,15 @@ begin
       if found then
         if (it->>'sort') ~ '^\d{1,6}$' and r.sort is distinct from (it->>'sort')::int then update public.cult_notes_tasks set sort = (it->>'sort')::int where id = r.id; end if;
         n_keep := n_keep + 1;
+      elsif exists (select 1 from public.cult_notes_tasks t
+                     where t.site = s and not t.daily and t.deleted_at is null and t.status <> 'done'
+                       and t.day >= date '2026-12-03' and t.day < p_day
+                       and lower(regexp_replace(t.text, '[^A-Za-z0-9]+', '', 'g')) = split_part(k, '|', 2)
+                       and ((t.status = 'progress' and (t.status_at at time zone 'America/Los_Angeles')::date <= p_day)
+                         or not exists (select 1 from generate_series(t.day, p_day - 1, interval '1 day') g(d)
+                                         where not exists (select 1 from public.cult_checklists c where c.site = s and c.day = g.d::date
+                                                             and c.kind = 'close' and c.status = 'submitted')))) then
+        n_roll := n_roll + 1;   -- still on the list from an earlier day: not added twice
       else
         insert into public.cult_notes_tasks (site, section, text, room_id, who, daily, day, sort, created_by, updated_by)
         values (s, it->>'section', left(btrim(it->>'text'), 500),
@@ -434,7 +486,7 @@ begin
       end if;
     end loop;
   end loop;
-  return jsonb_build_object('added', n_add, 'removed', n_del, 'kept', n_keep, 'app', to_jsonb(app));
+  return jsonb_build_object('added', n_add, 'removed', n_del, 'kept', n_keep, 'rolled', n_roll, 'app', to_jsonb(app));
 end $$;
 revoke all on function public.cult_notes_doc_sync(text, date, jsonb) from public;
 grant execute on function public.cult_notes_doc_sync(text, date, jsonb) to anon, authenticated;

@@ -806,16 +806,25 @@ end $$;
 revoke all on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean, boolean) from public, anon;
 grant execute on function public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean, boolean) to authenticated;
 
+-- a room's usual days where they differ from everyone's (Gianni, 2026-12-23: "so they can handle all the scheduling ... themselves"):
+-- veg (transplant to the harvest that empties the room), dry (harvest to trim) and trim (its days); empty: the page's own
+alter table public.cult_rooms add column if not exists usual jsonb not null default '{}'::jsonb;
 -- one room's flip date (null = back to Metrc's), harvest day, map, notes, or turnover days (from a harvest to the next
 -- flip, 1 to 3). Only the keys present in p_set change.
 create or replace function public.cult_room_set(p_room text, p_set jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare r public.cult_rooms;
+declare r public.cult_rooms; o public.cult_rooms; b jsonb; a jsonb;
 begin
   if not public.cult_can_edit() then raise exception 'not allowed'; end if;
   if jsonb_typeof(p_set) is distinct from 'object' then raise exception 'p_set must be an object'; end if;
-  if exists (select 1 from jsonb_object_keys(p_set) k where k not in ('flip_date', 'harvest_day', 'layout', 'notes', 'turnover_days', 'env', 'tasks', 'veg_tasks', 'lights')) then
-    raise exception 'only flip_date, harvest_day, layout, notes, turnover_days, env, tasks, veg_tasks and lights can be changed here';
+  if exists (select 1 from jsonb_object_keys(p_set) k where k not in ('flip_date', 'harvest_day', 'layout', 'notes', 'turnover_days', 'env', 'tasks', 'veg_tasks', 'lights', 'usual')) then
+    raise exception 'only flip_date, harvest_day, layout, notes, turnover_days, env, tasks, veg_tasks, lights and usual can be changed here';
+  end if;
+  -- the room's usual days, all of them each time: {veg, dry, trim}, one left out goes back to everyone's
+  if p_set ? 'usual' and (jsonb_typeof(p_set->'usual') <> 'object' or exists (select 1 from jsonb_each(p_set->'usual') e
+     where e.key not in ('veg', 'dry', 'trim') or jsonb_typeof(e.value) <> 'number' or e.value::text !~ '^[0-9]{1,2}$'
+        or e.value::text::int not between case e.key when 'trim' then 1 else 3 end and case e.key when 'veg' then 60 when 'dry' then 30 else 14 end)) then
+    raise exception 'usual days: veg 3 to 60, dry 3 to 30, trim 1 to 14';
   end if;
   -- the room's light hours: {on, off} as HH:MM, two different times, or null for none
   if p_set ? 'lights' and jsonb_typeof(p_set->'lights') <> 'null' and (jsonb_typeof(p_set->'lights') <> 'object'
@@ -894,7 +903,9 @@ begin
       raise exception 'a zone is on two tables';
     end if;
   end if;
+  select * into o from public.cult_rooms where id = p_room for update;
   update public.cult_rooms set
+    usual = case when p_set ? 'usual' then p_set->'usual' else usual end,
     flip_date = case when p_set ? 'flip_date' then (p_set->>'flip_date')::date else flip_date end,
     harvest_day = case when p_set ? 'harvest_day' then (p_set->>'harvest_day')::int else harvest_day end,
     layout = case when p_set ? 'layout' then p_set->'layout' else layout end,
@@ -908,6 +919,10 @@ begin
     updated_at = now(), updated_by = public.cult_jwt_email()
    where id = p_room returning * into r;
   if r.id is null then raise exception 'no such room'; end if;
+  -- what the schedules are worked out from is kept, to put back (cult_task_restore; a flower start has its own history)
+  select jsonb_object_agg(k, to_jsonb(o)->k), jsonb_object_agg(k, to_jsonb(r)->k) into b, a from unnest(array['tasks', 'veg_tasks', 'harvest_day', 'turnover_days', 'usual']) k
+   where p_set ? k and to_jsonb(o)->k is distinct from to_jsonb(r)->k;
+  if a is not null then perform public.cult_task_log(nextval('public.cult_task_batch'), 'cal', null, r.site, r.id, 'edit', b, a); end if;
   return to_jsonb(r) - 'layout';
 end $$;
 revoke all on function public.cult_room_set(text, jsonb) from public, anon;
@@ -1042,58 +1057,98 @@ create table if not exists public.cult_room_tasks (
 alter table public.cult_room_tasks drop constraint if exists cult_room_tasks_status_check;
 alter table public.cult_room_tasks add constraint cult_room_tasks_status_check check (status in ('open', 'done', 'skipped', 'progress'));
 create index if not exists cult_room_tasks_room on public.cult_room_tasks (room_id, due);
+-- added from Veg Schedule (veg: it is the veg's, whatever its words say), and a weekly task's rows, which share the first one's id
+-- (series); Gianni, 2026-12-23: "what if they want to add something directly here? and then that thing will show up on tasks lists"
+alter table public.cult_room_tasks add column if not exists veg boolean not null default false;
+alter table public.cult_room_tasks add column if not exists series bigint;
+create index if not exists cult_room_tasks_series on public.cult_room_tasks (series, due) where series is not null;
 alter table public.cult_room_tasks enable row level security;
 drop policy if exists cult_room_tasks_select on public.cult_room_tasks;
 create policy cult_room_tasks_select on public.cult_room_tasks for select to authenticated using (public.cult_can_view() and deleted_at is null and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_room_tasks from anon, authenticated;
 
-create or replace function public.cult_room_task_add(p_room text, p_due date, p_kind text, p_text text)
+-- once, or every p_every weeks until p_until: a row for each date
+drop function if exists public.cult_room_task_add(text, date, text, text);
+create or replace function public.cult_room_task_add(p_room text, p_due date, p_kind text, p_text text,
+  p_veg boolean default false, p_every int default null, p_until date default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare nid bigint;
+declare x public.cult_room_tasks; f bigint; d date := p_due; n int := 0; st text; bt bigint;
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
   if not exists (select 1 from public.cult_rooms where id = p_room) then raise exception 'no such room'; end if;
   if p_due is null or p_due < current_date - 400 or p_due > current_date + 400 then raise exception 'a due date within a year'; end if;
   if coalesce(p_kind, '') !~ '^[A-Z]{2,12}$' then raise exception 'kind must be a word in capitals'; end if;
   if coalesce(btrim(p_text), '') = '' or length(p_text) > 300 then raise exception 'say what the task is (up to 300 characters)'; end if;
-  insert into public.cult_room_tasks (room_id, due, kind, text, created_by) values (p_room, p_due, p_kind, btrim(p_text), public.cult_jwt_email())
-  returning id into nid;
-  return jsonb_build_object('ok', true, 'id', nid);
+  if p_every is not null and (p_every not between 1 and 12 or p_until is null or p_until < p_due or p_until > current_date + 400) then
+    raise exception 'every 1 to 12 weeks, until a day within a year';
+  end if;
+  select site into st from public.cult_rooms where id = p_room;
+  bt := nextval('public.cult_task_batch');
+  loop
+    insert into public.cult_room_tasks (room_id, due, kind, text, veg, series, created_by)
+    values (p_room, d, p_kind, btrim(p_text), coalesce(p_veg, false), f, public.cult_jwt_email()) returning * into x;
+    if f is null then
+      f := x.id;
+      if p_every is not null then update public.cult_room_tasks set series = f where id = f; end if;
+    end if;
+    perform public.cult_task_log(bt, 'room', x.id, st, p_room, 'add', null, public.cult_task_fields('room', to_jsonb(x)));
+    n := n + 1;
+    exit when p_every is null or d + 7 * p_every > p_until or n >= 60;
+    d := d + 7 * p_every;
+  end loop;
+  return jsonb_build_object('ok', true, 'id', f, 'n', n, 'batch', bt);
 end $$;
-revoke all on function public.cult_room_task_add(text, date, text, text) from public, anon;
-grant execute on function public.cult_room_task_add(text, date, text, text) to authenticated;
+revoke all on function public.cult_room_task_add(text, date, text, text, boolean, int, date) from public, anon;
+grant execute on function public.cult_room_task_add(text, date, text, text, boolean, int, date) to authenticated;
 
--- status (open / done / skipped), a note, a new due date; delete: true removes it (whoever added it, or an editor)
+-- status (open / done / skipped), a note, a new due date; delete: true removes it (whoever added it, or an editor). later: true
+-- changes or deletes the weekly task's later dates still to do with it (a new day moves them by as many days)
 create or replace function public.cult_room_task_set(p_id bigint, p_set jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare t public.cult_room_tasks; who text := public.cult_jwt_email();
+declare t public.cult_room_tasks; x public.cult_room_tasks; y public.cult_room_tasks; who text := public.cult_jwt_email(); st text; f jsonb; later boolean; shift int := 0; n int := 0; bt bigint;
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
   select * into t from public.cult_room_tasks where id = p_id and deleted_at is null;
   if t.id is null then raise exception 'no such task'; end if;
   if jsonb_typeof(p_set) is distinct from 'object' then raise exception 'p_set must be an object'; end if;
   -- kind and text too (Gianni, 2026-11-25: "the edit option needs to allow us to change any aspect of the task")
-  if exists (select 1 from jsonb_object_keys(p_set) k where k not in ('status', 'note', 'due', 'delete', 'kind', 'text')) then raise exception 'only status, note, due, kind, text and delete'; end if;
+  if exists (select 1 from jsonb_object_keys(p_set) k where k not in ('status', 'note', 'due', 'delete', 'kind', 'text', 'veg', 'later')) then raise exception 'only status, note, due, kind, text, veg, later and delete'; end if;
+  if exists (select 1 from jsonb_each(p_set) e where e.key in ('veg', 'later') and jsonb_typeof(e.value) <> 'boolean') then raise exception 'veg and later are true or false'; end if;
+  later := coalesce((p_set->>'later')::boolean, false) and t.series is not null;
+  select site into st from public.cult_rooms where id = t.room_id;
+  bt := nextval('public.cult_task_batch');
   if p_set ? 'delete' then
     if not (public.cult_can_edit() or t.created_by = who) then raise exception 'only whoever added it, or an editor, can delete it'; end if;
-    update public.cult_room_tasks set deleted_at = now(), deleted_by = who where id = p_id;
-    return jsonb_build_object('ok', true);
+    for x in select * from public.cult_room_tasks where deleted_at is null and (id = p_id or (later and series = t.series and due > t.due and status = 'open')) order by due, id for update loop
+      update public.cult_room_tasks set deleted_at = now(), deleted_by = who where id = x.id;
+      perform public.cult_task_log(bt, 'room', x.id, st, x.room_id, 'delete', public.cult_task_fields('room', to_jsonb(x)), null);
+      n := n + 1;
+    end loop;
+    return jsonb_build_object('ok', true, 'n', n, 'batch', bt);
   end if;
   if p_set ? 'status' and coalesce(p_set->>'status', '') not in ('open', 'done', 'skipped', 'progress') then raise exception 'status must be open, done, skipped or progress'; end if;
   if p_set ? 'note' and (jsonb_typeof(p_set->'note') not in ('string', 'null') or length(coalesce(p_set->>'note', '')) > 500) then raise exception 'a note is up to 500 characters'; end if;
   if p_set ? 'due' and coalesce(p_set->>'due', '') !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'due must be a date'; end if;
   if p_set ? 'kind' and coalesce(p_set->>'kind', '') !~ '^[A-Z]{2,12}$' then raise exception 'kind must be a word from the list'; end if;
   if p_set ? 'text' and (jsonb_typeof(p_set->'text') <> 'string' or length(btrim(p_set->>'text')) not between 1 and 300) then raise exception 'a task needs words (up to 300 characters)'; end if;
-  update public.cult_room_tasks set
-    kind = case when p_set ? 'kind' then p_set->>'kind' else kind end,
-    text = case when p_set ? 'text' then btrim(p_set->>'text') else text end,
-    status = case when p_set ? 'status' then p_set->>'status' else status end,
-    done_at = case when p_set ? 'status' then case when p_set->>'status' = 'open' then null else now() end else done_at end,
-    done_by = case when p_set ? 'status' then case when p_set->>'status' = 'open' then null else who end else done_by end,
-    note = case when p_set ? 'note' then nullif(btrim(coalesce(p_set->>'note', '')), '') else note end,
-    due = case when p_set ? 'due' then (p_set->>'due')::date else due end
-   where id = p_id;
-  return jsonb_build_object('ok', true);
+  if p_set ? 'due' then shift := (p_set->>'due')::date - t.due; end if;
+  for x in select * from public.cult_room_tasks where deleted_at is null and (id = p_id or (later and series = t.series and due > t.due and status = 'open')) order by due, id for update loop
+    f := public.cult_task_fields('room', to_jsonb(x));
+    update public.cult_room_tasks set
+      kind = case when p_set ? 'kind' then p_set->>'kind' else kind end,
+      text = case when p_set ? 'text' then btrim(p_set->>'text') else text end,
+      veg = case when p_set ? 'veg' then (p_set->>'veg')::boolean else veg end,
+      due = due + shift,
+      -- the status and the note are this date's own
+      status = case when p_set ? 'status' and id = p_id then p_set->>'status' else status end,
+      done_at = case when p_set ? 'status' and id = p_id then case when p_set->>'status' = 'open' then null else now() end else done_at end,
+      done_by = case when p_set ? 'status' and id = p_id then case when p_set->>'status' = 'open' then null else who end else done_by end,
+      note = case when p_set ? 'note' and id = p_id then nullif(btrim(coalesce(p_set->>'note', '')), '') else note end
+     where id = x.id returning * into y;
+    perform public.cult_task_log(bt, 'room', x.id, st, x.room_id, 'edit', f, public.cult_task_fields('room', to_jsonb(y)));
+    n := n + 1;
+  end loop;
+  return jsonb_build_object('ok', true, 'n', n, 'batch', bt);
 end $$;
 revoke all on function public.cult_room_task_set(bigint, jsonb) from public, anon;
 grant execute on function public.cult_room_task_set(bigint, jsonb) to authenticated;
