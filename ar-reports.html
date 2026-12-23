@@ -5696,7 +5696,7 @@ function baMetricsFor(start,end){
 function baAggFor(state){
   const by={};
   (BA_MX.rows||[]).forEach(r=>{ if(!r.is_store||r.disp_state!==state) return;
-    const k=r.sales_key||(' nokey:'+(r.disp_id||r.disp_name));
+    const k=(state==='CA'?storeKey(r.sales_key):r.sales_key)||(' nokey:'+(r.disp_id||r.disp_name));
     const g=by[k]||(by[k]={visits:0,spend:0,labor:0,mileage:0,expense:0,card:0,stores:[]});
     g.visits+=r.visits; g.spend+=r.total; g.labor+=r.labor; g.mileage+=r.mileage; g.expense+=r.expense; g.card+=r.card;
     g.stores.push(r.disp_name); });
@@ -5750,7 +5750,7 @@ function baVisitDaysFetch(start,end){
 function baVisitDaysFor(state){
   const by={};
   (BA_VD.rows||[]).forEach(r=>{ if(r.disp_state!==state||!r.sales_key) return;
-    const m=(by[r.sales_key]||(by[r.sales_key]=new Map()));
+    const k=state==='CA'?storeKey(r.sales_key):r.sales_key, m=(by[k]||(by[k]=new Map()));
     (m.get(r.d)||m.set(r.d,[]).get(r.d)).push({ba:r.ba||'BA', act:baActClean(r.activity)}); });
   return by;
 }
@@ -5783,11 +5783,14 @@ function tierBaSpendDrill(name){
       empty:rows.length?undefined:'No BA spend recorded for this account in the window.',
       totalLabel:'Total BA spend', total:tot}); };
   if(BA_DET[ck]){ open(BA_DET[ck]); return; }
-  fetch(`${SUPABASE_URL}/rest/v1/rpc/ba_sales_detail`,{method:'POST',
+  // the RPC takes one sales key; a store billed under two names can have spend filed under either
+  const keys=state==='CA'?[...new Set((BA_MX.rows||[]).filter(r=>r.disp_state==='CA'&&r.sales_key&&storeKey(r.sales_key)===key).map(r=>r.sales_key))]:[];
+  if(!keys.length) keys.push(key);
+  Promise.all(keys.map(k=>fetch(`${SUPABASE_URL}/rest/v1/rpc/ba_sales_detail`,{method:'POST',
     headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({p_from:iso(start),p_to:iso(end),p_key:key})})
-    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
-    .then(rows=>{ BA_DET[ck]=rows; open(rows); })
+    body:JSON.stringify({p_from:iso(start),p_to:iso(end),p_key:k})})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))))
+    .then(lists=>{ const rows=lists.length>1?lists.flat().sort((a,b)=>String(a.d+a.kind).localeCompare(String(b.d+b.kind))):lists[0]; BA_DET[ck]=rows; open(rows); })
     .catch(e=>openScModal({title:`${name} — BA spend`, empty:'Couldn’t load the BA detail right now ('+String(e.message||e)+').'}));
 }
 // NY BA Visits drill — the per-day visit list (NY has no field-schedule; BA data is the record)
@@ -7113,33 +7116,24 @@ function resolveContacts(accountKeys){
   // left over and are not "unmatched sheet rows", so they stay out of the gap report.
   return {res, unmatched:entries.filter(e=>!taken.has(e.k)&&!licUsed.has(e.v)&&!(e.v.src==='Catalyst AP doc'&&!e.v.sheetRow)).map(e=>e.v.name||e.k)};
 }
-function emailsData(){
-  const acc={};
-  (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return;
-    const name=((e.c||'').trim()); if(!name) return;
-    const g=acc[name]||(acc[name]={name, src:new Set(), last:null, rev:0});
-    g.src.add(e.s); g.rev+=eventBilling(e);
-    if(e.d!=null && (g.last==null || e.d>g.last)) g.last=e.d; });
-  const arMap=arByAccount();   // same per-account outstanding/overdue the AR page uses
-  // ── One store, one row ────────────────────────────────────────────────────
-  // A store can appear under several names: spelling variants collapse by key ("Buzz Cannabis
-  // Santee" / "BUZZ CANNABIS Santee"), and the two billing systems often name one store
-  // differently — Nabis's "Buzz Cannabis Palomar" IS Distru's "BUZZ Cannabis Wildomar".
-  // Cross-NAME merges demand hard billing identity, never name similarity:
-  //   * same retailer license + a second signal (same legal entity or same street): a license is
-  //     state-unique per premises, and the second signal guards against data slop;
-  //   * same legal entity + same street with no license conflict: covers pairs where one side's
-  //     license is missing (Bishop Boyz / Bishop Boyz LLC).
-  // Identity reads custInfo DIRECTLY — never the Pacafi co-op fallback: all ~22 Pacafi
-  // sub-stores share the co-op's license/legal/address and are genuinely different stores.
-  const groups={};
-  Object.values(acc).forEach(g=>{ const k=baRowKey(g.name); (groups[k]||(groups[k]=[])).push(g); });
+// ── One store, one row ────────────────────────────────────────────────────
+// A store can appear under several names: spelling variants collapse by key ("Buzz Cannabis
+// Santee" / "BUZZ CANNABIS Santee"), and the two billing systems often name one store
+// differently — Nabis's "Buzz Cannabis Palomar" IS Distru's "BUZZ Cannabis Wildomar".
+// Cross-NAME merges demand hard billing identity, never name similarity:
+//   * same retailer license + a second signal (same legal entity or same street): a license is
+//     state-unique per premises, and the second signal guards against data slop;
+//   * same legal entity + same street with no license conflict: covers pairs where one side's
+//     license is missing (Bishop Boyz / Bishop Boyz LLC).
+// Identity reads custInfo DIRECTLY — never the Pacafi co-op fallback: all ~22 Pacafi
+// sub-stores share the co-op's license/legal/address and are genuinely different stores.
+// groups = {baRowKey: [{name, rev}, …]}. Returns one array of keys per real store.
+function storeKeyGroups(groups){
   const keys=Object.keys(groups);
   const gid={}; keys.forEach(k=>{ gid[k]=k; });
   const find=k=>{ while(gid[k]!==k) k=gid[k]=gid[gid[k]]; return k; };
   const unite=(a,b)=>{ a=find(a); b=find(b); if(a!==b) gid[a]=b; };
   const nrm=addrNrm;
-  const topName=k=>groups[k].slice().sort((a,b)=>Math.abs(b.rev)-Math.abs(a.rev))[0].name;
   // identity can live under ANY member spelling (a leading "[At-Risk]" tag keeps the tagged name
   // out of the directory) — scan members biggest-biller first and take the first real entry
   const ident={};
@@ -7166,11 +7160,50 @@ function emailsData(){
   });
   const mergedGroups={};
   keys.forEach(k=>{ const r=find(k); (mergedGroups[r]||(mergedGroups[r]=[])).push(k); });
+  return Object.values(mergedGroups);
+}
+// Which store a billing name belongs to: key → {key, name, names}. Built over every name we have
+// billed, not just a report's window, so a store keeps one name everywhere (its biggest biller, as on
+// Automated Emails). Customer Tiers and the BA Report read it (Victoria, 2026-12-23: "looks like
+// theres 2 evergreens": Distru's Evergreen OC and Nabis's Evergreen are one license). California only:
+// Michigan's company list can carry a processor's address on several stores, which would join strangers.
+let STORE_IX={};
+function storeIndex(){
+  if(STORE_IX.ev===CONC_EVENTS && STORE_IX.dir===CUST_DIR) return STORE_IX.by;
+  const by=new Map();
+  if(!miCtx()){
+    const rev={}, groups={};
+    (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return; const n=(e.c||'').trim(); if(n) rev[n]=(rev[n]||0)+eventBilling(e); });
+    Object.keys(rev).forEach(name=>{ const k=baRowKey(name); (groups[k]||(groups[k]=[])).push({name,rev:rev[name]}); });
+    storeKeyGroups(groups).forEach(ks=>{
+      const names=ks.flatMap(k=>groups[k]).sort((a,b)=>Math.abs(b.rev)-Math.abs(a.rev)).map(m=>m.name);
+      const st={key:baRowKey(names[0]), name:names[0], names};
+      names.forEach(n=>{ by.set(baRowKey(n),st); by.set(tierNorm(n),st); }); });
+  }
+  STORE_IX={ev:CONC_EVENTS, dir:CUST_DIR, by}; return by;
+}
+function storeName(name){ const st=storeIndex().get(baRowKey(name)); return st?st.name:name; }
+function storeNames(name){ const st=storeIndex().get(baRowKey(name)); return st?st.names:[name]; }
+function storeKey(k){ const st=storeIndex().get(k); return st?st.key:k; }   // k = a tierNorm / baRowKey / sales_key
+const alsoBilled=r=>(r.names||[]).filter(n=>n!==r.name).join(', ');
+function emailsData(){
+  const acc={};
+  (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return;
+    const name=((e.c||'').trim()); if(!name) return;
+    const g=acc[name]||(acc[name]={name, src:new Set(), last:null, rev:0});
+    g.src.add(e.s); g.rev+=eventBilling(e);
+    if(e.d!=null && (g.last==null || e.d>g.last)) g.last=e.d; });
+  const arMap=arByAccount();   // same per-account outstanding/overdue the AR page uses
+  const groups={};
+  Object.values(acc).forEach(g=>{ const k=baRowKey(g.name); (groups[k]||(groups[k]=[])).push(g); });
+  const keys=Object.keys(groups);
+  const topName=k=>groups[k].slice().sort((a,b)=>Math.abs(b.rev)-Math.abs(a.rev))[0].name;
+  const mergedGroups=storeKeyGroups(groups);   // one store, one row
   // Contact matching gets one entry per KEY (not per merged row), so a sheet row spelled like
   // EITHER system's name can attach; the merged row then reads whichever key landed one.
   const names=keys.map(k=>({key:k, name:topName(k)}));
   const {res:cx, unmatched:cxUn}=resolveContacts(names); EM_UNMATCHED=cxUn;
-  return Object.values(mergedGroups).map(ks=>{
+  return mergedGroups.map(ks=>{
     const members=ks.flatMap(k=>groups[k]).sort((a,b)=>Math.abs(b.rev)-Math.abs(a.rev));
     const g=members[0];                                   // host = the biggest-billing name
     const hostKey=baRowKey(g.name);
@@ -7629,7 +7662,7 @@ function tierData(monthsOv){
   const A=concAssum();   // list-price assumptions — same ones the Credits/Discounts page uses
   const acc={};
   (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return; const dt=e.d?new Date(e.d):null; if(!dt||dt<start||dt>end) return;
-    const name=(e.c||'Unknown').trim()||'Unknown';
+    const name=storeName((e.c||'Unknown').trim()||'Unknown');   // one row per store, however many names it is billed under
     const g=acc[name]||(acc[name]={name,src:new Set(),rev:0,orders:{},last:null,plSum:0,plCnt:0,fmt:{},otherBill:0,sampBill:0,pouchU:0,pouchBill:0,invD:0,cred:0});
     const amt=eventBilling(e); g.rev+=amt; g.src.add(e.s);
     if(e.ref){ const rk=e.s+'|'+e.ref; g.orders[rk]=(g.orders[rk]||0)+amt; } if(!g.last||dt>g.last) g.last=dt;
@@ -7638,23 +7671,23 @@ function tierData(monthsOv){
     CONC_FORMATS.forEach(f=>{ const c=e.fmt&&e.fmt[f.key]; if(c){ const t=g.fmt[f.key]||(g.fmt[f.key]={paidU:0,bill:0,sampU:0}); t.paidU+=c.paidU||0; t.bill+=c.bill||0; t.sampU+=c.sampU||0; } });
     g.otherBill+=e.otherBill||0; g.sampBill+=e.sampBill||0; g.pouchU+=e.pouchU||0; g.pouchBill+=e.pouchBill||0; g.invD+=e.invoiceDisc||0; g.cred+=e.creditMemos||0; });
   // AR (outstanding + overdue) by normalized account name — best-effort name match.
-  const ar=arByAccount();
+  const ar={}; Object.entries(arByAccount()).forEach(([k,v])=>{ const h=storeKey(k), a=ar[h]||(ar[h]={out:0,over:0}); a.out+=v.out; a.over+=v.over; });
   // PAD/EDU visits (the Reports tab's schedule data) in the SAME window, joined by normalized
   // name — same best-effort match as AR (schedule names are hand-typed). Stiiizy-branded
   // stores roll up to "STIIIZY" (visitGroupKey), matching the corporate Distru account.
   const vis={};
   (VISIT_EVENTS||[]).forEach(v=>{ if(!v.d||v.d<start.getTime()||v.d>end.getTime()) return;
-    const k=visitGroupKey(v.c); if(k) (vis[k]||(vis[k]=[])).push(v); });
+    const k=storeKey(visitGroupKey(v.c)); if(k) (vis[k]||(vis[k]=[])).push(v); });
   // avgPaidLate = TRUE mean days late the account actually PAID, from real payment dates (Nabis
   // detailed report's Paid At; Distru payments file) over the paid orders in the window.
   const rows=Object.values(acc).map(g=>{
-    const nk=tierNorm(g.name);
+    const nk=storeKey(tierNorm(g.name));
     const tier=g.rev>=t1?1:g.rev>=t2?2:3, a=ar[nk]||{out:0,over:0};
     // % Disc+Credits = total concessions ÷ gross-at-list, the Credits/Discounts page's "% of Gross"
     // (per-unit disc + samples@list + pouches + invoice disc + credits), over this window's live events.
     const _ec=eventConc({otherBill:g.otherBill, sampBill:g.sampBill, pouchU:g.pouchU, pouchBill:g.pouchBill, invoiceDisc:g.invD, creditMemos:g.cred, fmt:g.fmt}, A);
     const grossList=_ec.grossList, totalConc=_ec.conc;
-    return {name:g.name,source:[...g.src].sort().join(' + '),brand:brandOf(g.name),rev:g.rev,
+    return {name:g.name,names:storeNames(g.name),source:[...g.src].sort().join(' + '),brand:brandOf(g.name),rev:g.rev,
       orders:Object.values(g.orders).filter(v=>Math.abs(v)>0.005).length,last:g.last?g.last.getTime():null,
       visits:(vis[nk]||[]).length, _visEvs:vis[nk]||[], grossList, totalConc, pctDC:grossList>0.005?totalConc/grossList:null,
       arOut:a.out,arOver:a.over,avgPaidLate:g.plCnt?g.plSum/g.plCnt:null,paidOrders:g.plCnt,tier}; })
@@ -7673,7 +7706,7 @@ function tierData(monthsOv){
 // Search + tier-filter predicate, shared by the table render and the CSV export (WYSIWYG).
 function tierFilter(rows){
   const q=(($('#tier-search')||{}).value||'').trim().toLowerCase(), tf=($('#tier-filter')||{}).value||'';
-  return rows.filter(r=>(!tf||r.tier===+tf)&&(!q||r.name.toLowerCase().includes(q)||(r.brand||'').toLowerCase().includes(q)
+  return rows.filter(r=>(!tf||r.tier===+tf)&&(!q||r.name.toLowerCase().includes(q)||(r.names||[]).some(n=>n.toLowerCase().includes(q))||(r.brand||'').toLowerCase().includes(q)
     ||(APP_STATE==='NY'&&nyLegalFor(r.name).toLowerCase().includes(q))));
 }
 function renderTiers(){
@@ -7698,7 +7731,7 @@ function renderTiers(){
   const thead=cols.map(([key,lbl,n])=>`<th class="${n?'num':''}" data-k="${key}">${lbl}</th>`).join('');
   const body=view.map(r=>`<tr class="parent" data-name="${esc(r.name)}">
     <td><span class="tier-badge t${r.tier}">Tier ${r.tier}</span></td>
-    <td>${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
+    <td${alsoBilled(r)?` title="Also billed as ${esc(alsoBilled(r))}"`:''}>${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
     <td><span class="src ${String(r.source||'').replace(/[^A-Za-z]/g,'')}">${esc(r.source)}</span></td>
     <td class="num money disc-link" title="Click to see this account's orders">${fmt$(r.rev)}</td>
     <td class="num money">${(r.totalConc||0)>0.005?`<span style="color:var(--orange)">${fmt$(r.totalConc)}</span>`:'<span class="neg">—</span>'}</td>
@@ -7729,7 +7762,7 @@ function tierDrill(name,monthsOv){
   const {start,end}=tierData(monthsOv);
   const A=concAssum();
   const byRef={};
-  (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return; if(((e.c||'Unknown').trim()||'Unknown')!==name) return; const dt=e.d?new Date(e.d):null; if(!dt||dt<start||dt>end) return;
+  (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return; if(storeName((e.c||'Unknown').trim()||'Unknown')!==name) return; const dt=e.d?new Date(e.d):null; if(!dt||dt<start||dt>end) return;
     const key=orderKey(e);
     const g=byRef[key]||(byRef[key]={ref:e.ref||'(order)',src:e.s,date:e.d,pd:null,conc:0,grossList:0,parts:null,evs:[]});
     g.evs.push(e);
@@ -7759,8 +7792,8 @@ function tierDrill(name,monthsOv){
 }
 // Overdue (past-due) invoices for an account — matched to AR by normalized name, dpd>0.
 function tierOverdueInvoices(name){
-  const key=tierNorm(name);
-  return (INVOICES||[]).filter(x=>x.outstanding>0.005 && x.dpd>0 && tierNorm(x.dispensary)===key).sort((a,b)=>b.dpd-a.dpd);
+  const key=storeKey(tierNorm(name));
+  return (INVOICES||[]).filter(x=>x.outstanding>0.005 && x.dpd>0 && storeKey(tierNorm(x.dispensary))===key).sort((a,b)=>b.dpd-a.dpd);
 }
 function tierOverdueDrill(name){
   const list=tierOverdueInvoices(name); if(!list.length) return;
@@ -7775,8 +7808,8 @@ function tierVisitsDrill(name,monthsOv){
   // Merged view: field-schedule PAD/EDU rows + the BA field app's recorded visit days, one table,
   // deduped by DAY for the count (a day recorded in both systems shows both rows, tagged).
   const {start,end,months}=tierData(monthsOv);
-  const key=tierNorm(name);
-  const list=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&visitGroupKey(v.c)===key).sort((a,b)=>b.d-a.d);
+  const key=storeKey(tierNorm(name));
+  const list=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&storeKey(visitGroupKey(v.c))===key).sort((a,b)=>b.d-a.d);
   const iso=ms=>new Date(ms).toISOString().slice(0,10);
   const schedDays=new Set(list.map(v=>iso(v.d)));
   const baDays=baVisitDaysFor('CA')[baRowKey(name)]||new Map();
@@ -8488,7 +8521,7 @@ function baDrvName(raw){ const t=String(raw||'').trim(); if(!t) return '';
 function baUpcomingFor(){
   const t0=new Date(); t0.setHours(0,0,0,0); const t=t0.getTime();
   const by={};
-  schedAll().forEach(e=>{ if(e.d<t) return; const k=visitGroupKey(e.c); (by[k]=by[k]||[]).push(e); });
+  schedAll().forEach(e=>{ if(e.d<t) return; const k=storeKey(visitGroupKey(e.c)); (by[k]=by[k]||[]).push(e); });
   Object.values(by).forEach(a=>a.sort((x,y)=>x.d-y.d));
   return by;
 }
@@ -8586,23 +8619,26 @@ let BA_PIS_UN=[];    // last render's UNMATCHED menu-crawl entries (the why-dril
 function baPisResolve(accounts, pis){
   const entries=Object.entries(pis).map(([k,v])=>({k,v,loose:[...new Set(v.stores.map(g=>baLooseKey(g.s)))]}));
   const res={}, taken=new Set();
+  // an account is a STORE: every name it is billed under may claim, its main name first
+  const namesOf=a=>a.names||[a.name], keysOf=a=>[...new Set([a.key, ...namesOf(a).map(baRowKey)])];
   // pass 0: the hand-curated, address-verified bridges win before any heuristic; several
   // bridged stores can feed ONE account (Cannavine's four branches → their distro account),
   // so later entries MERGE into the target instead of being dropped.
-  const byAccountKey={}; accounts.forEach(a=>byAccountKey[a.key]=true);
+  const byAccountKey={}; accounts.forEach(a=>keysOf(a).forEach(k=>{ byAccountKey[k]=a.key; }));
   const mergeRoll=(a,b)=>{ const m={...a, stores:a.stores.concat(b.stores)};
     ['inStock','unknown','total','units','unknownUnits','skus'].forEach(f=>{ if(typeof a[f]==='number'||typeof b[f]==='number') m[f]=(a[f]||0)+(b[f]||0); });
     if((b.rd||'')>(m.rd||'')) m.rd=b.rd; return m; };
   entries.forEach(e=>{ if(taken.has(e.k)) return;
-    for(const g of e.v.stores){ const target=BA_PIS_ALIAS[tierNorm(g.s)];
-      if(target && byAccountKey[target]){ res[target]=res[target]?mergeRoll(res[target],e.v):e.v; taken.add(e.k); break; } } });
-  accounts.forEach(a=>{ if(!res[a.key] && pis[a.key] && !taken.has(a.key)){ res[a.key]=pis[a.key]; taken.add(a.key); } });
-  accounts.forEach(a=>{ if(res[a.key]) return; const lk=baLooseKey(a.name); if(!lk) return;
+    for(const g of e.v.stores){ const target=byAccountKey[BA_PIS_ALIAS[tierNorm(g.s)]];
+      if(target){ res[target]=res[target]?mergeRoll(res[target],e.v):e.v; taken.add(e.k); break; } } });
+  accounts.forEach(a=>{ if(res[a.key]) return;
+    keysOf(a).forEach(k=>{ if(pis[k] && !taken.has(k)){ res[a.key]=res[a.key]?mergeRoll(res[a.key],pis[k]):pis[k]; taken.add(k); } }); });
+  accounts.forEach(a=>namesOf(a).forEach(n=>{ if(res[a.key]) return; const lk=baLooseKey(n); if(!lk) return;
     const c=entries.filter(e=>!taken.has(e.k) && e.loose.includes(lk));
-    if(c.length===1){ res[a.key]=c[0].v; taken.add(c[0].k); } });
-  accounts.forEach(a=>{ if(res[a.key]) return; const lk=baLooseKey(a.name); if(lk.length<6) return;
+    if(c.length===1){ res[a.key]=c[0].v; taken.add(c[0].k); } }));
+  accounts.forEach(a=>namesOf(a).forEach(n=>{ if(res[a.key]) return; const lk=baLooseKey(n); if(lk.length<6) return;
     const c=entries.filter(e=>!taken.has(e.k) && e.loose.some(x=>x.length>=6 && (x.startsWith(lk)||lk.startsWith(x))));
-    if(c.length===1){ res[a.key]=c[0].v; taken.add(c[0].k); } });
+    if(c.length===1){ res[a.key]=c[0].v; taken.add(c[0].k); } }));
   return {res, unmatched:entries.filter(e=>!taken.has(e.k))};
 }
 // NY receivables per account (recon invoices + un-invoiced LeafLink orders), keyed like tier rows.
@@ -8624,7 +8660,7 @@ function baRepView(){
   const {rows,start,end}=NY?tierDataNY(months):tierData(months);
   const up=NY?{}:baUpcomingFor();
   const nyAr=NY?baNyArByKey():null;
-  const accounts=rows.map(r=>({key:baRowKey(r.name),name:r.name}));
+  const accounts=rows.map(r=>({key:baRowKey(r.name),name:r.name,names:r.names}));
   // Both states have a menu crawl now; NY additionally has true POS units (that's where Pistil's
   // POS coverage lives), so an NY cell can show "N units · x/y listed" like a connected CA store.
   const {res,unmatched}=baPisResolve(accounts, baPistilByKey(NY?'NY':'CA'));
@@ -8679,14 +8715,14 @@ function baBranchCtx(pisStores, posStores){
 function baBranchData(key, pisStores, posStores){
   const {brs, un, assign}=baBranchCtx(pisStores, posStores);
   const days={};   // per-branch distinct schedule visit days
-  (VISIT_EVENTS||[]).forEach(v=>{ if(visitGroupKey(v.c)!==key) return; const b=assign(v.c);
+  (VISIT_EVENTS||[]).forEach(v=>{ if(storeKey(visitGroupKey(v.c))!==key) return; const b=assign(v.c);
     (days[b.name]=days[b.name]||new Set()).add(new Date(v.d).toISOString().slice(0,10));
     if(v.edu&&(!b.lastEdu||v.d>b.lastEdu)) b.lastEdu=v.d;
     if(v.pad&&(!b.lastPad||v.d>b.lastPad)) b.lastPad=v.d;
     if(!b.lastVisit||v.d>b.lastVisit) b.lastVisit=v.d; });
   Object.entries(days).forEach(([n,set])=>{ const b=brs.find(x=>x.name===n)||un; b.visits=set.size; });
   const t0=new Date(); t0.setHours(0,0,0,0);
-  schedAll().forEach(e=>{ if(e.d<t0.getTime()||visitGroupKey(e.c)!==key) return; const b=assign(e.c);
+  schedAll().forEach(e=>{ if(e.d<t0.getTime()||storeKey(visitGroupKey(e.c))!==key) return; const b=assign(e.c);
     b.upN++; if(!b.up||e.d<b.up.d) b.up=e; });
   const out=brs.sort((a,b)=>a.name<b.name?-1:1);
   if(un.visits||un.upN||un.lastVisit) out.push(un);
@@ -8718,7 +8754,7 @@ function renderBaReport(){
   const {view,months,unmatched,NY}=baRepView();
   if(!view.length){ note.innerHTML=''; wrap.innerHTML=`<div class="empty">No ${NY?'LeafLink orders':'sales'} in the last ${months} month${months>1?'s':''} yet — the BA Report shows the same accounts as Customer Tiers.</div>`; return; }
   const q=(($('#ba-search')||{}).value||'').trim().toLowerCase();
-  let rows=q?view.filter(r=>r.name.toLowerCase().includes(q)||(r.brand||'').toLowerCase().includes(q)):view.slice();
+  let rows=q?view.filter(r=>r.name.toLowerCase().includes(q)||(r.names||[]).some(n=>n.toLowerCase().includes(q))||(r.brand||'').toLowerCase().includes(q)):view.slice();
   const k=baSort.key,dir=baSort.dir;
   const sv=r=>{ if(k==='up') return r.upAll.length?r.upAll[0].d:9e15*dir; if(k==='pis') return r.pos?1e6+r.pos.units:(r.pis?r.pis.inStock:-1); const v=r[k]; return typeof v==='string'?v.toLowerCase():v; };
   rows.sort((a,b)=>{ const av=sv(a),bv=sv(b); return av<bv?-dir:av>bv?dir:(b.rev-a.rev); });
@@ -8741,7 +8777,7 @@ function renderBaReport(){
     const pTxt=pistilInventoryCell(p,q);
     return `<tr class="parent" data-name="${esc(r.name)}">
     <td><span class="tier-badge t${r.tier}">Tier ${r.tier}</span></td>
-    <td${multiStore?` class="ba-acct-exp" title="Click to ${expanded?'collapse':'expand'} the stores under this account"`:''}>${caret}${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
+    <td${multiStore?` class="ba-acct-exp" title="Click to ${expanded?'collapse':'expand'} the stores under this account"`:alsoBilled(r)?` title="Also billed as ${esc(alsoBilled(r))}"`:''}>${caret}${esc(r.name)}${legalFor(r.name)?`<div class="rep">${esc(legalFor(r.name))}</div>`:''}</td>
     ${NY?'':`<td><span class="src ${String(r.source||'').replace(/[^A-Za-z]/g,'')}">${esc(r.source)}</span></td>`}
     <td class="num money disc-link" title="Click to see this account's orders">${fmt$(r.rev)}</td>
     <td class="num${r.last?' ba-order-link':''}"${r.last?' title="Click to open the most recent order"':''}>${fmtD(r.last)||'<span class="neg">—</span>'}</td>
@@ -8859,9 +8895,9 @@ function baPistilDrill(name){
 // Visits / Last store visit); Last order → just the most recent order via orderDrill.
 function baTypeVisitsDrill(name,type,monthsOv){
   const {start,end,months}=tierData(monthsOv);
-  const key=tierNorm(name);
+  const key=storeKey(tierNorm(name));
   const want=a=>type==='edu'?/education/i.test(a):/demo|\bpad\b/i.test(a);
-  const rows=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&visitGroupKey(v.c)===key&&(type==='edu'?v.edu:v.pad))
+  const rows=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&storeKey(visitGroupKey(v.c))===key&&(type==='edu'?v.edu:v.pad))
     .map(e=>({d:e.d, type:e.pad&&e.edu?'PAD + EDU':e.pad?'PAD':'EDU', detail:visitNote(e), src:'schedule'}));
   // The cell's date also considers what BAs LOGGED in the field app, so the drill must too —
   // otherwise a cell shows a date its own drill can't explain.
@@ -8882,7 +8918,7 @@ function baTypeVisitsDrill(name,type,monthsOv){
 function baLastOrderDrill(name,monthsOv){
   const {start,end}=tierData(monthsOv);
   let best=null;
-  (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return; if(((e.c||'Unknown').trim()||'Unknown')!==name) return;
+  (CONC_EVENTS||[]).forEach(e=>{ if(e.s==='QuickBooks') return; if(storeName((e.c||'Unknown').trim()||'Unknown')!==name) return;
     const dt=e.d?new Date(e.d):null; if(!dt||dt<start||dt>end) return;
     if(!best||e.d>best.d) best={d:e.d,k:orderKey(e)}; });
   if(best) orderDrill(best.k);
@@ -8962,7 +8998,7 @@ function baBranchAssignFor(key){
 }
 function baBranchVisitsDrill(key, branch, type){
   const assign=baBranchAssignFor(key);
-  const list=(VISIT_EVENTS||[]).filter(v=>visitGroupKey(v.c)===key&&assign(v.c).name===branch&&(type==='edu'?v.edu:type==='pad'?v.pad:true)).sort((a,b)=>b.d-a.d);
+  const list=(VISIT_EVENTS||[]).filter(v=>storeKey(visitGroupKey(v.c))===key&&assign(v.c).name===branch&&(type==='edu'?v.edu:type==='pad'?v.pad:true)).sort((a,b)=>b.d-a.d);
   if(!list.length) return;
   const fmtDt=ms=>new Date(ms).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'});
   openScModal({title:`${branch} — ${type==='edu'?'EDU visits':type==='pad'?'PAD visits':'visits'}`,
@@ -8973,7 +9009,7 @@ function baBranchVisitsDrill(key, branch, type){
 function baBranchUpDrill(key, branch){
   const assign=baBranchAssignFor(key);
   const t0=new Date(); t0.setHours(0,0,0,0);
-  const list=schedAll().filter(e=>e.d>=t0.getTime()&&visitGroupKey(e.c)===key&&assign(e.c).name===branch).sort((a,b)=>a.d-b.d);
+  const list=schedAll().filter(e=>e.d>=t0.getTime()&&storeKey(visitGroupKey(e.c))===key&&assign(e.c).name===branch).sort((a,b)=>a.d-b.d);
   if(!list.length) return;
   const fmtDt=ms=>new Date(ms).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
   openScModal({title:`${branch} — upcoming scheduled activity`, sub:'from the team schedule workbook · soonest first',
