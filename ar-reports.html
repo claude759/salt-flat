@@ -9159,18 +9159,30 @@ function locIssue(st,r){
     return 'Use plain text for the public fields.';
   return '';
 }
-function locEntry(st,customer,records){
-  const key=tierNorm(customer.name), saved=records.get(key);
+function locEntry(st,customer,records,key=tierNorm(customer.name),stores=1){
+  const saved=records.get(key);
   const record=saved||{store_name:'',locator_address:'',retail_license:'',status:'review',review_note:''};
-  const changed=record.retail_license && customer.license && record.retail_license.toUpperCase()!==customer.license.trim().toUpperCase();
+  const changed=stores===1 && record.retail_license && customer.license && record.retail_license.toUpperCase()!==customer.license.trim().toUpperCase();
   const issue=record.status==='include' && (locIssue(st,record) || (changed?'The sales license changed. Check the branch before exporting.':''));
   const status=issue?'review':record.status;
-  return {key,customer,record,status,note:issue||record.review_note||(!saved?'Confirm the public entrance and eligibility.':'')};
+  return {key,customer,record,status,stores,note:issue||record.review_note||(!saved?'Confirm the public entrance and eligibility.':'')};
+}
+// A chain can buy for all its stores on one account (Quality Roots, Olswell). Each store has its own saved row, tied to
+// that account by account_key. A store that also buys under its own name shows on that name's row only.
+function locEntries(st,customers,records){
+  const own=new Set(customers.map(c=>tierNorm(c.name))), chains=new Map();
+  for(const [key,r] of records) if(r.account_key) chains.set(r.account_key,[...(chains.get(r.account_key)||[]),key]);
+  return customers.flatMap(c=>{
+    const key=tierNorm(c.name), branches=chains.get(key);
+    if(!branches) return [locEntry(st,c,records)];
+    const keys=(records.get(key)||{}).status==='exclude'?branches:[key,...branches];   // the account's own row can be one of the stores, or no store at all
+    return keys.filter(k=>k===key||!own.has(k)).map(k=>locEntry(st,c,records,k,keys.length));
+  });
 }
 function locResults(){
   const q=$('#loc-search').value.trim().toLowerCase(), status=$('#loc-filter').value;
   const {rows,start,end}=customersData(repRange('loc'));
-  const visible=rows.map(c=>locEntry(APP_STATE,c,locRecords)).filter(({record:r,customer:c,status:s})=>
+  const visible=locEntries(APP_STATE,rows,locRecords).filter(({record:r,customer:c,status:s})=>
     (!status||s===status)&&(!q||[r.store_name,r.locator_address,r.retail_license,c.name,c.address,c.license].some(x=>x&&x.toLowerCase().includes(q))));
   visible.sort((a,b)=>(a.record.store_name||a.customer.name).localeCompare(b.record.store_name||b.customer.name));
   return {visible,start,end};
@@ -9188,7 +9200,7 @@ async function locLoad(st){
   if(!c||!AUTH_USER||!stateAllowed(st)) throw Error('Sign in to view storefronts.');
   let cursor='';
   for(;;){
-    let query=c.from('sales_locator').select('customer_key,status,store_name,locator_address,retail_license,review_note,revision')
+    let query=c.from('sales_locator').select('customer_key,account_key,status,store_name,locator_address,retail_license,review_note,revision')
       .eq('state',st).order('customer_key').limit(500);
     if(cursor) query=query.gt('customer_key',cursor);
     const {data,error}=await query.abortSignal(AbortSignal.timeout(20000));
@@ -9246,13 +9258,13 @@ function renderLocator(){
   summary.textContent=APP_STATE+'  ·  '+fmtRangeLabel(start,end)+'  ·  '+visible.length+' shown  ·  '+eligible+' eligible  ·  '+count('review')+' need review  ·  '+count('exclude')+' excluded';
   if(!visible.length){wrap.innerHTML='<div class="empty">No matching customers in this period.</div>';return;}
   const edit=isAdmin();
-  const body=visible.map(({record:r,customer:c,note,status},i)=>`<tr>
-    <td><strong>${esc(c.name)}</strong><small>${esc(c.address||'No sales address')}</small>${c.addrNote?`<small>${esc(c.addrNote)}</small>`:''}</td>
+  const body=visible.map(({record:r,customer:c,note,status,stores},i)=>`<tr>
+    <td><strong>${esc(c.name)}</strong>${stores>1?`<small>One of ${stores} stores on this account</small>`:`<small>${esc(c.address||'No sales address')}</small>${c.addrNote?`<small>${esc(c.addrNote)}</small>`:''}`}</td>
     <td><span class="loc-elig loc-${status}">${locLabels[status]}</span></td>
     <td>${esc(r.store_name||'—')}<small>${esc(r.retail_license)}</small></td>
     <td>${esc(r.locator_address||'—')}</td>
     <td class="loc-note">${esc(note||'—')}</td>
-    ${edit?`<td><button class="btn" type="button" data-loc="${i}" aria-label="Edit ${esc(c.name)}">Edit</button></td>`:''}</tr>`).join('');
+    ${edit?`<td><button class="btn" type="button" data-loc="${i}" aria-label="Edit ${esc(stores>1&&r.store_name||c.name)}">Edit</button></td>`:''}</tr>`).join('');
   wrap.innerHTML=`<table><thead><tr><th>Customer / sales address</th><th>Storefront eligibility</th><th>Public name / license</th><th>Store Locator Address</th><th>Review note</th>${edit?'<th>Edit</th>':''}</tr></thead><tbody>${body}</tbody></table>`;
 }
 $('#loc-wrap').onclick=ev=>{
@@ -9261,7 +9273,7 @@ $('#loc-wrap').onclick=ev=>{
   const row=locShown[Number(button.dataset.loc)]; if(!row) return;
   locEditing={...row,state:APP_STATE};
   const {record:r,customer:c}=row;
-  $('#loc-title').textContent='Edit storefront · '+c.name;
+  $('#loc-title').textContent='Edit storefront · '+(row.stores>1&&r.store_name||c.name);
   $('#loc-source').textContent='Sales address: '+(c.address||'None')+(c.addrNote?' · '+c.addrNote:'');
   $('#loc-name').value=r.store_name||c.name;$('#loc-address').value=r.locator_address;
   $('#loc-license').value=r.retail_license;$('#loc-note').value=r.review_note;
@@ -9277,7 +9289,7 @@ $('#loc-form').onsubmit=async ev=>{
   if(fields.status==='include'){
     const issue=locIssue(edit.state,fields);
     if(issue){msg.textContent=issue;return;}
-    if(edit.customer.license&&fields.retail_license&&edit.customer.license.toUpperCase()!==fields.retail_license){
+    if(edit.stores===1&&edit.customer.license&&fields.retail_license&&edit.customer.license.toUpperCase()!==fields.retail_license){
       msg.textContent='The sales and retail licenses differ. Check the account or leave it in review.';return;
     }
   }
