@@ -230,7 +230,8 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **Flips are entered in the app** (Scott, 2026-12-28, after Victoria found trim dates that differed from the growers'
   sheet: "It's always gonna be a bit off if we are pulling from multiple places let's just have it entered in the app"; Gianni:
   "metrc data is usually wrong where dates are concerned"). Nothing reads the growers' sheet: its flips were copied in once,
-  11/24, and 15th Room A's (12/4) and 23rd Room 3's (12/10) once more on 12/28 at Gianni's yes. Don't add a job that reads it.
+  11/24, and its last five once more on 12/28 at Gianni's yes (15th Room A 12/4, 23rd Room 2 10/31 and Room 3 12/10, 25th
+  Room 2 12/11, Olympic Room 3 12/1). Don't add a job that reads it.
   - **A flip entered on the run's plan counts too** (`cult_runs.flip_on`): with no date of the room's own for this crop, the
     plan's nearest Metrc's, within 3 weeks. Until 12/28 Metrc's replaced it once the plants showed there (23rd Room 1: Scott's
     12/22, entered 12/21, lost to Metrc's 12/24). It must have been entered as the room was loaded (`flip_at`, set only when
