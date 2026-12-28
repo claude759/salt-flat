@@ -132,6 +132,18 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 
 ## Decisions already made (add new ones here)
 
+- **An open page takes a new version by itself** (Gianni, 2026-12-28, "Fix all three": tabs left open kept the version, and
+  its dates, they were opened with; his showed 23rd Room 1's flip two days off after that morning's update). The page asks
+  the site for itself (`verAsk`: `fetch(location.pathname)`, revalidated) a minute after it opens, every 10 minutes in front,
+  and on coming back to it after 5 away. When its script or its styles (`<style id="page-css">`) differ from the running
+  ones it opens again: at once on coming back, else after 2 minutes untouched, in the background too once it knows
+  of one. `verFree` holds it back: a form, card, photo or evaluation open, something typed and not saved (a search word
+  doesn't count), a Notes line or save on its way, an unsaved Schedule preview, an Undo up, a temporary password showing, the
+  Timesheets page, or a request that saves or renews the sign-in (`netFetch` counts them). **A new form, or anything else
+  that a refresh would lose, goes in `formOpen` or `verFree`.** It asks once more right before opening (never into a lost
+  connection), opens one version at most twice an hour, keeps the scroll, and drops the address's one-time parts
+  (`&nextrun`, `&metrc`, `&zone=3`...). Every push reaches the open tabs within minutes, so a broken one does too. A tab from
+  before 12/28 needs one last refresh by hand. Compare the page's words, never the ETag: every push to the repo changes that.
 - **Metrc rotation (2026-12-21).** Check one site every 15 minutes from 4 AM to midnight Pacific.
   Each hour starts with 23rd St, followed by 25th St at :15, 15th St at :30 and Olympic at :45.
   Keep plant, veg and trace reads on the same site even if a job has to wait. Keep the other
@@ -974,6 +986,17 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   ones sent; a run copied from another never carries it). The card says what was sent when, what isn't yet and which strains
   have no plants entered. The run in the room keeps Edit plan and Copy for text while its zones are its plan's, so strains
   loaded after Metrc has the first ones are added on the same plan.
+  **Copy for text stays after Edit zones** (Gianni, 2026-12-28, "Fix all three": Raul's first Save zones on 23rd Room 1 took
+  the button away). Once the room has its own list, the button takes that list (`sendList`, `own`), marks its rows
+  (`cult_zones.sent`, by `cult_zones_sent`: only rows still as they were copied, who entered them and when untouched) and says
+  what went and what's new. Edit zones carries a row's day while its strain and plants are the ones sent, from the plan too.
+  Only for a run with a plan, in flower or veg, never the last run's zones.
+  **Plants is the row's total** (same day: the 12/21 plan for that room had 12, the plants a light, on every row: 12 on 7.5
+  lights for 90). Save plan, Save zones and Copy for text ask about rows that read as plants per light (`CM.perLight`: near the
+  room's usual, over lights that would hold under 0.6 of that each), each with its total. Save the totals or Save as typed;
+  Copy for text offers the form or Copy as typed. "As typed" is remembered in that browser for that room, strain, plants and
+  lights (`cult.asTyped`): real low rows exist, so it asks and never refuses. Both boxes say Total. The question comes on Save,
+  not while typing, and is part of the form, not a browser `confirm` (which can stop the copy on an iPhone).
   **Harvests before 2026-12-02 take the new run from Metrc once Metrc has it in flower** (Gianni, 2026-12-02, of 23rd Room 1's
   11/21 harvest: "In the future starting today, Raul will input the new strain for the new run and send to Art, but for past
   stuff you can just get this info from METRC"). `CM.zonesLast` (in the model, tested) marks a harvest before `CM.RAUL_FROM`

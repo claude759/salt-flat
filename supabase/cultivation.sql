@@ -254,6 +254,7 @@ create table if not exists public.cult_zones (
 -- a table made before metrc_strain (Gianni 2026-11-24: Metrc's "Cream" in 25th Room 1 is zone 1's Pool Party and King Tide 23)
 alter table public.cult_zones add column if not exists metrc_strain text check (length(metrc_strain) <= 80);
 alter table public.cult_zones add column if not exists plan_plants int check (plan_plants between 0 and 5000);   -- the plants going in (2026-12-02: Raul's strain section, checked against Metrc)
+alter table public.cult_zones add column if not exists sent date;   -- the day Copy for text sent the row to Art (2026-12-28; a run's plan keeps its own in zones)
 alter table public.cult_zones enable row level security;
 drop policy if exists cult_zones_select on public.cult_zones;
 create policy cult_zones_select on public.cult_zones for select to authenticated using (public.cult_can_view() and room_id = any((select public.cult_my_rooms())::text[]));
@@ -930,8 +931,9 @@ end $$;
 revoke all on function public.cult_room_set(text, jsonb) from public, anon;
 grant execute on function public.cult_room_set(text, jsonb) to authenticated;
 
--- a room's zones become exactly p_zones: [{zone, slot, strain, lights, pack, metrc}] (metrc: the strain Metrc records
--- the plants under, when it isn't the zone's strain)
+-- a room's zones become exactly p_zones: [{zone, slot, strain, lights, pack, metrc, plan_plants, sent}] (metrc: the strain
+-- Metrc records the plants under, when it isn't the zone's strain; sent: the day the row went to Art, kept by the page while its
+-- strain and plants are the ones sent)
 -- every room's zones as they were before each Save zones (a run's strain map, kept once the next run's strains replace it)
 create table if not exists public.cult_zone_history (
   id          bigserial primary key,
@@ -944,6 +946,7 @@ alter table public.cult_zone_history enable row level security;
 revoke all on table public.cult_zone_history from anon, authenticated;
 create or replace function public.cult_zones_set(p_room text, p_zones jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
+declare la date := (now() at time zone 'America/Los_Angeles')::date;
 begin
   if not public.cult_can_edit() then raise exception 'not allowed'; end if;
   if not exists (select 1 from public.cult_rooms where id = p_room) then raise exception 'no such room'; end if;
@@ -956,19 +959,44 @@ begin
                 or (jsonb_typeof(z->'plan_plants') = 'number' and ((z->>'plan_plants')::numeric not between 0 and 5000 or (z->>'plan_plants')::numeric <> floor((z->>'plan_plants')::numeric)))) then
     raise exception 'each zone needs a zone number, a slot, and a short strain name';
   end if;
+  if exists (select 1 from jsonb_array_elements(p_zones) z where coalesce(jsonb_typeof(z->'sent'), 'null') not in ('string', 'null') or coalesce(z->>'sent', '2000-01-01') !~ '^\d{4}-\d{2}-\d{2}$') then
+    raise exception 'sent must be a date';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_zones) z where (z->>'sent')::date not between la - 400 and la + 1) then raise exception 'sent must be a day up to today'; end if;
   -- the zones replaced are kept (2026-12-02: a run's strain map once the next run's strains are entered)
   insert into public.cult_zone_history (room_id, zones, replaced_by)
   select p_room, jsonb_agg(to_jsonb(z) - 'room_id' order by z.zone, z.slot), public.cult_jwt_email() from public.cult_zones z where z.room_id = p_room having count(*) > 0;
   delete from public.cult_zones where room_id = p_room;
-  insert into public.cult_zones (room_id, zone, slot, strain, lights, pack, metrc_strain, plan_plants, updated_at, updated_by)
+  insert into public.cult_zones (room_id, zone, slot, strain, lights, pack, metrc_strain, plan_plants, sent, updated_at, updated_by)
   select p_room, (z->>'zone')::int, coalesce((z->>'slot')::int, 1), nullif(btrim(coalesce(z->>'strain', '')), ''),
          (z->>'lights')::numeric, nullif(btrim(coalesce(z->>'pack', '')), ''), nullif(btrim(coalesce(z->>'metrc', '')), ''),
-         (z->>'plan_plants')::int, now(), public.cult_jwt_email()
+         (z->>'plan_plants')::int, (z->>'sent')::date, now(), public.cult_jwt_email()
     from jsonb_array_elements(p_zones) z;
   return jsonb_build_object('ok', true, 'zones', (select count(*) from public.cult_zones where room_id = p_room));
 end $$;
 revoke all on function public.cult_zones_set(text, jsonb) from public, anon;
 grant execute on function public.cult_zones_set(text, jsonb) to authenticated;
+-- Copy for text on the room's own zones: the rows it took are marked sent to Art today, those still as they were copied (the
+-- same zone, slot, strain and plants). It changes nothing the crew typed, so who entered the zones and when stay as they were.
+-- p_rows: [{zone, slot, strain, plants}]
+create or replace function public.cult_zones_sent(p_room text, p_rows jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.cult_can_edit() then raise exception 'not allowed'; end if;
+  if jsonb_typeof(p_rows) is distinct from 'array' then raise exception 'p_rows must be a list'; end if;
+  if exists (select 1 from jsonb_array_elements(p_rows) x
+             where coalesce(x->>'zone', '') !~ '^[1-9][0-9]?$' or coalesce(x->>'slot', '') !~ '^[1-9]$' or coalesce(x->>'strain', '') = '' or coalesce(x->>'plants', '') !~ '^[0-9]{1,4}$') then
+    raise exception 'each row needs its zone, slot, strain and plants';
+  end if;
+  update public.cult_zones z set sent = (now() at time zone 'America/Los_Angeles')::date
+    from jsonb_array_elements(p_rows) x
+   where z.room_id = p_room and z.zone = (x->>'zone')::int and z.slot = (x->>'slot')::int and z.strain = x->>'strain' and z.plan_plants = (x->>'plants')::int;
+  get diagnostics n = row_count;
+  return jsonb_build_object('ok', true, 'rows', n);
+end $$;
+revoke all on function public.cult_zones_sent(text, jsonb) from public, anon;
+grant execute on function public.cult_zones_sent(text, jsonb) to authenticated;
 
 -- tick (p_done true) or untick a task of one cycle
 create or replace function public.cult_task_mark(p_room text, p_cycle date, p_task text, p_done boolean)

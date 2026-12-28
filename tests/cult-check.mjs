@@ -105,7 +105,7 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
     && /function public\.cult_preview_set\(p_site text\)[\s\S]{0,300}not exists \(select 1 from public\.cult_preview_ok o join auth\.users u on lower\(u\.email\) = o\.email where u\.id = auth\.uid\(\)\) then\s+raise exception 'not allowed';/.test(sql)
     && /now\(\) \+ interval '8 hours'/.test(sql) && /'preview', public\.cult_preview_site\(\),/.test(sql) && !/cult_preview_ok \(email\) values/.test(sql),
     "Grower view: only the logins the server lists; it keeps them to one facility, refuses every save and ends after 8 hours; no address in the repo");
-  ok(/function topNav\(\) \{\n  gvRender\(\);/.test(html) && /sb = demoClient\(D\); S\.demo = true; gvGuard\(\);/.test(html) && /storageKey: 'wt-cultivation-auth' \} \}\);\n  gvGuard\(\);/.test(html)
+  ok(/function topNav\(\) \{\n  gvRender\(\);/.test(html) && /sb = demoClient\(D\); S\.demo = true; gvGuard\(\);/.test(html) && /storageKey: 'wt-cultivation-auth' \}, global: \{ fetch: netFetch \} \}\);\n  gvGuard\(\);/.test(html)
     && /S\.me && S\.me\.preview && !GV_READ\.has\(fn\)/.test(html) && /g\.hidden = !me\.preview_ok;/.test(html) && /const \{ error \} = await sb\.rpc\('cult_preview_set', \{ p_site: site \}\);/.test(html),
     'Grower view at the top for those listed (F, Sl, I, O), a line with Exit while it is on, and the page\'s saves stopped there');
   // this app's own admins and Delete login (2026-12-02)
@@ -377,7 +377,7 @@ assert.deepEqual(plC.unplaced, [], 'nothing left over'); assert.deepEqual(plC.mi
 const colC = CM.colors(plC);
 assert.notEqual(colC[CM.key('Pool Party')], colC[CM.key('King Tide 23')], 'each keeps its own colour'); n++;
 assert.equal(CM.place([{ zone: 1, strain: 'Pool Party', metrc_strain: 'Cream' }], { strains: [] }).missing.length, 1, 'a Metrc name Metrc does not have here is reported'); n++;
-ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updated_at,updated_by'\)/.test(html) && /list="metrc-list"/.test(html), 'the zones read and the editor carry "in Metrc as"');
+ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,sent,updated_at,updated_by'\)/.test(html) && /list="metrc-list"/.test(html), 'the zones read and the editor carry "in Metrc as"');
 // the harvest email, Copy for text and the Metrc check (2026-12-02, Gianni after the meeting with Raul)
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
   ok(/function public\.cult_harvest_due\(\)[\s\S]*?m\.fl = 0 and m\.hv >= \(now\(\) at time zone 'America\/Los_Angeles'\)::date - 14[\s\S]*?!~\* '\^seed'/.test(sql)
@@ -399,17 +399,118 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updat
   // a bit at a time (2026-12-02, Gianni after Raul: "I'll load 1 strain today and 2 more strain in 6 days"; "when he copies for text
   // it should only take the completed portions")
   ok(/const planHas = z => z\.plants != null && z\.plants !== '' && \+z\.plants > 0;/.test(html) && /const all = plan && Array\.isArray\(plan\.zones\) \? plan\.zones\.filter\(z => z && z\.strain && planHas\(z\)\) : \[\];/.test(html)
-    && /return \{ all, fresh: all\.filter\(z => !z\.sent\) \};/.test(html) && /const D = planDone\(r\.plan\), rows = D\.fresh\.length \? D\.fresh : D\.all;/.test(html)
-    && /if \(ok && D\.fresh\.length && canEdit\) await markSent\(V, r\.plan, D\.fresh, key\);/.test(html) && /\.\.\.\(took\.has\(z\) \? \{ sent: t \} : z\.sent \? \{ sent: z\.sent \} : \{\}\)/.test(html),
+    && /return \{ all, fresh: all\.filter\(z => !z\.sent\) \};/.test(html) && /const D = planDone\(plan\), rows = D\.fresh\.length \? D\.fresh : D\.all;/.test(html)
+    && /if \(ok && D\.fresh\.length && canEdit\) await markSent\(V, plan, D\.fresh, key\);/.test(html) && /\.\.\.\(took\.has\(z\) \? \{ sent: t \} : z\.sent \? \{ sent: z\.sent \} : \{\}\)/.test(html),
     'Copy for text takes only finished rows (a strain and its plants), those not sent to Art yet (else all again), and marks them sent today');
   ok(/const sent = x\.dataset\.sent && CM\.key\(si\.value\.trim\(\)\) === CM\.key\(x\.dataset\.ss \|\| ''\) && String\(plants \?\? ''\) === \(x\.dataset\.sp \|\| ''\) \? x\.dataset\.sent : null;/.test(html)
     && /sent: own && z\.sent \? z\.sent : ''/.test(html) && /jsonb_build_object\('sent', to_char\(sn, 'YYYY-MM-DD'\)\)/.test(sql) && /if sn < la - 400 or sn > la \+ 1 then raise exception/.test(sql),
     "a row keeps the day it went to Art only while its strain and plants are the ones sent; a copied run's rows never carry it");
-  ok(/const cp = r\.plan && V\.zonesPlan && r\.plan\.run_key === V\.zonesPlan \? r\.plan : null;/.test(html) && /if \(cp && S\.planEdit === cp\.run_key\) h \+= planFormHTML\(V, RN, \{ \.\.\.r, key: cp\.run_key \}, today\);/.test(html)
+  ok(/const cp = r\.plan && V\.zonesPlan && r\.plan\.run_key === V\.zonesPlan \? r\.plan : null, sp = cp \|\| sendList\(V, r\);/.test(html) && /if \(cp && S\.planEdit === cp\.run_key\) h \+= planFormHTML\(V, RN, \{ \.\.\.r, key: cp\.run_key \}, today\);/.test(html)
     && /if \(cp && canEdit\) h \+= `<button class="btn" type="button" data-runact="plan" data-key="\$\{esc\(cp\.run_key\)\}">Edit plan<\/button>`;/.test(html)
     && /&& !\(RN\.cur && RN\.cur\.plan && RN\.cur\.plan\.run_key === S\.planEdit && V\.zonesPlan === S\.planEdit\)\)/.test(html),
     "the run in the room keeps Edit plan and Copy for text while its zones are its plan's, so strains loaded later are added there");
-  ok(/\(z->>'plan_plants'\)::int, now\(\), public\.cult_jwt_email\(\)/.test(sql), 'Save zones keeps the plants going in');
+  ok(/\(z->>'plan_plants'\)::int, \(z->>'sent'\)::date, now\(\), public\.cult_jwt_email\(\)/.test(sql), 'Save zones keeps the plants going in, and the day each row went to Art');
+}
+// Plants typed as plants per light (Gianni, 2026-12-28, "Fix all three": 23rd Room 1's plan had 12, the plants a light, on every row)
+{ const at = (usual, ...rows) => CM.perLight(rows.map(([plants, lights]) => ({ plants, lights })), usual).map(x => [x.i, x.total]);
+  for (const u of [8.9, 9.6, 9.9, 10.7, 8.8, 9, 12, 8.6, 6.7, 7.9]) assert.deepEqual(at(u, [12, 7.5], ['12', '3.5'], [88, 7]), [[0, 90], [1, 42]], `12 on 7.5 lights is 90, on 3.5 is 42, in a room that usually takes ${u} a light`), n++;
+  assert.deepEqual(at(8.9, [88, 7], [84, 7], [66, 7.5], [45, 5], [15, 2], [9, 1], [12, 1]), [], 'totals as the crew types them, and small rows on a light or two, ask nothing'); n++;
+  assert.deepEqual(at(8.9, ['', 7.5], [null, 7], [0, 7.5], [12, ''], [12, null], [12, 0]), [], 'a row with no plants or no lights yet asks nothing'); n++;
+  assert.deepEqual([at(8.9, [12, 7.5], [12, 1.5], [12, 1], [10, 1.5]), at(8.9, [12, 1.5])], [[[0, 90], [1, 18]], []], 'the same number beside a caught one is caught too, over more than one light; alone it is not'); n++;
+  assert.deepEqual([at(null, [12, 7.5]), at(0, [12, 7.5]), CM.perLight(null, 9)], [[[0, 90]], [[0, 90]], []], 'with no usual, 12 a light; no rows, nothing'); n++;
+  const store = {}, page = kept => new Function('CM', 'localStorage', 'roomPpl', html.slice(html.indexOf('const perKept = '), html.indexOf("// a form's rows as typed")) + '\nreturn { perKeep, perUsual, perOdd };')
+    (CM, { getItem: () => kept, setItem: (k, v) => { store[k] = v; } }, () => ({ v: 8.9 }));
+  const room = { id: 'S1' }, rows = [{ zone: 2, strain: 'Orange Siren', lights: 7.5, plants: 12 }, { zone: 1, strain: 'Bluebanger', lights: 7, plants: 88 }], P = page(null);
+  assert.deepEqual(P.perOdd(room, rows, 8.9), [{ ...rows[0], total: 90 }], 'the rows asked about carry their totals'); n++;
+  P.perKeep(room, [{ ...rows[0], lights: '7.5', plants: '12' }]);
+  assert.deepEqual([P.perOdd(room, rows, 8.9), page(store['cult.asTyped']).perOdd(room, rows, 8.9), page('not a list').perOdd(room, rows, 8.9).length, P.perOdd({ id: 'S2' }, rows, 8.9).length, P.perOdd(room, [{ ...rows[0], lights: 8 }], 8.9).length],
+    [[], [], 1, 1, 1], '"as typed" is remembered in this browser for that room, strain, plants and lights, and for nothing else'); n++;
+  assert.deepEqual([P.perUsual({ room }, { plants_per_light: 10 }), P.perUsual({ room }, { plants_per_light: null }), P.perUsual({ room }, null)], [10, 8.9, 8.9], "the plan's own plants per light, else the room's usual"); n++;
+  ok((html.match(/if \(!asked && !perOk\(V, box, msg, perUsual\(V, /g) || []).length === 2 && /\['total', `Save the total\$\{s\}`\], \['typed', 'Save as typed'\]/.test(html) && /if \(a === 'total'\) for \(const r of read\(\)\) r\.box\.value = r\.total; else perKeep\(V\.room, read\(\)\);\n    save\(true\);/.test(html)
+    && /\$\('ped-save'\)\.addEventListener\('click', \(\) => save\(\)\);/.test(html) && /\$\('zed-save'\)\.addEventListener\('click', \(\) => save\(\)\);/.test(html),
+    'the plan form and Edit zones ask before they save: the totals, or as typed');
+  ok(/if \(!odd\.length\) \{ await take\(\); return; \}/.test(html) && /\.\.\.\(canEdit \? \[\['edit', plan\.own \? 'Edit zones' : 'Edit plan'\]\] : \[\]\), \['typed', 'Copy as typed'\]/.test(html), 'Copy for text asks too, before a text with 12 plants on 7.5 lights goes to Art');
+  ok(/placeholder="Total" aria-label="Plants going in" data-zp>/.test(html) && /placeholder="Total" value="\$\{z\.plants === ''/.test(html) && /Plants: the row's total, not per light\./.test(html), 'both Plants boxes say Total');
+}
+// Copy for text stays after Edit zones (Gianni, 2026-12-28: the first Save zones took 23rd Room 1's button away)
+{ const { sendList, planDone, planSentHTML, copyLabel } = new Function('CM', 'esc', 'md', html.slice(html.indexOf('const planHas = '), html.indexOf('// Copy for text marks the rows it took')) + '\nreturn { sendList, planDone, planSentHTML, copyLabel };')(CM, String, String);
+  const plan = { run_key: 'f1', flip_on: '2026-12-22', zones: [{ zone: 1, strain: 'Tidebanger', lights: 7.5, plants: 90 }] }, cur = { kind: 'cur', state: 'flowering', plan };
+  const zones = [{ zone: '1', slot: 1, strain: 'Bluebanger', lights: 7, plan_plants: 88, sent: '2026-12-28' }, { zone: 1, slot: 2, strain: 'Gravitide', lights: 7, plan_plants: 84, sent: null }, { zone: 2, slot: null, strain: 'Orange Siren', lights: 7.5, plan_plants: null }];
+  const own = sendList({ zones }, cur);
+  assert.deepEqual([own.own, own.run_key, own.flip_on, own.zones], [true, 'f1', '2026-12-22', [{ zone: 1, slot: 1, strain: 'Bluebanger', lights: 7, plants: 88, sent: '2026-12-28' }, { zone: 1, slot: 2, strain: 'Gravitide', lights: 7, plants: 84, sent: null }, { zone: 2, slot: 1, strain: 'Orange Siren', lights: 7.5, plants: null, sent: null }]],
+    "once Edit zones has saved the room's own list, the text is made from it, each row with the day it was sent"); n++;
+  assert.deepEqual([planDone(own).fresh.map(z => z.strain), copyLabel(own), planDone(own).all.length], [['Gravitide'], 'Copy for text (1 new)', 2], 'only what is new since the last text'); n++;
+  ok(/Bluebanger/.test(planSentHTML(own)) && !/No plants entered/.test(planSentHTML(own)) && /No plants entered/.test(planSentHTML({ zones: [{ zone: 1, strain: 'A', plants: 9 }, { zone: 2, strain: 'B' }] })), "the line under it says what went and what hasn't; a plan's says what has no plants yet");
+  assert.deepEqual([sendList({ zonesPlan: 'f1', zones }, cur) === plan, sendList({ zonesPlan: 'f2', zones }, cur), sendList({ zones }, { kind: 'next', plan }) === plan, sendList({ zones }, { ...cur, plan: null }), sendList({ zones }, null),
+    sendList({ zones: [] }, cur), sendList({ zones, zonesLast: '2026-12-01' }, cur), sendList({ zones }, { ...cur, state: 'turnover' }), !!sendList({ zones }, { ...cur, state: 'veg' })],
+    [true, null, true, null, null, null, null, null, true], "the plan while it holds the room's zones, and a next run's plan as before; nothing with no plan, no zones, or the last run's zones"); n++;
+  ok(/if \(sp\) h \+= planSentHTML\(sp\);/.test(html) && /if \(sp && planDone\(sp\)\.all\.length\) h \+= `<button class="btn" type="button" data-runact="copy"/.test(html)
+    && /await sb\.rpc\('cult_zones_sent', \{ p_room: V\.room\.id, p_rows: rows\.map\(z => \(\{ zone: z\.zone, slot: z\.slot, strain: z\.strain, plants: \+z\.plants \}\)\) \}\)/.test(html), "the card's button and line, and the rows it took marked sent on the room's own zones");
+  ok(/const was = V\.zones\.filter\(z => z\.sent && z\.strain\);/.test(html) && /if \(i >= 0\) z\.sent = was\.splice\(i, 1\)\[0\]\.sent;/.test(html), 'Save zones carries the day a row went to Art while its strain and plants are the ones sent, each once');
+  const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), zs = (sql.match(/create or replace function public\.cult_zones_sent\([\s\S]*?end \$\$;/) || [''])[0];
+  ok(/alter table public\.cult_zones add column if not exists sent date;/.test(sql) && /if exists \(select 1 from jsonb_array_elements\(p_zones\) z where \(z->>'sent'\)::date not between la - 400 and la \+ 1\) then raise exception/.test(sql)
+    && /if not public\.cult_can_edit\(\) then raise exception 'not allowed'; end if;/.test(zs) && /where z\.room_id = p_room and z\.zone = \(x->>'zone'\)::int and z\.slot = \(x->>'slot'\)::int and z\.strain = x->>'strain' and z\.plan_plants = \(x->>'plants'\)::int;/.test(zs) && !/updated_at|delete|insert/.test(zs)
+    && /revoke all on function public\.cult_zones_sent\(text, jsonb\) from public, anon;\ngrant execute on function public\.cult_zones_sent\(text, jsonb\) to authenticated;/.test(sql),
+    'the server marks only the rows still as they were copied, by those who set up rooms, and leaves who entered them and when');
+}
+// an open page takes a new version by itself (Gianni, 2026-12-28: an open tab kept the version, and the dates, it was opened with)
+{ ok(!/\r|\0/.test(html) && html.split('<style id="page-css">').length === 2 && /createClient\(SB_URL, SB_KEY, \{ auth: \{ [^}]*\}, global: \{ fetch: netFetch \} \}\)/.test(html) && /\n  route\(\);\n  verBack\(\);\n/.test(html), "the page can tell itself from a new version, and counts the database client's saves");
+  const src = html.slice(html.indexOf('const VER = {'), html.indexOf("for (const k of ['pointerdown'")), MIN = 60e3, whole = (js, css) => `<header id="topnav"></header><style id="page-css">${css}</style><script>${js}</script></html>\n`;
+  const open = (o = {}) => {
+    let now = 1.8e12; const T = { site: { ok: true, text: whole('js1', 'css1') }, asks: 0, reloads: 0, urls: [], form: false, boxes: [], dialog: null, bar: { hidden: true }, later: [], store: o.store || {}, ls: true };
+    class Clock extends Date { static now() { return now; } }
+    const S = { nt: { pend: {}, dirty: {}, saving: {}, mdirty: null, msaving: false, send: null }, ck: { noteOpen: null, subNote: '', draft: {} }, ph: {}, pp: {}, gen: {}, tp: { plants: null, target: null, strains: null }, qEdit: null, qDraft: {}, ...(o.S || {}) };
+    const loc = { pathname: '/salt-flat/cultivation.html', search: '', hash: o.hash || '#room=S1', reload: () => { T.reloads++; } };
+    const doc = { hidden: !!o.hidden, currentScript: { textContent: 'js1' }, querySelector: () => T.dialog, querySelectorAll: () => T.boxes };
+    const X = new Function('Date', 'document', 'location', 'history', 'sessionStorage', 'window', 'setTimeout', 'fetch', '$', 'S', 'formOpen', 'EV', 'ntTimers', 'sched', 'otherSchedule', 'GV_READ', src + '\nreturn { VER, verFree, verTick, verAsk, netFetch, netN: () => netN };')(
+      Clock, doc, loc, { replaceState: (a, b, u) => { T.urls.push(u); loc.hash = u.slice(u.indexOf('#')); } }, { getItem: k => T.store[k] ?? null, setItem: (k, v) => { if (!T.ls) throw Error('full'); T.store[k] = v; } }, { scrollY: 640.4 }, (f, ms, ...a) => { T.later.push(() => f(...a)); },
+      async (u, i) => { T.asks++; T.last = [u, i]; if (T.site.lost) throw Error('offline'); return { ok: T.site.ok, text: async () => T.site.text }; }, id => (id === 'page-css' ? { textContent: 'css1' } : T.bar), S, () => T.form, o.EV || null, o.timers || {},
+      { manual: [], delays: {}, pulls: {}, ...(o.sched || {}) }, { manual: [], delays: {}, pulls: {}, ...(o.other || {}) }, new Set(['cult_whoami']));
+    return { T, S, loc, doc, X, pass: ms => { now += ms; }, tick: () => X.verTick(), fresh: (js = 'js2', css = 'css1') => { T.site = { ok: true, text: whole(js, css) }; } };
+  };
+  let p = open();
+  await p.tick(); assert.equal(p.T.asks, 0, 'nothing asked as it opens'); n++;
+  p.pass(MIN + 1); await p.tick(); assert.deepEqual([p.T.asks, p.T.last, p.X.VER.next, p.T.reloads], [1, ['/salt-flat/cultivation.html', { cache: 'no-cache' }], '', 0], 'a minute on, it asks the site for itself: the same version, nothing done'); n++;
+  p.fresh(); p.pass(9 * MIN); await p.tick(); assert.equal(p.T.asks, 1, 'then every 10 minutes'); n++;
+  p.pass(MIN + 1); await p.tick(); assert.deepEqual([p.T.asks, p.T.reloads, p.S.leaving], [2, 1, true], 'a new version, and nobody touching it: it opens again'); n++;
+  await p.tick(); assert.equal(p.T.asks, 2, 'and does nothing more while it leaves'); n++;
+  for (const [text, want] of [[whole('js1', 'css2'), true], [whole('js1', 'css1') + '\n', false], ['<!doctype html><title>Sign in to the wifi</title></html>', null], [whole('js2', 'css1').slice(0, 60), null]]) {
+    p = open(); p.T.site.text = text; const v = await p.X.verAsk(); assert.deepEqual(v == null ? null : !!v, want, 'a changed style is a new version; half a page, or another page, is no answer'); n++;
+  }
+  p = open(); p.T.site.ok = false; const a1 = await p.X.verAsk(); p.T.site.lost = true; assert.deepEqual([a1, await p.X.verAsk()], [null, null], 'an error or no connection is no answer'); n++;
+  // what holds it back, and that it goes on once that is over
+  const box = (value, defaultValue, near = '', shown = true) => ({ value, defaultValue, offsetParent: shown ? {} : null, closest: q => (near && q.includes(near) ? {} : null) });
+  const held = { 'a form open': q => { q.T.form = true; return () => { q.T.form = false; }; }, 'a card open': q => { q.T.dialog = {}; return () => { q.T.dialog = null; }; }, 'an Undo up': q => { q.T.bar.hidden = false; return () => { q.T.bar.hidden = true; }; },
+    'something typed': q => { q.T.boxes = [box('84', '')]; return () => { q.T.boxes = [box('84', '', '', false), box('blue', '', '[data-genf]'), box('Feed', '', '.ntl'), box('9', '9')]; }; }, 'being used': q => { q.X.VER.touched = 1.8e12 + 11 * MIN; return () => {}; },
+    'a photo open': q => { q.S.ph.view = { id: 1 }; return () => { q.S.ph.view = null; }; }, 'the Timesheets page': q => { q.S.ts = true; return () => { q.S.ts = false; }; }, 'a checklist note typed': q => { q.S.ck.draft = { a: 'x' }; return () => { q.S.ck.draft = {}; }; },
+    'a line in Notes not saved': q => { q.S.nt.dirty = { 7: 'x' }; return () => { q.S.nt.dirty = {}; }; }, 'a new line in Notes': q => { q.S.nt.pend = { k: { text: 'Feed' } }; return () => { q.S.nt.pend = { k: { text: ' ' } }; }; },
+    'a temporary password showing': q => { q.S.people = true; q.S.pp.res = 'x'; return () => { q.S.pp.res = ''; }; }, 'an answer being typed': q => { q.S.qDraft = { 3: { text: 'x' } }; return () => { q.S.qDraft = {}; }; } };
+  for (const [why, hold] of Object.entries(held)) {
+    const q = open(), off = hold(q); q.fresh(); q.pass(11 * MIN); await q.tick(); const kept = q.T.reloads;
+    off(); q.pass(3 * MIN); await q.tick(); assert.deepEqual([kept, q.T.reloads], [0, 1], `${why}: it waits, then opens`); n++;
+  }
+  for (const [why, o] of Object.entries({ 'an evaluation open': { EV: {} }, 'a Notes save waiting': { timers: { 7: {} } }, 'an unsaved Schedule preview': { S: { schedule: true }, sched: { manual: [{}] } }, 'the other forecast with one': { S: { schedule: true }, other: { delays: { S1: 2 } } } })) {
+    const q = open(o); q.fresh(); q.pass(11 * MIN); await q.tick(); assert.equal(q.T.reloads, 0, `${why}: it waits`); n++;
+  }
+  // a save on its way: waited for, then opened; a read isn't counted
+  p = open(); p.fresh(); let done = null; const rpc = f => 'https://x.supabase.co/rest/v1/rpc/' + f, real = p.T.site;
+  const send = p.X.netFetch(rpc('cult_zones_set'), { method: 'POST' }); assert.equal(p.X.netN(), 1, 'a save counts from when it is sent'); n++;
+  await send; p.pass(11 * MIN); await p.tick(); assert.deepEqual([p.T.reloads, p.X.netN()], [0, 1], 'until a moment after its answer'); n++;
+  while (p.T.later.length) p.T.later.shift()(); assert.deepEqual([p.T.reloads, p.X.netN()], [1, 0], 'then the page opens again'); n++;
+  p = open(); const g = [p.X.netFetch(rpc('cult_whoami'), { method: 'POST' }), p.X.netFetch('https://x.supabase.co/rest/v1/cult_rooms?select=*', { method: 'GET' }), p.X.netFetch('https://x.supabase.co/rest/v1/cult_rooms')]; assert.equal(p.X.netN(), 0, 'reads hold nothing back'); n++; await Promise.all(g);
+  p.T.site.lost = true; const bad = p.X.netFetch('https://x.supabase.co/auth/v1/token?grant_type=refresh_token', { method: 'POST' }); assert.equal(p.X.netN(), 1, "a sign-in's renewal counts"); n++;
+  await assert.rejects(bad, /offline/, 'a request that fails still fails for the one who made it'); n++; while (p.T.later.length) p.T.later.shift()(); assert.equal(p.X.netN(), 0, 'and is no longer on its way'); n++;
+  // asked again right before opening; never twice in half an hour for one version; no way to remember it, no opening
+  p = open(); p.fresh(); p.T.form = true; p.pass(11 * MIN); await p.tick(); p.T.form = false; p.T.site.lost = true; p.pass(MIN); await p.tick(); assert.deepEqual([!!p.X.VER.next, p.T.reloads], [true, 0], 'never into a lost connection'); n++;
+  p.T.site.lost = false; p.pass(MIN); await p.tick(); assert.equal(p.T.reloads, 1, 'once it is back, it opens'); n++;
+  const again = open({ store: p.T.store }); again.fresh(); again.pass(20 * MIN); await again.tick(); assert.deepEqual([again.T.reloads, again.X.VER.next], [0, ''], 'opened again for this version and still not it: not twice in half an hour'); n++;
+  again.pass(25 * MIN); await again.tick(); assert.equal(again.T.reloads, 1, 'later, once more'); n++;
+  p = open(); p.fresh(); p.T.ls = false; p.pass(11 * MIN); await p.tick(); assert.equal(p.T.reloads, 0, 'with nowhere to remember it, it stays as it is'); n++;
+  p = open({ hash: '#room=S1&nextrun&zone=3' }); p.fresh(); p.pass(11 * MIN); await p.tick(); const kept = JSON.parse(p.T.store['cult.ver']);
+  assert.deepEqual([p.T.urls, kept.hash, kept.y], [['/salt-flat/cultivation.html#room=S1'], '#room=S1', 640], "a link's form doesn't open a second time; where it was scrolled is kept"); n++;
+  p = open({ hidden: true }); p.fresh(); p.pass(60 * MIN); await p.tick(); assert.equal(p.T.asks, 0, 'behind another tab it asks nothing'); n++;
+  p = open(); p.fresh(); p.T.form = true; p.pass(11 * MIN); await p.tick(); p.T.form = false; p.doc.hidden = true; p.pass(MIN); await p.tick(); assert.equal(p.T.reloads, 1, 'a new version it already knows of opens there too'); n++;
+  ok(/if \(Date\.now\(\) - VER\.left > VER\.away\) VER\.touched = VER\.at = 0;\n  verTick\(\);/.test(html) && /setInterval\(verTick, 30e3\);/.test(html), 'coming back after 5 minutes away, it asks and opens at once');
 }
 // after a harvest (2026-12-02, Raul): the zones are the last run's until the new run's strains are entered; replaced maps are kept
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8');

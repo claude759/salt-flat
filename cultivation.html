@@ -17,7 +17,7 @@
   in cult_rooms and cult_zones (supabase/cultivation.sql). Nothing private is in this file: every number and name is
   read from the database after a Wizard Trees sign-in. Check before every push: node tests/cult-check.mjs
 -->
-<style>
+<style id="page-css">
   :root{
     --bg:#f6f7f4; --panel:#ffffff; --panel2:#f1f3ef; --line:#dfe3dc; --line2:#c9cfc6;
     --text:#1d2420; --muted:#5d6862; --faint:#636d67;
@@ -562,6 +562,7 @@
   .arow b{font-size:15px}
   .arow input{width:100%}
   .pickmsg{font-size:12px;color:var(--amber);min-height:16px}
+  .per ul{margin:4px 0 0;padding-left:18px} .per li span{white-space:nowrap} .per .mc-b{display:flex;flex-wrap:wrap;gap:8px}   /* Plants that read as plants per light: perAsk */
   .codebtn{background:none;border:0;padding:0 2px;color:var(--faint);cursor:pointer;font-size:12.5px;text-decoration:underline dotted;text-underline-offset:3px}
   .codebtn:hover{color:var(--accent)}
   .rhead .grow{flex:1}
@@ -5337,6 +5338,15 @@ const CM = (() => {
       lights: med(done.map(c => c.lights).filter(x => x > 0)), n: done.length, pAvg: wp.length ? wp.reduce((a, c) => a + c.plants, 0) / wp.length : null,
       last: done[done.length - 1].flower };
   }
+  // Plants on a zone or plan row is the row's total. Scott's plan for 23rd Room 1 (12/21) had 12, the plants a light, on every
+  // row: 12 on 7.5 lights for 90 (Gianni, 2026-12-28). The rows that read so: near the room's usual plants per light, over
+  // lights that would hold under 0.6 of that each; and, beside one of those, a row of the same number on more than one light.
+  // [{ i, total }]
+  function perLight(rows, usual) {
+    const u = +usual > 0 ? +usual : 12, L = (rows || []).map(r => ({ p: +(r && r.plants) || 0, l: +(r && r.lights) || 0 }));
+    const odd = L.map(r => r.l >= 2 && r.p >= u / 2 && r.p <= u * 2 && r.p / r.l < u * 0.6), same = new Set(L.filter((r, i) => odd[i]).map(r => r.p));
+    return L.map((r, i) => ({ i, total: Math.round(r.p * r.l) })).filter(x => odd[x.i] || (L[x.i].l > 1 && same.has(L[x.i].p)));
+  }
   // a trim to come is never put above the room's average of its last 3 trims, nor above its last trim, whichever is lower
   // (Gianni, 2026-11-30, of 23rd Room 1's next trim at 123 lb: "that's not an average of previous trims and I'd prefer a more
   // conservative estimate as a rule"). Backtested that day on 20 trims, each against the yields known before it: 8.7% average
@@ -7060,7 +7070,7 @@ const CM = (() => {
 
   return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, harvestChecks, transplantChecks, usualOf, usualAuto, USUAL_MIN, USUAL_MAX, nextOfSeries, runCut, flipGuess, flipNeed, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
-    addedWork, facilityWork, placeVeg, calDay, runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, VEG_DAYS, vegIn, vegRounds, vegOverlaps, cutName, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
+    addedWork, facilityWork, placeVeg, calDay, runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, VEG_DAYS, vegIn, vegRounds, vegOverlaps, cutName, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, perLight, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
     huntActivity, huntDateInfo, huntDateOrder, huntRunSamples,
     evalPaper, evalPages, evalScores, evalMatch, evalRow, evalCheck, evalQueue, evalDirect, evalDecision, evalDraft, evalRestore, vegHandoff, huntCalls, huntCalendarCalls, huntCallEstimate,
@@ -7127,7 +7137,7 @@ async function readPages(page) {
 const READS = {
   vegMeta: () => sb.from('cult_metrc_veg_meta').select('license,synced_at,note'),
   rooms: () => sb.from('cult_rooms').select('id,site,name,license,metrc_location,harvest_day,turnover_days,usual,flip_date,env,tasks,veg_tasks,lights,layout,layout_source,notes,active,fixture_counts,updated_at').order('sort'),
-  zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,updated_at,updated_by'),
+  zones: () => sb.from('cult_zones').select('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,sent,updated_at,updated_by'),
   codes: () => sb.from('cult_strain_codes').select('license,code,name,source'),
   meta: () => sb.from('cult_metrc_meta').select('license,synced_at,changed_at,note'),
   done: async () => {
@@ -7611,7 +7621,7 @@ function roomView(room, today) {
   // is entered on its plan), so they are the room's zones until Edit zones saves the room's own
   const PZ = ZL && P.total ? planZonesOf(room, C) : null;
   const zones = PZ ? PZ.zones.filter(z => z && (z.strain || z.lights != null)).map(z => ({ room_id: room.id, zone: +z.zone, slot: +z.slot || 1, strain: z.strain || null, lights: z.lights ?? null,
-    pack: null, metrc_strain: null, plan_plants: z.plants ?? null, updated_at: null, updated_by: 'plan' })) : ZL ? [] : all;
+    pack: null, metrc_strain: null, plan_plants: z.plants ?? null, sent: z.sent || null, updated_at: null, updated_by: 'plan' })) : ZL ? [] : all;
   const placed = CM.place(zones, P);
   const col = CM.colors(placed);
   const runoff = S.runoff.filter(r => r.room_id === room.id);
@@ -14808,6 +14818,39 @@ function roomPpl(room, today) {
   const done = R ? R.crops.filter(c => c.full && c.plants > 0 && c.lights > 0).slice(-3).map(c => c.plants / c.lights).sort((a, b) => a - b) : [];
   return done.length ? { v: Math.round(done[Math.floor((done.length - 1) / 2)] * 10) / 10, src: `this room's last ${done.length === 1 ? 'crop' : done.length + ' crops'}` } : { v: 12, src: "Cultivation Command's usual" };
 }
+// Plants typed as plants per light (CM.perLight), asked about on Save and on Copy for text: the rows with their totals, and a
+// button for each answer. A row answered "as typed" isn't asked about again in this browser
+const perKept = (() => { try { const v = JSON.parse(localStorage.getItem('cult.asTyped') || '[]'); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } })();
+const perKey = (room, r) => [room.id, CM.key(r.strain || ''), +r.plants, +r.lights].join('|');
+function perKeep(room, rows) {
+  for (const r of rows) perKept.add(perKey(room, r));
+  try { localStorage.setItem('cult.asTyped', JSON.stringify([...perKept].slice(-200))); } catch (e) { /* this visit only */ }
+}
+const perUsual = (V, plan) => (plan && +plan.plants_per_light > 0 ? +plan.plants_per_light : roomPpl(V.room, CM.todayLA()).v);
+const perOdd = (room, rows, usual) => CM.perLight(rows, usual).map(x => ({ ...rows[x.i], total: x.total })).filter(r => !perKept.has(perKey(room, r)));
+// a form's rows as typed (the plan form's and Edit zones'), each with its Plants box
+const perRows = box => [...box.querySelectorAll('.row:not(.h)')].map(r => { const v = l => r.querySelector(`[aria-label="${l}"]`), b = v('Plants going in');
+  return { zone: v('Zone').value, strain: v('Strain').value.trim(), lights: v('Lights').value, plants: b.value, box: b }; });
+function perAsk(el, L, answers, go) {   // el: the box goes right after it
+  const s = L.length === 1 ? '' : 's';
+  el.insertAdjacentHTML('afterend', `<div class="mc mc-w per" role="alert"><b>${esc(`Plants is the row's total. ${s ? 'These look' : 'This looks'} like plants per light:`)}</b><ul>${L.map(r => `<li>${esc(`Zone ${r.zone}${r.strain ? ` ${r.strain}` : ''}:`)} <span>${esc(`${num(r.plants)} × ${num(r.lights)} lights = ${num(r.total)}`)}</span></li>`).join('')}</ul>
+    <div class="mc-b">${answers(s).map(([k, w], i) => `<button class="btn${i ? '' : ' primary'}" type="button" data-per="${k}">${esc(w)}</button>`).join('')}</div></div>`);
+  const q = el.nextElementSibling;
+  q.addEventListener('click', e => { const b = e.target.closest('[data-per]'); if (b) { q.remove(); go(b.dataset.per); } });
+  q.scrollIntoView({ block: 'nearest' });
+}
+const perGone = el => { const q = el.nextElementSibling; if (q && q.classList.contains('per')) q.remove(); };
+// before a form saves: false when it has asked instead. An answer puts the totals in their boxes, or keeps what was typed, and
+// saves at once
+function perOk(V, box, msg, usual, save) {
+  const read = () => perOdd(V.room, perRows(box), usual), L = read();
+  if (!L.length) return true;
+  perAsk(msg, L, s => [['total', `Save the total${s}`], ['typed', 'Save as typed']], a => {
+    if (a === 'total') for (const r of read()) r.box.value = r.total; else perKeep(V.room, read());
+    save(true);
+  });
+  return false;
+}
 const md = d => (d ? CM.short(d) : '');
 const mon = d => { if (!d) return ''; const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+d.slice(5, 7) - 1]; return `${m} ${+d.slice(8, 10)}`; };
 const runName = r => (r && r.n ? `Run ${r.n}` : r && r.kind === 'next' ? 'Next run' : 'This run');
@@ -14982,14 +15025,14 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
       right: list.some(z => z.metrc) ? `${num(list.reduce((a, z) => a + (z.plants || 0), 0))} plants` : '' }));
     // the plan it was entered on, while the room's zones are that plan's: strains loaded later are added there (Raul loads a
     // room a bit at a time; Gianni, 2026-12-02)
-    const cp = r.plan && V.zonesPlan && r.plan.run_key === V.zonesPlan ? r.plan : null;
+    const cp = r.plan && V.zonesPlan && r.plan.run_key === V.zonesPlan ? r.plan : null, sp = cp || sendList(V, r);
     if (cp && S.planEdit === cp.run_key) h += planFormHTML(V, RN, { ...r, key: cp.run_key }, today);
     else {
       if (r.state === 'flowering' || r.state === 'veg') h += zonesHTML(rows) + metrcCheckHTML(V, canEdit);
-      if (cp) h += planSentHTML(cp);
+      if (sp) h += planSentHTML(sp);
       h += '<div class="rn-btns">';
       if (cp && canEdit) h += `<button class="btn" type="button" data-runact="plan" data-key="${esc(cp.run_key)}">Edit plan</button>`;
-      if (cp && planDone(cp).all.length) h += `<button class="btn" type="button" data-runact="copy" data-key="${esc(cp.run_key)}">${esc(copyLabel(cp))}</button>`;
+      if (sp && planDone(sp).all.length) h += `<button class="btn" type="button" data-runact="copy" data-key="${esc(sp.run_key)}">${esc(copyLabel(sp))}</button>`;
       h += '<button class="btn" type="button" data-runact="print">Print door sheet</button></div>';
     }
   } else {
@@ -15095,14 +15138,14 @@ function planFormHTML(V, RN, r, today) {
     <div class="pickmsg" id="ped-msg"></div>
     <div class="ed act"><button class="btn" type="button" id="ped-add">Add a row</button><button class="btn" type="button" id="ped-same">Same as last run</button><span class="grow"></span>
     ${r.plan ? '<button class="btn ghost" type="button" id="ped-del">Delete plan</button>' : ''}<button class="btn ghost" type="button" id="ped-cancel">Cancel</button><button class="btn primary" type="button" id="ped-save">Save plan</button></div>
-    <p class="note">Strain: start typing and pick from the list. Lights: the lights over that strain (halves allowed). Plants: the plants going in. Zones count left to right from the main entrance.</p>`;
+    <p class="note">Strain: start typing and pick from the list. Lights: the lights over that strain (halves allowed). Plants: the row's total, not per light. Zones count left to right from the main entrance.</p>`;
   return h;
 }
 function planRow(z) {
   return `<div class="row"${z.sent && z.ss != null ? ` data-sent="${esc(z.sent)}" data-ss="${esc(z.ss)}" data-sp="${esc(z.sp ?? '')}"` : ''}><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
     <input type="text" list="plan-strains" placeholder="Strain" value="${esc(z.strain || '')}" data-ok="${esc(z.ok != null ? z.ok : z.strain || '')}" data-orig="${esc(z.orig != null ? z.orig : z.strain || '')}" aria-label="Strain" autocomplete="off">
     <input type="number" min="0" max="100" step="0.5" placeholder="Lights" value="${z.lights === '' || z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
-    <input type="number" min="0" max="5000" step="1" placeholder="Plants" value="${z.plants === '' || z.plants == null ? '' : esc(z.plants)}" aria-label="Plants going in">
+    <input type="number" min="0" max="5000" step="1" placeholder="Total" value="${z.plants === '' || z.plants == null ? '' : esc(z.plants)}" aria-label="Plants going in">
     <button class="btn ghost" type="button" data-pdel aria-label="Remove row">×</button></div>`;
 }
 const NOKEY = '~next';   // S.planEdit for a next run with no flip day yet (its lined-up day passed): its form asks for one
@@ -15191,8 +15234,9 @@ function wirePlanForm(V, RN) {
     await loadRuns(V.room, true); render();
   });
   $('ped-save').addEventListener('pointerdown', () => { pressing = true; refusedNow = false; });
-  $('ped-save').addEventListener('click', async () => {
+  const save = async asked => {
     const stop = refusedNow; pressing = refusedNow = false;
+    perGone(msg);
     if (stop) return;   // Save pressed straight from a strain box that refused its text: the reason stays, nothing is saved
     const zones = [], slots = {};
     for (const x of box.querySelectorAll('.row:not(.h)')) {
@@ -15221,6 +15265,7 @@ function wirePlanForm(V, RN) {
     // the run in the room: its flip is the room's own date (flipPop's), within 3 weeks of Metrc's; its plan's day goes only when the box is cleared
     const mf = cur && V.P.total ? V.P.first : null, moved = cur && flip !== (V.C.source === 'typed' ? V.C.flip : null);
     if (moved && flip && mf && Math.abs(CM.diff(mf, flip)) > 21) { msg.textContent = `Metrc has these plants in flower from ${CM.short(mf)}: pick a day within 3 weeks of it.`; $('ped-flip').focus(); return; }
+    if (!asked && !perOk(V, box, msg, perUsual(V, { plants_per_light: pv }), save)) return;
     $('ped-save').disabled = true;
     const planFlip = cur && flip ? plan.flip_on || null : flip;
     // a day not changed isn't sent: it stays entered when it was (flip_at), so one planned weeks ahead is still only the plan
@@ -15232,7 +15277,8 @@ function wirePlanForm(V, RN) {
     const e = S.runsBy[V.room.id]; if (e) e.plans = (e.plans || []).filter(x => x.run_key !== runKey).concat([{ room_id: V.room.id, ...plan, ...p_run }]);   // kept if the re-read fails
     if (moved) await loadAll(true, ['rooms']);
     await loadRuns(V.room, true); render();
-  });
+  };
+  $('ped-save').addEventListener('click', () => save());
 }
 // a planned run's flip, by hand, or lined up again on the harvest
 function runFlipPop(V, RN, key, anchor) {
@@ -15265,9 +15311,7 @@ function wireRuns(V, RN, canEdit, root) {
     if (S.rnStrip && S.rnStrip.room === V.room.id) strip.scrollLeft = S.rnStrip.left;
     strip.addEventListener('scroll', () => { S.rnStrip = { room: V.room.id, left: strip.scrollLeft }; }, { passive: true });
   }
-  for (const b of root.querySelectorAll('[data-runact]')) b.addEventListener('click', async e => {
-    e.stopPropagation();
-    const a = b.dataset.runact, key = b.dataset.key || null;
+  const act = async (a, key, b) => {
     if (a === 'print') { printPop(V, b); return; }
     if (a === 'zones') {   // the Metrc check's Edit zones: the zone editor, where a plant count or In Metrc as is put right
       if (S.planEdit) { alert('Save or cancel the plan that is open first.'); return; }
@@ -15278,12 +15322,21 @@ function wireRuns(V, RN, canEdit, root) {
       return;
     }
     if (a === 'copy') {   // the finished rows not sent to Art yet (else all of them again), then marked sent
-      const r = RN.next.find(x => (x.key || '') === (key || '')) || (RN.cur && RN.cur.plan && RN.cur.plan.run_key === key ? RN.cur : null);
-      if (!r || !r.plan) return;
-      const D = planDone(r.plan), rows = D.fresh.length ? D.fresh : D.all;
+      const r = RN.next.find(x => (x.key || '') === (key || '')) || (RN.cur && RN.cur.plan && RN.cur.plan.run_key === key ? RN.cur : null), plan = sendList(V, r);
+      if (!plan) return;
+      const D = planDone(plan), rows = D.fresh.length ? D.fresh : D.all;
       if (!rows.length) return;
-      const ok = await copyOut(planText(V.room, r, rows, D.fresh.length > 0 && D.fresh.length < D.all.length), b);
-      if (ok && D.fresh.length && canEdit) await markSent(V, r.plan, D.fresh, key);
+      const take = async () => {
+        const ok = await copyOut(planText(V.room, r, rows, D.fresh.length > 0 && D.fresh.length < D.all.length), b);
+        if (ok && D.fresh.length && canEdit) await markSent(V, plan, D.fresh, key);
+      };
+      const bar = b.closest('.rn-btns'), odd = perOdd(V.room, rows, perUsual(V, plan));
+      perGone(bar);
+      if (!odd.length) { await take(); return; }
+      perAsk(bar, odd, () => [...(canEdit ? [['edit', plan.own ? 'Edit zones' : 'Edit plan']] : []), ['typed', 'Copy as typed']], x => {
+        if (x === 'edit') { act(plan.own ? 'zones' : 'plan', key, b); return; }
+        perKeep(V.room, odd); take();
+      });
       return;
     }
     if (S.planEdit && ['plan', 'same', 'flip', 'new'].includes(a) && key !== S.planEdit) { alert('Save or cancel the plan that is open first.'); return; }
@@ -15316,7 +15369,8 @@ function wireRuns(V, RN, canEdit, root) {
       if (error) { b.disabled = false; alert("Couldn't save: " + error.message); return; }
       await loadAll(true, ['done']); render();
     }
-  });
+  };
+  for (const b of root.querySelectorAll('[data-runact]')) b.addEventListener('click', e => { e.stopPropagation(); act(b.dataset.runact, b.dataset.key || null, b); });
   for (const i of root.querySelectorAll('[data-usual]')) {
     i.addEventListener('click', e => e.stopPropagation());
     i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); });
@@ -16002,6 +16056,16 @@ function planDone(plan) {
   const all = plan && Array.isArray(plan.zones) ? plan.zones.filter(z => z && z.strain && planHas(z)) : [];
   return { all, fresh: all.filter(z => !z.sent) };
 }
+// the list Copy for text takes for a run: its plan; for the run in the room, the plan while it holds the room's zones, then the
+// room's own once Edit zones has saved them (own), each row with the day it was sent (Gianni, 2026-12-28: the first Save zones
+// took the button away)
+function sendList(V, r) {
+  if (!r || !r.plan) return null;
+  if (r.kind !== 'cur') return r.plan;
+  if (V.zonesPlan) return r.plan.run_key === V.zonesPlan ? r.plan : null;
+  if (V.zonesLast || !V.zones.length || !['flowering', 'veg'].includes(r.state)) return null;
+  return { ...r.plan, own: true, zones: V.zones.map(z => ({ zone: +z.zone, slot: +z.slot || 1, strain: z.strain, lights: z.lights, plants: z.plan_plants, sent: z.sent || null })) };
+}
 // the text for Art: the rows given (finished ones), each strain's plants and zones, and the total; the flip only when no row
 // of the run went before
 function planText(room, r, rows, later) {
@@ -16017,9 +16081,10 @@ function planText(room, r, rows, later) {
     + L.map(x => `${x.name}: ${x.plants} plant${x.plants === 1 ? '' : 's'} (zone ${x.zones.join(', ')})`).join('\n')
     + `\nTotal: ${tot} plant${tot === 1 ? '' : 's'}, ${L.length} strain${L.length === 1 ? '' : 's'}`;
 }
-// under a plan's zones on its card: what went to Art and when, what hasn't yet, and strains with no plants entered
+// under a plan's zones on its card: what went to Art and when, what hasn't yet, and strains with no plants entered (for the
+// room's own zones the Metrc check above it says that)
 function planSentHTML(plan) {
-  const D = planDone(plan), np = plan && Array.isArray(plan.zones) ? plan.zones.filter(z => z && z.strain && !planHas(z)) : [];
+  const D = planDone(plan), np = plan && !plan.own && Array.isArray(plan.zones) ? plan.zones.filter(z => z && z.strain && !planHas(z)) : [];
   if (!D.all.length && !np.length) return '';
   const uniq = L => [...new Set(L.map(z => z.strain))], byDay = new Map();
   for (const z of D.all) if (z.sent) { if (!byDay.has(z.sent)) byDay.set(z.sent, []); byDay.get(z.sent).push(z); }
@@ -16032,17 +16097,27 @@ function copyLabel(plan) {
   const D = planDone(plan), n = new Set(D.fresh.map(z => CM.key(z.strain))).size;
   return !D.fresh.length ? 'Copy all for text' : D.fresh.length < D.all.length ? `Copy for text (${n} new)` : 'Copy for text';
 }
-// Copy for text marks the rows it took sent to Art today, on the plan
+// Copy for text marks the rows it took sent to Art today, on the plan or on the room's own zones
 async function markSent(V, plan, rows, key) {
-  const t = CM.todayLA(), took = new Set(rows);
+  const t = CM.todayLA(), took = new Set(rows), bad = error => alert("Copied, but it couldn't be marked sent to Art: " + error.message);
+  const shown = () => {
+    render();
+    const nb = document.querySelector(`[data-runact="copy"][data-key="${CSS.escape(key || '')}"]`);
+    if (nb) { const was = nb.textContent; nb.textContent = 'Copied'; setTimeout(() => { nb.textContent = was; }, 1800); }
+  };
+  if (plan.own) {
+    const { error } = await sb.rpc('cult_zones_sent', { p_room: V.room.id, p_rows: rows.map(z => ({ zone: z.zone, slot: z.slot, strain: z.strain, plants: +z.plants })) });
+    if (error) { bad(error); return; }
+    for (const z of S.zones) if (z.room_id === V.room.id && rows.some(x => x.zone === +z.zone && x.slot === (+z.slot || 1))) z.sent = t;   // kept if the re-read fails
+    await loadAll(true, ['zones']); shown();
+    return;
+  }
   const zones = plan.zones.map(z => ({ zone: +z.zone, slot: +z.slot || 1, strain: z.strain || null, lights: z.lights == null || z.lights === '' ? null : +z.lights,
     ...(planHas(z) ? { plants: +z.plants } : {}), ...(took.has(z) ? { sent: t } : z.sent ? { sent: z.sent } : {}) }));
   const { error } = await sb.rpc('cult_run_save', { p_room: V.room.id, p_run: { run_key: plan.run_key, zones } });
-  if (error) { alert("Copied, but it couldn't be marked sent to Art: " + error.message); return; }
+  if (error) { bad(error); return; }
   const e = S.runsBy[V.room.id]; if (e) e.plans = (e.plans || []).map(p => (p.run_key === plan.run_key ? { ...p, zones } : p));   // kept if the re-read fails
-  await loadRuns(V.room, true); render();
-  const nb = document.querySelector(`[data-runact="copy"][data-key="${CSS.escape(key || '')}"]`);
-  if (nb) { const was = nb.textContent; nb.textContent = 'Copied'; setTimeout(() => { nb.textContent = was; }, 1800); }
+  await loadRuns(V.room, true); shown();
 }
 async function copyOut(text, btn) {
   let ok = false;
@@ -17002,7 +17077,7 @@ function zoneRow(z) {
   return `<div class="row" data-pack="${esc(z.pack || '')}"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
     <input type="text" list="strain-list" value="${esc(z.name || '')}" data-ok="${esc(z.ok != null ? z.ok : z.name || '')}" data-shown="${esc(z.shown != null ? z.shown : z.name || '')}" data-orig="${esc(z.strain || '')}" aria-label="Strain" autocomplete="off">
     <input type="number" min="0" max="100" step="0.5" value="${z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
-    <input type="number" min="0" max="5000" step="1" value="${z.pp != null ? esc(z.pp) : z.planned != null ? esc(z.planned) : ''}" aria-label="Plants going in" data-zp>
+    <input type="number" min="0" max="5000" step="1" value="${z.pp != null ? esc(z.pp) : z.planned != null ? esc(z.planned) : ''}" placeholder="Total" aria-label="Plants going in" data-zp>
     <input class="pk" type="text" list="metrc-list" value="${esc(z.metrcAs || '')}" data-ok="${esc(z.metrcOk != null ? z.metrcOk : z.metrcAs || '')}" aria-label="In Metrc as" autocomplete="off" placeholder="same">
     <button class="btn ghost" type="button" data-del aria-label="Remove row">×</button></div>`;
 }
@@ -17136,8 +17211,9 @@ function wireZoneEditor(V) {
   });
   $('zed-cancel').addEventListener('click', () => { S.editZones = false; S.zedSeed = null; renderRoom(V.room); });
   $('zed-save').addEventListener('pointerdown', () => { pressing = true; refusedNow = false; });
-  $('zed-save').addEventListener('click', async () => {
+  const save = async asked => {
     const stop = refusedNow; pressing = refusedNow = false;
+    perGone(msg);
     if (stop) return;   // Save pressed straight from a strain box that refused its text: the reason stays on screen, nothing is saved
     const out = [], slots = {};
     for (const r of box.querySelectorAll('.row:not(.h)')) {
@@ -17156,13 +17232,18 @@ function wireZoneEditor(V) {
       out.push({ zone, slot: slots[zone], strain: same(si) ? si.dataset.orig : (si.value.trim() || null), lights, pack: r.dataset.pack || null,
         metrc: mi && mi.value.trim() ? mi.value.trim() : null, plan_plants: pp });
     }
+    if (!asked && !perOk(V, box, msg, perUsual(V, planZonesOf(V.room, V.C)), save)) return;
+    // a row keeps the day it was sent to Art while its strain and plants are the ones sent, as on the plan form
+    const was = V.zones.filter(z => z.sent && z.strain);
+    for (const z of out) { const i = was.findIndex(w => CM.key(w.strain) === CM.key(z.strain || '') && (w.plan_plants ?? null) === z.plan_plants); if (i >= 0) z.sent = was.splice(i, 1)[0].sent; }
     $('zed-save').disabled = true;
     const { error } = await sb.rpc('cult_zones_set', { p_room: V.room.id, p_zones: out });
     if (error) { $('zed-save').disabled = false; msg.textContent = "Couldn't save: " + error.message; return; }
     S.editZones = false; S.zedSeed = null;
     S.zones = S.zones.filter(z => z.room_id !== V.room.id).concat(out.map(({ metrc, ...z }) => ({ room_id: V.room.id, ...z, metrc_strain: metrc })));   // kept if the re-read fails
     await loadAll(true, ['zones']); render();   // the room object is new after a reload
-  });
+  };
+  $('zed-save').addEventListener('click', () => save());
 }
 
 /* ----- small cards (one at a time, only what was clicked) ----- */
@@ -21124,6 +21205,7 @@ async function startApp() {
   try { await loadAll(false); }
   catch (e) { $('gate').hidden = false; $('gate-loading').hidden = true; $('gate-signin').hidden = true; gateErr(e.message); return; }
   route();
+  verBack();
   roRangeLoad();
   hvMailLoad();
   tsLoad();
@@ -21302,6 +21384,85 @@ async function sessCheck() {
   else if (d.acc && S.me && S.me.acc && d.acc !== S.me.acc) { S.leaving = true; location.reload(); }   // an admin changed their facilities or permissions
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sessCheck(); });
+/* ----- a new version of the page (Gianni, 2026-12-28, "Fix all three": a tab left open kept the version it was opened with,
+   and that version's dates, until someone refreshed it). A minute after it opens, every 10 minutes in front, and on coming back
+   to it after 5 away, the page asks the site for itself; when its script or styles have changed it opens again by itself, once
+   nobody has touched it for 2 minutes (at once on coming back to it), never with a form, card or photo open, something typed, an
+   Undo up or a save on its way, and never twice in half an hour for one version ----- */
+const VER = { js: document.currentScript.textContent, css: $('page-css').textContent, every: 10 * 60e3, idle: 2 * 60e3, away: 5 * 60e3, again: 30 * 60e3,
+  at: Date.now() - 9 * 60e3, touched: Date.now(), left: 0, next: '', busy: false };
+// what the database client sends, its saves and sign-in renewals counted from sent to half a second after the answer: the page
+// never opens again on one (a renewal cut short signs the person out)
+let netN = 0;
+const netFetch = (u, o) => {
+  const m = String(o && o.method || 'GET').toUpperCase(), fn = (String(u && u.url || u).match(/\/rpc\/(\w+)/) || [])[1];
+  if (m === 'GET' || m === 'HEAD' || GV_READ.has(fn)) return fetch(u, o);
+  netN++;
+  return fetch(u, o).finally(() => setTimeout(() => { netN--; }, 500));
+};
+// nothing here that opening the page again would lose
+function verFree() {
+  const N = S.nt, some = o => Object.keys(o || {}).length > 0, bar = $('did');
+  if (S.leaving || netN || formOpen() || document.querySelector('dialog[open]') || EV || S.ts || (bar && !bar.hidden)) return false;   // S.ts: the Timesheet app has the page
+  if (some(ntTimers) || some(N.dirty) || some(N.saving) || Object.values(N.pend).some(p => p.creating || String(p.text || '').trim()) || N.mdirty || N.msaving || N.send) return false;
+  if ((S.check && S.ck.noteOpen) || S.ck.subNote || some(S.ck.draft) || S.qEdit || some(S.qDraft) || S.ph.view) return false;
+  if (S.people && (S.pp.res || S.pp.accOpen || (S.pp.form && (S.pp.form.name || S.pp.form.email)))) return false;   // res: a temporary password, shown once
+  if ((S.photos && S.ph.undo) || (S.strainsPg && S.gen.undo) || (S.trims && (S.tp.plants != null || S.tp.target != null || S.tp.strains))) return false;
+  if (S.schedule && [sched, otherSchedule].some(x => x.manual.length || some(x.delays) || some(x.pulls))) return false;   // a preview, not saved
+  // a box typed in and not saved (Notes' own boxes save themselves: above; a word in a search box is no work to lose)
+  return ![...document.querySelectorAll('input:not([type=checkbox]):not([type=radio]), textarea')].some(x => x.value !== x.defaultValue && x.offsetParent && !x.closest('.ntl, #nt-att, #nt-upd, [data-genf], #rv-search'));
+}
+const verCalm = () => Date.now() - VER.touched > VER.idle && verFree();
+// the site's page now: '' when it is this one, a new one's mark, or null with no answer or half a page
+async function verAsk() {
+  try {
+    const r = await fetch(location.pathname, { cache: 'no-cache' }), t = r.ok ? await r.text() : '';
+    if (!t.includes('id="topnav"') || !/<\/html>\s*$/.test(t)) return null;
+    if (t.includes(VER.js) && t.includes(VER.css)) return '';
+    let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+    return `${t.length}.${h}`;
+  } catch (e) { return null; }
+}
+async function verTick() {
+  if (VER.busy || S.leaving || (VER.next ? !verCalm() : document.hidden || Date.now() - VER.at < VER.every)) return;
+  VER.busy = true;
+  const v = await verAsk();   // asked again right before the page opens, so it never opens into a lost connection
+  VER.busy = false; VER.at = Date.now();
+  if (v == null) return;
+  VER.next = v;
+  if (v) verTry(20);
+}
+// opens it, or waits a few seconds for a save on its way; anything else in the way is looked at again on the next round
+function verTry(n) {
+  if (verCalm()) verOpen(VER.next);
+  else if (n && netN) setTimeout(verTry, 500, n - 1);
+}
+function verOpen(v) {
+  let was = null; try { was = JSON.parse(sessionStorage.getItem('cult.ver')); } catch (e) { /* none */ }
+  if (was && was.v === v && Date.now() - was.at < VER.again) { VER.next = ''; return; }   // opened again for this one and still not it: later
+  const hash = location.hash.replace(/&(?:nextrun|strains|metrc|upload|photo=\d+|zone=\d+)(?=&|$)/g, '');   // a link's form, card or photo doesn't open a second time
+  try { sessionStorage.setItem('cult.ver', JSON.stringify({ v, at: Date.now(), hash, y: Math.round(window.scrollY) })); } catch (e) { return; }
+  if (hash !== location.hash) history.replaceState(null, '', location.pathname + location.search + hash);
+  S.leaving = true; location.reload();
+}
+// opened again by itself: back to where it was scrolled, as its parts come in, until it is touched
+function verBack() {
+  let g = null; try { g = JSON.parse(sessionStorage.getItem('cult.ver')); } catch (e) { /* from the top */ }
+  if (!g || !g.y || g.hash !== location.hash || Date.now() - g.at > 30e3) return;
+  const t = VER.touched, end = Date.now() + 6e3, go = () => {
+    if (VER.touched !== t || Date.now() > end) return;
+    if (Math.abs(window.scrollY - g.y) > 2) window.scrollTo(0, g.y);
+    setTimeout(go, 200);
+  };
+  go();
+}
+for (const k of ['pointerdown', 'keydown', 'wheel', 'touchmove']) window.addEventListener(k, () => { VER.touched = Date.now(); }, { passive: true, capture: true });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { VER.left = Date.now(); return; }
+  if (Date.now() - VER.left > VER.away) VER.touched = VER.at = 0;
+  verTick();
+});
+setInterval(verTick, 30e3);
 $('signout').addEventListener('click', signOut);
 $('gate-out').addEventListener('click', signOut);
 // local preview only: on localhost, ?demo=<file>.json reads the rooms from that file beside the page, with no sign-in and no
@@ -21595,6 +21756,7 @@ function demoClient(D) {
       r.runoff_pct = CM.runoffPct(r); return { ok: true, changed: true }; },
     cult_task_mark: a => { T.cult_task_done = T.cult_task_done.filter(d => !(d.room_id === a.p_room && d.cycle === a.p_cycle && d.task_key === a.p_task));
       if (a.p_done) T.cult_task_done.push({ room_id: a.p_room, cycle: a.p_cycle, task_key: a.p_task, done_at: new Date().toISOString(), done_by: 'preview' }); return { ok: true }; },
+    cult_zones_sent: a => { let n = 0; for (const z of T.cult_zones) if (z.room_id === a.p_room && a.p_rows.some(x => x.zone === +z.zone && x.slot === (+z.slot || 1) && x.strain === z.strain && x.plants === z.plan_plants)) { z.sent = CM.todayLA(); n++; } return { ok: true, rows: n }; },
     cult_zones_set: a => { T.cult_zones = T.cult_zones.filter(z => z.room_id !== a.p_room).concat(a.p_zones.map(({ metrc, ...z }) => ({ room_id: a.p_room, ...z, metrc_strain: metrc || null }))); return { ok: true }; },
     cult_fixture_set: a => {
       const r = T.cult_rooms.find(x => x.id === a.p_room);
@@ -21691,7 +21853,7 @@ async function initGate() {
   // its own sign-in, apart from the other Wizard Trees apps on this address (Gianni, 2026-12-02: signing into the timesheet or
   // the pipeline app signed him out of this one, and back): they share one stored sign-in, and every sign-in clears it first,
   // which each app open on the address takes as a sign-out
-  sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'wt-cultivation-auth' } });
+  sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'wt-cultivation-auth' }, global: { fetch: netFetch } });
   gvGuard();
   sb.auth.onAuthStateChange((ev, session) => {
     if ((S.loadedAt || S.me?.evalOnly) && (ev === 'SIGNED_OUT' || (session?.user?.email && S.me?.email && session.user.email.toLowerCase() !== S.me.email.toLowerCase()))) {
