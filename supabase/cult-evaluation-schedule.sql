@@ -150,7 +150,7 @@ begin
         from ticks d where d.room_id=r.id),'[]'),
       'plans',coalesce((select jsonb_agg(jsonb_build_object(
         'run_key',case when p.run_key ~ '^f[0-9]{8}$' then p.run_key end,
-        'flip_on',p.flip_on,'cut_by',p.cut_by,'transplant_on',p.transplant_on) order by p.flip_on,p.run_key)
+        'flip_on',p.flip_on,'flip_at',p.flip_at,'cut_by',p.cut_by,'transplant_on',p.transplant_on) order by p.flip_on,p.run_key)
         from public.cult_runs p where p.room_id=r.id and p.deleted_at is null),'[]'),
       'crops',coalesce((select jsonb_agg(jsonb_build_object(
         'first',c.first_day,'last',c.last_day,'days',c.dates,

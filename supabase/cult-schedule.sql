@@ -54,6 +54,7 @@ begin
   if jsonb_typeof(p_changes) is distinct from 'array' or jsonb_array_length(p_changes) not between 1 and 250 then
     raise exception 'Expected a list of schedule changes';
   end if;
+  perform set_config('cult.schedule_save','1',true);   -- these dates are kept in cult_schedule_changes, not in cult_task_changes too
   -- Serialize with ordinary edits, including inserts where no row exists yet.
   lock table public.cult_rooms in share row exclusive mode;
   lock table public.cult_runs, public.cult_task_done in share row exclusive mode;
@@ -190,6 +191,7 @@ begin
   end loop;
   insert into public.cult_schedule_changes(rooms, changes, applied_by)
     values(changed, saved, public.cult_jwt_email()) returning id into batch;
+  perform set_config('cult.schedule_save','',true);
   return batch;
 end $$;
 
@@ -206,6 +208,7 @@ begin
   select * into batch from public.cult_schedule_changes where id = p_id and restored_at is null
     and rooms <@ public.cult_my_rooms() for update;
   if not found then raise exception 'Approval unavailable or already restored'; end if;
+  perform set_config('cult.schedule_save','1',true);
   for item in select value from jsonb_array_elements(batch.changes) loop
     rid := item->>'room'; k := item->>'key'; b := (item->>'to')::date;
     if item->>'kind' in ('cut','transplant') then
@@ -263,6 +266,7 @@ begin
     end if;
   end loop;
   update public.cult_schedule_changes set restored_at=now(), restored_by=public.cult_jwt_email() where id=p_id;
+  perform set_config('cult.schedule_save','',true);
   return p_id;
 end $$;
 

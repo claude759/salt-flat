@@ -781,6 +781,7 @@
   /* the simpler room page: the run's line, a day-a-column timeline, the map beside the strains, More */
   .tl-facts{font-size:13.5px;margin:0 0 10px;line-height:1.5}
   .tl-facts .lnk{all:unset;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  .tl-facts .due{color:var(--gx-root-t);font-weight:700}
   #now-next{margin-top:10px}
   .tl-in{position:relative}
   .tl-row{display:grid;grid-template-columns:84px auto;align-items:stretch}
@@ -995,6 +996,7 @@
   .ovx .nm.plain{cursor:default;text-decoration:none}
   .ovx .lt{margin-left:8px;font-size:11px;font-weight:500;color:var(--muted);white-space:nowrap}
   .ovx .pill{font-size:10.5px;font-weight:600;line-height:1.3;white-space:normal;margin-top:3px;border-radius:6px;padding:1px 6px;display:block;width:fit-content;max-width:100%;box-sizing:border-box}
+  .ovx button.pill{border:0;font-family:inherit;text-align:left;cursor:pointer} .ovx button.pill:hover{text-decoration:underline}
   .ovx .pill.fl,.ovx-h .hpill.fl{color:var(--gx-air-t);background:color-mix(in srgb,var(--gx-air) 13%,transparent)}
   .ovx .pill.due,.ovx-h .hpill.due{color:var(--gx-root-t);background:color-mix(in srgb,var(--gx-root) 15%,transparent)}
   .ovx .pill.ok{color:var(--gx-cyc-t);background:color-mix(in srgb,var(--gx-cyc) 15%,transparent)}
@@ -1189,6 +1191,9 @@
   .ovtl .ot-rm .ot-age{color:var(--muted);font-weight:500}
   .ovtl .ot-rm .hv{font-weight:600}
   .ovtl .ot-rm :is(.ot-flag,.due){color:var(--gx-root-t);font-weight:700}
+  .ovtl .ot-rm button.ot-flag{all:unset;grid-column:2/-1;justify-self:start;color:var(--gx-root-t);font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  .ovtl .ot-rm button.ot-flag:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .ovtl .ot-rm :is(.hv,.trim){position:relative} .ovtl .ot-rm .ap{position:absolute;right:100%;padding-right:2px;font-style:normal}   /* ≈ hangs left of the date, so the dates keep their column */
   .ovtl .ot-rm :is(.ot-empty,.ot-flag,.ot-work,.ot-state){grid-column:2/-1}
   @media(max-width:700px){
     .ovtl .ot-g{--ot-fw:70px;--ot-rw:200px;--ot-cols:66px 32px 52px 1fr}
@@ -2505,21 +2510,34 @@ const CM = (() => {
       harvested: gone('harvested'), destroyed: gone('destroyed') };
   }
 
-  // the room's current cycle. A flip typed in the app wins when it is within 3 weeks of Metrc's (the crew's day, often a
-  // day or two before the plants are moved in Metrc). Further off: before Metrc's it is from an earlier cycle; after it,
-  // it is the next cycle's flip, used once Metrc has nothing left in flower here. Meanwhile Metrc's day is used. With no
-  // crop in Metrc, a typed flip counts until two weeks past its harvest day. A harvested room stays "harvested" for three
-  // weeks (trim and the last tasks), then "empty".
-  function cycle(room, P, today) {
+  // a run plan's flip (a cult_runs row's flip_on) is the run's own once Metrc has the plants when it was entered as the room was
+  // loaded: at most a week before its day (one planned further ahead is only the plan), up to 3 weeks before the plants went in,
+  // or after them if it was entered since
+  const FLIP_AHEAD = 7;
+  const planEntered = (p, mf) => {
+    if (!p || p.deleted_at || !p.flip_at || !realDay(p.flip_on)) return false;
+    const at = todayLA(new Date(p.flip_at));
+    return diff(at, p.flip_on) <= FLIP_AHEAD && Math.abs(diff(p.flip_on, mf)) <= PLAN_WIN && (p.flip_on <= mf || at >= mf);
+  };
+  // the room's current cycle. A flip entered in the app wins over Metrc's day (the crew's day, often a day or two before the
+  // plants are moved in Metrc; Scott, 2026-12-28: "let's just have it entered in the app"): the room's own when it is within 3
+  // weeks of Metrc's, else the one on the run's plan (plans: the room's cult_runs rows, planEntered). The room's own further
+  // off: before Metrc's it is from an earlier cycle; after it, it is the next cycle's flip, used once Metrc has nothing left in
+  // flower here. With none entered, Metrc's day is used (source metrc: flipGuess, flipNeed). With no crop in Metrc, a typed
+  // flip counts until two weeks past its harvest day. A harvested room stays "harvested" for three weeks (trim and the last
+  // tasks), then "empty".
+  function cycle(room, P, today, plans) {
     const H = +room.harvest_day || 63;
     const typed = isDay(room.flip_date) ? room.flip_date : null;
     const mf = P.first;
     const notes = [];
     let flip = null, source = 'none';
-    if (typed && mf && Math.abs(diff(typed, mf)) <= 21) {
-      flip = typed; source = 'typed';
-      if (typed !== mf) notes.push({ k: 'metrc-day', text: `Metrc has the plants going into flower on ${P.cropDays.map(d => `${short(d.day)} (${d.plants})`).join(', ')}.` });
-    } else if (typed && (mf ? typed > mf && !P.total : diff(typed, today) <= H + 14)) {
+    const near = !!(typed && mf && Math.abs(diff(typed, mf)) <= 21), later = !near && !!typed && (mf ? typed > mf && !P.total : diff(typed, today) <= H + 14);
+    const plan = mf && !near && !later ? (plans || []).filter(p => planEntered(p, mf)).sort((a, b) => Math.abs(diff(a.flip_on, mf)) - Math.abs(diff(b.flip_on, mf)))[0] : null;
+    if (near || plan) {
+      flip = near ? typed : plan.flip_on; source = 'typed';
+      if (flip !== mf) notes.push({ k: 'metrc-day', text: `Metrc has the plants going into flower on ${P.cropDays.map(d => `${short(d.day)} (${d.plants})`).join(', ')}.` });
+    } else if (later) {
       flip = typed; source = 'typed';
     } else if (mf) {
       flip = mf; source = 'metrc';
@@ -4006,6 +4024,10 @@ const CM = (() => {
   // the day the run in the room was cut when the crew's HARVEST check-off beat Metrc (runs(): checked off while Metrc still
   // has the plants in flower, or up to a week before Metrc's harvest day), else null: the harvest every page shows
   const runCut = RN => { const h = RN && RN.cur && RN.cur.harvest; return h && (h.ticked || h.metrc) ? h.last || h.d : null; };
+  // no flip is entered for the run in flower, so its dates still rest on Metrc's day (flipGuess); that day, while the app asks
+  // for the flip (flipNeed: not while the room's own date is the next cycle's)
+  const flipGuess = (C, RN) => !!C && C.state === 'flower' && C.source === 'metrc' && !runCut(RN);
+  const flipNeed = (C, RN) => (flipGuess(C, RN) && !(C.typed && C.typed > C.flip) ? C.flip : null);
   const harvestChecks = (done, roomId) => (done || []).filter(x => x && x.room_id === roomId && x.status === 'done' && x.done_at
     && /^\d+\|HARVEST\b/i.test(String(x.task_key || '').trim())).map(x => todayLA(new Date(x.done_at)));
   function runs(o) {
@@ -7036,7 +7058,7 @@ const CM = (() => {
     return hold('The current run needs review.');
   }
 
-  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, harvestChecks, transplantChecks, usualOf, usualAuto, USUAL_MIN, USUAL_MAX, nextOfSeries, runCut, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
+  return { isDay, addDays, diff, todayLA, short, span, SCORE_CATS, scoreTotal, scoreNum, harvestChecks, transplantChecks, usualOf, usualAuto, USUAL_MIN, USUAL_MAX, nextOfSeries, runCut, flipGuess, flipNeed, wday, key, nice, strainOf, roomPlants, cycle, taskKey, tasks, taskHistory, runoffIssues, RO_RANGE, RO_BY, roKeep, roZone, roReplace, envRows, place, colors, tableZone, letter, tableNs, tableLights, fixtureTotal, fixtureLayout, fixtureSplit, fixtureRows, capacity, roomLights, comingUp, attention, runoffPct, latestRunoff, runoffDays, RUNOFF_FROM, mapModel, PALETTE, taskGroups,
     GL, glPlan, glPlanAt, glLights, glJudge, glLightOdd, glRun, glView, subMerge, subLog, glNum, glVal, glClock, glAttention, glSpark, glDay, glLast, glWeekDay, vegView, vegPlace, vegEditSay, glHrs, glEquip, glWeeks, glDays, glChart, LB, skey, ykey, history, estimate, trimWait, vegTask, noteShows, noteRolled, NOTES_CARRY, ROLL_FROM, notePaste, mergeLines, hkey, planState,
     addedWork, facilityWork, placeVeg, calDay, runs, runStages, ovLane, ovTaskSpan, crewDraft, crewDate, crewCheck, crewRoom, forecastThrough, crewDiff, crewChanges, crewBookings, crewChecks, crewConflicts, crewDelays, crewSuggest, crewPlan, crewPreview, crewOptimize, crewCapacity, crewClear, CREW_LIMIT, PULL_LIMIT, PULL_PREVIEW, planFlip, planDay, runKey, ROOT_DAYS, VEG_DAYS, vegIn, vegRounds, vegOverlaps, cutName, zonesLast, RAUL_FROM, MAIL_SAME, raulHv, harvestBefore, metrcCheck, FILL_DAYS, strainYields, yieldFor, roomUsual, density, projectTrim, roomTrims, planSplit, SITE_MIN, vegKey, vegSchedule, device,
     GEN_STATUS, GEN_STAGE, isCross, genIndex, genMatch, huntIndex, strainsNow, genFilter, huntMetrc, huntsUntracked, phenoCounts,
@@ -7135,11 +7157,17 @@ const READS = {
     return { data: out, error: null };
   },
 };
+// the flips on the rooms' run plans, for CM.cycle: read whenever the rooms are, so every page has the same dates (the plans
+// themselves are loadRuns', which keeps a room's here in step). A failed read keeps the last good copy and never stops the
+// page; null until the first
+S.flips = null;
+const flipsOf = id => (S.flips || []).filter(p => p.room_id === id);
+const readFlips = () => sb.from('cult_runs').select('room_id,run_key,flip_on,flip_at');
 const metaSig = meta => (meta || []).map(m => `${m.license}|${m.changed_at || ''}`).sort().join();
 async function loadAll(quiet, only, force) {
   const want = only || ['rooms', 'zones', 'codes', 'meta', 'done', 'oneoffs', 'dated', 'runoff'];
   const got = {};
-  const res = await Promise.all(want.map(k => READS[k]()));
+  const [res, flips] = await Promise.all([Promise.all(want.map(k => READS[k]())), want.includes('rooms') ? readFlips() : null]);
   want.forEach((k, i) => { got[k] = res[i]; });
   let bad = res.find(x => x.error);
   if (!bad && !only && (force || !S.plantsSig || metaSig(got.meta.data) !== S.plantsSig)) {
@@ -7155,6 +7183,7 @@ async function loadAll(quiet, only, force) {
   // the rooms switched on have pages; the Overview also lists the other rooms of their sites (Gianni, 2026-11-25: "Show
   // them now", of 25th Rooms 2 and 3)
   if (got.rooms) { const all = got.rooms.data || []; S.allRooms = all; S.rooms = all.filter(r => r.active !== false); S.ovAll = all.filter(r => S.rooms.some(x => x.site === r.site)); }
+  if (flips && !flips.error) S.flips = flips.data || [];
   if (got.zones) S.zones = got.zones.data || [];
   if (got.codes) { S.codeRows = got.codes.data || []; S.codes = Object.fromEntries(S.codeRows.map(x => [`${x.license}|${x.code}`, x])); }
   if (got.meta) {
@@ -7576,7 +7605,7 @@ function planZonesOf(room, C) {
 }
 function roomView(room, today) {
   const P = CM.roomPlants(room, S.plants, S.codes);
-  const C = CM.cycle(room, P, today);
+  const C = CM.cycle(room, P, today, flipsOf(room.id));
   const all = S.zones.filter(z => z.room_id === room.id), ZL = CM.zonesLast(all, P, C, hvMailDays(room.id));   // after a harvest: CM.zonesLast
   // in flower with no zones saved since the harvest before it: the run's plan holds its strains (Gianni, 2026-12-02: the new run
   // is entered on its plan), so they are the room's zones until Edit zones saves the room's own
@@ -8208,7 +8237,7 @@ function renderRooms() {
     // each with its plants and, where a zone holds it, the zone's lights; Metrc's strains on no zone too
     const tr = ovTrim(V, RN), rows = ovNowRows(V);
     h += `<div class="ov-c"><div class="ov-ch">${ovRoomBtn(room, room.name)}</div>`
-      + `<div class="ov-cd ${tr.st === 'done' ? 'dn' : 'up'}">${tr.d ? esc(CM.wday(tr.d)) : 'No trim day yet'}</div>`
+      + `<div class="ov-cd ${tr.st === 'done' ? 'dn' : 'up'}">${tr.d ? (guessed(V, RN).trim ? '≈ ' : '') + esc(CM.wday(tr.d)) : 'No trim day yet'}</div>`
       + (rows.length ? rows.map(z => `<div class="ov-cs"><i class="sw" style="background:${V.col[CM.key(z.name)] || 'var(--faint)'}"></i>${esc(z.name)}<span>${esc(ovPlantsWords(z))}</span></div>`).join('')
         : `<div class="ov-cs faint">${S.meta.length ? 'Nothing in flower in Metrc' : 'Metrc not read yet'}</div>`)
       + '</div>';
@@ -10925,11 +10954,17 @@ function metrcItems(x, today) {
   if (rest.length) out.push({ k: 'metrc', rk: `metrc:${x.V.C.flip || ''}:${CM.hkey(rest.map(mcRow).join('|'))}`, sk: `metrc:${x.V.C.flip || ''}:${rest.map(r => CM.key(r.name)).sort().join(',')}`, text: `Metrc doesn't match ${plan}${rest.length === 1 ? ` (${mcRow(rest[0])})` : `: ${rest.length} strains differ`}`, go: `room=${x.room.id}&metrc` });
   return out;
 }
+// the flip isn't entered for the run in flower (Alerts, and the room page's Needs attention): for whoever sets up rooms
+const flipItem = (V, RN) => {
+  const d = flipNeeded(V, RN);
+  return d ? [{ k: 'flip', since: d, text: `Flip date needed: Metrc has these plants in flower from ${CM.short(d)}` }] : [];
+};
 function alertItems(x, today, now) {
   const setup = setupMine(), nr = setup ? nextRunItem(x) : null, mc = setup ? metrcItems(x, today) : [], use = tasksInUse(x.room.site);
   const out = roomAttn(x.V, x.RN, today).filter(a => (use || a.k === 'runoff' || a.flush) && !(nr && a.k === 'empty') && appliesTo(a, setup));   // the next run's line says the room is empty; runoff follows its own use
   out.unshift(...mc);
   if (nr) out.unshift(nr);
+  if (setup) out.unshift(...flipItem(x.V, x.RN));
   const row = S.ovGl.rows && S.ovGl.rows[x.room.id], m = S.ovGl.meta;
   if (row && !vegAlerts()) {
     const GV = CM.glView(row, [], CM.envRows(x.room, x.V.C), now, x.V.C.state);
@@ -11044,6 +11079,7 @@ const arNo = a => AR_NO[a.k] || 'Not an issue';
 // under an alert: In progress and the kind's "not an issue", or who has it in progress (Undo); none for a harvest waiting on
 // its next run (its plan says), or for what has no key
 function arHTML(room, a, canWork) {
+  if (a.k === 'flip') return S.me && S.me.edit ? `<span class="al-acts"><button class="btn" type="button" data-flipask="${esc(room)}">Enter the date</button></span>` : '';
   if (!a.rk || a.k === 'next') return '';
   const r = arOf(room, a.rk), data = `data-ar-room="${esc(room)}" data-ar-key="${esc(a.rk)}" data-ar-text="${esc(a.text)}"`;
   const no = canWork ? `<button class="btn" type="button" data-ar="dismissed" data-ar-why="${esc(arNo(a))}" ${data}>${esc(arNo(a))}</button>` : '';
@@ -12117,13 +12153,13 @@ const ovxPill = (k, t) => `<span class="pill ${k}">${esc(t)}</span>`;
 const ovxShort = room => { const s = SITES.find(x => x.id === room.site), w = s ? `${s.name.split(' ')[0]} ` : ''; return w && room.name.startsWith(w) && room.name.length > w.length ? room.name.slice(w.length) : room.name; };
 const ovxDays = n => `${n} day${n === 1 ? '' : 's'}`;
 // a date cell: the day, and under it done, overdue, today, tomorrow or how far off
-function ovxDate(d, st, today) {
+function ovxDate(d, st, today, guess) {
   if (!d) return '<td class="c gx1 dash">–</td>';
   const n = CM.diff(today, d);
   const k = st === 'done' ? 'dn' : st === 'late' ? 'late' : n === 0 ? 'td' : n === 1 ? 'tm' : '';
   const sub = st === 'done' ? 'done' : st === 'late' ? 'overdue' : n === 0 ? 'today' : n === 1 ? 'tomorrow' : n < 0 ? `${ovxDays(-n)} ago` : `in ${ovxDays(n)}`;
   const [weekday, date] = CM.wday(d).split(' ');
-  return `<td class="c gx1 ${k}"><b><span class="weekday">${esc(weekday)} </span>${esc(date)}</b><small>${esc(sub)}</small></td>`;
+  return `<td class="c gx1 ${k}"${guess ? ' title="From Metrc\'s date"' : ''}><b><span class="weekday">${esc(weekday)} </span>${guess ? '≈ ' : ''}${esc(date)}</b><small>${esc(sub)}</small></td>`;
 }
 function ovxDay(C, today, ck) {
   if (ck) return `<td class="c gx1 gs"><b>Harvested</b><small>${esc(CM.short(ck))}</small></td>`;   // HARVEST checked off (CM.runCut)
@@ -12288,14 +12324,35 @@ document.addEventListener('click', e => {
   const room = S.rooms.find(r => r.id === b.dataset.fixtures);
   if (room) { e.stopPropagation(); editFixtures(room); }
 }, true);
-// the pill under a room's name: its week, plants and strains in flower (amber within 3 days of harvest); after a harvest its
-// run's state and the next flip; else when it flips, or Empty
+/* the flip is entered in the app, by the people who load the rooms (Scott, 2026-12-28, after Victoria's trimmers were scheduled
+   off Metrc's days, up to 10 days late: "let's just have it entered in the app"). Where none is entered for the run in flower the
+   page asks for it (flipAsk: a press opens the date box, for those who set up rooms), and every day that still rests on Metrc's
+   shows ≈ (guessed): its flip and harvest, and its trim, then too once Metrc has the harvest and nobody marked HARVEST complete;
+   never a day set by hand or one on the trim sheets. */
+const flipNeeded = (V, RN) => (S.flips && S.me && !S.me.evalOnly && S.rooms.some(r => r.id === V.room.id) ? CM.flipNeed(V.C, RN) : null);
+function flipAsk(V, RN, cls) {
+  if (!flipNeeded(V, RN)) return '';
+  return S.me.edit ? `<button type="button" class="${cls}" data-flipask="${esc(V.room.id)}">Flip date needed</button>` : `<span class="${cls}">Flip date needed</span>`;
+}
+function guessed(V, RN) {
+  const task = re => (V.T || []).find(t => t.src === 'cal' && re.test(String(t.text || '').trim())), hv = task(/^HARVEST\b/i), tr = task(/^TRIM\b/i);
+  const flip = CM.flipGuess(V.C, RN), cut = V.C.state === 'harvested' && !(hv && hv.status === 'done'), set = !!(hv && hv.pinned), sheet = !!(RN.cur && RN.cur.trim && RN.cur.trim.src === 'sheet');
+  return { flip, harvest: flip && !set, trim: (flip || cut) && !set && !sheet && !(tr && (tr.pinned || ['done', 'progress'].includes(tr.status))) };
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-flipask]');
+  if (!b || !S.me?.edit || S.me.evalOnly) return;
+  const room = S.rooms.find(r => r.id === b.dataset.flipask);
+  if (room) { e.stopPropagation(); flipPop(roomView(room, CM.todayLA()), b); }
+}, true);
+// the pill under a room's name: its week, plants and strains in flower (amber within 3 days of harvest), and the ask for a flip
+// not entered; after a harvest its run's state and the next flip; else when it flips, or Empty
 function ovxRoomPill(V, RN) {
   const { C, P } = V, ck = CM.runCut(RN);   // HARVEST checked off before Metrc has it: harvested
   if (C.state === 'flower' && !ck) {
     const plants = P.total ? `${num(P.total)} plants` : '', strains = P.strains.length ? `${P.strains.length} strain${P.strains.length === 1 ? '' : 's'}` : '';
-    if (C.daysLeft != null && C.daysLeft <= 3) return ovxPill('due', [C.daysLeft < 0 ? 'Harvest overdue' : C.daysLeft === 0 ? 'Harvest today' : `Harvest in ${ovxDays(C.daysLeft)}`, plants].filter(Boolean).join(' · '));
-    return ovxPill('fl', [`Week ${C.week}`, plants, strains].filter(Boolean).join(' · '));
+    if (C.daysLeft != null && C.daysLeft <= 3) return ovxPill('due', [C.daysLeft < 0 ? 'Harvest overdue' : C.daysLeft === 0 ? 'Harvest today' : `Harvest in ${ovxDays(C.daysLeft)}`, plants].filter(Boolean).join(' · ')) + flipAsk(V, RN, 'pill due');
+    return ovxPill('fl', [`Week ${C.week}`, plants, strains].filter(Boolean).join(' · ')) + flipAsk(V, RN, 'pill due');
   }
   const nx = RN.next[0];
   if (C.state === 'harvested' || ck) return ovxPill('ok', [RN.cur && RUN_STATE[RN.cur.state] || 'Harvested', nx && nx.flip ? `next flip ${CM.wday(nx.flip.d)}` : ''].filter(Boolean).join(' · '));
@@ -12419,7 +12476,7 @@ function ovRoomsHTML(groups, today) {
     let body = '', off = 0;
     const dues = [], hvs = [];
     for (const { room, V, RN, gv } of rooms) {
-      const C = V.C, nx = RN.next[0], tr = ovTrim(V, RN), nm = ovxShort(room), ck = CM.runCut(RN);
+      const C = V.C, nx = RN.next[0], tr = ovTrim(V, RN), nm = ovxShort(room), ck = CM.runCut(RN), gs = guessed(V, RN);
       const cut = nx && nx.cut ? { d: nx.cut.d, st: nx.cut.done ? 'done' : nx.cut.late ? 'late' : '' } : { d: null, st: '' };
       const hv = ck ? { d: ck, st: 'done' } : C.state === 'harvested' && C.lastHarvest ? { d: C.lastHarvest.day, st: 'done' } : C.flip ? { d: C.harvestDate, st: C.harvestDate < today ? 'late' : '' } : { d: null, st: '' };
       for (const [k, x, what] of [['cut', cut, 'clone cut'], ['hv', hv, 'harvest'], ['trim', tr, 'trim']]) {
@@ -12431,7 +12488,7 @@ function ovRoomsHTML(groups, today) {
       // a room switched on opens its page; one switched off is listed by name only
       const btn = S.rooms.some(r => r.id === room.id) ? `<button class="nm" type="button" data-room="${esc(room.id)}">${esc(nm)}</button>` : `<span class="nm plain">${esc(nm)}</span>`;
       body += `<tr><td class="rm">${btn}${roomLtHTML(room, V, today)}${ovxRoomPill(V, RN)}</td>`
-        + `${ovxDay(C, today, ck)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today)}${ovxDate(tr.d, tr.st, today)}`
+        + `${ovxDay(C, today, ck)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today, gs.flip)}${ovxDate(tr.d, tr.st, today, gs.trim)}`
         + sensors(room.id, room.name, gv, 'No sensor readings for this room') + '</tr>' + chart(room, room.id, gv);
     }
     // the site's Veg room (Metrc's clones, strains, moms and oldest batch in its pill; its own page on a press), then its dry
@@ -12586,7 +12643,7 @@ function scheduleInput(x, today, edits) {
   const forecastEdits = own.filter(e => e.forecast), real = own.filter(e => !e.forecast);
   if (!real.length) return forecastEdits.length ? { ...x, forecastEdits } : x;
   const { room, plans, done } = CM.crewDraft(x.room, S.runsBy[x.room.id]?.plans || [], x.done, real);
-  const C = CM.cycle(room, x.V.P, today);
+  const C = CM.cycle(room, x.V.P, today, plans);
   const V = { ...x.V, room, C, T: CM.tasks(room, C, done, today) };
   return { ...x, room, done, V, forecastEdits, RN: runsOf(V, today, plans) };
 }
@@ -13130,8 +13187,11 @@ function tkCal(was, now, keyOf) {
   for (const t of B) if (!A.some(x => keyOf(x) === keyOf(t))) out.push([say(t), 'Off', 'On it']);
   return out;
 }
+const tkSetup = c => c.tbl === 'cal' || c.tbl === 'run';   // a room's own calendar, usual days or flip, or its run plan's flip: for who sets up rooms
 function tkCalRows({ before: b, after: a }) {
   const rows = [];
+  if ('flip_date' in a) rows.push(['Flip date', tkDay(b.flip_date), tkDay(a.flip_date)]);
+  if ('flip_on' in a) rows.push(["Run plan's flip", tkDay(b.flip_on), tkDay(a.flip_on)]);
   if ('tasks' in a) rows.push(...tkCal(b.tasks, a.tasks, CM.taskKey));
   if ('veg_tasks' in a) rows.push(...tkCal(b.veg_tasks, a.veg_tasks, CM.vegKey).map(([k, p, q]) => [`Veg · ${k}`, p, q]));
   if ('harvest_day' in a) rows.push(['Flower days', b.harvest_day ?? 'none', a.harvest_day ?? 'none']);
@@ -13141,7 +13201,7 @@ function tkCalRows({ before: b, after: a }) {
 }
 function taskDiff(L) {
   const line = ([k, a, b]) => `<div class="sc-diff"><b>${esc(k)}</b><span>${esc(a)} → <strong>${esc(b)}</strong></span></div>`, c = L[0], day = f => f.due || f.day, f = c.after || c.before;
-  if (c.tbl === 'cal') return tkCalRows(c).map(line).join('');
+  if (tkSetup(c)) return tkCalRows(c).map(line).join('');
   if (c.what !== 'edit') return `<small>${esc(L.map(x => tkDay(day(x.after || x.before))).join(', '))}</small>`;
   const b = c.before, a = c.after, at = x => ntWhere(x), rows = [];
   for (const x of L) if (day(x.before) !== day(x.after)) rows.push(['Date', tkDay(day(x.before)), tkDay(day(x.after))]);
@@ -13168,9 +13228,9 @@ async function scheduleHistory() {
     const data = [...(h.data || []), ...[...packs.values()].map(L => ({ L, applied_at: L[0].at, applied_by: L[0].saved_by, restored_at: L[0].restored_at, restored_by: L[0].restored_by }))]
       .sort((a, b) => Date.parse(b.applied_at) - Date.parse(a.applied_at)).slice(0, 60);
     const mine = c => String(c.saved_by || '').toLowerCase() === String(S.me.email || '').toLowerCase();
-    const may = L => (L[0].tbl === 'cal' ? scheduleEditor() : canAdd() && (L[0].tbl === 'note' || !['add', 'back'].includes(L[0].what) || S.me.edit || mine(L[0])));
+    const may = L => (tkSetup(L[0]) ? scheduleEditor() : canAdd() && (L[0].tbl === 'note' || !['add', 'back'].includes(L[0].what) || S.me.edit || mine(L[0])));
     const calHead = c => { const R = tkCalRows(c); return R.length !== 1 ? `Calendar · ${R.length} changes` : `${R[0][1] === 'Off' ? 'Added every cycle' : R[0][2] === 'Off' ? 'Removed from calendar' : 'Changed'} · ${R[0][0]}`; };
-    const head = b => (b.L ? `${b.L[0].tbl === 'cal' ? calHead(b.L[0]) : `${TK_SAID[b.L[0].what]} · ${otxWords(b.L[0].after || b.L[0].before)}`} · ${tkPlace(b.L[0])}${b.L.length > 1 ? ` · ${b.L.length} dates` : ''}` : `${b.changes.length} date${b.changes.length === 1 ? '' : 's'}`);
+    const head = b => (b.L ? `${tkSetup(b.L[0]) ? calHead(b.L[0]) : `${TK_SAID[b.L[0].what]} · ${otxWords(b.L[0].after || b.L[0].before)}`} · ${tkPlace(b.L[0])}${b.L.length > 1 ? ` · ${b.L.length} dates` : ''}` : `${b.changes.length} date${b.changes.length === 1 ? '' : 's'}`);
     section.innerHTML = data.map((b,i) => `<button type="button" aria-expanded="${!i}" aria-controls="sc-batch-${i}">${stamp(b.applied_at)} · ${esc(head(b))}${b.restored_at ? ' · Restored' : ''}</button><div id="sc-batch-${i}"${i ? ' hidden' : ''}>
       <small>Saved by ${esc(whoName(b.applied_by))}</small>${b.L ? taskDiff(b.L) : scheduleDiff(b.changes)}
       ${b.restored_at ? `<small>Restored by ${esc(whoName(b.restored_by))} · ${stamp(b.restored_at)}</small>` :
@@ -13181,6 +13241,8 @@ async function scheduleHistory() {
       const err = await ntCall('cult_task_restore', { p_batch: data[+btn.dataset.restoreTask].L[0].batch });
       if (err) { btn.disabled = false; status.textContent = err; return; }
       S.alertK = null;
+      const c = data[+btn.dataset.restoreTask].L[0], ran = c.tbl === 'run' && S.rooms.find(r => r.id === c.room_id);
+      if (ran) await loadRuns(ran, true);
       dialog.close(); did('Change undone'); await tasksAgain();
     };
     for (const btn of section.querySelectorAll('[data-restore-schedule]')) btn.onclick = () => {
@@ -13521,8 +13583,8 @@ function otTw(t, bold) {
   otCx.font = `${bold ? 700 : 400} 11px ${otFont}`;
   return Math.ceil(otCx.measureText(t).width);
 }
-// Keep both dates on one run, even while a previous crop is still being trimmed.
-function otRoomDates(C, RN, flag) {
+// Keep both dates on one run, even while a previous crop is still being trimmed. g: guessed()'s marks, and ask, the flip it needs.
+function otRoomDates(C, RN, flag, g) {
   const r = RN.cur || RN.next[0];
   if (!r?.flip?.d) return '<small class="ot-empty">Empty</small>';
   const flowering = C.state === 'flower' && r === RN.cur && !(r.harvest && r.harvest.ticked);   // checked off: harvested
@@ -13532,15 +13594,16 @@ function otRoomDates(C, RN, flag) {
   const due = flowering && C.daysLeft != null && C.daysLeft <= 3;
   const harvest = h?.src === 'metrc' ? 'Harvested' : !due || C.daysLeft < 0 ? 'Harvest target'
     : C.daysLeft === 0 ? 'Harvest today' : 'Harvest in ' + ovxDays(C.daysLeft);
-  function date(cls, label, d) {
+  const m = g && r === RN.cur ? g : {};
+  function date(cls, label, d, guess) {
     if (!CM.isDay(d)) return `<span class="${cls}" title="${esc(label)} date unavailable">—</span>`;
-    return `<span class="${cls}" title="${esc(label + ' · ' + scheduleDay(d))}">${d.slice(5).replace('-', '/')}</span>`;
+    return `<span class="${cls}" title="${esc(label + ' · ' + scheduleDay(d) + (guess ? " · from Metrc's date" : ''))}">${guess ? '<i class="ap">≈</i>' : ''}${d.slice(5).replace('-', '/')}</span>`;
   }
   return `<span class="ot-age" title="${flowering ? 'Day ' + esc(C.day) : esc(state)}">${flowering ? esc(C.day) : '—'}</span>
-    ${date(due ? 'hv due' : 'hv', harvest, target)}
-    ${date('trim', r.trim?.src === 'sheet' ? 'Recorded trim start' : 'Trim start', r.trim?.a)}
+    ${date(due ? 'hv due' : 'hv', harvest, target, m.harvest)}
+    ${date('trim', r.trim?.src === 'sheet' ? 'Recorded trim start' : 'Trim start', r.trim?.a, m.trim)}
     ${flag ? `<small class="ot-flag" title="${esc(flag.title || flag.label)}">${esc(flag.label)}</small>` :
-      flowering ? '' : `<small class="ot-state">${esc(state)}</small>`}`;
+      m.ask ? m.ask : flowering ? '' : `<small class="ot-state">${esc(state)}</small>`}`;
 }
 // The top track shows flower, leaf pulls, harvest and cleaning. Reserve room below for drying and trim before placing captions.
 function otLaneHTML(L, W0, N, today) {
@@ -13724,7 +13787,7 @@ function ovTlHTML(groups, today, conflicts, ready, finish) {
       const nm = ovxShort(room), f = i ? '' : ' f';
       if (!i) rows += `<div class="ot-c ot-fac" style="grid-row:span ${g.rooms.length + (F.n ? 1 : 0)}" data-otfac="${esc(g.site.id)}" role="button" tabindex="0" aria-expanded="false"><span class="fn">${esc(g.site.short || g.site.name)}</span><small>${esc(g.site.sub || '')}</small></div>`;
       const btn = S.rooms.some(r => r.id === room.id) ? `<button class="nm" type="button" data-room="${esc(room.id)}">${esc(nm)}</button>` : `<span class="nm plain">${esc(nm)}</span>`;
-      rows += `<div class="ot-c ot-rm${f}"><div class="rl">${btn}${roomLtHTML(room, V, today)}</div>${otRoomDates(V.C, RN, L.harvestFlag)}<small class="ot-work"></small></div><div class="ot-ln${f}" data-otr="${esc(room.id)}">${otLaneHTML(L, W0, N, today)}${xs[i].h}</div>`;
+      rows += `<div class="ot-c ot-rm${f}"><div class="rl">${btn}${roomLtHTML(room, V, today)}</div>${otRoomDates(V.C, RN, L.harvestFlag, { ...guessed(V, RN), ask: flipAsk(V, RN, 'ot-flag') })}<small class="ot-work"></small></div><div class="ot-ln${f}" data-otr="${esc(room.id)}">${otLaneHTML(L, W0, N, today)}${xs[i].h}</div>`;
     });
     rows += F.row + '</div>';
   }
@@ -13957,7 +14020,7 @@ function scheduleField(x, key, today) {
   if (kind === 'trim' && (r.trim?.src === 'sheet' || r.trim?.done)) return locked('This trim is recorded on the trim sheet or marked done.');
   if (['harvest','flip'].includes(kind) && (r.harvest.src === 'metrc' || r.kind === 'past' || r.early?.length))
     return locked('This harvest is already on record. Its flower and harvest dates are fixed.');
-  if (!id || !from || from < today || (kind === 'plan' && from === today)) return locked('This stage has already started.');
+  if (!id || !from || from < today || (kind === 'plan' && from === today) || (kind === 'flip' && V.C.typed !== from)) return locked('This stage has already started.');
   let min = today, max = CM.addDays(today,400);
   if (kind === 'plan' || kind === 'flip') min = CM.addDays(today,1);
   if (kind === 'flip') {
@@ -14718,14 +14781,14 @@ async function loadRuns(room, force) {
   let r, b;
   try {
     [r, b] = await Promise.all([
-      sb.from('cult_runs').select('room_id,run_key,flip_on,cut_by,transplant_on,plants_per_light,zones,note,updated_at,updated_by').eq('room_id', room.id),
+      sb.from('cult_runs').select('room_id,run_key,flip_on,flip_at,cut_by,transplant_on,plants_per_light,zones,note,updated_at,updated_by').eq('room_id', room.id),
       room.metrc_location ? sb.from('cult_metrc_batches').select('license,location,flowering_day,batch,planted,flowering,harvested,destroyed').eq('license', room.license).eq('location', room.metrc_location) : Promise.resolve({ data: [] }),
     ]);
   } catch (x) { r = b = { error: { message: x.message || String(x) } }; }
   e.busy = false; done();
   // a table not there yet, or a read that failed: the last good copy of it stays, and the page says so on the runs.
   // Returns true when there is something new to draw (a read, or a failure to say).
-  if (!r.error) { e.plans = r.data || []; e.at = Date.now(); }
+  if (!r.error) { e.plans = r.data || []; e.at = Date.now(); if (S.flips) S.flips = S.flips.filter(p => p.room_id !== room.id).concat(e.plans); }
   if (!b.error) e.batches = b.data || [];
   if (r.error || b.error) { e.err = (r.error || b.error).message || 'no answer'; e.errAt = Date.now(); return true; }
   e.sig = sig; e.err = null;
@@ -14782,11 +14845,12 @@ function runLineHTML(V, RN, est, canEdit) {
   else if (C.state === 'upcoming') what = esc(`Flips ${CM.wday(C.flip)}, in ${-C.day + 1} day${-C.day + 1 === 1 ? '' : 's'}`);
   else if (C.state === 'harvested') what = `<span id="now-big">${esc(nowBig(C, RN))}</span>`;
   else what = 'Empty';
-  const flip = C.flip ? ` · flip ${esc(CM.wday(C.flip))}${C.source === 'typed' && C.metrcFirst && C.metrcFirst !== C.flip ? esc(` (as typed; Metrc ${CM.short(C.metrcFirst)})`) : C.source === 'metrc' ? " (Metrc's)" : ''}` : '';
-  const change = canEdit ? ` <button class="lnk" type="button" id="flip-edit">${C.flip ? 'Change' : 'Set the flip'}</button>` : '';
+  const need = !!flipNeeded(V, RN), ap = CM.flipGuess(C, RN) ? '≈ ' : '';
+  const flip = C.flip ? ` · flip ${ap}${esc(CM.wday(C.flip))}${C.source === 'typed' && C.metrcFirst && C.metrcFirst !== C.flip ? esc(` (as typed; Metrc ${CM.short(C.metrcFirst)})`) : C.source === 'metrc' ? " (Metrc's)" : ''}` : '';
+  const change = canEdit ? ` <button class="lnk${need ? ' due' : ''}" type="button" id="flip-edit">${need ? 'Flip date needed' : C.flip ? 'Change' : 'Set the flip'}</button>` : need ? ' <b class="due">Flip date needed</b>' : '';
   const got = C.state === 'harvested' && C.lastHarvest && CM.isDay(C.lastHarvest.day) ? C.lastHarvest.day : null;
   const hv = got ? (CM.runCut(RN) ? ` · Metrc has ${esc(CM.wday(got))}` : ` · harvested ${esc(CM.wday(got))} (Metrc)`) : tk ? ' · marked complete in the app, not in Metrc yet'
-    : C.flip ? ` · harvest ${esc(CM.wday(C.harvestDate))}, <span id="hv-est">${esc(hvTile(C, est))}</span>` : '';
+    : C.flip ? ` · harvest ${ap}${esc(CM.wday(C.harvestDate))}, <span id="hv-est">${esc(hvTile(C, est))}</span>` : '';
   return `<b id="now-k">${name}</b> · ${what}${flip}${change}${hv}`;
 }
 
@@ -14902,7 +14966,8 @@ function runCardHTML(V, RN, r, i, canEdit, canWork, today) {
   const day = (lab, x) => (x ? `<span>${esc(lab)} ${x.src === 'est' ? '≈ ' : ''}${esc(md(x.d))}</span>` : '');
   let h = `<div class="rn-card${r.kind === 'cur' ? ' now' : ''}" data-run="${esc(r.key || '')}"><div class="rn-ck">${esc(k)}</div><div class="rn-ch">${esc(`${room.name} · ${runName(r)}`)}</div>`;
   h += stageBarHTML(r, today);
-  h += `<div class="rn-sl">${day('cut', r.cut)}${day(r.kind === 'next' ? 'transplant' : 'veg', r.tr)}${day('flip', r.flip)}${r.harvest ? day('harvest', { d: r.harvest.d, src: r.harvest.src === 'metrc' ? 'metrc' : 'plan' }) : ''}${r.trim ? `<span>trim ${r.trim.src === 'est' ? '≈ ' : ''}${esc(md(r.trim.a))}</span>` : ''}</div>`;
+  const gs = r.kind === 'cur' && CM.flipGuess(C, RN) ? { src: 'est' } : {};   // no flip entered: worked out from Metrc's
+  h += `<div class="rn-sl">${day('cut', r.cut)}${day(r.kind === 'next' ? 'transplant' : 'veg', r.tr)}${day('flip', r.flip && { ...r.flip, ...gs })}${r.harvest ? day('harvest', { d: r.harvest.d, src: r.harvest.src === 'metrc' ? 'metrc' : 'plan', ...gs }) : ''}${r.trim ? `<span>trim ${r.trim.src === 'est' ? '≈ ' : ''}${esc(md(r.trim.a))}</span>` : ''}</div>`;
   h += `<div class="rn-st">${esc(`${RUN_STATE[r.state] || ''} · ${weeksOf(H)} flower${r.flip ? ` · flip ${md(r.flip.d)}` : ''}${r.kind === 'next' && r.flip && r.flip.src === 'plan' ? ' · set by hand' : r.kind === 'next' && r.flip && r.flip.src === 'key' ? " · the plan's day" : ''}`)}</div>`;
   if (r.kind === 'cur') {
     const ent = (r.entered || []).slice(0, 2).map(e => `${md(e.d)} (${num(e.n)})`).join(', ');
@@ -15022,7 +15087,7 @@ function planFormHTML(V, RN, r, today) {
     <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span>Plants</span><span></span></div>`;
   for (const z of rows) h += planRow(z);
   h += `</div><div class="ped-f">
-    <label>Flip <input type="date" id="ped-flip" value="${val(draft, 'flip', plan.flip_on)}"><small>${!r.flip ? 'needed: the day it flips' : r.kind === 'cur' ? `blank: Metrc's, ${esc(md(r.flip.d))}` : `blank: ${r.flip.src === 'lined' ? `lined up, ${esc(md(r.flip.d))}` : r.flip.src === 'key' ? `the plan's day, ${esc(md(r.flip.d))}` : 'lined up on the harvest'}`}</small></label>
+    <label>Flip <input type="date" id="ped-flip" value="${val(draft, 'flip', r.kind !== 'cur' ? plan.flip_on : V.C.source === 'typed' && V.C.flip)}"><small>${!r.flip ? 'needed: the day it flips' : r.kind === 'cur' ? `blank: ${V.C.metrcFirst ? `Metrc's, ${esc(md(V.C.metrcFirst))}` : 'not set'}` : `blank: ${r.flip.src === 'lined' ? `lined up, ${esc(md(r.flip.d))}` : r.flip.src === 'key' ? `the plan's day, ${esc(md(r.flip.d))}` : 'lined up on the harvest'}`}</small></label>
     <label>Cut by <input type="date" id="ped-cut" value="${val(draft, 'cut', plan.cut_by)}"><small>blank: ${r.cut && r.cut.src !== 'plan' ? esc(md(r.cut.d)) : 'the calendar'}</small></label>
     <label>Transplant <input type="date" id="ped-tr" value="${val(draft, 'tr', plan.transplant_on)}"><small>blank: ${esc(trBlank)}</small></label>
     <label>Plants per light <input type="number" id="ped-ppl" min="0.5" max="50" step="0.1" value="${val(draft, 'ppl', plan.plants_per_light)}" placeholder="${esc(num(ppl.v))}"><small>blank: ${esc(num(ppl.v))} (${esc(ppl.src)})</small></label>
@@ -15080,7 +15145,7 @@ function zonesBefore(V, RN, key) {
 }
 function wirePlanForm(V, RN) {
   const box = $('ped'); if (!box) return;
-  const key = box.dataset.key, r = RN.next.find(x => x.key === key) || RN.next[0];
+  const key = box.dataset.key, cur = RN.cur && RN.cur.plan && RN.cur.plan.run_key === key ? RN.cur : null, plan = cur ? cur.plan : (RN.next.find(x => x.key === key) || {}).plan || {};
   const msg = $('ped-msg'), list = strainChoices(V);
   let pressing = false, refusedNow = false;
   // a box still showing the strain it opened with keeps that strain's stored text (one that left the list too)
@@ -15153,12 +15218,19 @@ function wirePlanForm(V, RN) {
     if (pv != null && !(pv > 0 && pv <= 50)) { msg.textContent = 'Plants per light must be more than 0 and at most 50.'; return; }
     const runKey = key || (flip ? CM.runKey(flip) : null);
     if (!runKey) { msg.textContent = 'This run has no flip day yet: type one.'; $('ped-flip').focus(); return; }
+    // the run in the room: its flip is the room's own date (flipPop's), within 3 weeks of Metrc's; its plan's day goes only when the box is cleared
+    const mf = cur && V.P.total ? V.P.first : null, moved = cur && flip !== (V.C.source === 'typed' ? V.C.flip : null);
+    if (moved && flip && mf && Math.abs(CM.diff(mf, flip)) > 21) { msg.textContent = `Metrc has these plants in flower from ${CM.short(mf)}: pick a day within 3 weeks of it.`; $('ped-flip').focus(); return; }
     $('ped-save').disabled = true;
-    const p_run = { run_key: runKey, flip_on: flip, cut_by: cut, transplant_on: tr, plants_per_light: pv, zones, note: $('ped-note').value.trim() || null };
-    const { error } = await sb.rpc('cult_run_save', { p_room: V.room.id, p_run });
+    const planFlip = cur && flip ? plan.flip_on || null : flip;
+    // a day not changed isn't sent: it stays entered when it was (flip_at), so one planned weeks ahead is still only the plan
+    const p_run = { run_key: runKey, ...(planFlip !== (plan.flip_on || null) ? { flip_on: planFlip } : {}), cut_by: cut, transplant_on: tr, plants_per_light: pv, zones, note: $('ped-note').value.trim() || null };
+    let { error } = await sb.rpc('cult_run_save', { p_room: V.room.id, p_run });
+    if (!error && moved) ({ error } = await sb.rpc('cult_room_set', { p_room: V.room.id, p_set: { flip_date: flip } }));
     if (error) { $('ped-save').disabled = false; msg.textContent = "Couldn't save: " + error.message; return; }
-    S.planEdit = null; S.planSeed = null;
-    const e = S.runsBy[V.room.id]; if (e) e.plans = (e.plans || []).filter(x => x.run_key !== runKey).concat([{ room_id: V.room.id, ...p_run }]);   // kept if the re-read fails
+    S.planEdit = null; S.planSeed = null; S.alertK = null;
+    const e = S.runsBy[V.room.id]; if (e) e.plans = (e.plans || []).filter(x => x.run_key !== runKey).concat([{ room_id: V.room.id, ...plan, ...p_run }]);   // kept if the re-read fails
+    if (moved) await loadAll(true, ['rooms']);
     await loadRuns(V.room, true); render();
   });
 }
@@ -15491,7 +15563,7 @@ function attGo(i) {
     else if (p) p.scrollIntoView({ block: 'start', behavior: 'smooth' });
     return;
   }
-  if (a.k === 'empty') { const fe = $('flip-edit'); if (fe) { fe.scrollIntoView({ block: 'center' }); flipPop(roomView(room, today), fe); } return; }
+  if (a.k === 'empty' || a.k === 'flip') { const fe = $('flip-edit'); if (fe) { fe.scrollIntoView({ block: 'center' }); flipPop(roomView(room, today), fe); } return; }
   const where = S.attWhere.get(a.text);
   if (where) { openPanel(where); return; }
   // Growlink's: the live tiles at the top, and the tile the item names
@@ -16785,9 +16857,9 @@ function buildPrint(V, o, today) {
   const head = t => `<div class="ph"><div><b>${esc(room.name)}</b> · ${esc(site.name)} · ${esc(site.sub)} · Metrc ${esc(room.metrc_location || '-')}</div><div><b>${esc(t)}</b></div><div>Printed ${esc(CM.wday(today))}</div></div>`;
   let h = '';
   if (o.door) {
-    const trim = T.find(t => /^TRIM\b/i.test(String(t.text).trim()));
-    const dates = [['Flip', C.flip ? CM.wday(C.flip) : '-'], ['Day', C.state === 'flower' ? `${C.day} of ${C.H} · week ${C.week}` : C.state],
-      ['Harvest', C.flip ? CM.wday(C.harvestDate) : '-'], ['Trim', trim ? CM.wday(trim.date) : '-']];
+    const trim = T.find(t => /^TRIM\b/i.test(String(t.text).trim())), gs = guessed(V, runsOf(V, today)), ap = on => (on ? '≈ ' : '');
+    const dates = [['Flip', C.flip ? ap(gs.flip) + CM.wday(C.flip) : '-'], ['Day', C.state === 'flower' ? `${C.day} of ${C.H} · week ${C.week}` : C.state],
+      ['Harvest', C.flip ? ap(gs.flip) + CM.wday(C.harvestDate) : '-'], ['Trim', trim ? ap(gs.trim) + CM.wday(trim.date) : '-']];
     if (C.typed && C.flip && C.typed > C.flip) dates.push(['Next flip', CM.wday(C.typed)]);
     h += `<section class="pg">${head('Door sheet')}<div class="pdates">${dates.map(([a, b]) => `<span><small>${esc(a)}</small>${esc(b)}</span>`).join('')}</div>`;
     if (room.layout) h += `<div class="pmap">${mapSVG(V, { print: true })}</div>`;
@@ -17705,7 +17777,7 @@ function rvTimeline(box,rooms) {
   const today=CM.todayLA(), finish=CM.forecastThrough(today);
   const groups=SITES.filter(site=>S.me.evalScope.sites.includes(site.id)).map(site=>({
     site, rooms:rooms.filter(x=>x.room.site===site.id).map(({room,plants,plans,crops,done})=>{
-      const C=CM.cycle(room,plants,today), T=CM.tasks(room,C,done,today);
+      const C=CM.cycle(room,plants,today,plans), T=CM.tasks(room,C,done,today);
       const RN=CM.runs({room,C,T,today,plans,crops,cropsKnown:true,plantsNow:plants.total,cutDays:CM.harvestChecks(done,room.id),vegDone:CM.transplantChecks(done,room.id)});
       return CM.crewRoom({room,V:{C,T},RN,done,through:finish},today);
     })
@@ -19186,7 +19258,7 @@ function genTrimTiming(room, crop, crops, today) {
   const trim = t => t.src === 'cal' && /^TRIM\b/i.test(String(t.text || '').trim());
   let calendar = null;
   if (!crop.mainTab && !crop.double) {
-    const C = CM.cycle(room, CM.roomPlants(room, S.plants, S.codes), today);
+    const C = CM.cycle(room, CM.roomPlants(room, S.plants, S.codes), today, S.flips?.filter(p => p.room_id === room.id));
     if (C.state === 'harvested' && C.lastHarvest?.day === crop.last && C.flip <= (crop.first || crop.last)) {
       calendar = CM.tasks(room, C, S.done, today).find(trim);
     } else {
@@ -20893,14 +20965,16 @@ function roomAttList(V, RN, today) {
   S.attWhere = new Map(warns.map(w => [w[0], w[1]]));
   const att = roomAttn(V, RN, today, warns).filter(a => (use || a.k !== 'missed' || a.flush) && appliesTo(a, canEdit));
   if (setupMine()) att.unshift(...metrcItems({ room: V.room, V, RN }, today));
+  if (setupMine()) att.unshift(...flipItem(V, RN));
   return att;
 }
 // what Needs attention lists for a room, Growlink apart: tasks not marked complete, an empty room, tables over their
 // lights, the warnings, and a harvest the trim sheets don't have yet
 function roomAttn(V, RN, today, warns) {
   const nx = RN.next[0], HV = histOf(V.room, today);
-  // a next run planned with its own flip day: the room's next flip is set, whatever the typed flip says
-  const planned = nx && nx.flip && nx.flip.src !== 'lined' && nx.flip.d >= today;
+  // a next run planned with its own flip day: the room's next flip is set, whatever the typed flip says, and for a week past
+  // that day while Metrc doesn't show the plants yet
+  const planned = nx && nx.flip && nx.flip.src !== 'lined' && (nx.flip.d >= today || (nx.flip.src === 'plan' && CM.diff(nx.flip.d, today) <= 7));
   const W = warns || roomWarns(V, RN), wsk = new Map(W.map(w => [w[0], w[2]]));
   return CM.attention(V.C, V.T, today, CM.capacity(CM.fixtureLayout(V.room), V.placed), W.map(w => w[0]))
     .filter(x => !(planned && x.k === 'empty'))
@@ -20955,23 +21029,57 @@ function zonePop(V, n, ti, anchor) {
   if (slots.some(z => z.metrc && z.metrc.code)) h += `<p class="note">Metrc ${slots.filter(z => z.metrc && z.metrc.code).map(z => esc(z.metrc.code)).join(', ')}</p>`;
   showPop(h, anchor);
 }
+// the room's flip, by hand. A day more than 3 weeks after the plants in it went into flower is the next run's, so it goes on that
+// run's plan and this one keeps its own. Undo puts the date back; Schedule history keeps every change.
 function flipPop(V, anchor) {
-  const { C, P } = V;
-  let h = `<h4><span>Flip date</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
+  const { room, C, P } = V, today = CM.todayLA(), mf = P.total ? P.first : null, was = room.flip_date || null;
+  const without = C.typed && C.typed === C.flip ? CM.cycle({ ...room, flip_date: null }, P, today, flipsOf(room.id)) : null;   // what counts with the room's own date cleared
+  const clear = !without ? '' : !mf ? 'Clear the date' : without.source === 'typed' ? `Use the run plan's ${CM.short(without.flip)} instead` : "Use Metrc's date instead";
+  let h = `<h4><span>${esc(room.name)}: flip date</span><button class="btn ghost" type="button" data-close aria-label="Close">×</button></h4>
     <p class="note" style="margin-top:0">Metrc: ${P.dayList.length ? P.dayList.map(d => `${esc(CM.short(d.day))} (${d.plants})`).join(', ') : 'no flowering plants'}.</p>
-    <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="date" id="flip-in" value="${esc(C.typed || C.flip || '')}"><button class="btn primary" type="button" id="flip-save">Save</button></div>
-    ${C.typed ? '<button class="btn ghost" type="button" id="flip-clear" style="margin-top:6px;padding-left:0">Use Metrc\'s date instead</button>' : ''}
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="date" id="flip-in" aria-label="Flip date" value="${esc(C.source === 'typed' && C.flip || '')}"><button class="btn primary" type="button" id="flip-save">Save</button></div>
+    ${clear ? `<button class="btn ghost" type="button" id="flip-clear" style="margin-top:6px;padding-left:0">${esc(clear)}</button>` : ''}
     <div class="pickmsg" id="flip-msg"></div>`;
   showPop(h, anchor);
-  const save = async v => {
-    const { error } = await sb.rpc('cult_room_set', { p_room: V.room.id, p_set: { flip_date: v } });
-    if (error) { $('flip-msg').textContent = "Couldn't save: " + error.message; return; }
-    closePop();
-    const r = S.rooms.find(x => x.id === V.room.id); if (r) r.flip_date = v;   // kept if the re-read fails
-    await loadAll(true, ['rooms']); render();   // the room object is new after a reload
+  const say = t => { const m = $('flip-msg'); if (m) m.textContent = t; };
+  const put = async v => {   // the room's own date; words when it couldn't be saved
+    const { error } = await sb.rpc('cult_room_set', { p_room: room.id, p_set: { flip_date: v } });
+    if (error) return error.message;
+    const r = S.rooms.find(x => x.id === room.id); if (r) r.flip_date = v;   // kept if the re-read fails
+    S.alertK = null;
+    return '';
   };
-  $('flip-save').addEventListener('click', () => { const v = $('flip-in').value; if (!CM.isDay(v)) { $('flip-msg').textContent = 'Pick a date.'; return; } save(v); });
+  const save = async v => {
+    const off = v && mf ? CM.diff(mf, v) : 0;
+    if (off < -21) { say(`Metrc has these plants in flower from ${CM.short(mf)}: pick a day within 3 weeks of it.`); return; }
+    for (const b of $('pop').querySelectorAll('#flip-save,#flip-clear')) b.disabled = true;
+    const bad = off > 21 ? await nextFlipSet(room, v) : await put(v);
+    if (bad) { say("Couldn't save: " + bad); for (const b of $('pop').querySelectorAll('#flip-save,#flip-clear')) b.disabled = false; return; }
+    closePop();
+    if (off > 21) return;
+    await loadAll(true, ['rooms']); render();   // the room object is new after a reload
+    did(`${room.name}: ${v ? `flip ${CM.short(v)}` : 'flip date cleared'}`, () => put(was));
+  };
+  $('flip-save').addEventListener('click', () => { const v = $('flip-in').value; if (!CM.isDay(v)) { say('Pick a date.'); return; } save(v); });
   const c = $('flip-clear'); if (c) c.addEventListener('click', () => save(null));
+}
+// the next run's flip typed in the room's date box: on its plan (one is made if it has none); words when it couldn't be saved
+async function nextFlipSet(room, v) {
+  if (!(S.runsBy[room.id] || {}).at) await loadRuns(room, true);
+  const E = S.runsBy[room.id] || {};
+  if (!E.at) return "the room's runs can't be read. Try again in a minute.";
+  const V = roomView(room, CM.todayLA()), nx = runsOf(V, CM.todayLA()).next[0], key = nx && nx.key || CM.runKey(v), old = (E.plans || []).find(p => p.run_key === key);
+  const put = flip_on => sb.rpc('cult_run_save', { p_room: room.id, p_run: { run_key: key, flip_on } });
+  const { error } = await put(v);
+  if (error) return error.message;
+  S.alertK = null;
+  await loadRuns(room, true); render();
+  did(`${room.name}: next flip ${CM.short(v)}`, async () => {
+    const r = old ? await put(old.flip_on || null) : await sb.rpc('cult_run_delete', { p_room: room.id, p_key: key });
+    if (!r.error) await loadRuns(room, true);
+    return r.error ? r.error.message : '';
+  });
+  return '';
 }
 function codePop(V, code, anchor) {
   const list = strainChoices(V);
@@ -21277,6 +21385,7 @@ function demoClient(D) {
       if (!L.length) throw Error("That change isn't there, or it was already put back.");
       for (const c of L) { Object.assign(c, { restored_at: now, restored_by: PV });
         if (c.tbl === 'cal') { RPC.cult_room_set({ p_room: c.room_id, p_set: c.before }); continue; }
+        if (c.tbl === 'run') { RPC.cult_run_save({ p_room: c.room_id, p_run: c.before }); continue; }
         const t = (c.tbl === 'room' ? T.cult_room_tasks : T.cult_notes_tasks).find(x => x.id === c.task_id), was = tkF(c.tbl, t);
         if (c.what === 'add' || c.what === 'back') { t.deleted_at = 'now'; tkLog(batch, c.tbl, t, 'delete', was, null); }
         else if (c.what === 'delete') { t.deleted_at = null; tkLog(batch, c.tbl, t, 'back', null, was); }
@@ -21287,6 +21396,7 @@ function demoClient(D) {
       if (a.p_revision !== RPC.cult_schedule_revision()) throw Error('Schedule changed. Refresh and review again.');
       const b = { id: ++seq, applied_at: new Date().toISOString(), applied_by: PV, changes: a.p_changes,
         prior: structuredClone({ cult_rooms:T.cult_rooms, cult_runs:T.cult_runs, cult_task_done:T.cult_task_done }) };
+      const kept = T.cult_task_changes.slice();   // a date moved on the Schedule is in that page's own history
       for (const c of b.changes) {
         if (c.kind === 'flip') RPC.cult_room_set({p_room:c.room,p_set:{flip_date:c.to}});
         else if (c.kind === 'start' || c.kind === 'plan') RPC.cult_run_save({ p_room: c.room, p_run: { run_key: c.key, flip_on: c.to } });
@@ -21296,6 +21406,7 @@ function demoClient(D) {
           RPC.cult_task_set({ p_room: c.room, p_cycle: prior?.cycle || c.cycle, p_task: c.key, p_set: { moved_to: c.to } });
         }
       }
+      T.cult_task_changes = kept;
       b.revision = RPC.cult_schedule_revision();
       T.cult_schedule_changes.unshift(b);
       return b.id;
@@ -21494,7 +21605,7 @@ function demoClient(D) {
       return Object.assign(r, { fixture_counts:a.p_counts, updated_at:at });
     },
     cult_room_set: a => { const r = T.cult_rooms.find(x => x.id === a.p_room), was = {}, now = {};
-      for (const k of ['tasks', 'veg_tasks', 'harvest_day', 'turnover_days', 'usual']) if (k in a.p_set && JSON.stringify(r[k] ?? null) !== JSON.stringify(a.p_set[k] ?? null)) { was[k] = r[k] ?? null; now[k] = a.p_set[k]; }
+      for (const k of ['tasks', 'veg_tasks', 'harvest_day', 'turnover_days', 'usual', 'flip_date']) if (k in a.p_set && JSON.stringify(r[k] ?? null) !== JSON.stringify(a.p_set[k] ?? null)) { was[k] = r[k] ?? null; now[k] = a.p_set[k]; }
       Object.assign(r, a.p_set); if (Object.keys(now).length) tkLog(++bt, 'cal', r, 'edit', was, now); return r; },
     cult_checklist_open: a => { let l = T.cult_checklists.find(x => x.site === a.p_site && x.day === a.p_day && x.kind === a.p_kind);
       if (!l) { const t = T.cult_checklist_templates.find(x => x.kind === a.p_kind); T.cult_checklists.push(l = { id: ++seq, site: a.p_site, day: a.p_day, kind: a.p_kind, title: t.title, items: t.items, status: 'open', created_by: PV }); }
@@ -21546,7 +21657,9 @@ function demoClient(D) {
     cult_question_answer: a => { const q = T.cult_questions.find(x => x.id === a.p_id); Object.assign(q, { answer: a.p_answer || null, answered_by: a.p_answer ? PV : null, answered_at: a.p_answer ? new Date().toISOString() : null }); return { ok: true }; },
     cult_run_save: a => { let r = T.cult_runs.find(x => x.room_id === a.p_room && x.run_key === a.p_run.run_key && !x.deleted_at);
       if (!r) T.cult_runs.push(r = { room_id: a.p_room, run_key: a.p_run.run_key, flip_on: null, cut_by: null, transplant_on: null, plants_per_light: null, zones: [], note: null });
-      Object.assign(r, a.p_run, { updated_by: PV }); return r; },
+      const was = r.flip_on || null, now = new Date().toISOString();
+      Object.assign(r, a.p_run, { updated_by: PV, updated_at: now }, 'flip_on' in a.p_run ? { flip_at: a.p_run.flip_on ? now : null } : {});
+      tkLog(++bt, 'run', r, 'edit', { run_key: r.run_key, flip_on: was }, { run_key: r.run_key, flip_on: r.flip_on || null }); return r; },
     cult_run_delete: a => { const r = T.cult_runs.find(x => x.room_id === a.p_room && x.run_key === a.p_key && !x.deleted_at); if (r) r.deleted_at = 'now'; return r || null; },
     cult_strain_code_set: a => { T.cult_strain_codes = T.cult_strain_codes.filter(c => !(c.license === a.p_license && c.code === a.p_code))
       .concat({ license: a.p_license, code: a.p_code, name: a.p_name, source: 'confirmed' }); return { ok: true }; },

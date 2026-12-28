@@ -4,14 +4,14 @@
 -- changes so we can always restore to a previous point"). Applied from Gianni's Mac after cultivation.sql and cult-notes.sql
 -- (node ~/claude-sql/run-sql-ca.mjs supabase/cult-task-history.sql), never by the Pipeline deploy. Safe to run again.
 --
--- A row is one thing changed: a room's added task (tbl room), a facility's (note), or a room's own calendars and usual days
--- (cal). before and after hold its fields, not its status: checking off has its own Undo. What one save changed together (a
--- weekly task's rows) shares a batch. The runoff check's and the meeting notes job's rows are not people's, so not kept here.
+-- A row is one thing changed: a room's added task (tbl room), a facility's (note), a room's own calendars, usual days and flip
+-- date (cal), or a run plan's flip (run). before and after hold its fields, not its status: checking off has its own Undo.
+-- What one save changed together (a weekly task's rows) shares a batch. The runoff check's and the meeting notes job's rows are not people's, so not kept here.
 create table if not exists public.cult_task_changes (
   id          bigint generated always as identity primary key,
   batch       bigint not null,
-  tbl         text not null check (tbl in ('room', 'note', 'cal')),
-  task_id     bigint,                                             -- none for a room's calendar
+  tbl         text not null check (tbl in ('room', 'note', 'cal', 'run')),
+  task_id     bigint,                                             -- none for a room's calendar or a run
   site        text not null,
   room_id     text,
   what        text not null check (what in ('add', 'edit', 'delete', 'back')),   -- back: a deleted task put back
@@ -22,6 +22,8 @@ create table if not exists public.cult_task_changes (
   restored_at timestamptz,
   restored_by text
 );
+alter table public.cult_task_changes drop constraint if exists cult_task_changes_tbl_check;   -- run: 2026-12-28
+alter table public.cult_task_changes add constraint cult_task_changes_tbl_check check (tbl in ('room', 'note', 'cal', 'run'));
 create sequence if not exists public.cult_task_batch;   -- a save's number
 revoke all on sequence public.cult_task_batch from public, anon, authenticated;
 create index if not exists cult_task_changes_batch on public.cult_task_changes (batch);
@@ -50,7 +52,7 @@ returns void language plpgsql security definer set search_path = public as $$
 declare me text := public.cult_jwt_email(); l public.cult_task_changes;
 begin
   if p_before is not distinct from p_after then return; end if;
-  if p_what = 'edit' and p_tbl <> 'cal' then
+  if p_what = 'edit' and p_tbl not in ('cal', 'run') then
     select * into l from public.cult_task_changes c where c.tbl = p_tbl and c.task_id = p_id order by c.id desc limit 1;
     if l.id is not null and l.saved_by = me and l.restored_at is null and l.what in ('add', 'edit') and l.at > now() - interval '5 minutes'
        and not exists (select 1 from public.cult_task_changes o where o.batch = l.batch and o.id <> l.id) then
@@ -68,7 +70,7 @@ revoke all on function public.cult_task_log(bigint, text, bigint, text, text, te
 -- while nothing has changed it since (else nothing is put back). By whoever may make that change; it is a change of its own.
 create or replace function public.cult_task_restore(p_batch bigint) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare c public.cult_task_changes; t public.cult_room_tasks; x public.cult_notes_tasks; r public.cult_rooms;
+declare c public.cult_task_changes; t public.cult_room_tasks; x public.cult_notes_tasks; r public.cult_rooms; p public.cult_runs;
   me text := public.cult_jwt_email(); n int := 0; now_is jsonb; ids bigint[]; bt bigint;
 begin
   if not public.cult_can_work() then raise exception 'not allowed'; end if;
@@ -83,7 +85,16 @@ begin
       select * into r from public.cult_rooms where id = c.room_id for update;
       select jsonb_object_agg(k, to_jsonb(r)->k) into now_is from jsonb_object_keys(c.after) k;
       if r.id is null or now_is is distinct from c.after then raise exception 'It has changed again since. Nothing was put back.'; end if;
-      perform public.cult_room_set(c.room_id, (select jsonb_object_agg(k, case when v = 'null' then '[]' else v end) from jsonb_each(c.before) b(k, v)));   -- a calendar never filled in is an empty one
+      perform public.cult_room_set(c.room_id, (select jsonb_object_agg(k, case when v = 'null' and k <> 'flip_date' then '[]' else v end) from jsonb_each(c.before) b(k, v)));   -- a calendar never filled in is an empty one
+    elsif c.tbl = 'run' then
+      if not public.cult_can_edit() then raise exception 'Only someone who sets up rooms can put this back.'; end if;
+      select * into p from public.cult_runs where room_id = c.room_id and run_key = c.after->>'run_key' and deleted_at is null for update;
+      if p.run_key is null or p.flip_on is distinct from (c.after->>'flip_on')::date then raise exception 'It has changed again since. Nothing was put back.'; end if;
+      perform public.cult_run_save(c.room_id, c.before);
+      -- a plan left with nothing on it goes too, so the run is unplanned again
+      if c.before->>'flip_on' is null and p.cut_by is null and p.transplant_on is null and p.plants_per_light is null and p.note is null and p.zones = '[]' then
+        perform public.cult_run_delete(c.room_id, p.run_key);
+      end if;
     elsif c.tbl = 'room' then
       select * into t from public.cult_room_tasks where id = c.task_id for update;
       if t.id is null then raise exception 'That task is gone.'; end if;

@@ -210,7 +210,7 @@ create table if not exists public.cult_rooms (
   license         text not null,                 -- the cultivation license (CCL25-0000358 ...)
   metrc_location  text,                          -- Metrc's location name for this room (Room 1, Flower 1, A ...)
   harvest_day     int not null default 63 check (harvest_day between 30 and 120),   -- day of flower the room is cut
-  flip_date       date,                          -- typed in the app; null = Metrc's first flowering day of the plants in the room
+  flip_date       date,                          -- entered in the app; null or an older round's: the run plan's, else Metrc's first flowering day (CM.cycle)
   env             jsonb not null default '[]',   -- weekly targets [{week, temp, hum, vpd, co2, light}]
   tasks           jsonb not null default '[]',   -- the task calendar [{day, kind, text}], days counted from the flip (day 1)
   layout          jsonb,                         -- the room map traced from the premises/lighting diagram (feet)
@@ -919,8 +919,10 @@ begin
     updated_at = now(), updated_by = public.cult_jwt_email()
    where id = p_room returning * into r;
   if r.id is null then raise exception 'no such room'; end if;
-  -- what the schedules are worked out from is kept, to put back (cult_task_restore; a flower start has its own history)
-  select jsonb_object_agg(k, to_jsonb(o)->k), jsonb_object_agg(k, to_jsonb(r)->k) into b, a from unnest(array['tasks', 'veg_tasks', 'harvest_day', 'turnover_days', 'usual']) k
+  -- what the schedules are worked out from is kept, to put back (cult_task_restore). A flip moved on the Schedule is in that
+  -- page's own history (cult_schedule_changes), so it isn't kept here too
+  select jsonb_object_agg(k, to_jsonb(o)->k), jsonb_object_agg(k, to_jsonb(r)->k) into b, a from unnest(array['tasks', 'veg_tasks', 'harvest_day', 'turnover_days', 'usual']
+    || case when current_setting('cult.schedule_save', true) = '1' then '{}'::text[] else array['flip_date'] end) k
    where p_set ? k and to_jsonb(o)->k is distinct from to_jsonb(r)->k;
   if a is not null then perform public.cult_task_log(nextval('public.cult_task_batch'), 'cal', null, r.site, r.id, 'edit', b, a); end if;
   return to_jsonb(r) - 'layout';
@@ -1432,8 +1434,9 @@ grant execute on function public.cult_metrc_batches_save(text, jsonb, jsonb) to 
 
 -- The runs planned on the page, one row per run of a room. run_key: the page's name for the run ('f' and the flip day
 -- it had when first planned, 'f20270101'), kept when its dates move. flip_on null: the run flips on the harvest of the
--- run before it plus the room's turnover_days (the page works it out); a day here is a flip set by hand. cut_by and
--- transplant_on null: the room's calendar and usual gaps. zones: the plan's strains [{zone 1-20, slot 1-9, strain,
+-- run before it plus the room's turnover_days (the page works it out); a day here is a flip set by hand. flip_at: when that
+-- day was last entered, so the page can tell one entered as the room was loaded (it is the run's flip, CM.cycle) from one
+-- planned weeks ahead. cut_by and transplant_on null: the room's calendar and usual gaps. zones: the plan's strains [{zone 1-20, slot 1-9, strain,
 -- lights}]. Whoever can open the page reads them (cult_can_view()) and changes them (cult_can_edit()), only through
 -- cult_run_save() and cult_run_delete(). A deleted run stays in the table, marked deleted (Undo saves it again).
 create table if not exists public.cult_runs (
@@ -1460,6 +1463,8 @@ alter table public.cult_runs enable row level security;
 drop policy if exists cult_runs_select on public.cult_runs;
 create policy cult_runs_select on public.cult_runs for select to authenticated using (public.cult_can_view() and deleted_at is null and room_id = any((select public.cult_my_rooms())::text[]));
 revoke insert, update, delete on table public.cult_runs from anon, authenticated;   -- writes go through cult_run_save() and cult_run_delete()
+alter table public.cult_runs add column if not exists flip_at timestamptz;   -- 2026-12-28; a day entered before then: its plan's last save
+update public.cult_runs set flip_at = updated_at where flip_on is not null and flip_at is null and deleted_at is null;
 
 -- save one run of a room. p_run: {run_key, flip_on, cut_by, transplant_on, plants_per_light, zones, note}; only the keys
 -- present change (a new run, or a deleted one saved again, starts empty). Dates within about a year of today and in
@@ -1549,16 +1554,22 @@ begin
   if v_cut > v_tr then raise exception 'the transplant day is before the clone cut'; end if;
   if v_tr > v_flip then raise exception 'the flip is before the transplant day'; end if;
   if v_cut > v_flip then raise exception 'the flip is before the clone cut'; end if;
-  insert into public.cult_runs as r (room_id, run_key, flip_on, cut_by, transplant_on, plants_per_light, zones, note,
+  insert into public.cult_runs as r (room_id, run_key, flip_on, flip_at, cut_by, transplant_on, plants_per_light, zones, note,
                                      created_at, created_by, updated_at, updated_by)
-  values (p_room, k, v_flip, v_cut, v_tr, v_ppl, v_zones, v_note, now(), who, now(), who)
+  values (p_room, k, v_flip, case when v_flip is null then null when p_run ? 'flip_on' then now() else cur.flip_at end,
+          v_cut, v_tr, v_ppl, v_zones, v_note, now(), who, now(), who)
   on conflict (room_id, run_key) do update set
-    flip_on = excluded.flip_on, cut_by = excluded.cut_by, transplant_on = excluded.transplant_on,
+    flip_on = excluded.flip_on, flip_at = excluded.flip_at, cut_by = excluded.cut_by, transplant_on = excluded.transplant_on,
     plants_per_light = excluded.plants_per_light, zones = excluded.zones, note = excluded.note,
     created_at = case when r.deleted_at is null then r.created_at else excluded.created_at end,
     created_by = case when r.deleted_at is null then r.created_by else excluded.created_by end,
     updated_at = now(), updated_by = excluded.updated_by, deleted_at = null, deleted_by = null
   returning * into saved;
+  -- the run's flip is kept, to put back, as a room's is (cult_room_set)
+  if current_setting('cult.schedule_save', true) is distinct from '1' then
+    perform public.cult_task_log(nextval('public.cult_task_batch'), 'run', null, (select site from public.cult_rooms where id = p_room), p_room, 'edit',
+      jsonb_build_object('run_key', k, 'flip_on', case when not fresh then cur.flip_on end), jsonb_build_object('run_key', k, 'flip_on', saved.flip_on));
+  end if;
   return to_jsonb(saved) - 'deleted_at' - 'deleted_by';
 end $$;
 revoke all on function public.cult_run_save(text, jsonb) from public, anon;

@@ -2287,7 +2287,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
     const table = html.slice(html.indexOf('function ovRoomsHTML('), html.indexOf('/* ----- Schedule. Keep'));
     ok(/colspan="4"><i class="dot"><\/i>Next dates<\/th>/.test(table)
       && /Day of flower<\/th><th class="gx1">Clone cut<\/th><th class="gx1">Harvest<\/th><th class="gx1">Trim<\/th>/.test(table)
-      && table.includes('${ovxDay(C, today, ck)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today)}${ovxDate(tr.d, tr.st, today)}')
+      && table.includes('${ovxDay(C, today, ck)}${ovxDate(cut.d, cut.st, today)}${ovxDate(hv.d, hv.st, today, gs.flip)}${ovxDate(tr.d, tr.st, today, gs.trim)}')
       && table.includes('all = 1 + 4 + sCols') && (table.match(/\$\{dashes\}/g) || []).length === 2,
       'Next dates lines up with the room and sensor columns, including on veg, dry and chart rows');
     const { ovxDay, ovxDate } = new Function('CM', 'esc', html.slice(html.indexOf('const ovxDays ='), html.indexOf("// a room's lights beside its name")) + '\nreturn { ovxDay, ovxDate };')(CM, String);
@@ -3179,7 +3179,7 @@ ok(!/Live readings from Growlink are not connected yet/.test(html), 'the not-con
   ok(/const formOpen = \(\) => !!\(S\.editZones \|\| S\.arrange \|\| roTyped\(\) \|\| S\.editNotes \|\| S\.planEdit \|\|/.test(html), 'an open plan form holds the poll and the resize redraw');
   ok(/S\.planEdit = null; S\.planSeed = null; S\.mapRun = 'now';/.test(html), 'a plan form and the map\'s planned view are per visit');
   ok(!/READS = \{[\s\S]*?cult_runs[\s\S]*?\};/.test(html.match(/const READS = \{[\s\S]*?\n\};/)[0]) && /async function loadRuns\(room, force\)/.test(html), "the runs are read apart from loadAll: the page works while they can't be read");
-  ok(/sb\.from\('cult_runs'\)\.select\('room_id,run_key,flip_on,cut_by,transplant_on,plants_per_light,zones,note,updated_at,updated_by'\)\.eq\('room_id', room\.id\)/.test(html)
+  ok(/sb\.from\('cult_runs'\)\.select\('room_id,run_key,flip_on,flip_at,cut_by,transplant_on,plants_per_light,zones,note,updated_at,updated_by'\)\.eq\('room_id', room\.id\)/.test(html)
     && /sb\.from\('cult_metrc_batches'\)\.select\('license,location,flowering_day,batch,planted,flowering,harvested,destroyed'\)\.eq\('license', room\.license\)\.eq\('location', room\.metrc_location\)/.test(html), "one room's runs and batches, named columns only");
   ok(/harvest_day,turnover_days,usual,flip_date/.test(html), 'the rooms read their turnover days and their own usual days');
   ok(/list="plan-strains"/.test(html) && /pickFrom\(list, t\)/.test((html.match(/function wirePlanForm[\s\S]*?\n\}/) || [''])[0]), "the plan's strain boxes are typable and take only a strain on the list");
@@ -4766,11 +4766,127 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
     && /revoke all on function public\.cult_task_restore\(bigint\) from public, anon;\ngrant execute on function public\.cult_task_restore\(bigint\) to authenticated;/.test(th), 'only the server writes it');
   const rs = th.slice(th.indexOf('function public.cult_task_restore('));
   ok(/if not public\.cult_can_work\(\) then raise exception 'not allowed'/.test(rs) && /if not public\.cult_can_edit\(\) then raise exception 'Only someone who sets up rooms/.test(rs) && /if not \(public\.cult_can_edit\(\) or t\.created_by = me\)/.test(rs)
-    && (rs.match(/It has changed again since\. Nothing was put back\./g) || []).length === 3, 'put back by whoever may change it, and only while nothing has changed it since');
+    && (rs.match(/It has changed again since\. Nothing was put back\./g) || []).length === 4, 'put back by whoever may change it, and only while nothing has changed it since');
   for (const [src, fn, sig] of [[sql, 'cult_room_task_add', 'text, date, text, text, boolean, int, date'], [nt, 'cult_note_add', 'text, date, text, text, text, text[], boolean, text, text, double precision, boolean, int, date']])
     ok(src.includes(`revoke all on function public.${fn}(${sig}) from public, anon;\ngrant execute on function public.${fn}(${sig}) to authenticated;`) && /or n >= 60;/.test(src) && /p_every not between 1 and 12/.test(src), `${fn}: once or weekly, 60 dates at most, for signed-in people`);
   ok(/public\.cult_task_log\(bt, 'room', x\.id, st, x\.room_id, 'delete'/.test(sql) && /public\.cult_task_log\(bt, 'note', o\.id, o\.site, o\.room_id, 'delete'/.test(nt) && /'cal', null, r\.site, r\.id, 'edit', b, a\)/.test(sql), 'a deleted task and a changed calendar are kept');
   ok(/and not t\.dated   -- added ahead/.test(nt), 'a task added ahead for a day does not stop the meeting notes for it');
+}
+
+// ===== the flip is entered in the app (Scott, 2026-12-28): a run plan's counts too, the app asks for one that is missing, and dates still on Metrc's day show ≈ =====
+{
+  const is = (a, b, msg) => { assert.deepEqual(a, b, msg); n++; };
+  const r0 = { ...room, flip_date: null }, at = (d, h = 20) => `${d}T${String(h).padStart(2, '0')}:00:00Z`;   // 20:00Z: noon in LA
+  const plan = (flip_on, flip_at, more) => ({ room_id: 'S3', run_key: 'f' + String(flip_on || '2026-10-12').replace(/-/g, ''), flip_on, flip_at, ...more });
+  const cyc = (plans, r = r0, p = P, t = today) => { const c = CM.cycle(r, p, t, plans); return `${c.flip} ${c.source}`; };
+  const metrc = '2026-10-16 metrc';
+  is(cyc([plan('2026-10-14', at('2026-10-13'))]), '2026-10-14 typed', "a run plan's flip entered as the room was loaded is the run's flip, not Metrc's day");
+  is(cyc([plan('2026-10-14', at('2026-10-07'))]), '2026-10-14 typed', 'entered a week ahead of its day still counts');
+  is(cyc([plan('2026-10-14', at('2026-10-06'))]), metrc, 'one planned further ahead is only the plan');
+  is(cyc([plan('2026-10-14', at('2026-11-20'))]), '2026-10-14 typed', 'one entered after the day counts');
+  is(cyc([plan('2026-10-18', at('2026-10-15'))]), metrc, "a day after Metrc's, entered before Metrc had the plants, is only the plan");
+  is(cyc([plan('2026-10-18', at('2026-10-17'))]), '2026-10-18 typed', '... and is the flip when it was entered since');
+  is(cyc([plan('2026-09-24', at('2026-09-24')), plan('2026-11-07', at('2026-11-07'))]), metrc, "a flip over 3 weeks from Metrc's is another run's");
+  is(cyc([plan('2026-10-14', at('2026-10-13'), { deleted_at: at('2026-10-14') })]), metrc, 'a deleted plan counts for nothing');
+  is(cyc([plan(null, null), plan('2026-10-14', null)]), metrc, 'nor a plan with no flip day, or no day it was entered');
+  is(cyc([plan('2026-10-05', at('2026-10-05')), plan('2026-10-15', at('2026-10-15'))]), '2026-10-15 typed', "the plan nearest Metrc's day is the run's");
+  is(cyc([plan('2026-10-15', at('2026-10-15'))], room), '2026-10-14 typed', "the room's own date comes first");
+  is(cyc([plan('2026-10-14', at('2026-10-13'))], { ...room, flip_date: '2026-08-01' }), '2026-10-14 typed', "an earlier round's date in the room gives way to the plan's");
+  is(cyc([plan('2026-11-20', at('2026-11-20'))], r0, empty), 'null none', 'a plan never starts a round before Metrc has its plants');
+  is(cyc(undefined), metrc, 'with no flip entered, Metrc has the day');
+  // LA days: 6 AM UTC on 10/7 is still 10/6 there
+  is(cyc([plan('2026-10-14', at('2026-10-07', 6))]), metrc, 'the day it was entered is the LA day');
+
+  // the ask, and what still rests on Metrc's day
+  const Cm = CM.cycle(r0, P, today), Ct = CM.cycle(room, P, today), open = { cur: { harvest: { d: Cm.harvestDate, src: 'plan' } } }, cut = { cur: { harvest: { d: '2026-12-06', last: '2026-12-06', ticked: true } } };
+  is([CM.flipNeed(Cm, open), CM.flipNeed(Ct, open), CM.flipNeed(Cm, cut), CM.flipNeed({ ...Cm, typed: '2026-12-20' }, open), CM.flipNeed({ ...Cm, state: 'harvested' }, open), CM.flipNeed(null, null)], ['2026-10-16', null, null, null, null, null],
+    "the app asks for the flip only for a run in flower on Metrc's day, not cut yet, with no later flip in the room");
+  is([CM.flipGuess({ ...Cm, typed: '2026-12-20' }, open), CM.flipGuess(Ct, open)], [true, false], "its dates are Metrc's either way");
+  const pageOf = (S, names) => new Function('CM', 'S', 'esc', 'document', html.slice(html.indexOf('const flipNeeded ='), html.indexOf("document.addEventListener('click', e => {\n  const b = e.target.closest('[data-flipask]');")) + `\nreturn { ${names} };`)(CM, S, String, null);
+  const Sx = { flips: [], me: { edit: true }, rooms: [{ id: 'S3' }] }, V = { room: { id: 'S3' }, C: Cm, T: CM.tasks(r0, Cm, [], today) };
+  const { flipNeeded, flipAsk, guessed } = pageOf(Sx, 'flipNeeded, flipAsk, guessed');
+  ok(/^<button type="button" class="pill due" data-flipask="S3">Flip date needed<\/button>$/.test(flipAsk(V, open, 'pill due')), 'the ask is a button for those who set up rooms');
+  Sx.me = { work: true }; is(flipAsk(V, open, 'pill due'), '<span class="pill due">Flip date needed</span>', '... and words for everyone else');
+  Sx.me = { edit: true, evalOnly: true }; is(flipNeeded(V, open), null, 'never for someone who only sees evaluations');
+  Sx.me = { edit: true }; Sx.flips = null; is(flipNeeded(V, open), null, "not before the plans' flips are read");
+  Sx.flips = []; Sx.rooms = []; is(flipNeeded(V, open), null, 'nor for a room outside those shown'); Sx.rooms = [{ id: 'S3' }];
+  is(guessed(V, open), { flip: true, harvest: true, trim: true }, "flip, harvest and trim all rest on Metrc's day");
+  is(guessed({ ...V, C: Ct }, open), { flip: false, harvest: false, trim: false }, '... and none once the flip is entered');
+  const Tset = (re, more) => V.T.map(t => (re.test(t.text) ? { ...t, ...more } : t));
+  is(guessed({ ...V, T: Tset(/^TRIM/, { pinned: true }) }, open).trim, false, 'a trim set by hand is not marked');
+  is([guessed({ ...V, T: Tset(/^HARVEST/, { pinned: true }) }, open)], [{ flip: true, harvest: false, trim: false }], 'nor a harvest set by hand, or the trim that follows it');
+  is(guessed(V, { cur: { ...open.cur, trim: { src: 'sheet' } } }).trim, false, 'nor a trim on the trim sheets');
+  const Ch = { ...Ct, state: 'harvested' }, met = { cur: { harvest: { d: '2026-12-09', last: '2026-12-09', src: 'metrc' } } };
+  is([guessed({ ...V, C: Ch }, met).trim, guessed({ ...V, C: Ch, T: Tset(/^HARVEST/, { status: 'done' }) }, met).trim], [true, false], "a trim counted from Metrc's harvest is marked until HARVEST is marked complete");
+
+  // drawn: the Overview's dates and the Cult Schedule's room cell
+  const { ovxDate } = new Function('CM', 'esc', html.slice(html.indexOf('const ovxDays ='), html.indexOf("// a room's lights beside its name")) + '\nreturn { ovxDate };')(CM, String);
+  ok(ovxDate('2026-12-20', '', '2026-12-14', true).includes('</span>≈ 12/20</b>') && !ovxDate('2026-12-20', '', '2026-12-14', false).includes('≈'), "the Overview marks a date on Metrc's day with ≈");
+  const sui = html.slice(html.indexOf('function otRoomDates('), html.indexOf('function otLaneHTML('));
+  const cell = new Function('CM', 'RUN_STATE', 'esc', 'scheduleDay', 'ovxDays', sui + 'return otRoomDates;')(CM, {}, String, String, k => k + ' days'), see = s => s.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' ');
+  const Cs = { state: 'flower', day: 5, harvestDate: '2027-02-04', daysLeft: 51 }, cur = { kind: 'cur', flip: { d: '2026-12-11' }, harvest: { d: '2027-02-04' }, trim: { a: '2027-02-14', z: '2027-02-16' } }, nxt = { kind: 'next', flip: { d: '2027-02-06' }, harvest: { d: '2027-04-02' }, trim: { a: '2027-04-12', z: '2027-04-13' } };
+  is(see(cell(Cs, { cur, next: [] }, null, { harvest: true, trim: true, ask: '<b>Flip date needed</b>' })), '5 ≈ 02/04 ≈ 02/14 Flip date needed', 'the Cult Schedule marks them too, with the ask under them');
+  is(see(cell(Cs, { cur, next: [] }, null, { harvest: false, trim: false, ask: '' })), '5 02/04 02/14', '... and nothing when the flip is entered');
+  ok(!see(cell({ state: 'empty' }, { next: [nxt] }, null, { harvest: true, trim: true, ask: 'x' })).includes('≈'), "a planned run's dates are the plan's, never marked");
+
+  // every page works a room out with its plans, read whenever the rooms are
+  ok(html.includes('const C = CM.cycle(room, P, today, flipsOf(room.id));') && html.includes('const C = CM.cycle(room, x.V.P, today, plans);') && html.includes('const C=CM.cycle(room,plants,today,plans)')
+    && html.includes('const C = CM.cycle(room, CM.roomPlants(room, S.plants, S.codes), today, S.flips?.filter(p => p.room_id === room.id));') && (html.match(/CM\.cycle\(/g) || []).length === 5,
+    "every page works a room's flip out with its plans, so they never disagree (the fifth is the date box's, without the room's own date)");
+  ok(/want\.includes\('rooms'\) \? readFlips\(\) : null\]\);/.test(html) && /if \(flips && !flips\.error\) S\.flips = flips\.data \|\| \[\];/.test(html) && /const readFlips = \(\) => sb\.from\('cult_runs'\)\.select\('room_id,run_key,flip_on,flip_at'\);/.test(html)
+    && /if \(S\.flips\) S\.flips = S\.flips\.filter\(p => p\.room_id !== room\.id\)\.concat\(e\.plans\);/.test(html), "the plans' flips are read with the rooms, a failed read keeps the last copy, and a room's plans read again keep them in step");
+
+  // the date box: what is saved, refused and put back
+  const boxSrc = html.slice(html.indexOf('function flipPop(V, anchor) {'), html.indexOf('function codePop(V, code, anchor) {'));
+  const open1 = (rm, plans, p = P, fail) => {
+    const sent = [], els = {}, said = [], el = id => (els[id] ||= { value: '', textContent: '', on: {}, addEventListener(k, f) { this.on[k] = f; }, querySelectorAll: () => [] });
+    rm = { ...rm };
+    const S = { rooms: [rm], runsBy: { S3: { at: 1, plans } }, flips: plans };
+    let shown = '';
+    const V = { room: rm, P: p, C: CM.cycle(rm, p, today, plans) };
+    const M = { ...CM, todayLA: () => today };
+    new Function('CM', 'S', 'sb', '$', 'esc', 'showPop', 'closePop', 'loadAll', 'loadRuns', 'render', 'did', 'flipsOf', 'roomView', 'runsOf', boxSrc + '\nreturn flipPop;')(M, S, { rpc: async (f, a) => { sent.push([f, a]); return { error: fail ? { message: fail } : null }; } }, id => (id === 'flip-clear' && !shown.includes('id="flip-clear"') ? null : el(id)),
+      String, h => { shown = h; el('flip-in').value = (h.match(/id="flip-in"[^>]*value="([^"]*)"/) || [])[1]; }, () => {}, async () => {}, async () => {}, () => {}, (w, u) => said.push([w, u]), () => plans, () => V, () => ({ next: [{ key: 'f20261210' }] }))(V, {});
+    return { sent, said, S, el, shown: () => shown, save: async v => { if (v !== undefined) el('flip-in').value = v; await el('flip-save').on.click(); await new Promise(r => setTimeout(r, 0)); }, clear: async () => { await el('flip-clear').on.click(); await new Promise(r => setTimeout(r, 0)); } };
+  };
+  const nm = { ...room, name: '23rd Room 3' };
+  let b = open1({ ...nm, flip_date: null }, []);
+  ok(b.el('flip-in').value === '' && !b.shown().includes('flip-clear') && b.shown().includes('10/16 (200)'), "with no flip entered the box is empty: Metrc's day is shown, not filled in");
+  await b.save(); is([b.sent.length, b.el('flip-msg').textContent], [0, 'Pick a date.'], 'an empty box saves nothing');
+  await b.save('2026-10-14'); is([b.sent, b.said.map(x => x[0]), b.S.rooms[0].flip_date], [[['cult_room_set', { p_room: 'S3', p_set: { flip_date: '2026-10-14' } }]], ['23rd Room 3: flip 10/14'], '2026-10-14'], "a date is the room's own flip, with Undo");
+  await b.said[0][1](); is(b.sent[1], ['cult_room_set', { p_room: 'S3', p_set: { flip_date: null } }], 'Undo puts back what was there');
+  b = open1(nm, []); await b.save('2026-09-20'); is([b.sent.length, b.el('flip-msg').textContent], [0, 'Metrc has these plants in flower from 10/16: pick a day within 3 weeks of it.'], "a day over 3 weeks before Metrc's is refused");
+  await b.save('2026-12-10'); is([b.sent, b.said[0][0], b.S.rooms[0].flip_date], [[['cult_run_save', { p_room: 'S3', p_run: { run_key: 'f20261210', flip_on: '2026-12-10' } }]], '23rd Room 3: next flip 12/10', '2026-10-14'], "one over 3 weeks after is the next run's: on its plan, this run's flip kept");
+  await b.said[0][1](); is(b.sent[1], ['cult_run_delete', { p_room: 'S3', p_key: 'f20261210' }], 'Undo drops the plan it made');
+  b = open1(nm, [{ room_id: 'S3', run_key: 'f20261210', flip_on: '2026-12-12' }]); await b.save('2026-12-10'); await b.said[0][1](); is(b.sent[1], ['cult_run_save', { p_room: 'S3', p_run: { run_key: 'f20261210', flip_on: '2026-12-12' } }], '... or puts back the day it had');
+  ok(b.shown().includes("Use Metrc's date instead"), "the room's own date can be cleared for Metrc's");
+  await b.clear(); is(b.sent[2], ['cult_room_set', { p_room: 'S3', p_set: { flip_date: null } }], '... which clears it');
+  b = open1(nm, [plan('2026-10-15', at('2026-10-15'))]); ok(b.shown().includes("Use the run plan's 10/15 instead"), "... or for the run plan's, named with its day");
+  b = open1({ ...nm, flip_date: '2026-11-30' }, [], empty); ok(b.shown().includes('Clear the date'), 'an empty room has only its date to clear');
+  b = open1({ ...nm, flip_date: null }, [], P, 'not allowed'); await b.save('2026-10-14'); is([b.el('flip-msg').textContent, b.said.length, b.S.rooms[0].flip_date], ["Couldn't save: not allowed", 0, null], 'a refused save says so and changes nothing');
+
+  // a plan saved with its flip not changed doesn't send the day (it would count as entered today); the run in the room's flip is the room's own
+  const pf = (html.match(/function wirePlanForm[\s\S]*?\n\}/) || [''])[0];
+  ok(/const planFlip = cur && flip \? plan\.flip_on \|\| null : flip;/.test(pf) && /\.\.\.\(planFlip !== \(plan\.flip_on \|\| null\) \? \{ flip_on: planFlip \} : \{\}\)/.test(pf) && /if \(!error && moved\) \(\{ error \} = await sb\.rpc\('cult_room_set', \{ p_room: V\.room\.id, p_set: \{ flip_date: flip \} \}\)\);/.test(pf)
+    && /Math\.abs\(CM\.diff\(mf, flip\)\) > 21\)/.test(pf), "the plan form sends a flip only when it changed, and the run in the room's is the room's own date, within 3 weeks of Metrc's");
+
+  // Needs attention, Alerts and the Schedule
+  ok(/if \(setup\) out\.unshift\(\.\.\.flipItem\(x\.V, x\.RN\)\);/.test(html) && /if \(setupMine\(\)\) att\.unshift\(\.\.\.flipItem\(V, RN\)\);/.test(html) && /if \(a\.k === 'flip'\) return S\.me && S\.me\.edit \?/.test(html) && /if \(a\.k === 'empty' \|\| a\.k === 'flip'\) \{ const fe = \$\('flip-edit'\);/.test(html)
+    && !/k === 'flip'/.test((html.match(/const CREW_K = [^\n]*/) || [''])[0]), 'Alerts and Needs attention ask those who set up rooms, with a button; it is never emailed to the crew');
+  ok(/\(kind === 'flip' && V\.C\.typed !== from\)\) return locked\(/.test(html), "a start that isn't the room's own date isn't moved on the Schedule");
+  const rowsOf = new Function('CM', 'tkDay', 'tidy', 'TK_USUAL', html.slice(html.indexOf('function tkCal(was, now, keyOf) {'), html.indexOf('function taskDiff(L) {')) + '\nreturn { tkCalRows, tkSetup };')(CM, d => d || 'none', String, {});
+  is([rowsOf.tkCalRows({ before: { flip_date: null }, after: { flip_date: '2026-12-10' } }), rowsOf.tkCalRows({ before: { run_key: 'a', flip_on: '2027-02-06' }, after: { run_key: 'a', flip_on: null } })], [[['Flip date', 'none', '2026-12-10']], [["Run plan's flip", '2027-02-06', 'none']]], 'Schedule history shows a flip change, was and is');
+  is(['cal', 'run', 'room', 'note'].map(tbl => rowsOf.tkSetup({ tbl })), [true, true, false, false], '... put back by those who set up rooms');
+
+  // the server
+  const [sql, th, sc, ev] = ['cultivation', 'cult-task-history', 'cult-schedule', 'cult-evaluation-schedule'].map(k => readFileSync(new URL(`../supabase/${k}.sql`, import.meta.url), 'utf8'));
+  ok(/add column if not exists flip_at timestamptz;/.test(sql) && /set flip_at = updated_at where flip_on is not null and flip_at is null and deleted_at is null;/.test(sql) && /case when v_flip is null then null when p_run \? 'flip_on' then now\(\) else cur\.flip_at end/.test(sql) && /'flip_on',p\.flip_on,'flip_at',p\.flip_at,/.test(ev),
+    "the server keeps when a plan's flip was entered: set with the day, kept through other changes, gone with it");
+  ok(/case when current_setting\('cult\.schedule_save', true\) = '1' then '\{\}'::text\[\] else array\['flip_date'\] end/.test(sql) && /if current_setting\('cult\.schedule_save', true\) is distinct from '1' then\n    perform public\.cult_task_log\([^;]*'run', null,/.test(sql)
+    && (sc.match(/perform set_config\('cult\.schedule_save','1',true\);/g) || []).length === 2 && (sc.match(/perform set_config\('cult\.schedule_save','',true\);\n  return /g) || []).length === 2,
+    "every flip change is kept once: the room's and the plans' with the tasks, a date moved on the Schedule in its own history");
+  ok(/check \(tbl in \('room', 'note', 'cal', 'run'\)\)/.test(th) && /elsif c\.tbl = 'run' then\n      if not public\.cult_can_edit\(\)/.test(th) && /p\.flip_on is distinct from \(c\.after->>'flip_on'\)::date then raise exception 'It has changed again since/.test(th) && /when v = 'null' and k <> 'flip_date' then '\[\]'/.test(th),
+    "a plan's flip is put back by those who set up rooms, only while nothing has changed it since; a flip that was blank goes back to blank");
 }
 
 console.log(`cultivation page: ${n} checks passed (TZ ${process.env.TZ})`);

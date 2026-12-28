@@ -222,11 +222,31 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   that Metrc strain and takes its plants under its own name (Gianni, 2026-11-24: 25th Room 1's 81 "Cream" plants are zone
   1's Pool Party and King Tide 23, split between them by lights). The fix in Metrc is the crew's; the app only reads it.
 - **Flip date.** A crop is every day plants went into flower in the room (in flower now, or harvested since), cut where
-  more than 3 weeks pass with none; Metrc's flip is the crop's first day that moved at least 10% of it. The date typed in
-  the app (seeded from the sheet) wins while it is within 3 weeks of Metrc's. Further off: before it, it is from an
+  more than 3 weeks pass with none; Metrc's flip is the crop's first day that moved at least 10% of it. The room's own date
+  (`cult_rooms.flip_date`) wins while it is within 3 weeks of Metrc's. Further off: before it, it is from an
   earlier cycle; after it, it is the next cycle's flip, used once Metrc has nothing left in flower there. Day N is
   flip + N - 1 (the sheet's count); harvest is day `harvest_day` (63, 58 or 56 by room); environment week k is days
   7k-6 to 7k. A harvested room shows Harvested for 3 weeks (trim and the last tasks), then Empty.
+- **Flips are entered in the app** (Scott, 2026-12-28, after Victoria found trim dates that differed from the growers'
+  sheet: "It's always gonna be a bit off if we are pulling from multiple places let's just have it entered in the app"; Gianni:
+  "metrc data is usually wrong where dates are concerned"). Nothing reads the growers' sheet: its flips were copied in once,
+  11/24, and 15th Room A's (12/4) and 23rd Room 3's (12/10) once more on 12/28 at Gianni's yes. Don't add a job that reads it.
+  - **A flip entered on the run's plan counts too** (`cult_runs.flip_on`): with no date of the room's own for this crop, the
+    plan's nearest Metrc's, within 3 weeks. Until 12/28 Metrc's replaced it once the plants showed there (23rd Room 1: Scott's
+    12/22, entered 12/21, lost to Metrc's 12/24). It must have been entered as the room was loaded (`flip_at`, set only when
+    the day itself is saved): at most 7 days before its day (`FLIP_AHEAD`), and one later than Metrc's first day only once
+    Metrc had the plants. A flip planned weeks ahead is still only the plan, so the app asks for the real one. A plan never
+    starts a round before Metrc has plants (`planEntered`).
+  - **No flip entered: the app asks.** Dates then run on Metrc's and show "≈" (`CM.flipGuess`: Overview, Cult Schedule, Next
+    trims, the room's line and run card, door sheet, the evaluators' schedule), with "Flip date needed" (`CM.flipNeed`) on the
+    Overview, Cult Schedule and the room's line, and as a room setup item in Alerts and Needs attention (not emailed). It
+    opens the date box for whoever can set up rooms and is only words for a site's growers. Cult Schedule won't move the
+    start of a run whose flip isn't the room's own date.
+  - **The date box** (`flipPop`) opens empty until one is entered, with Metrc's days above it. More than 3 weeks before Metrc's
+    is refused; more than 3 weeks after goes on the next run's plan (`nextFlipSet`). Every save can be undone. The plan form of
+    the run in the room edits the same date.
+  - **History:** every change of a room's date or a plan's flip is in History & restore (`cult_task_changes`, `cal` and `run`),
+    who and when. A date moved on Cult Schedule is only in its own approvals (`cult.schedule_save` keeps it out of the other).
 - **Room maps** are in feet, as drawn: 23rd from the 12/5/25 premises and lighting diagram, Olympic from lighting sheet
   E4.12 (11/10/26, each fixture LED or HPS), 15th from the 10/30/26 premises diagram, 25th from the 10/30/26 approved
   diagram's canopy notes (its tables are not drawn, so they are placed to scale). Dots are Metrc's plants on their zone.
@@ -801,7 +821,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
     (`later`); done and past dates stay. Status and note are always that date's own.
   - **Undo.** After an add or a delete a bar at the foot offers Undo for 12 seconds (`did`), so Delete no longer asks first.
     `cult_task_changes` keeps what was added, changed or deleted (a room's, a facility's) and every change of a room's calendars,
-    flower days, turnover days and usual days; what one save changed is one `batch`. History & restore on either schedule lists
+    flower days, turnover days, usual days and flip date, and of a run plan's flip; what one save changed is one `batch`. History & restore on either schedule lists
     them with the saved dates, and Undo this change puts one back (`cult_task_restore`) while nothing has changed it since. An
     editor for a calendar's; for a room task someone else added, whoever added it or an editor. Checking off isn't kept there: it
     has its own Undo. SQL: `supabase/cult-task-history.sql`, applied after `cultivation.sql` and `cult-notes.sql`.
