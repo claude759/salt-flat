@@ -269,6 +269,9 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **Room maps** are in feet, as drawn: 23rd from the 12/5/25 premises and lighting diagram, Olympic from lighting sheet
   E4.12 (11/10/26, each fixture LED or HPS), 15th from the 10/30/26 premises diagram, 25th from the 10/30/26 approved
   diagram's canopy notes (its tables are not drawn, so they are placed to scale). Dots are Metrc's plants on their zone.
+  23rd Room 1's diagram draws five rows, but the room has four benches (Raul, 2026-12-29: "there's only 4 benches. Can we
+  delete the 5th table please"). The fifth, by the door, is off the map and out of the room's lights by table
+  (`fixture_counts`, 14/14/15/15); it is kept as it was in `layout.removed`. Don't trace it back in.
 - **Parity with Cultivation Command** (Gianni, 2026-11-24: "we need to make sure every Room pages has all the functionality
   of the loveable app"; its code was read, never run). A 5-step plan; step 1 shipped 11/24: a progress bar and Next line,
   Coming up (Today / 7 / 30 days from the room's calendar, remembered on the device), Needs attention (tasks not ticked
