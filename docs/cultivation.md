@@ -366,7 +366,7 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   cc'd"; set from his Mac, never in this repo); so do reset and Restore login emails (Gianni, 2026-12-02, of Misty's reset: "i should be cced on it"). Someone on a temporary password
   (`profiles.must_change_password`, from `cult_whoami`'s `must_change`) chooses their own before the page opens
   (`cult_password_changed`). **People** (`#people`, a top-bar button for admins only: the BA app's admins of every region,
-  `cult_is_admin`): Add a person (name and @wizardtrees.com email) through the `cult-account` edge function
+  `cult_is_admin`): Add a person (name and @wizardtrees.com email; an outside address only when already marked `guest`, below) through the `cult-account` edge function
   (`supabase/functions/cult-account/`, deployed from the repo root with the gateway's sign-in check on): no login gets one
   with a temporary password ("wt-" and 6 characters, the BA app's), marked `non_ba` (the BA app's trigger makes every new
   login a BA profile); a Google-only login gets a temporary password; a login that already has a password keeps it and is
@@ -1944,6 +1944,20 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
   Apply the access changes in `supabase/cultivation.sql` before `supabase/cult-evaluations.sql`
   and `supabase/cult-photos.sql`.
     The session check detects revoked access and changes to sites or Schedule visibility. No notifications.
+- **Someone outside Wizard Trees, view only** (Gianni, 2026-12-29, asked for a view-only login for an outside consultant).
+  An address from another company opens this app only when its `cult_access` row is marked `guest`, in private SQL from his
+  Mac: never from the page, never in this repo. A guest is always `eval_viewer` (the table's own check) with no work, setup,
+  checklist or admin permission, and sees what a view-only Wizard Trees login sees at their facilities: `cult_can_view` is
+  staff or `cult_guest()` (the confirmed address on the list, never an admin), and `is_staff` stays false for them, so the
+  other apps don't open. They save nothing: the save functions refuse them, `cult_scope_guard` and `cult_eval_scope_guard`
+  refuse every write ("View only: nothing is saved"), and they get no evaluation uploads (`cult_eval_sites`, `canEvaluate`).
+  Trim Yields is its own permission. No emails or alerts go to them.
+  - People: tagged Outside · view only. Change access offers their facilities, Trim Yields and which alerts; the server
+    refuses anything more. Add a person, with an address already marked, makes the login and sends it (`cult-account`,
+    `guestMail`; the invite still copies Gianni). Remove access, Sign out everywhere, Reset password and Delete login work
+    as for anyone.
+  - To let another in: a `cult_access` row with `guest` and `eval_viewer` true, `can_work` false and their facilities, in
+    `~/claude-sql/pending/`; then Add a person. Ask Gianni first, each time.
 - **Estimated call dates** (2026-12-14). In Pheno hunts → Calls & scores → Show all, an undated
   decision can show Est. call and the calculation beside it. Use the last matched trim day or confirmed
   trim link plus three calendar days. Fall back to a single completed harvest plus 14 days when there

@@ -74,6 +74,7 @@ grant execute on function public.cult_eval_people() to authenticated;
 -- Keep the normal facility guard on both tables. The extra case is only for
 -- reviewed scores and calls at the evaluator's assigned site, never removals
 -- or reassignments. The local setting by itself confers no permission.
+-- A guest (cult_access.guest: someone outside Wizard Trees who only looks) saves nothing, as in cult_scope_guard.
 create or replace function public.cult_eval_scope_guard() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -81,6 +82,7 @@ declare
   editable text[];
 begin
   if auth.uid() is not null and not public.cult_admin_of(auth.uid()) then
+    if public.cult_guest() then raise exception 'View only: nothing is saved'; end if;
     if tg_op <> 'DELETE' and current_setting('cult.eval_site', true) = new.site
        and new.site = any(public.cult_eval_sites()) and new.deleted_at is null then
       editable := case tg_table_name

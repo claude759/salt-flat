@@ -2378,7 +2378,7 @@
     <span class="wt-logo" role="img" aria-label="Wizard Trees"></span>
     <h1>Cultivation</h1>
     <div id="gate-loading"><p>Loading...</p></div>
-    <div id="gate-signin" hidden><p>Sign in with your Wizard Trees email and password.</p>
+    <div id="gate-signin" hidden><p>Sign in with your email and password.</p>
       <form id="si-form" class="pw-form"><label>Email<input type="email" id="si-email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required></label>
         <label>Password<input type="password" id="si-pw" autocomplete="current-password" required></label>
         <button class="btn primary" type="submit" id="si-go">Sign in</button></form>
@@ -10605,7 +10605,9 @@ document.addEventListener('keydown', e => {
    function); Reset password gives a new temporary one (the owner's on admin rows too, 2026-12-10). The temporary password shows here once, to hand over if the email
    doesn't arrive. Sign-ins lists a person's open sign-ins by device; Sign out ends one, Sign out everywhere ends them all
    (Gianni, 2026-12-02: "I need to be able to log other users out"), and Remove access shuts them out of this app until
-   Restore access (the cult_people_* functions). ----- */
+   Restore access (the cult_people_* functions). Someone outside Wizard Trees is let in from Gianni's Mac only (cult_access.guest,
+   2026-12-29): view only, so Change access offers them their facilities, Trim Yields and which alerts, nothing they could change;
+   Add a person sends them their login. ----- */
 S.pp = { rows: null, err: null, busy: false, res: null, open: null, dev: {}, note: '', form: null, accOpen: null, accDraft: null, owner: false };
 async function ppLoad() {
   const P = S.pp;
@@ -10658,17 +10660,17 @@ const PP_CHIP = { work: 'Tasks and checklists', setup: 'Room setup', lists: 'Che
 const ppSites = () => SITES.filter(x => (S.allRooms || S.rooms).some(r => r.site === x.id));
 const ppAccOf = r => (r.admin ? { admin: true, sites: [], work: true } : r.access ? { admin: false, ...r.access } : { admin: false, sites: [], work: true });
 function ppAccessHTML(a) {
-  return `<div class="pp-acc" data-ppaccbox><div class="pp-accr"><span class="pp-accl">Access</span><span class="seg" role="group" aria-label="Access">`
-    + `<button type="button" data-ppaa="1" aria-pressed="${!!a.admin}">Admin</button><button type="button" data-ppaa="0" aria-pressed="${!a.admin}">Pick what they can do</button></span></div>`
+  return `<div class="pp-acc" data-ppaccbox${a.guest ? ' data-ppguest' : ''}>` + (a.guest ? '' : `<div class="pp-accr"><span class="pp-accl">Access</span><span class="seg" role="group" aria-label="Access">`
+    + `<button type="button" data-ppaa="1" aria-pressed="${!!a.admin}">Admin</button><button type="button" data-ppaa="0" aria-pressed="${!a.admin}">Pick what they can do</button></span></div>`)
     + `<div class="pp-accp"${a.admin ? ' hidden' : ''}><div class="pp-accr"><span class="pp-accl">Facilities</span><span class="pp-chks">`
     + ppSites().map(x => `<label><input type="checkbox" data-ppsite="${x.id}"${(a.sites || []).includes(x.id) ? ' checked' : ''}>${esc(facShort(x.id))}</label>`).join('') + '</span></div>'
-    + `<div class="pp-accr"><span class="pp-accl">Can</span><span class="pp-chks">${PP_CAN.map(([k, l]) => `<label><input type="checkbox" data-ppcan="${k}"${a[k] ? ' checked' : ''}>${esc(l)}</label>`).join('')}</span></div>`
+    + `<div class="pp-accr"><span class="pp-accl">Can</span><span class="pp-chks">${PP_CAN.filter(([k]) => !a.guest || k === 'yields').map(([k, l]) => `<label><input type="checkbox" data-ppcan="${k}"${a[k] ? ' checked' : ''}>${esc(l)}</label>`).join('')}</span></div>`
     + `<div class="pp-accr"><span class="pp-accl">Alerts</span><span class="seg" role="group" aria-label="Alerts"><button type="button" data-ppal="0" aria-pressed="${!a.veg_alerts}">All</button>`
     + `<button type="button" data-ppal="1" aria-pressed="${!!a.veg_alerts}">Veg only</button></span></div></div></div>`;
 }
 function ppAccessRead(box) {
   const c = k => { const i = box.querySelector(`[data-ppcan="${k}"]`); return !!(i && i.checked); };
-  return { admin: box.querySelector('[data-ppaa="1"]').getAttribute('aria-pressed') === 'true', sites: [...box.querySelectorAll('[data-ppsite]:checked')].map(i => i.dataset.ppsite),
+  return { admin: box.querySelector('[data-ppaa="1"]')?.getAttribute('aria-pressed') === 'true', guest: !!box.querySelector('[data-ppguest]'), sites: [...box.querySelectorAll('[data-ppsite]:checked')].map(i => i.dataset.ppsite),
     work: c('work') || c('setup'), setup: c('setup'), lists: c('lists'), yields: c('yields'),
     veg_alerts: (box.querySelector('[data-ppal="1"]') || { getAttribute: () => null }).getAttribute('aria-pressed') === 'true' };
 }
@@ -10729,7 +10731,7 @@ function renderPeople() {
       const id = r.id || '', gone = !!(r.banned || r.deleted_at), ac = r.access, tags = (r.self ? '<span class="pp-tag">You</span>' : '') + (r.admin ? '<span class="pp-tag">Admin</span>' : '')
         + (gone ? '<span class="pp-tag w">Login deleted</span>' : r.removed_at ? '<span class="pp-tag w">Access removed</span>' : '')
         + (r.admin || gone || r.removed_at ? '' : ac ? (ac.sites || []).map(x => `<span class="pp-tag">${esc(facShort(x))}</span>`).join('') + PP_CAN.filter(([k]) => ac[k]).map(([k]) => `<span class="pp-tag">${esc(PP_CHIP[k])}</span>`).join('') + (ac.veg_alerts ? '<span class="pp-tag">Veg alerts only</span>' : '')
-          + (ac.eval_viewer ? '<span class="pp-tag">View only</span><span class="pp-tag">Pheno evaluations</span>' : '')
+          + (ac.guest ? '<span class="pp-tag">Outside · view only</span>' : ac.eval_viewer ? '<span class="pp-tag">View only</span><span class="pp-tag">Pheno evaluations</span>' : '')
           : reviewer ? (reviewer.inactive?'<span class="pp-tag w">Access inactive</span>':reviewerTags(reviewer)) : '<span class="pp-tag w">No access</span>');
       // one line about this app (Gianni, 2026-12-02: "this looks weird", of a past sign-in to another app beside "still on a
       // temporary password" and "Not signed in anywhere"): opened it, else invited and not opened yet; then the open
@@ -10768,8 +10770,9 @@ function renderPeople() {
   $('pp-add').addEventListener('click', async () => {
     const name = $('pp-name').value.trim(), email = $('pp-email').value.trim().toLowerCase(), b = $('pp-add'), acc = ppAccessRead($('pp-addacc'));
     if (!name) { msg.textContent = 'Type their name.'; $('pp-name').focus(); return; }
-    if (!/^[a-z0-9._%+-]+@wizardtrees\.com$/.test(email)) { msg.textContent = 'Use their @wizardtrees.com email.'; $('pp-email').focus(); return; }
-    if (!acc.admin && !acc.sites.length) { msg.textContent = 'Pick at least one facility (or Admin).'; return; }
+    const out = (P.rows || []).some(r => r.email === email && r.access && r.access.guest);   // outside Wizard Trees, already let in: their access stays as set
+    if (!out && !/^[a-z0-9._%+-]+@wizardtrees\.com$/.test(email)) { msg.textContent = 'Use their @wizardtrees.com email.'; $('pp-email').focus(); return; }
+    if (!out && !acc.admin && !acc.sites.length) { msg.textContent = 'Pick at least one facility (or Admin).'; return; }
     b.disabled = true; msg.textContent = 'Adding…';
     const r = await ppCall({ action: 'invite', email, name, access: acc });
     b.disabled = false; msg.textContent = '';
@@ -10820,7 +10823,7 @@ function renderPeople() {
   const ar = $('pp-accrow'); if (ar) ppAccessWire(ar, a => { P.accDraft = a; });
   for (const b of el.querySelectorAll('[data-ppaccsave]')) b.addEventListener('click', () => {
     const r = (P.rows || []).find(x => x.email === b.dataset.ppaccsave) || {}, a = ppAccessRead($('pp-accrow'));
-    if (!a.admin && !a.sites.length) { P.note = 'Pick at least one facility (or Admin).'; renderPeople(); return; }
+    if (!a.admin && !a.sites.length) { P.note = a.guest ? 'Pick at least one facility.' : 'Pick at least one facility (or Admin).'; renderPeople(); return; }
     b.disabled = true; P.accOpen = null; P.accDraft = null;
     ppAct('cult_people_access', { p_email: r.email, p_admin: a.admin, p_sites: a.admin ? null : a.sites, p_work: a.work, p_setup: a.setup, p_lists: a.lists, p_yields: a.yields, p_veg_alerts: a.veg_alerts },
       () => `Saved ${r.name}'s access. Their open pages pick it up within a minute.`);
@@ -17305,7 +17308,7 @@ const GEN_ST = new Map(CM.GEN_STATUS), GEN_SG = new Map(CM.GEN_STAGE);
 const genCat = () => !!(S.me && S.me.edit && !S.me.preview);   // changes the catalog (room setup)
 const genWork = () => !!(S.me && S.me.work && !S.me.preview);   // records pheno hunts (check off, as cult_can_work)
 // Evaluation uploads and private drafts don't require permission to manage hunts.
-const canEvaluate = () => !!(S.me && !S.me.preview && (genWork() || S.me.evalOnly || (S.me.view && S.me.eval_viewer)));
+const canEvaluate = () => !!(S.me && !S.me.preview && !S.me.guest && (genWork() || S.me.evalOnly || (S.me.view && S.me.eval_viewer)));
 const genPg = () => {
   const h = location.hash, m = h.match(/[#&]hunt=(\d+)/);
   const hunts = h === '#strains' || !!m || /[#&]hunts\b/.test(h);
@@ -21808,7 +21811,7 @@ function demoClient(D) {
       for (const x of T.cult_notes_daily) if (x.status === 'done' && x.day >= a.p_from && x.day < a.p_to) k.add(x.site + '|' + x.day);
       return [...k].map(s => ({ site: s.split('|')[0], day: s.split('|')[1] })); },
     cult_people_access: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
-      if (p) Object.assign(p, a.p_admin ? { admin: true, admin_cult: true } : { admin: false, admin_cult: false, access: { sites: a.p_sites, work: a.p_work, setup: a.p_setup, lists: a.p_lists, yields: a.p_yields } }, { last: { action: 'access', at: now, by: 'Preview' } });
+      if (p) Object.assign(p, a.p_admin ? { admin: true, admin_cult: true } : { admin: false, admin_cult: false, access: { ...(p.access && { guest: p.access.guest, eval_viewer: p.access.eval_viewer && !(a.p_work || a.p_lists) }), sites: a.p_sites, work: a.p_work, setup: a.p_setup, lists: a.p_lists, yields: a.p_yields } }, { last: { action: 'access', at: now, by: 'Preview' } });
       return { ok: true }; },
     cult_people_admin: a => { const p = (D.people || []).find(x => x.email === a.p_email), now = new Date().toISOString();
       if (p) Object.assign(p, { admin_cult: a.p_on, admin: a.p_on || !!p.admin_ba, last: { action: a.p_on ? 'admin_on' : 'admin_off', at: now, by: 'Preview' } }); return { ok: true, changed: true }; },

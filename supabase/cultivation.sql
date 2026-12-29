@@ -85,7 +85,24 @@ alter table public.cult_access add column if not exists veg_alerts boolean not n
 -- Explicitly assigned in private SQL. Evaluation sheets are the only operational writes for this role.
 alter table public.cult_access add column if not exists eval_viewer boolean not null default false
   check (not eval_viewer or not (can_work or can_setup or can_lists));
+-- Someone outside Wizard Trees who may look and change nothing (Gianni, 2026-12-29: "can we send a view on[ly] access login"):
+-- marked guest in private SQL, never from the page and never listed in this repo. Only a guest's address may be another
+-- company's. A guest is always a strict viewer (eval_viewer), and no evaluations either (cult_eval_sites asks is_staff); the
+-- other apps' is_staff stays false for them.
+alter table public.cult_access add column if not exists guest boolean not null default false check (not guest or eval_viewer);
+alter table public.cult_access drop constraint if exists cult_access_email_check;
+alter table public.cult_access add constraint cult_access_email_check
+  check (email ~ '^[a-z0-9._%+-]+@wizardtrees\.com$' or (guest and email ~ '^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$'));
 revoke all on table public.cult_access from anon, authenticated;
+-- is the caller one (never an admin)
+create or replace function public.cult_guest() returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  return auth.uid() is not null and exists (select 1 from public.cult_access a join auth.users u on lower(u.email) = a.email
+    where u.id = auth.uid() and a.guest and u.email_confirmed_at is not null) and not public.cult_admin_of(auth.uid());
+end $$;
+revoke all on function public.cult_guest() from public, anon;
+grant execute on function public.cult_guest() to authenticated;
 -- Grower view (Gianni, 2026-12-02: "Just for me, Up at the top I need a F Grower View, Sl Grower View, ect so I can see what
 -- the cultivators see when they log in"): a login in cult_preview_ok (his, set from his Mac, never in this repo) looks at the
 -- app as a grower of one facility. While it is on, the read policies keep him to that facility and every save is refused
@@ -156,7 +173,7 @@ grant execute on function public.cult_my_licenses() to authenticated;
 
 create or replace function public.cult_can_view()
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.is_staff() and public.cult_session_live()
+  select (public.is_staff() or public.cult_guest()) and public.cult_session_live()
     and not exists (select 1 from public.cult_removed r where r.user_id = auth.uid()) and public.cult_may('view');
 $$;
 revoke all on function public.cult_can_view() from public, anon;
@@ -474,7 +491,7 @@ revoke all on table public.cult_seen from anon, authenticated;
 create or replace function public.cult_seen_touch() returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not (public.is_staff() and public.cult_session_live()) then return; end if;
+  if not ((public.is_staff() or public.cult_guest()) and public.cult_session_live()) then return; end if;
   begin
     insert into public.cult_seen as s (user_id, email) select u.id, lower(u.email) from auth.users u where u.id = auth.uid()
     on conflict (user_id) do update set last_at = now(), email = excluded.email where s.last_at < now() - interval '10 minutes';
@@ -519,13 +536,14 @@ grant execute on function public.cult_session_state() to authenticated;
 
 -- What the page can say about the caller: {view, work (crew), edit, email, admin (adds people), name, must_change (still on
 -- the temporary password an admin gave them), live (this sign-in is still open), removed (an admin removed their access), ba_admin (one of the BA app's admins of every region), lists, yields, listed
--- (an admin, or given access on People), sites (their facilities), veg_alerts (they see only veg alerts)}
+-- (an admin, or given access on People), sites (their facilities), veg_alerts (they see only veg alerts), guest (someone
+-- outside Wizard Trees who only looks)}
 create or replace function public.cult_whoami()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   perform public.cult_seen_touch();
   return jsonb_build_object('view', public.cult_can_view(), 'work', public.cult_can_work() or (public.cult_can_view() and public.cult_preview_site() is not null),
-    'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(), 'eval_viewer', public.cult_eval_viewer(),
+    'edit', public.cult_can_edit(), 'email', public.cult_jwt_email(), 'eval_viewer', public.cult_eval_viewer(), 'guest', public.cult_guest(),
     'admin', public.cult_is_admin(), 'ba_admin', public.cult_can_view() and public.cult_ba_admin_of(auth.uid()) and public.cult_preview_site() is null,
     'preview', public.cult_preview_site(),
     'preview_ok', exists (select 1 from public.cult_preview_ok o join auth.users u on lower(u.email) = o.email where u.id = auth.uid()),
@@ -586,6 +604,9 @@ create table if not exists public.cult_people (
   added_at   timestamptz not null default now(),
   invited_at timestamptz
 );
+-- a guest's address (cult_access.guest) is another company's
+alter table public.cult_people drop constraint if exists cult_people_email_check;
+alter table public.cult_people add constraint cult_people_email_check check (email ~ '^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$');
 alter table public.cult_people enable row level security;
 revoke all on table public.cult_people from anon, authenticated;
 -- what admins did on the People page (sign-outs, removals, restores); the newest is shown under each person
@@ -653,7 +674,7 @@ begin
              'admin_cult', exists (select 1 from public.cult_admins a where a.email = x.email),
              'admin', coalesce(public.cult_ba_admin_of(u.id), false) or exists (select 1 from public.cult_admins a where a.email = x.email),
              'banned', coalesce(u.banned_until > now(), false), 'deleted_at', dl.deleted_at, 'deleted_by', dl.deleted_by,
-             'access', (select jsonb_build_object('sites', a.sites, 'work', a.can_work or a.can_setup, 'setup', a.can_setup, 'lists', a.can_lists, 'yields', a.can_yields, 'veg_alerts', a.veg_alerts, 'eval_viewer', a.eval_viewer)
+             'access', (select jsonb_build_object('sites', a.sites, 'work', a.can_work or a.can_setup, 'setup', a.can_setup, 'lists', a.can_lists, 'yields', a.can_yields, 'veg_alerts', a.veg_alerts, 'eval_viewer', a.eval_viewer, 'guest', a.guest)
                           from public.cult_access a where a.email = x.email),
              'seen_at', s.last_at, 'removed_at', r.removed_at, 'removed_by', r.removed_by,
              'signins', (select count(*) from (select 1 from auth.sessions z where z.user_id = u.id and (z.not_after is null or z.not_after > now()) limit 1000) q),
@@ -770,7 +791,8 @@ revoke all on function public.cult_people_admin(text, boolean) from public, anon
 grant execute on function public.cult_people_admin(text, boolean) to authenticated;
 
 -- Change access (any admin; 2026-12-02): Admin, or the facilities (one or more) and what they may do there, and whether they
--- see only veg alerts (p_veg_alerts; left out, it stays as it was). Never your own admin away; the BA app's admins are set there; someone whose access was
+-- see only veg alerts (p_veg_alerts; left out, it stays as it was). A guest (cult_access.guest) only ever looks: their
+-- facilities and Trim Yields, nothing they could change. Never your own admin away; the BA app's admins are set there; someone whose access was
 -- removed is restored first.
 drop function if exists public.cult_people_access(text, boolean, text[], boolean, boolean, boolean, boolean);
 create or replace function public.cult_people_access(p_email text, p_admin boolean, p_sites text[] default null, p_work boolean default true,
@@ -779,7 +801,9 @@ language plpgsql security definer set search_path = public, auth as $$
 declare em text := lower(trim(coalesce(p_email, ''))); uid uuid; me text; ss text[];
 begin
   if not public.cult_is_admin() then raise exception 'Only an admin can change what people can do'; end if;
-  if em !~ '^[a-z0-9._%+-]+@wizardtrees\.com$' then raise exception 'Use a Wizard Trees email'; end if;
+  if exists (select 1 from public.cult_access a where a.email = em and a.guest) then
+    if coalesce(p_admin, false) or coalesce(p_work, true) or coalesce(p_setup, false) or coalesce(p_lists, false) then raise exception 'They are view only: someone outside Wizard Trees can look, not change'; end if;
+  elsif em !~ '^[a-z0-9._%+-]+@wizardtrees\.com$' then raise exception 'Use a Wizard Trees email'; end if;
   select u.id into uid from auth.users u where lower(u.email) = em;
   if uid is not null and public.cult_ba_admin_of(uid) then raise exception 'They are an admin in the BA app, so they are an admin here'; end if;
   if uid is not null and exists (select 1 from public.cult_removed r where r.user_id = uid) then raise exception 'Their access was removed: restore it first'; end if;
@@ -792,6 +816,12 @@ begin
   if uid = auth.uid() then raise exception 'You can''t take away your own admin'; end if;
   select array_agg(distinct x order by x) into ss from unnest(coalesce(p_sites, '{}'::text[])) x where x in (select r.site from public.cult_rooms r);
   if ss is null then raise exception 'Pick at least one facility'; end if;
+  update public.cult_access a set sites = ss, can_yields = coalesce(p_yields, false), veg_alerts = coalesce(p_veg_alerts, a.veg_alerts), updated_by = me, updated_at = now()
+   where a.email = em and a.guest;
+  if found then
+    perform public.cult_people_note(uid, em, 'access', array_to_string(ss, ' ') || ' view only' || case when p_yields then ' yields' else '' end);
+    return jsonb_build_object('ok', true);
+  end if;
   delete from public.cult_admins a where a.email = em;
   insert into public.cult_access as ca (email, sites, can_work, can_setup, can_lists, can_yields, veg_alerts, updated_by, updated_at)
   values (em, ss, coalesce(p_work, true) or coalesce(p_setup, false), coalesce(p_setup, false), coalesce(p_lists, false), coalesce(p_yields, false),
@@ -1662,7 +1692,7 @@ grant execute on function public.cult_question_answer(bigint, text) to authentic
 
 -- saves stay inside the saver's facilities (2026-12-02): every save from the page goes through a cult_* function, and these
 -- triggers check the row's room, facility or license against the caller's; jobs and seeds, with no signed-in caller, and
--- admins aren't checked
+-- admins aren't checked. A guest (cult_access.guest) saves nothing at all.
 create or replace function public.cult_scope_row_ok(p_table text, j jsonb) returns boolean
 language plpgsql stable security definer set search_path = public as $$
 begin
@@ -1680,6 +1710,7 @@ create or replace function public.cult_scope_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is not null and not public.cult_admin_of(auth.uid()) then
+    if public.cult_guest() then raise exception 'View only: nothing is saved'; end if;
     if tg_op <> 'INSERT' and not public.cult_scope_row_ok(tg_table_name, to_jsonb(old)) then raise exception 'That room or facility isn''t one of yours'; end if;
     if tg_op <> 'DELETE' and not public.cult_scope_row_ok(tg_table_name, to_jsonb(new)) then raise exception 'That room or facility isn''t one of yours'; end if;
   end if;

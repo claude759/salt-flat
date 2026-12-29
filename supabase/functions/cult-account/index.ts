@@ -12,6 +12,9 @@
 //     changes nothing. access: {admin, sites, work, setup, lists, yields, veg_alerts} sets what they may do (cult_people_access, asked as
 //     the admin; 2026-12-02: Admin, or their facilities and permissions), and the email says when they are an admin;
 //     admin: true alone is Admin.
+//     Someone outside Wizard Trees only when they are already marked guest (cult_access.guest, set from Gianni's Mac,
+//     2026-12-29): their email says it is view only, their access stays as set there, and their profile is switched off for
+//     the BA app. Reset works for them too.
 //     Every invite email copies the addresses in cult_invite_cc (Gianni, 2026-12-02: "when an invite to a user is sent I
 //     should be cc'd"), set from his Mac; dry says how many it would copy.
 //   action:'reset' {email} - a new temporary password for someone on the People page, chosen again at their next sign-in;
@@ -94,6 +97,14 @@ function inviteMail(name: string, email: string, pw: string | null, admin = fals
   const text = `${name ? `Hi ${name}` : "Hi"}, you're set up on the Wizard Trees cultivation app.${admT}\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.\n\nLogin: ${email}\nTemporary password: ${pw} (you'll choose your own when you first sign in)`;
   return { subject: "You're set up on the Wizard Trees cultivation app", html, text };
 }
+// someone outside Wizard Trees who may look and change nothing (cult_access.guest)
+function guestMail(name: string, email: string, pw: string | null) {
+  const what = "It's view only: you can look around, and nothing you do there changes anything.", keep = "Sign in with this email address and the password you already have for it.";
+  const html = shell("Your view-only login for the cultivation app", `<p style="margin:0 0 12px">Hi ${esc(name || "there")}, here is your login for the Wizard Trees cultivation app: the rooms, the schedules and what Metrc shows for them.</p>
+    <p style="margin:0 0 12px">${esc(what)}</p>${button}${tip}${pw ? `${creds(email, pw)}<p style="margin:0;color:#777;font-size:13px">You'll choose your own password the first time you sign in.</p>` : `<p style="margin:0">${esc(keep)}</p>`}`);
+  const text = `${name ? `Hi ${name}` : "Hi"}, here is your login for the Wizard Trees cultivation app: the rooms, the schedules and what Metrc shows for them.\n${what}\n\nOpen the app: ${PAGE_URL}\nOpen it in Safari or Chrome, not the preview inside your email or text app.\n\n${pw ? `Login: ${email}\nTemporary password: ${pw} (you'll choose your own when you first sign in)` : keep}`;
+  return { subject: "Your view-only login for the Wizard Trees cultivation app", html, text };
+}
 function resetMail(name: string, email: string, pw: string) {
   const html = shell("A new password for the cultivation app", `<p style="margin:0 0 12px">Hi ${esc(name || "there")}, here is a temporary password for the Wizard Trees cultivation app.</p>
     ${button}${tip}${creds(email, pw)}<p style="margin:0;color:#777;font-size:13px">You'll choose your own password when you sign in with it.</p>`);
@@ -129,6 +140,13 @@ async function findLogin(email: string) {
   return { id: p.id as string, name: p.full_name as string | null, password: hp === true, email: String(u.user.email || "").toLowerCase(), temp: p.must_change_password === true };
 }
 
+// someone outside Wizard Trees who may look and change nothing: marked in cult_access from Gianni's Mac (2026-12-29), so no
+// address from outside can be let in here
+async function guestEmail(email: string) {
+  const { data, error } = await db.from("cult_access").select("email").eq("email", email).eq("guest", true).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!data;
+}
 // someone whose access was removed on the People page is not added or given a password until an admin restores them
 async function removedLogin(id: string) {
   const { data, error } = await db.from("cult_removed").select("user_id").eq("user_id", id).maybeSingle();
@@ -192,22 +210,23 @@ async function inviteCc(to: string) {
 
 async function invite(by: By, b: any) {
   const email = String(b.email ?? "").trim().toLowerCase(), name = String(b.name ?? "").trim().slice(0, 120), dry = b.dry === true;
-  const acc = b.access && typeof b.access === "object" ? b.access : b.admin === true ? { admin: true } : null;
-  if (!WT.test(email)) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
+  const guest = await guestEmail(email);
+  if (!guest && !WT.test(email)) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
+  const acc = guest ? null : b.access && typeof b.access === "object" ? b.access : b.admin === true ? { admin: true } : null;   // a guest's stays as set
   const was = await findLogin(email);
   if (was && await removedLogin(was.id)) return json(REMOVED, 400);
   if (was && await deletedLogin(was.id)) return json(DELETED, 400);
   const what = !was ? "new login" : was.password ? "has a password" : "no password yet";
   if (!was || !was.password) { const no = await keepPassword([email, was?.email ?? ""], was?.id ?? null); if (no) return no; }   // it would set a password
-  if (dry) return json({ ok: true, dry: true, what, cc: (await inviteCc(email)).length });
+  if (dry) return json({ ok: true, dry: true, what, guest, cc: (await inviteCc(email)).length });
   let pw: string | null = null, created = false;
   if (!was) {
     pw = tempPw();
     const { data: c, error } = await db.auth.admin.createUser({ email, password: pw, email_confirm: true, user_metadata: { full_name: name || email } });
     if (error || !c?.user) return json({ ok: false, error: "create_failed", message: error?.message ?? "could not make the login" }, 400);
     created = true;
-    // the BA app's trigger made a BA profile for the new login: a grower is not a brand ambassador
-    const { error: pErr } = await db.from("profiles").upsert({ id: c.user.id, email, full_name: name || email, role: "ba", non_ba: true, must_change_password: true, active: true }, { onConflict: "id" });
+    // the BA app's trigger made a BA profile for the new login: a grower is not a brand ambassador, and a guest is nobody there
+    const { error: pErr } = await db.from("profiles").upsert({ id: c.user.id, email, full_name: name || email, role: "ba", non_ba: true, must_change_password: true, active: !guest }, { onConflict: "id" });
     if (pErr) { await db.auth.admin.deleteUser(c.user.id).catch(() => {}); return json({ ok: false, error: "profile_failed", message: pErr.message }, 400); }
   } else if (!was.password) {
     pw = tempPw();
@@ -226,8 +245,8 @@ async function invite(by: By, b: any) {
   let emailed = false;
   const cc = await inviteCc(email);
   const temp = !pw && !!was?.temp;   // kept, but still the temporary one they were given
-  try { const m = inviteMail(name || was?.name || "", email, pw, made, temp); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
-  return json({ ok: true, what, created, temp_password: pw, temp, emailed, listed: !cErr, admin: made, access: given, access_error: accErr, cc: cc.length });
+  try { const m = guest ? guestMail(name || was?.name || "", email, pw) : inviteMail(name || was?.name || "", email, pw, made, temp); await sendMail(email, m.subject, m.html, m.text, cc); emailed = true; } catch (_) { /* the admin has the password */ }
+  return json({ ok: true, what, created, temp_password: pw, temp, emailed, listed: !cErr, admin: made, access: given, access_error: accErr, guest, cc: cc.length });
 }
 
 // the owner (Gianni, 2026-12-10: "yes" to "Reset password on admin rows of People, for you only? You can already do this in the
@@ -241,7 +260,7 @@ async function pwOwner(id: string) {
 
 async function reset(by: By, b: any) {
   const email = String(b.email ?? "").trim().toLowerCase();
-  if (!WT.test(email)) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
+  if (!WT.test(email) && !(await guestEmail(email))) return json({ ok: false, error: "bad_input", message: "Use their @wizardtrees.com email." }, 400);
   const owner = await pwOwner(by.id);
   const { data: c } = await db.from("cult_people").select("email,name").eq("email", email).maybeSingle();
   if (!c && !owner) return json({ ok: false, error: "not_listed", message: "Add them on the People page first." }, 400);

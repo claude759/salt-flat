@@ -61,7 +61,7 @@ ok(/sb\.rpc\('cult_whoami'\)/.test(html) && /sb\.auth\.signInWithPassword\(\{ em
 }
 {   // Sign out and Remove access (2026-12-02): every read needs an open sign-in and no removal; admins end sign-ins, remove access
   const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8');
-  ok(/function public\.cult_can_view\(\)[\s\S]{0,160}select public\.is_staff\(\) and public\.cult_session_live\(\)\s+and not exists \(select 1 from public\.cult_removed r where r\.user_id = auth\.uid\(\)\) and public\.cult_may\('view'\);/.test(sql)
+  ok(/function public\.cult_can_view\(\)[\s\S]{0,160}select \(public\.is_staff\(\) or public\.cult_guest\(\)\) and public\.cult_session_live\(\)\s+and not exists \(select 1 from public\.cult_removed r where r\.user_id = auth\.uid\(\)\) and public\.cult_may\('view'\);/.test(sql)
     && /from auth\.sessions s where s\.id = public\.cult_session_id\(\) and s\.user_id = auth\.uid\(\)/.test(sql), "every read needs the caller's sign-in still open and their access not removed");
   for (const f of ['cult_people_sessions(uuid)', 'cult_people_signout(uuid, uuid)', 'cult_people_remove(uuid)', 'cult_people_restore(uuid)', 'cult_session_state()', 'cult_whoami()'])
     ok(sql.includes(`revoke all on function public.${f} from public, anon;`) && sql.includes(`grant execute on function public.${f} to authenticated;`), `${f}: signed-in callers only`);
@@ -877,7 +877,7 @@ ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,sent,
   ok(/alter table public\.cult_access add column if not exists veg_alerts boolean not null default false;/.test(sql)
     && /function public\.cult_veg_alerts\(\) returns boolean[\s\S]{0,120}select auth\.uid\(\) is not null and not public\.cult_admin_of\(auth\.uid\(\)\)/.test(sql)
     && /public\.cult_can_yields\(\), case when public\.cult_veg_alerts\(\) then 'veg' end,\s+case when public\.cult_eval_viewer\(\) then 'eval_viewer' end, 'view:' \|\| public\.cult_preview_site\(\)\);/.test(sql) && /'veg_alerts', public\.cult_veg_alerts\(\)/.test(sql)
-    && /'yields', a\.can_yields, 'veg_alerts', a\.veg_alerts, 'eval_viewer', a\.eval_viewer\)/.test(sql)
+    && /'yields', a\.can_yields, 'veg_alerts', a\.veg_alerts, 'eval_viewer', a\.eval_viewer, 'guest', a\.guest\)/.test(sql)
     && /drop function if exists public\.cult_people_access\(text, boolean, text\[\], boolean, boolean, boolean, boolean\);/.test(sql)
     && /p_yields boolean default false, p_veg_alerts boolean default null\) returns jsonb/.test(sql) && /veg_alerts = coalesce\(p_veg_alerts, ca\.veg_alerts\)/.test(sql)
     && /alter table public\.cult_questions add column if not exists veg boolean not null default false;/.test(sql) && /p_veg_alerts: acc\.veg_alerts === true/.test(fn),
@@ -4091,10 +4091,44 @@ ok(/data-pts="\$\{esc\(JSON\.stringify\(pts\)\)\}"/.test(html) && /<i class="hv-
   const gate = html.match(/const canEvaluate = (.*);/)[1];
   const allowed = (me,work=false) => Function('S','genWork','return (' + gate + ')()')({me},()=>work);
   ok(allowed({view:true,eval_viewer:true}) && allowed({evalOnly:true}) && allowed({view:true},true)
-    && !allowed({view:true}) && !allowed({eval_viewer:true,view:false}) && !allowed({view:true,eval_viewer:true,preview:'F'})
+    && !allowed({view:true}) && !allowed({eval_viewer:true,view:false}) && !allowed({view:true,eval_viewer:true,preview:'F'}) && !allowed({view:true,eval_viewer:true,guest:true})
     && html.includes('pg.hunts && canEvaluate()') && html.includes("a === 'evopen' && canEvaluate()")
     && html.includes("$('ev-dry').innerHTML=!genWork()") && html.includes('if (S.me?.eval_viewer) return;'),
     'evaluation viewers can submit sheets and resume drafts without general edits or dry weight access');
+}
+// Outside Wizard Trees, view only (Gianni, 2026-12-29: "can we send a view on access login"): an address marked guest from his Mac
+// reads this app and saves nothing; nobody can let another outside address in from the page, and no such address is in the repo.
+{
+  const db = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), ev = readFileSync(new URL('../supabase/cult-evaluations.sql', import.meta.url), 'utf8');
+  const fn = readFileSync(new URL('../supabase/functions/cult-account/index.ts', import.meta.url), 'utf8'), docs = readFileSync(new URL('../docs/cultivation.md', import.meta.url), 'utf8');
+  const def = (src, f) => (src.match(new RegExp(`create or replace function public\\.${f}\\([\\s\\S]*?\\$\\$;`)) || [''])[0];
+  ok(db.includes('add column if not exists guest boolean not null default false check (not guest or eval_viewer);')
+    && /add constraint cult_access_email_check\s+check \(email ~ '\^\[a-z0-9\._%\+-\]\+@wizardtrees\\\.com\$' or \(guest and email ~ /.test(db),
+    'only a row marked guest may hold an outside address, and a guest is always a strict viewer');
+  const g = def(db, 'cult_guest');
+  ok(/a\.guest and u\.email_confirmed_at is not null\) and not public\.cult_admin_of\(auth\.uid\(\)\);/.test(g) && db.includes('revoke all on function public.cult_guest() from public, anon;'),
+    'a guest is the confirmed address on the list, never an admin');
+  for (const [src, f] of [[db, 'cult_scope_guard'], [ev, 'cult_eval_scope_guard']])
+    ok(/if auth\.uid\(\) is not null and not public\.cult_admin_of\(auth\.uid\(\)\) then\n\s+if public\.cult_guest\(\) then raise exception 'View only: nothing is saved'; end if;/.test(def(src, f)), `${f}: a guest saves nothing`);
+  ok(/language plpgsql/.test(def(ev, 'cult_eval_sites')) && /public\.is_staff\(\) is not true/.test(def(ev, 'cult_eval_sites')), 'evaluations stay closed to anyone outside');
+  const pa = def(db, 'cult_people_access');
+  ok(/if exists \(select 1 from public\.cult_access a where a\.email = em and a\.guest\) then\n\s+if coalesce\(p_admin, false\) or coalesce\(p_work, true\) or coalesce\(p_setup, false\) or coalesce\(p_lists, false\) then raise exception 'They are view only/.test(pa)
+    && /elsif em !~ '\^\[a-z0-9\._%\+-\]\+@wizardtrees\\\.com\$' then raise exception 'Use a Wizard Trees email'; end if;/.test(pa) && !/set[^;]*\bguest\b\s*=/.test(pa) && /where a\.email = em and a\.guest;\n\s+if found then/.test(pa),
+    "Change access: a guest's facilities and Trim Yields only; the page never marks or unmarks a guest");
+  const inv = (fn.match(/async function invite\(by: By, b: any\) \{[\s\S]*?\n\}/) || [''])[0], rst = (fn.match(/async function reset\(by: By, b: any\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/from\("cult_access"\)\.select\("email"\)\.eq\("email", email\)\.eq\("guest", true\)\.maybeSingle\(\);\n\s+if \(error\) throw new Error/.test(fn)
+    && /const guest = await guestEmail\(email\);\n\s+if \(!guest && !WT\.test\(email\)\) return json\(\{ ok: false, error: "bad_input"/.test(inv) && /const acc = guest \? null :/.test(inv) && /active: !guest \}/.test(inv)
+    && /const m = guest \? guestMail\(/.test(inv) && /if \(!WT\.test\(email\) && !\(await guestEmail\(email\)\)\) return json/.test(rst), 'cult-account invites and resets an outside address only when it is already marked guest, and changes no access for it');
+  ok(!/@(?:gmail|yahoo|outlook|hotmail|icloud|aol)\.com/i.test(html + db + ev + fn + docs), 'no outside address in the repo');
+  // the page: no Admin, no saving permission offered on a guest's row; everyone else's form as it was
+  const src = html.match(/function ppAccessHTML\(a\) \{[\s\S]*?\n\}/)[0], can = html.match(/const PP_CAN = .*/)[0];
+  const form = a => Function('a', `const SITES_=[{id:'F'},{id:'S'}], ppSites=()=>SITES_, esc=x=>x, facShort=x=>x; ${can}; ${src}; return ppAccessHTML(a);`)(a);
+  const gf = form({ guest: true, admin: false, sites: ['F'], yields: true }), sf = form({ admin: false, sites: ['F'], work: true });
+  ok(gf.includes('data-ppguest') && !gf.includes('data-ppaa') && !/data-ppcan="(?:work|setup|lists)"/.test(gf) && /data-ppcan="yields" checked/.test(gf) && /data-ppsite="F" checked/.test(gf)
+    && !sf.includes('data-ppguest') && (sf.match(/data-ppaa=/g) || []).length === 2 && (sf.match(/data-ppcan=/g) || []).length === 4, "People: a guest's Change access offers facilities, Trim Yields and alerts only");
+  ok(html.includes("ac.guest ? '<span class=\"pp-tag\">Outside · view only</span>'") && /const out = \(P\.rows \|\| \[\]\)\.some\(r => r\.email === email && r\.access && r\.access\.guest\);/.test(html)
+    && /if \(!out && !\/\^\[a-z0-9\._%\+-\]\+@wizardtrees\\\.com\$\/\.test\(email\)\)/.test(html) && html.includes('<p>Sign in with your email and password.</p>'),
+    'People tags someone outside, Add a person takes an outside address only when it is already listed, and the sign-in fits them');
 }
 // Limited reviewers must not inherit the general room, staffing or planning surfaces.
 {
