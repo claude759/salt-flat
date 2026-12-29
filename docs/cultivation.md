@@ -233,6 +233,12 @@ Moved here from CLAUDE.md on 2026-12-08 (Gianni: "yes" to keeping each app's not
 - **"In Metrc as"** (`cult_zones.metrc_strain`): when Metrc records a zone's plants under another strain, the zone names
   that Metrc strain and takes its plants under its own name (Gianni, 2026-11-24: 25th Room 1's 81 "Cream" plants are zone
   1's Pool Party and King Tide 23, split between them by lights). The fix in Metrc is the crew's; the app only reads it.
+  Once Metrc is corrected the zone goes back to its own strain by itself (not onto one another zone holds).
+  **Edit zones lists Metrc's strains on no zone** (Raul, 2026-12-29, 23rd Room 3: "the last strain magic mirror 4 it's not in
+  the room. I'm trying to delete but when i click edit it won't show at all"; Metrc had zone 3's 36 Magic Mirror 7 as Magic
+  Mirror 4, and only the zones' own rows were in the form). Under the rows, once a strain is typed, each has Same plants as
+  (typable, the zone strains Metrc doesn't have here: it fills those rows' In Metrc as) and Add to a zone (a row for it).
+  Metrc's plants are never deleted here. In Metrc as sits under its row when set, on phones and windows under 1,180px.
 - **Flip date.** A crop is every day plants went into flower in the room (in flower now, or harvested since), cut where
   more than 3 weeks pass with none; Metrc's flip is the crop's first day that moved at least 10% of it. The room's own date
   (`cult_rooms.flip_date`) wins while it is within 3 weeks of Metrc's. Further off: before it, it is from an

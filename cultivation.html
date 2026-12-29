@@ -519,7 +519,14 @@
 
   .ed{display:grid;gap:6px}
   .ed .row{display:grid;grid-template-columns:56px minmax(0,1fr) 66px minmax(0,84px) minmax(0,110px) 30px;gap:6px;align-items:center}
-  #zed .row{grid-template-columns:56px minmax(0,1fr) 62px 70px minmax(0,130px) 30px}
+  #zed .row{grid-template-columns:48px minmax(140px,1fr) 54px 62px minmax(0,140px) 26px} #zed .pk small{display:none}   /* a strain's number, at its end, stays in view */
+  @media (max-width:1180px){   /* In Metrc as goes under its row when it is set */
+    #zed .row.haspk .pk{display:flex;gap:6px;align-items:center;grid-column:2/-1;grid-row:2} #zed .row.haspk .pk small{display:inline;white-space:nowrap;color:var(--muted)}
+    #zed .row.haspk [data-del]{grid-column:-2;grid-row:1}
+  }
+  .zlf{display:grid;gap:6px;margin-top:8px} .zlf:empty{display:none} .zlf-h{font-size:12.5px;font-weight:600;color:var(--amber)}   /* Edit zones: Metrc's strains on no zone */
+  .zlf-r{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;background:var(--amber-soft);border-radius:8px;padding:6px 10px;font-size:13px} .zlf-r .grow{flex:1}
+  .zlf-r label{display:flex;gap:6px;align-items:center} .zlf-r input{width:160px}
   .mc{margin:10px 0 0;padding:8px 12px;border-radius:8px;font-size:13px} .mc-0{background:var(--panel2);color:var(--muted)} .mc-ok{background:var(--accent-soft);color:var(--accent);font-weight:600}
   .rg{display:grid;gap:6px;margin:2px 0 10px}
   .rg-day{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
@@ -701,8 +708,9 @@
     .brand span{display:none}
     .tasks li{grid-template-columns:22px 64px 1fr auto}
     .ed .row{grid-template-columns:52px minmax(0,1fr) 60px 30px}
-    #zed .row{grid-template-columns:46px minmax(0,1fr) 52px 60px 30px}
+    #zed .row{grid-template-columns:40px minmax(0,1fr) 46px 54px 26px} #zed .row input{padding-left:7px;padding-right:7px}
     .ed .row .pk{display:none}
+    .zlf-r label{flex:1 1 100%;order:3} .zlf-r input{flex:1;width:auto;min-width:0;font-size:16px}
   }
   /* ----- runs: the Now box and Growlink's tiles beside the map, the room timeline, the run cards, the plan form ----- */
   .s-root{--c:#7cc4b4} .s-veg{--c:#79b873} .s-flower{--c:#ab88d6} .s-dry{--c:#d8a453} .s-trim{--c:#97a3ad}
@@ -2717,6 +2725,9 @@ const CM = (() => {
       .map(z => ({ zone: +z.zone, slot: +(z.slot || 1), strain: z.strain || null, lights: z.lights == null || z.lights === '' ? null : +z.lights,
         pack: z.pack || null, metrcAs: z.metrc_strain || null, m: null, plants: 0, ...(z.plan_plants != null && z.plan_plants !== '' ? { planned: +z.plan_plants } : {}) }));
     for (const z of slots) { const look = z.metrcAs || z.strain; z.m = look ? matchOf(look) : null; if (z.m) z.m.slots.push(z); }
+    // corrected in Metrc since: the In Metrc as strain is gone from the room and the zone's own strain is there on no zone
+    const loose = new Set(ms_.filter(x => !x.slots.length));
+    for (const z of slots) if (!z.m && z.metrcAs && z.strain) { const x = matchOf(z.strain); if (x && loose.has(x)) { z.m = x; z.metrcAs = null; x.slots.push(z); } }
     for (const x of ms_) {
       if (!x.slots.length) continue;
       const L = x.slots.reduce((a, z) => a + (z.lights > 0 ? z.lights : 0), 0), n = x.s.plants;
@@ -16013,7 +16024,7 @@ function strainsBody(V, cap, notes, canEdit) {
       + `<td class="n slt">${num(z.lights)}</td><td class="n">${z.metrc ? num(z.plants) : ''}</td><td class="muted">${esc(days(z.metrc, (rowsOf.get(CM.key(z.metrc ? z.metrc.name : '')) || 0) < 2, z.plants))}</td></tr>`);
   }
   for (const x of placed.unplaced)
-    rows.push(`<tr><td class="faint">-</td><td><span class="snm">${sw(x.name)}${esc(x.name)}</span>${codes(x)}${fromM ? '' : ' <span style="color:var(--amber)">on no zone</span>'}</td><td class="slt"></td><td class="n">${num(x.plants)}</td><td class="muted">${esc(days(x, true))}</td></tr>`);
+    rows.push(`<tr><td class="faint">-</td><td><span class="snm">${sw(x.name)}${esc(x.name)}</span>${codes(x)}${fromM ? '' : ' <span style="color:var(--amber)">in Metrc, on no zone</span>'}</td><td class="slt"></td><td class="n">${num(x.plants)}</td><td class="muted">${esc(days(x, true))}</td></tr>`);
   h += rows.length ? `<div class="wrapx"><table class="t"><thead><tr><th>Zone</th><th>Strain</th><th class="n slt">Lights</th><th class="n">Plants</th><th>Into flower</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : `<p class="muted" style="margin:0">No zones set for this room, and nothing in flower here in Metrc.</p>`;
   if (!placed.slots.length && placed.unplaced.length && !V.zonesLast) h += '<p class="note">No zones are set for this room yet: Edit zones says which strain is on which zone.</p>';
@@ -17056,13 +17067,34 @@ function pickFrom(list, typed) {
   const part = list.filter(x => CM.key(x).includes(k));
   return part.length === 1 ? part[0] : null;
 }
+// Edit zones' rows as they stand, typed and not saved yet
+const zedRows = box => [...box.querySelectorAll('.row:not(.h)')].map(r => { const [zi, si, li] = r.querySelectorAll('input:not([data-zp])');
+  const mi = r.querySelector('input[list="metrc-list"]');
+  const pz = r.querySelector('[data-zp]');
+  return { zone: zi.value, name: si.value, ok: si.dataset.ok || '', shown: si.dataset.shown || '', strain: si.dataset.orig || null, lights: li.value === '' ? null : li.value, pp: pz && pz.value !== '' ? pz.value : null, pack: r.dataset.pack || '',
+    metrcAs: mi ? mi.value : null, metrcOk: mi ? mi.dataset.ok || '' : '' }; });
+// Metrc's strains in the room that none of those rows takes (left), and the rows' strains Metrc doesn't have here (same: what
+// a left one's plants can really be). Raul, 2026-12-29, 23rd Room 3: "the last strain magic mirror 4 it's not in the room. I'm
+// trying to delete but when i click edit it won't show at all": Metrc had zone 3's Magic Mirror 7 as Magic Mirror 4
+function zedLeft(V, rows) {
+  if (!rows.some(r => r.name)) return { left: [], same: [] };
+  const p = CM.place(rows.map(r => ({ zone: +r.zone > 0 ? +r.zone : 1, strain: r.name || null, metrc_strain: r.metrcAs || null })), V.P);
+  return { left: p.unplaced.filter(x => x.plants > 0), same: [...new Set(p.missing.filter(z => z.strain).map(z => z.name))] };
+}
+const zedPl = n => `${num(n)} plant${n === 1 ? '' : 's'}`;
+// each with the two answers there are: the same plants as a strain on a zone (that row's In Metrc as), or a row of its own.
+// Metrc has the plants, so there is nothing here to delete
+function zedLeftHTML(V, rows) {
+  const { left, same } = zedLeft(V, rows);
+  if (!left.length) return '';
+  return `<div class="zlf-h">In Metrc, on no zone</div><datalist id="same-list">${same.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>`
+    + left.map(x => `<div class="zlf-r" data-left="${esc(x.name)}"><span><b>${esc(x.name)}</b> · ${zedPl(x.plants)}</span><span class="grow"></span>`
+      + (same.length ? `<label>Same plants as <input type="text" list="same-list" data-same autocomplete="off" placeholder="${esc(same.length === 1 ? same[0] : 'strain')}" aria-label="${esc(`${x.name}: same plants as`)}"></label>` : '')
+      + '<button class="btn" type="button" data-leftadd>Add to a zone</button></div>').join('');
+}
 function zonesEditor(V) {
   const box = $('zed');   // already open: a redraw (a tick, Refresh, another save) keeps what was typed and not saved yet
-  const draft = box && [...box.querySelectorAll('.row:not(.h)')].map(r => { const [zi, si, li] = r.querySelectorAll('input:not([data-zp])');
-    const mi = r.querySelector('input[list="metrc-list"]');
-    const pz = r.querySelector('[data-zp]');
-    return { zone: zi.value, name: si.value, ok: si.dataset.ok || '', shown: si.dataset.shown || '', strain: si.dataset.orig || null, lights: li.value === '' ? null : li.value, pp: pz && pz.value !== '' ? pz.value : null, pack: r.dataset.pack || '',
-      metrcAs: mi ? mi.value : null, metrcOk: mi ? mi.dataset.ok || '' : '' }; });
+  const draft = box && zedRows(box);
   const seed = S.zedSeed && S.zedSeed.room === V.room.id ? S.zedSeed.rows : null;
   const rows = draft || seed || (V.placed.slots.length ? V.placed.slots : [{ zone: 1, slot: 1, name: '', lights: null, pack: '' }]);
   const list = strainChoices(V);
@@ -17071,17 +17103,17 @@ function zonesEditor(V) {
     <datalist id="metrc-list">${mlist.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist><div class="ed" id="zed">
     <div class="row h"><span>Zone</span><span>Strain</span><span>Lights</span><span>Plants</span><span class="pk">In Metrc as</span><span></span></div>`;
   for (const z of rows) h += zoneRow(z);
-  h += `</div><div class="pickmsg" id="zed-msg"></div><div class="ed act"><button class="btn" type="button" id="zed-add">Add a row</button><span class="grow"></span>
+  h += `</div><div class="zlf" id="zed-left">${zedLeftHTML(V, rows)}</div><div class="pickmsg" id="zed-msg"></div><div class="ed act"><button class="btn" type="button" id="zed-add">Add a row</button><span class="grow"></span>
     <button class="btn ghost" type="button" id="zed-cancel">Cancel</button><button class="btn primary" type="button" id="zed-save">Save zones</button></div>
     <p class="note">Strain: start typing and pick from the list (the room's Metrc strains and every strain already named). In Metrc as: only when Metrc records the plants under another strain (leave it empty otherwise). Zone numbers match the tables on the map${CM.tableNs(V.room.layout).size ? ` (1 to ${Math.max(...CM.tableNs(V.room.layout))})` : ''}.</p>`;
   return h;
 }
 function zoneRow(z) {
-  return `<div class="row" data-pack="${esc(z.pack || '')}"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
+  return `<div class="row${z.metrcAs ? ' haspk' : ''}" data-pack="${esc(z.pack || '')}"><input type="number" min="1" max="20" step="1" value="${esc(z.zone || '')}" aria-label="Zone">
     <input type="text" list="strain-list" value="${esc(z.name || '')}" data-ok="${esc(z.ok != null ? z.ok : z.name || '')}" data-shown="${esc(z.shown != null ? z.shown : z.name || '')}" data-orig="${esc(z.strain || '')}" aria-label="Strain" autocomplete="off">
     <input type="number" min="0" max="100" step="0.5" value="${z.lights == null ? '' : esc(z.lights)}" aria-label="Lights">
     <input type="number" min="0" max="5000" step="1" value="${z.pp != null ? esc(z.pp) : z.planned != null ? esc(z.planned) : ''}" placeholder="Total" aria-label="Plants going in" data-zp>
-    <input class="pk" type="text" list="metrc-list" value="${esc(z.metrcAs || '')}" data-ok="${esc(z.metrcOk != null ? z.metrcOk : z.metrcAs || '')}" aria-label="In Metrc as" autocomplete="off" placeholder="same">
+    <label class="pk"><small>In Metrc as</small><input type="text" list="metrc-list" value="${esc(z.metrcAs || '')}" data-ok="${esc(z.metrcOk != null ? z.metrcOk : z.metrcAs || '')}" aria-label="In Metrc as" autocomplete="off" placeholder="same"></label>
     <button class="btn ghost" type="button" data-del aria-label="Remove row">×</button></div>`;
 }
 
@@ -17194,17 +17226,42 @@ function wireZoneEditor(V) {
     if (pressing) refusedNow = true;
     return false;
   };
+  // Metrc's strains on no zone, by the rows as they stand: drawn again only when they change, so a press on one isn't lost
+  const leftBox = $('zed-left');
+  let leftWas = zedLeftHTML(V, zedRows(box));
+  const relist = () => { const h = zedLeftHTML(V, zedRows(box)); if (h !== leftWas) leftBox.innerHTML = leftWas = h; };
   const wire = row => {
     const s = row.querySelector('input[list="strain-list"]'), m = row.querySelector('input[list="metrc-list"]');
-    s.addEventListener('change', () => check(s));
-    s.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); check(s); } });
+    s.addEventListener('change', () => { check(s); relist(); });
+    s.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); check(s); relist(); } });
     if (m) {
-      m.addEventListener('change', () => checkM(m));
-      m.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkM(m); } });
+      m.addEventListener('change', () => { checkM(m); relist(); });
+      m.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkM(m); relist(); } });
     }
-    row.querySelector('[data-del]').addEventListener('click', () => row.remove());
+    row.querySelector('[data-del]').addEventListener('click', () => { row.remove(); relist(); });
   };
   for (const r of box.querySelectorAll('.row:not(.h)')) wire(r);
+  // Same plants as: the zones with that strain name Metrc's strain in In Metrc as, and Save zones keeps it
+  const sameAs = inp => {
+    const t = inp.value.trim(), rows = zedRows(box), x = CM.place([], V.P).unplaced.find(y => y.name === inp.closest('[data-left]').dataset.left);
+    if (!t || !x) return;
+    const { same } = zedLeft(V, rows), p = pickFrom(same, t);
+    if (!p) { msg.textContent = `"${t}" isn't one of these: ${same.join(', ')}.`; inp.value = ''; if (pressing) refusedNow = true; return; }
+    const on = [...box.querySelectorAll('.row:not(.h)')].filter((r, i) => CM.key(rows[i].name) === CM.key(p));
+    for (const r of on) { const m = r.querySelector('input[list="metrc-list"]'); m.value = m.dataset.ok = x.name; r.classList.add('haspk'); }
+    msg.textContent = `Zone ${[...new Set(on.map(r => r.querySelector('input').value))].join(', ')}: ${p} takes the ${zedPl(x.plants)} Metrc has as ${x.name}. Save zones to keep it.`;
+    relist();
+  };
+  leftBox.addEventListener('change', e => { if (e.target.matches('[data-same]')) sameAs(e.target); });
+  leftBox.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-same]')) { e.preventDefault(); e.target.blur(); } });   // its change event does the rest, once
+  leftBox.addEventListener('click', e => {
+    const b = e.target.closest('[data-leftadd]'), x = b && CM.place([], V.P).unplaced.find(y => y.name === b.closest('[data-left]').dataset.left);
+    if (!x) return;
+    // a strain number with no name yet goes in In Metrc as, for the strain to be typed (as From Metrc has it)
+    box.insertAdjacentHTML('beforeend', zoneRow({ zone: '', slot: 1, name: x.named ? x.name : '', lights: null, pack: '', metrcAs: x.named ? '' : x.name }));
+    wire(box.lastElementChild); relist();
+    box.lastElementChild.querySelector('input').focus();
+  });
   $('zed-add').addEventListener('click', () => {
     const rows = [...box.querySelectorAll('.row:not(.h)')];
     const last = rows.length ? +rows[rows.length - 1].querySelector('input').value || 0 : 0;

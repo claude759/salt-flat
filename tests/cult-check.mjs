@@ -378,6 +378,25 @@ const colC = CM.colors(plC);
 assert.notEqual(colC[CM.key('Pool Party')], colC[CM.key('King Tide 23')], 'each keeps its own colour'); n++;
 assert.equal(CM.place([{ zone: 1, strain: 'Pool Party', metrc_strain: 'Cream' }], { strains: [] }).missing.length, 1, 'a Metrc name Metrc does not have here is reported'); n++;
 ok(/select\('room_id,zone,slot,strain,lights,pack,metrc_strain,plan_plants,sent,updated_at,updated_by'\)/.test(html) && /list="metrc-list"/.test(html), 'the zones read and the editor carry "in Metrc as"');
+// corrected in Metrc since: the zone goes back to its own strain, never onto one another zone already holds
+{ const fixed = CM.place([{ zone: 3, slot: 1, strain: 'Zoltron 22', lights: 4 }, { zone: 3, slot: 2, strain: 'Magic Mirror 7', lights: 4, metrc_strain: 'Magic Mirror 4' }], { strains: [{ name: 'Zoltron 22', plants: 36 }, { name: 'Magic Mirror 7', plants: 36 }] });
+  assert.deepEqual([fixed.slots.map(z => [z.name, z.plants, z.metrcAs]), fixed.unplaced, fixed.missing], [[['Zoltron 22', 36, null], ['Magic Mirror 7', 36, null]], [], []], "In Metrc as gives way to the zone's own strain once Metrc has it"); n++;
+  const held = CM.place([{ zone: 1, strain: 'Pool Party', metrc_strain: 'Cream' }, { zone: 2, strain: 'Pool Party' }], { strains: [{ name: 'Pool Party', plants: 50 }] });
+  assert.deepEqual([held.slots.map(z => [z.zone, z.plants, z.metrcAs]), held.missing.length], [[[1, 0, 'Cream'], [2, 50, null]], 1], "a strain another zone holds isn't shared out by it"); n++;
+}
+// Edit zones lists Metrc's strains on no zone (Raul, 2026-12-29, 23rd Room 3: Metrc has zone 3's Magic Mirror 7 as Magic Mirror 4)
+{ const { zedLeft, zedLeftHTML } = new Function('CM', 'esc', 'num', html.slice(html.indexOf('function zedLeft(V, rows)'), html.indexOf('function zonesEditor(V)')) + '\nreturn { zedLeft, zedLeftHTML };')(CM, x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), String);
+  const V = { P: { strains: [{ name: 'Zoltron 22', named: true, plants: 36 }, { name: 'Magic Mirror 4', named: true, plants: 36 }] } };
+  const row = (zone, name, metrcAs) => ({ zone: String(zone), name, metrcAs: metrcAs || '' }), names = r => { const x = zedLeft(V, r); return [x.left.map(y => y.name), x.same]; };
+  assert.deepEqual(names([row(3, 'Zoltron 22'), row(3, 'Magic Mirror 7')]), [['Magic Mirror 4'], ['Magic Mirror 7']], 'what Metrc has on no zone, and what it can really be'); n++;
+  assert.deepEqual(names([row(3, 'Zoltron 22'), row(3, 'Magic Mirror 7', 'Magic Mirror 4')]), [[], []], 'named In Metrc as, it is on its zone'); n++;
+  assert.deepEqual(names([row(3, 'Zoltron 22'), row('', 'Magic Mirror 4')]), [[], []], 'a row added for it counts before its zone is typed'); n++;
+  assert.deepEqual([names([row(1, ''), row(2, '')]), zedLeftHTML(V, [row(1, '')])], [[[], []], ''], 'a blank form lists nothing'); n++;
+  const one = zedLeftHTML(V, [row(3, 'Zoltron 22'), row(3, 'Magic Mirror 7')]), none = zedLeftHTML(V, [row(3, 'Zoltron 22')]);
+  ok(/<b>Magic Mirror 4<\/b> · 36 plants/.test(one) && /list="same-list" data-same/.test(one) && /data-leftadd/.test(one) && !/data-same/.test(none) && /data-leftadd/.test(none), 'Same plants as (typable) only while a zone strain is missing in Metrc; Add to a zone always');
+  ok(/in Metrc, on no zone<\/span>/.test(html) && /e\.target\.matches\('\[data-same\]'\)\) \{ e\.preventDefault\(\); e\.target\.blur\(\); \}/.test(html) && /m\.value = m\.dataset\.ok = x\.name; r\.classList\.add\('haspk'\);/.test(html)
+    && /#zed \.row\.haspk \.pk\{display:flex;/.test(html), "the table says the row is Metrc's; Enter answers once; the answer goes in that row's In Metrc as, shown on phones too");
+}
 // the harvest email, Copy for text and the Metrc check (2026-12-02, Gianni after the meeting with Raul)
 { const sql = readFileSync(new URL('../supabase/cultivation.sql', import.meta.url), 'utf8'), fn = readFileSync(new URL('../supabase/functions/cult-notify/index.ts', import.meta.url), 'utf8');
   ok(/function public\.cult_harvest_due\(\)[\s\S]*?m\.fl = 0 and m\.hv >= \(now\(\) at time zone 'America\/Los_Angeles'\)::date - 14[\s\S]*?!~\* '\^seed'/.test(sql)
