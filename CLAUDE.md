@@ -73,7 +73,10 @@ example https://claude759.github.io/salt-flat/labor-calculator-ny.html?beta . Re
 - **Overtime is not a raise.** NY overtime is weekly, over 40 hours, and WTNY's Gusto week runs
   Saturday to Friday. A day with overtime shows a blended rate so hours times rate equals the day's
   gross pay, and carries a blue OT pill.
-- **Uploaded (non-Gusto) workers are $25/hr.** Gusto workers use their roster rate.
+- **Uploaded (non-Gusto) workers are $25/hr.**
+- **Gusto workers are priced by date.** Each shift uses the rate Gusto had in effect on the day it was
+  worked, so a raise never re-costs earlier days. The roster's rate follows Gusto by itself; no one
+  needs to type rates in. A roster rate Gusto never paid that person overrides Gusto for their shifts.
 - **Task costs absorb the day's actual payroll.** Each day's worked pay is spread over that day's
   task hours, so task totals always add up to real payroll.
 - **5-pack units are single 0.7g sticks**, five per box.
