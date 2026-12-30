@@ -329,10 +329,12 @@ revoke all on function public.store_visit_summary(text, date) from public, anon;
 grant execute on function public.store_visit_summary(text, date) to authenticated;
 
 -- ── 5. BA app, a store's profile: the visits behind those counts, newest first ─────────────────────────────────────
--- One row per person per day: what they did and the ids of their post-visit reports (the page reads the reports
--- themselves under ba_activity's own access rules).
-create or replace function public.store_visits(p_store uuid, p_since date default null)
-returns table(d date, who text, kinds text, reports uuid[], logged boolean)
+-- One row per person per day: what they did, the ids of their post-visit reports (the page reads the reports themselves
+-- under ba_activity's own access rules) and what they wrote on the trip or hours, only for those who may read that
+-- BA's trips and hours (the BA, and the managers who see that BA: trips_select, hours_select).
+drop function if exists public.store_visits(uuid, date);
+create function public.store_visits(p_store uuid, p_since date default null)
+returns table(d date, who text, kinds text, reports uuid[], logged boolean, note text)
 language sql stable security definer set search_path = public as $$
   with s as (
     select id, state, (now() at time zone case when state in ('NY','FL') then 'America/New_York'
@@ -344,13 +346,23 @@ language sql stable security definer set search_path = public as $$
       left join public.profiles p on p.id = r.ba_id
      where r.disp = s.id
        and coalesce(r.kind,'') ~* 'store visit|demo|\mpads?\M|educat|\medu\M|training|brand event'
+  ), g as (
+    select v.d, v.ba_id, v.by_name, string_agg(distinct nullif(btrim(k.k),''), ' · ') as kinds,
+           coalesce(array_agg(distinct v.rid) filter (where v.src = 'report'), '{}') as reports,
+           bool_or(v.src in ('trip','hours')) as logged
+      from v left join lateral regexp_split_to_table(v.kind, ',') k(k) on true
+     group by v.d, v.ba_id, v.by_name
   )
-  select v.d, v.by_name, string_agg(distinct nullif(btrim(k.k),''), ' · '),
-         coalesce(array_agg(distinct v.rid) filter (where v.src = 'report'), '{}'),
-         bool_or(v.src in ('trip','hours'))
-    from v left join lateral regexp_split_to_table(v.kind, ',') k(k) on true
-   group by v.d, v.ba_id, v.by_name
-   order by v.d desc, v.by_name;
+  select g.d, g.by_name, g.kinds, g.reports, g.logged,
+         case when g.ba_id = auth.uid() or public.admin_sees_ba(g.ba_id) then (
+           select string_agg(distinct n.note, ' · ') from (
+             select nullif(btrim(t.note),'') as note from public.trips t
+              where t.ba_id = g.ba_id and t.dispensary_id = p_store and t.trip_date = g.d and t.status <> 'rejected'
+             union all
+             select nullif(btrim(h.note),'') from public.hours h
+              where h.ba_id = g.ba_id and h.work_date = g.d and h.status <> 'rejected'
+                and (h.dispensary_id = p_store or p_store = any(h.dispensary_ids))) n) end
+    from g order by g.d desc, g.by_name;
 $$;
 revoke all on function public.store_visits(uuid, date) from public, anon;
 grant execute on function public.store_visits(uuid, date) to authenticated;
