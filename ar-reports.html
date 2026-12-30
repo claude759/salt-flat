@@ -5707,13 +5707,19 @@ document.addEventListener('click',ev=>{ if(!(ev.target&&ev.target.closest&&ev.ta
 // Stores and accounts are spelled by different people, so a visit can miss its account ("zzflux dtla" bills as
 // "ZZ Flux - DTLA": Amanda 2026-12-29, its visits showed on no row). In this order, each only when it leaves exactly one
 // account: the license (California, where one license is one address), the store's own billing key, every other name the
-// store registry has for it (never a name another store also goes by), the street address. A store none of these place is
+// store registry has for it (never a name another store also goes by), the street address. A shop with no sales of its own
+// in a year goes to the distributor that buys for its chain (Cannavine Distro, STIIIZY). A store none of these place is
 // fixed by linking its billing name to it in the BA app (Schedule, Stores).
 const BA_ACCT={};
 const licKey=l=>{ const t=String(l||'').toUpperCase().replace(/[^A-Z0-9]/g,''); return t?'L'+t:''; };
-// "185-24 Horace Harding Expy, Fresh Meadows, NY 11365" → number, direction, the next two words, zip
-const siteKey=a=>{ const t=addrNrm(String(a||'').replace(/[,\s]*(usa?|united states)[.\s]*$/i,'')), z=/ (\d{5})(?: \d{4})?$/.exec(t), m=/^(\d+(?: \d+(?= [a-z]))?) (.+)$/.exec(t);
-  if(!z||!m) return ''; const w=m[2].split(' '), dir=ST_DIR.test(w[0])?w.shift()[0]:''; return 'A'+[m[1],dir,...w.slice(0,2).map(x=>ST_MAP[x]||x),z[1]].join(' '); };
+// "185-24 Horace Harding Expy, Fresh Meadows, NY 11365" → number, direction, the next two words, zip. An address picked from
+// Google can start with the shop's name and end without a zip ("7850 Mission Center Court, San Diego, CA, US"): then its
+// city takes the zip's place, and an account answers to every ending of its own address that could be its city (siteKeys)
+const siteOf=a=>{ const s=String(a||'').replace(/[,\s]*(usa?|united states)[.\s]*$/i,'').replace(/^\D[^,]*,\s*(?=\d)/,''), t=addrNrm(s), z=/ (\d{5})(?: \d{4})?$/.exec(t), m=/^(\d+(?: \d+(?= [a-z]))?) (.+)$/.exec(t);
+  if(!m) return null; const w=m[2].split(' '), dir=ST_DIR.test(w[0])?w.shift()[0]:'', p=s.split(',');
+  return {at:[m[1],dir,...w.slice(0,2).map(x=>ST_MAP[x]||x)].join(' '), zip:z?z[1]:'', city:p.length>2?addrNrm(p[p.length-2]):'', tail:t.replace(/(?: [a-z]{2})?(?: \d{5}(?: \d{4})?)?$/,'').split(' ').slice(-4)}; };
+const siteKey=a=>{ const o=siteOf(a); return !o?'':o.zip?'A'+o.at+' '+o.zip:o.city?'C'+o.at+'|'+o.city:''; };
+const siteKeys=a=>{ const o=siteOf(a); return !o?[]:[o.zip&&'A'+o.at+' '+o.zip, ...o.tail.map((_,i)=>'C'+o.at+'|'+o.tail.slice(i).join(' '))]; };
 function baAcctIndex(state){
   const src=state==='NY'?NY_EVENTS:storeIndex(), had=BA_ACCT[state];
   if(had&&had.src===src&&had.reg===REG_BYKEY) return had;
@@ -5723,30 +5729,38 @@ function baAcctIndex(state){
   const put=(x,k)=>{ if(x) (e.at.get(x)||e.at.set(x,new Set()).get(x)).add(k); };
   accts.forEach(([k,n])=>{ const ci=state==='CA'?custInfo(n)||{}:{address:NY_ADDR[nyAddrNorm(n)]};
     const sites=new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(n)))||[]).filter(g=>g.state===state).map(g=>siteKey(g.address)).filter(Boolean));
-    put(licKey(ci.license),k); put(siteKey(ci.address),k); if(sites.size===1) put([...sites][0],k); });
+    put(licKey(ci.license),k); siteKeys(ci.address).forEach(x=>put(x,k)); if(sites.size===1) put([...sites][0],k); });
+  // accounts that sold in the last year, and those of them that buy for a chain: a distributor (license C11, or Distro in its
+  // name) whose name the shop's name starts with
+  const live=new Set(), chains=[], since=Date.now()-366*864e5;
+  if(state==='CA') (CONC_EVENTS||[]).forEach(x=>{ const st=x.s!=='QuickBooks'&&x.c&&x.d>=since&&eventBilling(x)>0&&src.get(baRowKey(x.c)); if(st) live.add(st.key); });
+  accts.forEach(([k,n])=>{ if(!live.has(k)) return; const nm=baRowKey(n), base=nm.replace(/ (distro|distribution|distributors?)\b.*$/,'');
+    if(base.length>5&&(base!==nm||/^C11/i.test((custInfo(n)||{}).license||''))) chains.push([base+' ',k]); });
+  e.buyer=(k,names)=>{ if(live.has(k)) return ''; const ks=new Set(chains.filter(([b])=>names.some(n=>(tierNorm(n)+' ').startsWith(b))).map(x=>x[1])); return ks.size===1?[...ks][0]:''; };
+  e.shop=new Map((REGISTRY||[]).map(g=>[g.id,String(g.name||'').replace(/\s*\[[^\]]*\]\s*$/,'')]));   // without the legal name some carry
   return BA_ACCT[state]=e;
 }
-function baAcctKey(state,salesKey,dispId){
+function baAcctKey(state,salesKey,dispId,itself){   // itself: the shop, never the distributor that buys for its chain
   const ix=baAcctIndex(state), nk=tierNorm(salesKey), mk=nk+'|'+(dispId||'');
   if(!ix.memo.has(mk)){
     const own=ix.has(salesKey)?ix.keyOf(salesKey):ix.has(nk)?ix.keyOf(nk):'', one=set=>set&&set.size===1?[...set][0]:'';
-    const ks=new Set((REG_BYKEY?REGISTRY:[]).filter(g=>g.state===state&&(dispId?g.id===dispId:tierNorm(g.sales_key)===nk)).map(g=>{
+    const gs=(REG_BYKEY?REGISTRY:[]).filter(g=>g.state===state&&(dispId?g.id===dispId:tierNorm(g.sales_key)===nk)), ks=new Set(gs.map(g=>{
       const lic=one(ix.at.get(licKey(g.license))); if(lic||own) return lic||own;
       const hit=new Set();
       [g.name,g.pistil_name,...(g.aliases||[])].forEach(n=>new Set([tierNorm(n),baRowKey(n)]).forEach(k=>{
         if(k&&ix.has(k)&&!(REG_BYKEY.get(k)||[]).some(o=>o.state===state&&o.id!==g.id)) hit.add(ix.keyOf(k)); }));
       return hit.size?one(hit):one(ix.at.get(siteKey(g.address))); }));
-    ix.memo.set(mk, one(ks)||own||(state==='CA'?nk:salesKey));
+    const k=one(ks)||own||(state==='CA'?nk:salesKey); ix.memo.set(mk, [ix.buyer(k, gs.length?gs.map(g=>g.name):[salesKey])||k, k]);
   }
-  return ix.memo.get(mk);
+  return ix.memo.get(mk)[itself?1:0];
 }
 // The same for a store name typed on the schedule (California): the account by that name, else the one store that goes by it.
 function schedAcctKey(c){
-  const k=visitGroupKey(c), ix=baAcctIndex('CA'); if(!k||ix.has(k)) return storeKey(k);
+  const k=visitGroupKey(c), ix=baAcctIndex('CA'); if(!k) return k;
   const mk='name|'+k;
   if(!ix.memo.has(mk)){
-    const ks=[...new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(c)))||[]).filter(g=>g.state==='CA').map(g=>g.sales_key?baAcctKey('CA',g.sales_key,g.id):''))];
-    ix.memo.set(mk, ks.length===1&&ix.has(ks[0])?ks[0]:k);
+    const ks=ix.has(k)?[ix.keyOf(k)]:[...new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(c)))||[]).filter(g=>g.state==='CA').map(g=>g.sales_key?baAcctKey('CA',g.sales_key,g.id):''))];
+    const own=ks.length===1&&ix.has(ks[0])?ks[0]:k; ix.memo.set(mk, ix.buyer(own,[c])||own);
   }
   return ix.memo.get(mk);
 }
@@ -5821,11 +5835,13 @@ function baVisitsFetch(start,end){
 // state → account key → Map(ISO day → [{ba, act}]) — one entry per BA on site that day (a BA at two branches of one
 // account on one day is one entry)
 function baVisitDaysFor(state){
-  const by={};
+  const by={}, shops={}, nm=baAcctIndex(state).shop;
   (BA_VD.rows||[]).forEach(r=>{ if(r.disp_state!==state||!r.sales_key) return;
     const k=baAcctKey(state,r.sales_key,r.disp_id), m=(by[k]||(by[k]=new Map())), day=m.get(r.d)||m.set(r.d,[]).get(r.d);
-    const ba=r.ba||'BA', act=baActClean(r.activity), had=day.find(x=>x.ba===ba);
-    if(had) had.act=[...new Set((had.act+' · '+act).split(' · '))].sort().join(' · '); else day.push({ba,act}); });
+    const ba=r.ba||'BA', act=baActClean(r.activity), had=day.find(x=>x.ba===ba), at=nm.get(r.disp_id)||''; (shops[k]||(shops[k]=new Set())).add(at);
+    if(had){ had.act=[...new Set((had.act+' · '+act).split(' · '))].sort().join(' · '); if(!had.at.includes(at)) had.at.push(at); } else day.push({ba,act,at:[at]}); });
+  // visits at several shops under one account: "Cesar (STIIIZY Pacheco)"
+  Object.keys(by).forEach(k=>{ if(shops[k].size>1) by[k].forEach(day=>day.forEach(x=>{ const at=x.at.filter(Boolean).sort().join(', '); if(at) x.ba+=` (${at})`; })); });
   return by;
 }
 // The app's kind strings carry filler ("Travel", admin) alongside the substance ("Demo / PAD",
@@ -8240,7 +8256,7 @@ function repDropIns(start,end){
   const nameFor=(key,id)=>{ if(visitCanon(own.get(id))) return own.get(id);
     const dba=(CUST_DIR[key]||{}).dba; if(dba&&visitCanon(dba)) return dba;
     const sp=spell[tierNorm(key)]; if(sp&&sp.size) return [...sp.values()].sort((a,b)=>b.n-a.n)[0].c;
-    return dba||names[key]||(storeIndex().get(baAcctKey('CA',key,id))||{}).name||String(key).replace(/\b\w/g,ch=>ch.toUpperCase()); };
+    return dba||names[key]||(storeIndex().get(baAcctKey('CA',key,id,true))||{}).name||String(key).replace(/\b\w/g,ch=>ch.toUpperCase()); };
   // A scheduled PAD/EDU blocks a drop-in at every CA store its name could mean, ambiguous aliases
   // included: "Kush Alley" PAD + a BA store visit at Kush Alley North Hills that day is one visit,
   // not a PAD plus a drop-in. (Naming above stays unambiguous-only.)
@@ -8823,7 +8839,9 @@ function renderBaReport(){
   const {view,months,unmatched,NY}=baRepView();
   if(!view.length){ note.innerHTML=''; wrap.innerHTML=`<div class="empty">No ${NY?'LeafLink orders':'sales'} in the last ${months} month${months>1?'s':''} yet — the BA Report shows the same accounts as Customer Tiers.</div>`; return; }
   const q=(($('#ba-search')||{}).value||'').trim().toLowerCase();
-  let rows=q?view.filter(r=>r.name.toLowerCase().includes(q)||(r.names||[]).some(n=>n.toLowerCase().includes(q))||(r.brand||'').toLowerCase().includes(q)):view.slice();
+  // a shop's name finds the account its visits are on ("Cannavine SR": Cannavine Distro); the BA app's calendar links here by shop
+  const st=NY?'NY':'CA', shop=q.length>2?new Set((REGISTRY||[]).filter(g=>g.state===st&&g.sales_key&&(String(g.name||'').toLowerCase().includes(q)||g.sales_key.toLowerCase()===q)).map(g=>baAcctKey(st,g.sales_key,g.id))):new Set();
+  let rows=q?view.filter(r=>r.name.toLowerCase().includes(q)||(r.names||[]).some(n=>n.toLowerCase().includes(q))||(r.brand||'').toLowerCase().includes(q)||shop.has(baRowKey(r.name))):view.slice();
   const k=baSort.key,dir=baSort.dir;
   const sv=r=>{ if(k==='up') return r.upAll.length?r.upAll[0].d:9e15*dir; if(k==='pis') return r.pos?1e6+r.pos.units:(r.pis?r.pis.inStock:-1); const v=r[k]; return typeof v==='string'?v.toLowerCase():v; };
   rows.sort((a,b)=>{ const av=sv(a),bv=sv(b); return av<bv?-dir:av>bv?dir:(b.rev-a.rev); });
