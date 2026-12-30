@@ -5,6 +5,7 @@
 --   2. store_sales         6-month net sales per sales account, written by the sales app's own numbers
 --                          (~/ar-automation/lib/store-sales-feed.mjs); managers only
 --   3. store_visit_summary last visit, EDU and PAD days per store from what the BAs logged
+--                          (2026-12-30: replaced by supabase/ba-visit-reports.sql; run that one after this file)
 --   4. schedule_tasks      + task_time, booking (needs | confirmed), title
 --   5. ba_activity         + the in-app post-visit report (ba_report_submit), linked to its task
 --   6. schedule_task_digest + the 9 AM "Your tasks" email (ba-notify job 'tasks')

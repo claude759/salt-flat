@@ -1,3 +1,6 @@
+-- 2026-12-30: ba_visit_detail now lives in supabase/ba-visit-reports.sql (post-visit reports and done tasks count as visits,
+-- and it returns disp_id). Running this file again would bring the old one back: run ba-visit-reports.sql after it.
+--
 -- BA field DETAIL for the Customer Tiers drills (companion to ba-sales-metrics.sql).
 --
 -- Read-only RPCs, anon-callable, store-level only, private (Home) locations excluded.

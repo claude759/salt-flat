@@ -5680,6 +5680,70 @@ function buildNy(){ if(FILES.leaflink){ NY_ORDERS_ALL=buildNyEvents(); FRESH.add
 // render pass before its consumers read them).
 let BA_MX={key:null,rows:null,err:null,loading:false};
 const BA_MX_C=new Map();
+let REGISTRY=null, REG_BYKEY=null, REG_LOADING=false, REG_ERR=null;   // the store registry (loadRegistry)
+// Every row of a BA-app visit feed, in pages: the API answers with at most 1,000 rows, so with one request a look-back
+// past about 3 months silently lost visits (2026-12-30: 6 months had nothing after Sep 14). The feeds sort themselves,
+// so the pages line up.
+function baRpcAll(rpc,body){
+  const get=(off,count)=>fetch(`${SUPABASE_URL}/rest/v1/rpc/${rpc}?limit=1000&offset=${off}`,{method:'POST',
+    headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json',...(count?{Prefer:'count=exact'}:{})},
+    body:JSON.stringify(body)})
+    .then(r=>r.ok?r.json().then(rows=>({rows,total:+(String((r.headers&&r.headers.get&&r.headers.get('content-range'))||'').split('/')[1])||0}))
+      :r.text().then(t=>Promise.reject(Object.assign(new Error('HTTP '+r.status),{status:r.status,body:t}))));
+  const rest=(rows,off)=>get(off).then(g=>{ rows.push(...g.rows); return g.rows.length<1000?rows:rest(rows,off+1000); });
+  return get(0,true).then(a=>{
+    if(a.rows.length<1000||a.total===1000) return a.rows;
+    if(!a.total) return rest(a.rows,1000);   // no total in the answer: keep asking until a short page
+    const offs=[]; for(let o=1000;o<a.total;o+=1000) offs.push(o);
+    return Promise.all(offs.map(o=>get(o))).then(ps=>ps.reduce((all,g)=>{ all.push(...g.rows); return all; },a.rows)); });
+}
+// ── Which sales account a BA-app store is ───────────────────────────────────────────────────────
+// Stores and accounts are spelled by different people, so a visit can miss its account ("zzflux dtla" bills as
+// "ZZ Flux - DTLA": Amanda 2026-12-29, its visits showed on no row). In this order, each only when it leaves exactly one
+// account: the license (California, where one license is one address), the store's own billing key, every other name the
+// store registry has for it (never a name another store also goes by), the street address. A store none of these place is
+// fixed by linking its billing name to it in the BA app (Schedule, Stores).
+const BA_ACCT={};
+const licKey=l=>{ const t=String(l||'').toUpperCase().replace(/[^A-Z0-9]/g,''); return t?'L'+t:''; };
+// "185-24 Horace Harding Expy, Fresh Meadows, NY 11365" → number, direction, the next two words, zip
+const siteKey=a=>{ const t=addrNrm(String(a||'').replace(/[,\s]*(usa?|united states)[.\s]*$/i,'')), z=/ (\d{5})(?: \d{4})?$/.exec(t), m=/^(\d+(?: \d+(?= [a-z]))?) (.+)$/.exec(t);
+  if(!z||!m) return ''; const w=m[2].split(' '), dir=ST_DIR.test(w[0])?w.shift()[0]:''; return 'A'+[m[1],dir,...w.slice(0,2).map(x=>ST_MAP[x]||x),z[1]].join(' '); };
+function baAcctIndex(state){
+  const src=state==='NY'?NY_EVENTS:storeIndex(), had=BA_ACCT[state];
+  if(had&&had.src===src&&had.reg===REG_BYKEY) return had;
+  const e={src,reg:REG_BYKEY,memo:new Map(),at:new Map()}, accts=[];
+  if(state==='NY'){ const ks=new Map((src||[]).map(x=>[baRowKey(x.c),x.c])); e.has=k=>ks.has(k); e.keyOf=k=>k; ks.forEach((n,k)=>accts.push([k,n])); }
+  else{ e.has=k=>src.has(k); e.keyOf=k=>src.get(k).key; new Set(src.values()).forEach(st=>st.names.forEach(n=>accts.push([st.key,n]))); }
+  const put=(x,k)=>{ if(x) (e.at.get(x)||e.at.set(x,new Set()).get(x)).add(k); };
+  accts.forEach(([k,n])=>{ const ci=state==='CA'?custInfo(n)||{}:{address:NY_ADDR[nyAddrNorm(n)]};
+    const sites=new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(n)))||[]).filter(g=>g.state===state).map(g=>siteKey(g.address)).filter(Boolean));
+    put(licKey(ci.license),k); put(siteKey(ci.address),k); if(sites.size===1) put([...sites][0],k); });
+  return BA_ACCT[state]=e;
+}
+function baAcctKey(state,salesKey,dispId){
+  const ix=baAcctIndex(state), nk=tierNorm(salesKey), mk=nk+'|'+(dispId||'');
+  if(!ix.memo.has(mk)){
+    const own=ix.has(salesKey)?ix.keyOf(salesKey):ix.has(nk)?ix.keyOf(nk):'', one=set=>set&&set.size===1?[...set][0]:'';
+    const ks=new Set((REG_BYKEY?REGISTRY:[]).filter(g=>g.state===state&&(dispId?g.id===dispId:tierNorm(g.sales_key)===nk)).map(g=>{
+      const lic=one(ix.at.get(licKey(g.license))); if(lic||own) return lic||own;
+      const hit=new Set();
+      [g.name,g.pistil_name,...(g.aliases||[])].forEach(n=>new Set([tierNorm(n),baRowKey(n)]).forEach(k=>{
+        if(k&&ix.has(k)&&!(REG_BYKEY.get(k)||[]).some(o=>o.state===state&&o.id!==g.id)) hit.add(ix.keyOf(k)); }));
+      return hit.size?one(hit):one(ix.at.get(siteKey(g.address))); }));
+    ix.memo.set(mk, one(ks)||own||(state==='CA'?nk:salesKey));
+  }
+  return ix.memo.get(mk);
+}
+// The same for a store name typed on the schedule (California): the account by that name, else the one store that goes by it.
+function schedAcctKey(c){
+  const k=visitGroupKey(c), ix=baAcctIndex('CA'); if(!k||ix.has(k)) return storeKey(k);
+  const mk='name|'+k;
+  if(!ix.memo.has(mk)){
+    const ks=[...new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(c)))||[]).filter(g=>g.state==='CA').map(g=>g.sales_key?baAcctKey('CA',g.sales_key,g.id):''))];
+    ix.memo.set(mk, ks.length===1&&ix.has(ks[0])?ks[0]:k);
+  }
+  return ix.memo.get(mk);
+}
 function baMetricsFor(start,end){
   const pad=n=>String(n).padStart(2,'0'), iso=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
   const key=iso(start)+'|'+iso(end);
@@ -5703,7 +5767,7 @@ function baMetricsFor(start,end){
 function baAggFor(state){
   const by={};
   (BA_MX.rows||[]).forEach(r=>{ if(!r.is_store||r.disp_state!==state) return;
-    const k=(state==='CA'?storeKey(r.sales_key):r.sales_key)||(' nokey:'+(r.disp_id||r.disp_name));
+    const k=(r.sales_key?baAcctKey(state,r.sales_key,r.disp_id):'')||(' nokey:'+(r.disp_id||r.disp_name));
     const g=by[k]||(by[k]={visits:0,spend:0,labor:0,mileage:0,expense:0,card:0,stores:[]});
     g.visits+=r.visits; g.spend+=r.total; g.labor+=r.labor; g.mileage+=r.mileage; g.expense+=r.expense; g.card+=r.card;
     g.stores.push(r.disp_name); });
@@ -5718,6 +5782,7 @@ const baRowKey=name=>tierNorm(String(name||'').replace(/^\s*\[[^\]]*\]\s*/,''));
 // never double-count a store's spend.
 function baAttach(rows,state,start,end){
   baMetricsFor(start,end); baVisitDaysFetch(start,end);
+  if(!REG_BYKEY&&!REG_ERR) loadRegistry();   // links a store to the account it bills under (baAcctKey)
   const by=baAggFor(state);
   const vd=baVisitDaysFor(state);
   const host={};   // key → the row that gets the numbers
@@ -5744,21 +5809,20 @@ function baVisitDaysFetch(start,end){
     e={key,rows:null,err:null};
     BA_VD_C.set(key,e);
     if(BA_VD_C.size>4) BA_VD_C.delete(BA_VD_C.keys().next().value);
-    fetch(`${SUPABASE_URL}/rest/v1/rpc/ba_visit_detail`,{method:'POST',
-      headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({p_from:iso(start),p_to:iso(end)})})
-      .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    baRpcAll('ba_visit_detail',{p_from:iso(start),p_to:iso(end)})
       .then(rows=>{ e.rows=rows; renderTiers(); if(repMode==='ba') renderRepMode(); })
-      .catch(err=>{ e.err=String(err.message||err); });
+      .catch(err=>{ e.err=String(err.message||err); if(repMode==='ba') renderRepMode(); });
   }
   BA_VD=e; return e;
 }
-// state → sales_key → Map(ISO day → [{ba, act}]) — one entry per BA on site that day
+// state → account key → Map(ISO day → [{ba, act}]) — one entry per BA on site that day (a BA at two branches of one
+// account on one day is one entry)
 function baVisitDaysFor(state){
   const by={};
   (BA_VD.rows||[]).forEach(r=>{ if(r.disp_state!==state||!r.sales_key) return;
-    const k=state==='CA'?storeKey(r.sales_key):r.sales_key, m=(by[k]||(by[k]=new Map()));
-    (m.get(r.d)||m.set(r.d,[]).get(r.d)).push({ba:r.ba||'BA', act:baActClean(r.activity)}); });
+    const k=baAcctKey(state,r.sales_key,r.disp_id), m=(by[k]||(by[k]=new Map())), day=m.get(r.d)||m.set(r.d,[]).get(r.d);
+    const ba=r.ba||'BA', act=baActClean(r.activity), had=day.find(x=>x.ba===ba);
+    if(had) had.act=[...new Set((had.act+' · '+act).split(' · '))].sort().join(' · '); else day.push({ba,act}); });
   return by;
 }
 // The app's kind strings carry filler ("Travel", admin) alongside the substance ("Demo / PAD",
@@ -5781,7 +5845,14 @@ function tierBaSpendDrill(name){
   const state=APP_STATE==='NY'?'NY':'CA';
   const {start,end,months}=(state==='NY'?tierDataNY():tierData());
   const pad=n=>String(n).padStart(2,'0'), iso=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-  const key=baRowKey(name), ck=iso(start)+'|'+iso(end)+'|'+key;
+  const key=baRowKey(name);
+  // the RPC takes one sales key; an account's stores can be filed under several, and stores of other accounts can share
+  // one of them (the RPC then ends each row with the store's name)
+  const all=(BA_MX.rows||[]).filter(r=>r.disp_state===state&&r.sales_key), mine=all.filter(r=>baAcctKey(state,r.sales_key,r.disp_id)===key);
+  const keys=[...new Set(mine.map(r=>r.sales_key))]; if(!keys.length) keys.push(key);
+  const onlyMine=(rows,k)=>all.some(r=>r.sales_key===k&&r.is_store&&!mine.includes(r))
+    ?rows.filter(x=>mine.some(r=>r.sales_key===k&&String(x.descr||'').endsWith(' · '+r.disp_name))):rows;
+  const ck=iso(start)+'|'+iso(end)+'|'+key+'|'+keys.join(',');
   const open=rows=>{ const tot=rows.reduce((s,x)=>s+(+x.amount||0),0);
     const fmtDt=d=>{ const p=String(d).split('-'); return `${+p[1]}/${+p[2]}/${p[0].slice(2)}`; };
     openScModal({title:`${name} — BA spend`, sub:`what the field team spent on this account in the last ${months} month${months>1?'s':''} — live from the BA field app · labor per person-day, mileage per trip, expenses per receipt share`,
@@ -5790,13 +5861,10 @@ function tierBaSpendDrill(name){
       empty:rows.length?undefined:'No BA spend recorded for this account in the window.',
       totalLabel:'Total BA spend', total:tot}); };
   if(BA_DET[ck]){ open(BA_DET[ck]); return; }
-  // the RPC takes one sales key; a store billed under two names can have spend filed under either
-  const keys=state==='CA'?[...new Set((BA_MX.rows||[]).filter(r=>r.disp_state==='CA'&&r.sales_key&&storeKey(r.sales_key)===key).map(r=>r.sales_key))]:[];
-  if(!keys.length) keys.push(key);
   Promise.all(keys.map(k=>fetch(`${SUPABASE_URL}/rest/v1/rpc/ba_sales_detail`,{method:'POST',
     headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({p_from:iso(start),p_to:iso(end),p_key:k})})
-    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))))
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status))).then(rows=>onlyMine(rows,k))))
     .then(lists=>{ const rows=lists.length>1?lists.flat().sort((a,b)=>String(a.d+a.kind).localeCompare(String(b.d+b.kind))):lists[0]; BA_DET[ck]=rows; open(rows); })
     .catch(e=>openScModal({title:`${name} — BA spend`, empty:'Couldn’t load the BA detail right now ('+String(e.message||e)+').'}));
 }
@@ -7690,7 +7758,7 @@ function tierData(monthsOv){
   // stores roll up to "STIIIZY" (visitGroupKey), matching the corporate Distru account.
   const vis={};
   (VISIT_EVENTS||[]).forEach(v=>{ if(!v.d||v.d<start.getTime()||v.d>end.getTime()) return;
-    const k=storeKey(visitGroupKey(v.c)); if(k) (vis[k]||(vis[k]=[])).push(v); });
+    const k=schedAcctKey(v.c); if(k) (vis[k]||(vis[k]=[])).push(v); });
   // avgPaidLate = TRUE mean days late the account actually PAID, from real payment dates (Nabis
   // detailed report's Paid At; Distru payments file) over the paid orders in the window.
   const rows=Object.values(acc).map(g=>{
@@ -7822,7 +7890,7 @@ function tierVisitsDrill(name,monthsOv){
   // deduped by DAY for the count (a day recorded in both systems shows both rows, tagged).
   const {start,end,months}=tierData(monthsOv);
   const key=storeKey(tierNorm(name));
-  const list=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&storeKey(visitGroupKey(v.c))===key).sort((a,b)=>b.d-a.d);
+  const list=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&schedAcctKey(v.c)===key).sort((a,b)=>b.d-a.d);
   const iso=ms=>new Date(ms).toISOString().slice(0,10);
   const schedDays=new Set(list.map(v=>iso(v.d)));
   const baDays=baVisitDaysFor('CA')[baRowKey(name)]||new Map();
@@ -8144,6 +8212,9 @@ function repWindow(){
 // "All time" starts where the BA app's records do.
 const DROPIN_FLOOR='2026-01-01';
 const visitDay=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+// The last day the schedule sheet has a PAD or EDU on (it stopped on 2026-10-30, when the schedule moved into the BA app).
+// Up to that day the sheet is the PAD/EDU record; after it, what the BAs logged in the app is, one per store per day.
+const sheetLastDay=()=>{ const now=Date.now(), m=(VISIT_EVENTS||[]).reduce((x,v)=>v.d&&v.d<=now&&v.d>x?v.d:x,0); return m?visitDay(m):''; };
 const visitType=e=>e.drop?'Drop-in':(e.pad&&e.edu?'PAD + EDU':e.pad?'PAD':'EDU');
 // Its own feed, not ba_visit_detail's: that RPC labels a BA-day with no picked activity "Store
 // visit" (mostly a day with only an expense charged to the store: event supplies, food for a
@@ -8159,10 +8230,7 @@ function dropinFetch(start,end){
     e={key,rows:null,err:null};
     DROPIN_C.set(key,e);
     if(DROPIN_C.size>4) DROPIN_C.delete(DROPIN_C.keys().next().value);
-    const go=rpc=>fetch(`${SUPABASE_URL}/rest/v1/rpc/${rpc}`,{method:'POST',
-      headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({p_from:key.split('|')[0],p_to:key.split('|')[1]})})
-      .then(r=>r.ok?r.json():r.text().then(t=>Promise.reject(Object.assign(new Error('HTTP '+r.status),{status:r.status,body:t}))));
+    const go=rpc=>baRpcAll(rpc,{p_from:key.split('|')[0],p_to:key.split('|')[1]});
     go(DROPIN_RPC)
       .catch(err=>{ if(DROPIN_RPC==='ba_visit_kinds'&&(err.status===404||/PGRST202|Could not find the function/i.test(err.body||''))){ DROPIN_RPC='ba_visit_detail'; return go(DROPIN_RPC); } throw err; })
       .then(rows=>{ e.rows=rows; if(repMode==='visits') renderRepMode(); })
@@ -8190,9 +8258,11 @@ function repDropIns(start,end){
   // sheet spells some stores two ways, e.g. "Buzz Mission Valley" / "Buzz Mission & Sorrento", and
   // the drop-ins join the busiest row rather than opening a third), else the customer directory's,
   // else the key itself
-  const nameFor=key=>{ const dba=(CUST_DIR[key]||{}).dba; if(dba&&visitCanon(dba)) return dba;
+  const own=new Map((REGISTRY||[]).map(g=>[g.id,g.name]));
+  const nameFor=(key,id)=>{ if(visitCanon(own.get(id))) return own.get(id);
+    const dba=(CUST_DIR[key]||{}).dba; if(dba&&visitCanon(dba)) return dba;
     const sp=spell[tierNorm(key)]; if(sp&&sp.size) return [...sp.values()].sort((a,b)=>b.n-a.n)[0].c;
-    return dba||names[key]||String(key).replace(/\b\w/g,ch=>ch.toUpperCase()); };
+    return dba||names[key]||(storeIndex().get(baAcctKey('CA',key,id))||{}).name||String(key).replace(/\b\w/g,ch=>ch.toUpperCase()); };
   // A scheduled PAD/EDU blocks a drop-in at every CA store its name could mean, ambiguous aliases
   // included: "Kush Alley" PAD + a BA store visit at Kush Alley North Hills that day is one visit,
   // not a PAD plus a drop-in. (Naming above stays unambiguous-only.)
@@ -8202,20 +8272,25 @@ function repDropIns(start,end){
   const byKD={};
   f.rows.forEach(r=>{ if(r.disp_state!=='CA'||!r.sales_key||!r.d) return;
     const kinds=String(r.activity||'').split(' · ').map(x=>x.trim());
-    const o=byKD[r.sales_key+'|'+r.d]||(byKD[r.sales_key+'|'+r.d]={key:r.sales_key, d:r.d, store:false, pe:false, crew:[]});
+    const o=byKD[r.sales_key+'|'+r.d]||(byKD[r.sales_key+'|'+r.d]={key:r.sales_key, d:r.d, store:false, pe:false, crew:[], at:new Map()});
+    const id=r.disp_id||'', at=o.at.get(id)||o.at.set(id,{id,pad:false,edu:false,crew:[]}).get(id);
     if(kinds.includes('Store visit')) o.store=true;
-    if(kinds.includes('Demo / PAD')||kinds.includes('Education talk')) o.pe=true;
-    o.crew.push({ba:r.ba||'BA', act:r.activity?baActClean(r.activity):'no activity picked'}); });
-  const evs=[];
-  Object.values(byKD).forEach(o=>{ if(!o.store||o.pe) return;
+    if(kinds.includes('Demo / PAD')) o.pe=at.pad=true;
+    if(kinds.includes('Education talk')) o.pe=at.edu=true;
+    const who={ba:r.ba||'BA', act:r.activity?baActClean(r.activity):'no activity picked'}; o.crew.push(who); at.crew.push(who); });
+  const evs=[], sheetEnd=sheetLastDay();
+  Object.values(byKD).forEach(o=>{ if(!o.store&&!o.pe) return;
     const p=String(o.d).split('-'); const ms=new Date(+p[0],+p[1]-1,+p[2],12).getTime();
     if(start&&ms<start.getTime()||ms>end.getTime()) return;
-    const c=nameFor(o.key), gk=visitGroupKey(c); if(!gk) return;
+    if(o.pe){ if(o.d>sheetEnd) o.at.forEach(x=>{ if(!x.pad&&!x.edu) return;
+      const c=nameFor(o.key,x.id); if(visitGroupKey(c)) evs.push({d:ms, c, pad:x.pad, edu:x.edu, drop:false, app:true, note:`${baWhoWhat(x.crew)} (BA field app)`}); }); return; }
+    const c=nameFor(o.key,o.at.size===1?[...o.at.keys()][0]:''), gk=visitGroupKey(c); if(!gk) return;
     if(schedPE.has(gk+'|'+o.d)||schedPE.has('sk:'+tierNorm(o.key)+'|'+o.d)) return;   // that day was a scheduled PAD/EDU; it already counts there
     evs.push({d:ms, c, pad:false, edu:false, drop:true, note:`${baWhoWhat(o.crew)} (BA field app)`}); });
   return {evs, loading:false, err:null};
 }
-// every visit the report counts in the window: schedule PAD/EDU rows + BA-app drop-ins
+// every visit the report counts in the window: schedule PAD/EDU rows + what the BA app has (drop-ins; PADs and EDUs too
+// once the sheet stops)
 function repEvents(){
   const {months,start,end}=repWindow();
   const inWin=e=>e.d&&!(start&&(e.d<start.getTime()||e.d>end.getTime()));
@@ -8228,7 +8303,7 @@ function repData(){
   evs.forEach(e=>{
     const k=visitGroupKey(e.c); if(!k) return;
     const g=by[k]||(by[k]={names:{},dnames:{},pad:0,edu:0,drop:0,last:null,visits:[]});
-    const nm=e.drop?g.dnames:g.names;   // drop-in spellings only name a row the schedule never names, so existing rows keep their name
+    const nm=e.drop||e.app?g.dnames:g.names;   // app spellings only name a row the schedule never names, so existing rows keep their name
     nm[visitCanon(e.c)||e.c]=(nm[visitCanon(e.c)||e.c]||0)+1;
     if(e.pad) g.pad++; if(e.edu) g.edu++; if(e.drop) g.drop++;
     if(g.last==null||e.d>g.last) g.last=e.d;
@@ -8239,7 +8314,8 @@ function repData(){
     pad:g.pad, edu:g.edu, drop:g.drop, total:g.visits.length, last:g.last, visits:g.visits }));
   return {rows, months, start, end, dropLoading, dropErr};
 }
-const repDropNote=(loading,err)=>loading?' <span class="neg">Drop-ins are still loading from the BA field app…</span>':err?` <span style="color:var(--orange)">Drop-ins could not be loaded from the BA field app (${esc(err)}); PAD/EDU counts are complete.</span>`
+const sheetDayText=()=>{ const p=sheetLastDay().split('-'); return p.length===3?new Date(+p[0],+p[1]-1,+p[2]).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):''; };
+const repDropNote=(loading,err)=>loading?' <span class="neg">Visits are still loading from the BA field app…</span>':err?` <span style="color:var(--orange)">Visits logged in the BA field app could not be loaded (${esc(err)}), so drop-ins${sheetLastDay()?` and PADs and EDUs after ${sheetDayText()}`:''} are missing.</span>`
   :(REG_ERR?` <span style="color:var(--orange)">The store registry did not load (${esc(REG_ERR)}), so a few drop-ins may sit on a row of their own or overlap a scheduled PAD/EDU.</span>`:'')
   +(DROPIN_RPC!=='ba_visit_kinds'?` <span style="color:var(--orange)">Drop-ins are approximate until a database update is applied: days with only an expense charged to a store (no activity picked) also count, about 1 in 6.</span>`:'');
 function renderVisitsDisp(){
@@ -8269,7 +8345,7 @@ function renderVisitsDisp(){
   wrap.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{ const key=th.dataset.k;
     if(repSort.key===key) repSort.dir*=-1; else repSort={key,dir:key==='name'?1:-1}; renderVisitsDisp(); });
   thSortMark(wrap,repSort.key,repSort.dir);
-  note.innerHTML=`<b>PAD &amp; EDU visits</b> mined from the team's field-schedule sheet (tabs with “Schedule” in the name): a scheduled row counts when its <b>Sales Order Notes / Distro Team Notes</b> mention <b>PAD</b>, <b>EDU</b>, or <b>education</b>. A visit mentioning both counts in both columns (once in Visits). <b>Drop-in</b> = a day a BA logged a <b>Store visit</b> at the account in the BA field app with no PAD or EDU that day (in the app or on the schedule); one per account per day, however many BAs went. All Stiiizy-branded stores (incl. Airfield SJ + Authentic 209 Modesto) roll up to <b>STIIIZY</b>; the drill shows which store each visit was. Click a row for the visit-by-visit detail. Window: ${months?`last ${months} month${months>1?'s':''}`:'all time'}, schedule updated hourly, drop-ins live.${repDropNote(dropLoading,dropErr)}`;
+  note.innerHTML=`<b>PAD &amp; EDU visits</b> mined from the team's field-schedule sheet (tabs with “Schedule” in the name): a scheduled row counts when its <b>Sales Order Notes / Distro Team Notes</b> mention <b>PAD</b>, <b>EDU</b>, or <b>education</b>. A visit mentioning both counts in both columns (once in Visits).${sheetLastDay()?` The sheet ends ${sheetDayText()}; after that day the PADs and EDUs are the ones logged in the BA field app.`:''} <b>Drop-in</b> = a day a BA logged a <b>Store visit</b> at the account in the BA field app with no PAD or EDU that day (in the app or on the schedule); one per account per day, however many BAs went. All Stiiizy-branded stores (incl. Airfield SJ + Authentic 209 Modesto) roll up to <b>STIIIZY</b>; the drill shows which store each visit was. Click a row for the visit-by-visit detail. Window: ${months?`last ${months} month${months>1?'s':''}`:'all time'}, schedule updated hourly, drop-ins live.${repDropNote(dropLoading,dropErr)}`;
 }
 function repDrill(name){
   const {rows}=repData();
@@ -8513,8 +8589,8 @@ const nyLegalFor=name=>NY_LEGAL[nyAddrNorm(name)]||realVal((regFor(name)||{g:{}}
 const legalFor=name=>(APP_STATE==='NY'?nyLegalFor(name):'')||((custInfo(name)||{}).legal||'');
 async function loadNyAddr(){
   if(NY_ADDR_LOADED) return; NY_ADDR_LOADED=true;   // one-shot; set first so we don't double-fetch
-  try{ const rows=await sbNyAddr(); (rows||[]).forEach(x=>{ const k=nyAddrNorm(x.name); if(k && x.address) NY_ADDR[k]=x.address; });
-    if(APP_STATE==='NY' && ['customers','locator'].includes(repMode)) renderRepMode();   // repaint once addresses arrive
+  try{ const rows=await sbNyAddr(); (rows||[]).forEach(x=>{ const k=nyAddrNorm(x.name); if(k && x.address) NY_ADDR[k]=x.address; }); delete BA_ACCT.NY;
+    if(APP_STATE==='NY' && ['customers','locator','ba'].includes(repMode)) renderRepMode();   // repaint once addresses arrive
   }catch(e){ NY_ADDR_LOADED=false; /* view not exposed yet — retry next time the report opens */ }
 }
 // ── BA Report: the Customer Tiers view cut for the field team ───────────────────────────────
@@ -8537,7 +8613,7 @@ function baDrvName(raw){ const t=String(raw||'').trim(); if(!t) return '';
 function baUpcomingFor(){
   const t0=new Date(); t0.setHours(0,0,0,0); const t=t0.getTime();
   const by={};
-  schedAll().forEach(e=>{ if(e.d<t) return; const k=storeKey(visitGroupKey(e.c)); (by[k]=by[k]||[]).push(e); });
+  schedAll().forEach(e=>{ if(e.d<t) return; const k=schedAcctKey(e.c); (by[k]=by[k]||[]).push(e); });
   Object.values(by).forEach(a=>a.sort((x,y)=>x.d-y.d));
   return by;
 }
@@ -8685,7 +8761,7 @@ function baRepView(){
   const view=rows.map(r=>{
     const k=baRowKey(r.name);
     let lastEdu=null,lastPad=null,lastVisit=null;
-    // CA: the schedule sheet's keyword-tagged rows are the PAD/EDU record.
+    // CA: the schedule sheet's keyword-tagged rows (through 2026-10-30, when the schedule moved into the BA app).
     (r._visEvs||[]).forEach(e=>{ if(e.edu&&(!lastEdu||e.d>lastEdu)) lastEdu=e.d;
       if(e.pad&&(!lastPad||e.d>lastPad)) lastPad=e.d;
       if(!lastVisit||e.d>lastVisit) lastVisit=e.d; });
@@ -8731,14 +8807,14 @@ function baBranchCtx(pisStores, posStores){
 function baBranchData(key, pisStores, posStores){
   const {brs, un, assign}=baBranchCtx(pisStores, posStores);
   const days={};   // per-branch distinct schedule visit days
-  (VISIT_EVENTS||[]).forEach(v=>{ if(storeKey(visitGroupKey(v.c))!==key) return; const b=assign(v.c);
+  (VISIT_EVENTS||[]).forEach(v=>{ if(schedAcctKey(v.c)!==key) return; const b=assign(v.c);
     (days[b.name]=days[b.name]||new Set()).add(new Date(v.d).toISOString().slice(0,10));
     if(v.edu&&(!b.lastEdu||v.d>b.lastEdu)) b.lastEdu=v.d;
     if(v.pad&&(!b.lastPad||v.d>b.lastPad)) b.lastPad=v.d;
     if(!b.lastVisit||v.d>b.lastVisit) b.lastVisit=v.d; });
   Object.entries(days).forEach(([n,set])=>{ const b=brs.find(x=>x.name===n)||un; b.visits=set.size; });
   const t0=new Date(); t0.setHours(0,0,0,0);
-  schedAll().forEach(e=>{ if(e.d<t0.getTime()||storeKey(visitGroupKey(e.c))!==key) return; const b=assign(e.c);
+  schedAll().forEach(e=>{ if(e.d<t0.getTime()||schedAcctKey(e.c)!==key) return; const b=assign(e.c);
     b.upN++; if(!b.up||e.d<b.up.d) b.up=e; });
   const out=brs.sort((a,b)=>a.name<b.name?-1:1);
   if(un.visits||un.upN||un.lastVisit) out.push(un);
@@ -8855,10 +8931,10 @@ function baRepNote(rows,months,unmatched){
   }
   const schedMax=schedAll().reduce((m,e)=>Math.max(m,e.d),0);
   const fmtDt=ms=>ms?new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'—';
-  let s=`<b>BA Report</b> — the Customer Tiers accounts (same tiers, thresholds and ${months}-month window) with the field team's columns. <b>Last EDU / Last PAD</b> come from the schedule sheet's keyword-tagged rows; <b>Last store visit</b> is the most recent day in the merged Visits set (schedule ∪ BA field app); <b>Upcoming</b> is the account's next row in the team schedule workbook (any activity, deliveries included).`;
+  let s=`<b>BA Report</b> — the Customer Tiers accounts (same tiers, thresholds and ${months}-month window) with the field team's columns. <b>Visits, Last EDU, Last PAD and Last store visit</b> come from the field schedule and the BA field app (trips, hours, post-visit reports and schedule tasks marked done); <b>Upcoming</b> is the account's next task on the schedule (any activity, deliveries included).`;
   if(SCHED_EVENTS&&SCHED_EVENTS.length){ s+=` Schedule loaded through <b>${fmtDt(schedMax)}</b>${SCHED_ASOF?` (scraped ${new Date(SCHED_ASOF).toLocaleString()})`:''}.`;
     if(schedMax<new Date().setHours(0,0,0,0)) s+=` <span style="color:var(--orange)">The workbook has no rows past ${fmtDt(schedMax)} — Upcoming is empty until the team schedules further out.</span>`; }
-  else s+=` <span style="color:var(--orange)">No schedule data loaded yet — Upcoming shows “—”.</span>`;
+  else if(!schedMax) s+=` <span style="color:var(--orange)">No schedule data loaded yet — Upcoming shows “—”.</span>`;
   const matched=new Set(rows.filter(r=>r.pis).map(r=>baRowKey(r.name))).size, total=matched+(unmatched||[]).length;
   if(total){
     const rd=rows.filter(r=>r.pis).map(r=>r.pis.rd).concat((unmatched||[]).map(e=>e.v.rd)).sort().pop();
@@ -8913,7 +8989,7 @@ function baTypeVisitsDrill(name,type,monthsOv){
   const {start,end,months}=tierData(monthsOv);
   const key=storeKey(tierNorm(name));
   const want=a=>type==='edu'?/education/i.test(a):/demo|\bpad\b/i.test(a);
-  const rows=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&storeKey(visitGroupKey(v.c))===key&&(type==='edu'?v.edu:v.pad))
+  const rows=(VISIT_EVENTS||[]).filter(v=>v.d&&v.d>=start.getTime()&&v.d<=end.getTime()&&schedAcctKey(v.c)===key&&(type==='edu'?v.edu:v.pad))
     .map(e=>({d:e.d, type:e.pad&&e.edu?'PAD + EDU':e.pad?'PAD':'EDU', detail:visitNote(e), src:'schedule'}));
   // The cell's date also considers what BAs LOGGED in the field app, so the drill must too —
   // otherwise a cell shows a date its own drill can't explain.
@@ -9014,7 +9090,7 @@ function baBranchAssignFor(key){
 }
 function baBranchVisitsDrill(key, branch, type){
   const assign=baBranchAssignFor(key);
-  const list=(VISIT_EVENTS||[]).filter(v=>storeKey(visitGroupKey(v.c))===key&&assign(v.c).name===branch&&(type==='edu'?v.edu:type==='pad'?v.pad:true)).sort((a,b)=>b.d-a.d);
+  const list=(VISIT_EVENTS||[]).filter(v=>schedAcctKey(v.c)===key&&assign(v.c).name===branch&&(type==='edu'?v.edu:type==='pad'?v.pad:true)).sort((a,b)=>b.d-a.d);
   if(!list.length) return;
   const fmtDt=ms=>new Date(ms).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'});
   openScModal({title:`${branch} — ${type==='edu'?'EDU visits':type==='pad'?'PAD visits':'visits'}`,
@@ -9025,7 +9101,7 @@ function baBranchVisitsDrill(key, branch, type){
 function baBranchUpDrill(key, branch){
   const assign=baBranchAssignFor(key);
   const t0=new Date(); t0.setHours(0,0,0,0);
-  const list=schedAll().filter(e=>e.d>=t0.getTime()&&storeKey(visitGroupKey(e.c))===key&&assign(e.c).name===branch).sort((a,b)=>a.d-b.d);
+  const list=schedAll().filter(e=>e.d>=t0.getTime()&&schedAcctKey(e.c)===key&&assign(e.c).name===branch).sort((a,b)=>a.d-b.d);
   if(!list.length) return;
   const fmtDt=ms=>new Date(ms).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
   openScModal({title:`${branch} — upcoming scheduled activity`, sub:'from the team schedule workbook · soonest first',
@@ -9094,7 +9170,6 @@ $('#ba-export').onclick=()=>{
    One canonical row per store: DBA name, legal name, Pistil name, address,
    license, sales-app key + workbook aliases. The Customers report joins by
    normalized name/alias and flags anything with missing directory info. */
-let REGISTRY=null, REG_BYKEY=null, REG_LOADING=false, REG_ERR=null;
 function loadRegistry(){
   if(REGISTRY||REG_LOADING) return;
   REG_LOADING=true;
@@ -9114,7 +9189,7 @@ function loadRegistry(){
     .then(rows=>{ REGISTRY=rows; REG_BYKEY=new Map();
       rows.forEach(g=>{ const ks=new Set([tierNorm(g.name),tierNorm(g.sales_key),tierNorm(g.pistil_name),...(g.aliases||[]).map(tierNorm)]);
         ks.forEach(k=>{ if(!k) return; if(!REG_BYKEY.has(k)) REG_BYKEY.set(k,[]); REG_BYKEY.get(k).push(g); }); });
-      if(['customers','locator','visits'].includes(repMode)) renderRepMode(); })
+      renderTiers(); if(['customers','locator','visits','ba'].includes(repMode)) renderRepMode(); })
     .catch(e=>{ REG_ERR=String(e.message||e); REG_LOADING=false; if(repMode==='visits') renderRepMode(); });
 }
 // registry rows for a customer name, preferring the app's current state

@@ -1,3 +1,6 @@
+-- 2026-12-30: ba_sales_metrics now lives in supabase/ba-visit-reports.sql (post-visit reports and done tasks count as visits).
+-- Running this file again would bring the old visit count back: run ba-visit-reports.sql after it.
+--
 -- BA field metrics → sales reports bridge (Customer Tiers "BA Visits" / "BA Spend" columns).
 --
 -- The BA field app (ba/index.html) and the AR reports app share this Supabase project, so there is

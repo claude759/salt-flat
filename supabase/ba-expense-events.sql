@@ -18,6 +18,8 @@
 --    * trg_force_non_ba leaves its store link alone;
 --    * ba_sales_metrics keeps its dollars (Customer Tiers 'BA Spend', as card) but never counts it as a BA visit, and
 --      ba_visit_detail, ba_visit_kinds and ba_visit_days leave it out (no 'Store visit' days credited to 'Automation').
+--      2026-12-30: ba_sales_metrics, ba_visit_detail and ba_visit_kinds now live in supabase/ba-visit-reports.sql;
+--      running this file again would bring the old ones back: run that one after it.
 --  Each function below is the LIVE definition (pg_get_functiondef, read 2026-10-23) with only the lines marked
 --  "books" added; the older repo files (ba-sales-metrics.sql, ba-sales-detail.sql, ba-visit-kinds.sql) get the same
 --  lines in this release, so re-applying one of them cannot undo the visit exclusion.

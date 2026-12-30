@@ -1,3 +1,6 @@
+-- 2026-12-30: replaced by supabase/ba-visit-reports.sql (post-visit reports and done tasks count as visits, and it returns
+-- disp_id). Do not run this file again.
+--
 -- ba_visit_kinds: ba_visit_detail with the kinds exactly as the BA picked them.
 -- ba_visit_detail labels a BA-day with no picked kind as "Store visit" (mostly days with only an
 -- expense charged to the store: event supplies, food for a retailer, parking). That is fine for the
