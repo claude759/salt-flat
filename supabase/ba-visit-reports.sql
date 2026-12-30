@@ -10,8 +10,10 @@
 --  A visit written down more than once is one visit:
 --    * the Google Form is often dated the day it was filled in, so a form dated 1 or 2 days after the same person's
 --      logged visit to that store, with nothing else of theirs there that day, belongs to that visit's day (the
---      Schedule allows a report the same lag: SCHED_ACT_SLACK in ba/index.html). A report filed in the app carries
---      the day the BA picked and stays on it;
+--      Schedule allows a report the same lag: SCHED_ACT_SLACK in ba/index.html). Some BAs file a week's forms in one
+--      sitting, so a form that is dated the very day it was sent reaches back 7 days, but only once it is two weeks
+--      old: until then the miles for a visit that day may still be on their way, and the last visit must show at once.
+--      A report filed in the app carries the day the BA picked and stays on it;
 --    * a task counts only when nothing was logged or reported at that store within 2 days of it.
 --  A staff training is an education talk (as in store_visit_summary since 12/22).
 --  Every visit count reads public.ba_visit_rows, so the sales app, the BA app's Stores page and a store's own visit
@@ -36,7 +38,7 @@ as $$
 with
 h as (
   select ba_id, work_date as d, coalesce(amount,0) as amount, alloc, dispensary_ids, dispensary_id, kind
-  from hours where work_date between p_from - 2 and p_to and status <> 'rejected'
+  from hours where work_date between p_from - 7 and p_to and status <> 'rejected'
 ),
 h_split as (
   -- alloc present: weight-split, equal split when all weights are 0 (the app's dispSplit rule)
@@ -82,13 +84,10 @@ e_split as (
 ),
 logged as (
   select 'trip'::text as src, ba_id, trip_date as d, dispensary_id as disp, kind
-  from trips where trip_date between p_from - 2 and p_to and status <> 'rejected' and dispensary_id is not null
+  from trips where trip_date between p_from - 7 and p_to and status <> 'rejected' and dispensary_id is not null
     and (coalesce(amount,0) > 0 or coalesce(miles,0) > 0)
   union all
   select 'hours', ba_id, d, disp, kind from h_split where disp is not null and amt > 0
-),
-on_day as (    -- anything of theirs at the store that day
-  select distinct ba_id, disp, d from logged
 ),
 -- the word tests are the slow part of this list (every read of it, by anyone, runs them), so each different picked kind
 -- and each different "what they did" is judged once, not once per row
@@ -96,8 +95,9 @@ kind_is as materialized (
   select q.kind, q.kind ~* 'store visit|demo|\mpads?\M|educat|\medu\M|training|brand event' as visit
   from (select distinct coalesce(kind,'') as kind from logged) q
 ),
-at_store as (  -- the ones that were a visit, for pairing a report or a task with one
-  select distinct l.ba_id, l.disp, l.d from logged l join kind_is k on k.kind = coalesce(l.kind,'') where k.visit
+on_day as (    -- anything of theirs at the store that day, and whether what they picked was a visit
+  select l.ba_id, l.disp, l.d, bool_or(k.visit) as visit
+  from logged l join kind_is k on k.kind = coalesce(l.kind,'') group by l.ba_id, l.disp, l.d
 ),
 act_is as materialized (
   select q.did, case when q.did ~* 'demo|\mpads?\M' and q.did ~* 'educat|\medu\M|training' then 'Demo / PAD,Education talk'
@@ -105,10 +105,13 @@ act_is as materialized (
                      when q.did ~* 'educat|\medu\M|training' then 'Education talk'
                      else 'Store visit' end as kind
   from (select distinct coalesce(activities,'') as did from ba_activity
-        where dispensary_id is not null and visit_date between p_from - 2 and p_to + 2) q
+        where dispensary_id is not null and visit_date between p_from - 7 and p_to + 7) q
 ),
 rep0 as (
   select a.id, a.source = 'form' as form, a.dispensary_id as disp, a.visit_date as d, n.first,
+         case when a.visit_date < current_date - 14 and a.visit_date = (a.submitted_at at time zone
+                case when a.state in ('NY','FL') then 'America/New_York' else 'America/Los_Angeles' end)::date
+              then 7 else 2 end as back,
          coalesce(a.created_by, em.id, public.schedule_person(a.state, n.first)) as ba_id,
          w.kind
   from ba_activity a
@@ -117,21 +120,24 @@ rep0 as (
   left join (select distinct on (lower(email)) lower(email) as email, id from profiles
              where email <> '' order by lower(email), active desc nulls last, created_at) em
          on em.email = lower(btrim(a.rep_email))
-  where a.dispensary_id is not null and a.visit_date between p_from - 2 and p_to + 2
+  where a.dispensary_id is not null and a.visit_date between p_from - 7 and p_to + 7
 ),
 rep_day as (select distinct ba_id, disp, d from rep0),
+earlier as (  -- a form's nearest earlier day of theirs at the store that has no report of its own: a visit, else (a week
+              -- back only) any miles or hours, since the kinds were not picked before June
+  select r.id, max(o.d) filter (where o.visit) as visit, max(o.d) filter (where r.back = 7) as any_day
+  from rep0 r
+  join on_day o on o.ba_id = r.ba_id and o.disp = r.disp and o.d between r.d - r.back and r.d - 1
+  left join rep_day y on y.ba_id = o.ba_id and y.disp = o.disp and y.d = o.d
+  where r.form and y.d is null
+  group by r.id
+),
 rep as (  -- the day of the visit a report describes (see the top of this file)
   select r.id, r.disp, r.ba_id, r.first, r.kind,
-         case when o.d is not null or not r.form then r.d
-              when v1.d is not null and y1.d is null then r.d - 1
-              when v2.d is not null and y2.d is null then r.d - 2
-              else r.d end as d
+         case when o.d is not null then r.d else coalesce(e.visit, e.any_day, r.d) end as d
   from rep0 r
-  left join on_day   o  on o.ba_id  = r.ba_id and o.disp  = r.disp and o.d  = r.d
-  left join at_store v1 on v1.ba_id = r.ba_id and v1.disp = r.disp and v1.d = r.d - 1
-  left join rep_day  y1 on y1.ba_id = r.ba_id and y1.disp = r.disp and y1.d = r.d - 1
-  left join at_store v2 on v2.ba_id = r.ba_id and v2.disp = r.disp and v2.d = r.d - 2
-  left join rep_day  y2 on y2.ba_id = r.ba_id and y2.disp = r.disp and y2.d = r.d - 2
+  left join on_day  o on o.ba_id = r.ba_id and o.disp = r.disp and o.d = r.d
+  left join earlier e on e.id = r.id
 ),
 task0 as (
   select t.id, t.state, lower(btrim(t.account)) as k, coalesce(t.done_on, t.task_date) as d, t.driver, t.done_by,
@@ -156,7 +162,7 @@ task_store as (  -- one store or none: a name two stores answer to is never gues
     from task0 t join store_name n on n.state = t.state and n.k = t.k) m
   where tier = best group by id having count(distinct disp) = 1
 ),
-seen as (select disp, d from at_store union select disp, d from rep_day),
+seen as (select disp, d from on_day where visit union select disp, d from rep_day),
 task as (
   select t.id, s.disp, t.d, coalesce(public.schedule_person(t.state, t.driver), t.done_by) as ba_id, t.kind
   from task0 t join task_store s on s.id = t.id
