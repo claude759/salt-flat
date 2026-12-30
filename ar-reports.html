@@ -173,6 +173,7 @@
   #mom-msg{font-size:12px;color:#f0b35a}
   .grow{flex:1}
   .btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 13px;cursor:pointer;font:inherit;font-weight:600}
+  .ba-trouble{color:var(--red);padding:10px 12px} .ba-trouble .btn{padding:4px 10px;margin-left:6px}
   .btn:hover{border-color:var(--accent)}
   .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
   label.ck{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;cursor:pointer;user-select:none}
@@ -5681,22 +5682,27 @@ function buildNy(){ if(FILES.leaflink){ NY_ORDERS_ALL=buildNyEvents(); FRESH.add
 let BA_MX={key:null,rows:null,err:null,loading:false};
 const BA_MX_C=new Map();
 let REGISTRY=null, REG_BYKEY=null, REG_LOADING=false, REG_ERR=null;   // the store registry (loadRegistry)
-// Every row of a BA-app visit feed, in pages: the API answers with at most 1,000 rows, so with one request a look-back
-// past about 3 months silently lost visits (2026-12-30: 6 months had nothing after Sep 14). The feeds sort themselves,
-// so the pages line up.
-function baRpcAll(rpc,body){
-  const get=(off,count)=>fetch(`${SUPABASE_URL}/rest/v1/rpc/${rpc}?limit=1000&offset=${off}`,{method:'POST',
-    headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json',...(count?{Prefer:'count=exact'}:{})},
-    body:JSON.stringify(body)})
-    .then(r=>r.ok?r.json().then(rows=>({rows,total:+(String((r.headers&&r.headers.get&&r.headers.get('content-range'))||'').split('/')[1])||0}))
-      :r.text().then(t=>Promise.reject(Object.assign(new Error('HTTP '+r.status),{status:r.status,body:t}))));
-  const rest=(rows,off)=>get(off).then(g=>{ rows.push(...g.rows); return g.rows.length<1000?rows:rest(rows,off+1000); });
-  return get(0,true).then(a=>{
-    if(a.rows.length<1000||a.total===1000) return a.rows;
-    if(!a.total) return rest(a.rows,1000);   // no total in the answer: keep asking until a short page
-    const offs=[]; for(let o=1000;o<a.total;o+=1000) offs.push(o);
-    return Promise.all(offs.map(o=>get(o))).then(ps=>ps.reduce((all,g)=>{ all.push(...g.rows); return all; },a.rows)); });
+// One read from the BA app's database. It turns reads away when a lot is asked at once (2026-12-30: three pages opened
+// together, two of them lost their visits), so a failed read is asked again, after about 1 and then 4 seconds, before it
+// counts as failed. A refusal (4xx) is final.
+const BA_RETRY_MS=[1000,4000];
+function baRead(call,body,tried){
+  return fetch(`${SUPABASE_URL}/rest/v1/rpc/${call}`,{method:'POST',
+    headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.ok?r.json():Promise.reject(Object.assign(new Error('HTTP '+r.status),{status:r.status})))
+    .catch(err=>{ const wait=BA_RETRY_MS[tried||0]; if(!wait||(err.status>=400&&err.status<500&&err.status!==429)) throw err;
+      return new Promise(go=>setTimeout(go,wait*(1+Math.random()/2))).then(()=>baRead(call,body,(tried||0)+1)); });
 }
+// What still did not load, above the table: a blank "Last store visit" would read as nobody went.
+function baTrouble(visErr,mxErr){
+  const what=[visErr&&'the visits logged in the BA app',mxErr&&'the visit counts and BA spend',REG_ERR&&'the store list'].filter(Boolean);
+  if(!what.length) return '';
+  const t=what.length>1?what.slice(0,-1).join(', ')+' and '+what[what.length-1]:what[0];
+  return `<div class="ba-trouble">${t[0].toUpperCase()+t.slice(1)} did not load, so visits may be missing here. <button class="btn" data-ba-retry>Try again</button></div>`;
+}
+document.addEventListener('click',ev=>{ if(!(ev.target&&ev.target.closest&&ev.target.closest('[data-ba-retry]'))) return;
+  [BA_VD_C,BA_MX_C].forEach(m=>[...m].forEach(([k,e])=>{ if(e.err) m.delete(k); })); REG_ERR=null;
+  renderTiers(); renderRepMode(); });
 // ── Which sales account a BA-app store is ───────────────────────────────────────────────────────
 // Stores and accounts are spelled by different people, so a visit can miss its account ("zzflux dtla" bills as
 // "ZZ Flux - DTLA": Amanda 2026-12-29, its visits showed on no row). In this order, each only when it leaves exactly one
@@ -5752,10 +5758,7 @@ function baMetricsFor(start,end){
     e={key,rows:null,err:null,loading:true};
     BA_MX_C.set(key,e);
     if(BA_MX_C.size>4) BA_MX_C.delete(BA_MX_C.keys().next().value);   // keep it tiny; an evicted in-flight resolve mutates an orphan, harmlessly
-    fetch(`${SUPABASE_URL}/rest/v1/rpc/ba_sales_metrics`,{method:'POST',
-      headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({p_from:iso(start),p_to:iso(end)})})
-      .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    baRead('ba_sales_metrics',{p_from:iso(start),p_to:iso(end)})
       .then(rows=>{ e.rows=rows; e.loading=false; renderTiers(); if(repMode==='ba') renderRepMode(); })
       .catch(err=>{ e.err=String(err.message||err); e.loading=false; renderTiers(); if(repMode==='ba') renderRepMode(); });
   }
@@ -5781,7 +5784,7 @@ const baRowKey=name=>tierNorm(String(name||'').replace(/^\s*\[[^\]]*\]\s*/,''));
 // account) — the BA numbers go to the highest-revenue row only, so the tfoot and the CSV can
 // never double-count a store's spend.
 function baAttach(rows,state,start,end){
-  baMetricsFor(start,end); baVisitDaysFetch(start,end);
+  baMetricsFor(start,end); BA_VD=baVisitsFetch(start,end);
   if(!REG_BYKEY&&!REG_ERR) loadRegistry();   // links a store to the account it bills under (baAcctKey)
   const by=baAggFor(state);
   const vd=baVisitDaysFor(state);
@@ -5796,24 +5799,24 @@ function baAttach(rows,state,start,end){
 const baCellV=r=>(r.baVisits==null?'<span class="neg">…</span>':(r.baVisits?`<span style="color:var(--green)">${r.baVisits}</span>`:'<span class="neg">—</span>'));
 const baCellS=r=>(r.baSpend==null?'<span class="neg">…</span>':(r.baSpend>0.005?fmt$(r.baSpend):'<span class="neg">—</span>'));
 const baTitle=g=>g?`Labor ${fmt$(g.labor)} · Mileage ${fmt$(g.mileage)} · Expenses ${fmt$(g.expense)} · Company card ${fmt$(g.card)}${g.stores.length>1?` · ${g.stores.length} stores: ${g.stores.join(', ')}`:''}`:'';
-// Per-day BA visits WITH who/what (ba_visit_detail RPC — supabase/ba-sales-detail.sql): feeds the
-// merged Visits column (schedule ∪ BA, deduped by DAY) and the visit drills, which show the BA's
-// first name + the activity kinds they logged in the app. One fetch per window.
+// The BA app's visits WITH who/what, one row per person, store and day (ba_visit_feed, supabase/ba-visit-reports.sql):
+// feeds the merged Visits column (schedule ∪ BA, deduped by DAY), the visit drills and the PAD / EDU / Drop-in report. One
+// fetch per window. activity is the kinds exactly as picked, null when only an expense was charged to the store (event
+// supplies, parking): a visit day in the columns, never a drop-in.
 let BA_VD={key:null,rows:null,err:null};
 const BA_VD_C=new Map();   // per-window, same rationale as BA_MX_C
-function baVisitDaysFetch(start,end){
-  const pad=n=>String(n).padStart(2,'0'), iso=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-  const key=iso(start)+'|'+iso(end);
+function baVisitsFetch(start,end){
+  const key=visitDay(start)+'|'+visitDay(end);
   let e=BA_VD_C.get(key);
   if(!e){
     e={key,rows:null,err:null};
     BA_VD_C.set(key,e);
-    if(BA_VD_C.size>4) BA_VD_C.delete(BA_VD_C.keys().next().value);
-    baRpcAll('ba_visit_detail',{p_from:iso(start),p_to:iso(end)})
-      .then(rows=>{ e.rows=rows; renderTiers(); if(repMode==='ba') renderRepMode(); })
-      .catch(err=>{ e.err=String(err.message||err); if(repMode==='ba') renderRepMode(); });
+    if(BA_VD_C.size>6) BA_VD_C.delete(BA_VD_C.keys().next().value);
+    const [p_from,p_to]=key.split('|');
+    baRead('ba_visit_feed',{p_from,p_to}).then(rows=>{ e.rows=rows; },err=>{ e.err=String(err.message||err); })
+      .then(()=>{ renderTiers(); if(['ba','visits'].includes(repMode)) renderRepMode(); });
   }
-  BA_VD=e; return e;
+  return e;
 }
 // state → account key → Map(ISO day → [{ba, act}]) — one entry per BA on site that day (a BA at two branches of one
 // account on one day is one entry)
@@ -5861,10 +5864,7 @@ function tierBaSpendDrill(name){
       empty:rows.length?undefined:'No BA spend recorded for this account in the window.',
       totalLabel:'Total BA spend', total:tot}); };
   if(BA_DET[ck]){ open(BA_DET[ck]); return; }
-  Promise.all(keys.map(k=>fetch(`${SUPABASE_URL}/rest/v1/rpc/ba_sales_detail`,{method:'POST',
-    headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({p_from:iso(start),p_to:iso(end),p_key:k})})
-    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status))).then(rows=>onlyMine(rows,k))))
+  Promise.all(keys.map(k=>baRead('ba_sales_detail',{p_from:iso(start),p_to:iso(end),p_key:k}).then(rows=>onlyMine(rows,k))))
     .then(lists=>{ const rows=lists.length>1?lists.flat().sort((a,b)=>String(a.d+a.kind).localeCompare(String(b.d+b.kind))):lists[0]; BA_DET[ck]=rows; open(rows); })
     .catch(e=>openScModal({title:`${name} — BA spend`, empty:'Couldn’t load the BA detail right now ('+String(e.message||e)+').'}));
 }
@@ -5953,7 +5953,7 @@ function renderTiersNY(){
     <td class="num${(r.baVisits||0)>0?' ba-visit-link':''}"${(r.baVisits||0)>0?' title="Click for the visit days"':''}>${baCellV(r)}</td>
     <td class="num money${(r.baSpend||0)>0.005?' baspend-link':''}"${r._baG?` title="${esc(baTitle(r._baG))} — click for the per-entry detail"`:''}>${baCellS(r)}</td></tr>`).join('');
   const tot=view.reduce((a,r)=>({rev:a.rev+r.rev,orders:a.orders+r.orders,conc:a.conc+(r.totalConc||0),net:a.net+(r.net||0),baV:a.baV+(r.baVisits||0),baS:a.baS+(r.baSpend||0)}),{rev:0,orders:0,conc:0,net:0,baV:0,baS:0});
-  wrap.innerHTML=`<table id="tier-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
+  wrap.innerHTML=baTrouble(BA_VD.err,BA_MX.err)+`<table id="tier-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
     <tfoot><tr class="totals"><td colspan="2">${view.length} account${view.length!==1?'s':''}</td>
     <td class="num money">${fmt$(tot.rev)}</td>
     <td class="num money">${tot.conc>0.005?fmt$(tot.conc):'—'}</td>
@@ -7818,13 +7818,13 @@ function renderTiers(){
     <td class="num money">${(r.totalConc||0)>0.005?`<span style="color:var(--orange)">${fmt$(r.totalConc)}</span>`:'<span class="neg">—</span>'}</td>
     <td class="num">${r.pctDC==null?'<span class="neg">—</span>':`<span style="color:${r.pctDC>=0.25?'var(--red)':r.pctDC>=0.15?'var(--yellow)':'var(--muted)'}">${(r.pctDC*100).toFixed(1)}%</span>`}</td>
     <td class="num">${fmtD(r.last)}</td>
-    ${MI_ON?'':`<td class="num${r.visitsAll?' visit-link':''}"${r.visitsAll?' title="Click to see this account’s visit days (schedule + BA field app)"':''}>${r.visitsAll?`<span style="color:var(--green)">${r.visitsAll}</span>`:'<span class="neg">—</span>'}</td>
+    ${MI_ON?'':`<td class="num${r.visitsAll?' visit-link':''}"${r.visitsAll?' title="Click to see this account’s visit days (schedule + BA field app)"':''}>${r.visitsAll?`<span style="color:var(--green)">${r.visitsAll}</span>`:`<span class="neg">${BA_VD.rows?'—':'…'}</span>`}</td>
     <td class="num money${(r.baSpend||0)>0.005?' baspend-link':''}"${r._baG?` title="${esc(baTitle(r._baG))} — click for the per-entry detail"`:''}>${baCellS(r)}</td>`}
     <td class="num money">${r.arOut?fmt$(r.arOut):'<span class="neg">—</span>'}</td>
     <td class="num money${r.arOver?' over-link':''}"${r.arOver?' title="Click to see the overdue invoices"':''}>${r.arOver?('<span style="color:var(--red)">'+fmt$(r.arOver)+'</span>'):'<span class="neg">—</span>'}</td>
   </tr>`).join('');
   const tot=view.reduce((a,r)=>({rev:a.rev+r.rev,gross:a.gross+(r.grossList||0),conc:a.conc+(r.totalConc||0),visits:a.visits+(r.visitsAll||0),baS:a.baS+(r.baSpend||0),out:a.out+r.arOut,over:a.over+r.arOver}),{rev:0,gross:0,conc:0,visits:0,baS:0,out:0,over:0});
-  wrap.innerHTML=`<table id="tier-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
+  wrap.innerHTML=(MI_ON?'':baTrouble(BA_VD.err,BA_MX.err))+`<table id="tier-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
     <tfoot><tr class="totals"><td colspan="3">${view.length} account${view.length!==1?'s':''}</td>
     <td class="num money">${fmt$(tot.rev)}</td>
     <td class="num money">${tot.conc>0.005?fmt$(tot.conc):'—'}</td>
@@ -8208,7 +8208,7 @@ function repWindow(){
 // Drop-in visits (asked for 2026-09-25): a day a BA logged a "Store visit" at the account in the
 // BA field app with no PAD or EDU that day, neither logged in the app ("Demo / PAD", "Education
 // talk") nor on the schedule sheet. One per account per day however many BAs went. Live from the
-// ba_visit_detail RPC (same feed as the Tiers visit drill), CA only like the rest of this report;
+// same feed as the Tiers visit drill (baVisitsFetch), CA only like the rest of this report;
 // "All time" starts where the BA app's records do.
 const DROPIN_FLOOR='2026-01-01';
 const visitDay=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
@@ -8216,30 +8216,8 @@ const visitDay=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${String(d
 // Up to that day the sheet is the PAD/EDU record; after it, what the BAs logged in the app is, one per store per day.
 const sheetLastDay=()=>{ const now=Date.now(), m=(VISIT_EVENTS||[]).reduce((x,v)=>v.d&&v.d<=now&&v.d>x?v.d:x,0); return m?visitDay(m):''; };
 const visitType=e=>e.drop?'Drop-in':(e.pad&&e.edu?'PAD + EDU':e.pad?'PAD':'EDU');
-// Its own feed, not ba_visit_detail's: that RPC labels a BA-day with no picked activity "Store
-// visit" (mostly a day with only an expense charged to the store: event supplies, food for a
-// retailer, parking), about 1 drop-in in 6. ba_visit_kinds (supabase/ba-visit-kinds.sql) is the
-// same rows with the kinds exactly as picked. Until it is applied, fall back to ba_visit_detail
-// and say so in the note.
-let DROPIN_RPC='ba_visit_kinds';
-const DROPIN_C=new Map();   // per-window, like BA_VD_C
-function dropinFetch(start,end){
-  const key=visitDay(start.getTime())+'|'+visitDay(end.getTime());
-  let e=DROPIN_C.get(key);
-  if(!e){
-    e={key,rows:null,err:null};
-    DROPIN_C.set(key,e);
-    if(DROPIN_C.size>4) DROPIN_C.delete(DROPIN_C.keys().next().value);
-    const go=rpc=>baRpcAll(rpc,{p_from:key.split('|')[0],p_to:key.split('|')[1]});
-    go(DROPIN_RPC)
-      .catch(err=>{ if(DROPIN_RPC==='ba_visit_kinds'&&(err.status===404||/PGRST202|Could not find the function/i.test(err.body||''))){ DROPIN_RPC='ba_visit_detail'; return go(DROPIN_RPC); } throw err; })
-      .then(rows=>{ e.rows=rows; if(repMode==='visits') renderRepMode(); })
-      .catch(err=>{ e.err=String(err.message||err); if(repMode==='visits') renderRepMode(); });
-  }
-  return e;
-}
 function repDropIns(start,end){
-  const f=dropinFetch(start||new Date(DROPIN_FLOOR+'T00:00:00'),end);
+  const f=baVisitsFetch(start||new Date(DROPIN_FLOOR+'T00:00:00'),end);
   if(!REG_BYKEY && !REG_ERR) loadRegistry();   // in parallel with the visit feed (used below)
   if(!f.rows) return {evs:[], loading:!f.err, err:f.err};
   // The schedule sheet is hand-typed ("Herb n joy", "Kush Alley") while the BA app files a visit
@@ -8316,13 +8294,12 @@ function repData(){
 }
 const sheetDayText=()=>{ const p=sheetLastDay().split('-'); return p.length===3?new Date(+p[0],+p[1]-1,+p[2]).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):''; };
 const repDropNote=(loading,err)=>loading?' <span class="neg">Visits are still loading from the BA field app…</span>':err?` <span style="color:var(--orange)">Visits logged in the BA field app could not be loaded (${esc(err)}), so drop-ins${sheetLastDay()?` and PADs and EDUs after ${sheetDayText()}`:''} are missing.</span>`
-  :(REG_ERR?` <span style="color:var(--orange)">The store registry did not load (${esc(REG_ERR)}), so a few drop-ins may sit on a row of their own or overlap a scheduled PAD/EDU.</span>`:'')
-  +(DROPIN_RPC!=='ba_visit_kinds'?` <span style="color:var(--orange)">Drop-ins are approximate until a database update is applied: days with only an expense charged to a store (no activity picked) also count, about 1 in 6.</span>`:'');
+  :(REG_ERR?` <span style="color:var(--orange)">The store registry did not load (${esc(REG_ERR)}), so a few drop-ins may sit on a row of their own or overlap a scheduled PAD/EDU.</span>`:'');
 function renderVisitsDisp(){
   const wrap=$('#rep-wrap'), note=$('#rep-note'); if(!wrap) return;
   const {rows,months,dropLoading,dropErr}=repData();
   if(!rows.length){ note.innerHTML=repDropNote(dropLoading,dropErr);
-    wrap.innerHTML=`<div class="empty">No PAD / EDU / drop-in visits found${months?` in the last ${months} month${months>1?'s':''}`:''}${dropLoading?' yet':''}. The field schedule publishes with the hourly refresh.</div>`; return; }
+    wrap.innerHTML=baTrouble(dropErr)+`<div class="empty">No PAD / EDU / drop-in visits found${months?` in the last ${months} month${months>1?'s':''}`:''}${dropLoading?' yet':''}. The field schedule publishes with the hourly refresh.</div>`; return; }
   const q=(($('#rep-search')||{}).value||'').trim().toLowerCase();
   let view=q?rows.filter(r=>r.name.toLowerCase().includes(q)||(r.legal||'').toLowerCase().includes(q)||(APP_STATE==='NY'&&nyLegalFor(r.name).toLowerCase().includes(q))):rows.slice();
   const k=repSort.key, dir=repSort.dir;
@@ -8339,7 +8316,7 @@ function renderVisitsDisp(){
     <td class="num">${fmtD(r.last)}</td>
   </tr>`).join('');
   const tot=view.reduce((a,r)=>({pad:a.pad+r.pad,edu:a.edu+r.edu,drop:a.drop+r.drop,total:a.total+r.total}),{pad:0,edu:0,drop:0,total:0});
-  wrap.innerHTML=`<table id="rep-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
+  wrap.innerHTML=baTrouble(dropErr)+`<table id="rep-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
     <tfoot><tr class="totals"><td>${view.length} dispensar${view.length!==1?'ies':'y'}</td>
     <td class="num">${tot.pad}</td><td class="num">${tot.edu}</td><td class="num">${dropLoading?'<span class="neg">…</span>':tot.drop}</td><td class="num">${tot.total}</td><td></td></tr></tfoot></table>`;
   wrap.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{ const key=th.dataset.k;
@@ -8379,7 +8356,7 @@ function renderVisitsByDate(){
   const wrap=$('#repv-date-wrap'), note=$('#rep-note'); if(!wrap) return;
   const {months,dropLoading,dropErr}=repEvents(), evs=visitsInWindow();
   if(!evs.length){ note.innerHTML=repDropNote(dropLoading,dropErr);
-    wrap.innerHTML=`<div class="empty">No PAD / EDU / drop-in visits found${months?` in the last ${months} month${months>1?'s':''}`:''}${dropLoading?' yet':''}. The field schedule publishes with the hourly refresh.</div>`; return; }
+    wrap.innerHTML=baTrouble(dropErr)+`<div class="empty">No PAD / EDU / drop-in visits found${months?` in the last ${months} month${months>1?'s':''}`:''}${dropLoading?' yet':''}. The field schedule publishes with the hourly refresh.</div>`; return; }
   const byDay={};
   evs.forEach(v=>{ const d=new Date(v.d); const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     (byDay[key]||(byDay[key]={key,ms:v.d,items:[]})).items.push(v); });
@@ -8393,7 +8370,7 @@ function renderVisitsByDate(){
       <td class="num">${g.pad||'<span class="neg">—</span>'}</td><td class="num">${g.edu||'<span class="neg">—</span>'}</td><td class="num">${g.drop||(dropLoading?'<span class="neg">…</span>':'<span class="neg">—</span>')}</td><td class="num"><b>${g.items.length}</b></td></tr>
     <tr class="detail hidden"><td colspan="5"><div class="detailbox">${detail(g)}</div></td></tr>`).join('');
   const tot=days.reduce((a,g)=>({pad:a.pad+g.pad,edu:a.edu+g.edu,drop:a.drop+g.drop,total:a.total+g.items.length}),{pad:0,edu:0,drop:0,total:0});
-  wrap.innerHTML=`<table id="repv-date-table"><thead><tr><th>Date</th><th class="num">PAD</th><th class="num">EDU</th><th class="num">Drop-in</th><th class="num">Visits</th></tr></thead><tbody>${body}</tbody>
+  wrap.innerHTML=baTrouble(dropErr)+`<table id="repv-date-table"><thead><tr><th>Date</th><th class="num">PAD</th><th class="num">EDU</th><th class="num">Drop-in</th><th class="num">Visits</th></tr></thead><tbody>${body}</tbody>
     <tfoot><tr class="totals"><td>${days.length} day${days.length!==1?'s':''}</td><td class="num">${tot.pad}</td><td class="num">${tot.edu}</td><td class="num">${dropLoading?'<span class="neg">…</span>':tot.drop}</td><td class="num">${tot.total}</td></tr></tfoot></table>`;
   note.innerHTML=`<b>PAD, EDU &amp; drop-in visits by date</b>: click a day to expand its visits. Drop-in = a BA-logged store visit with no PAD or EDU that day. Stiiizy stores roll up to STIIIZY. Window: ${months?`last ${months} month${months>1?'s':''}`:'all time'}, schedule updated hourly, drop-ins live.${repDropNote(dropLoading,dropErr)}`;
 }
@@ -8852,7 +8829,8 @@ function renderBaReport(){
   rows.sort((a,b)=>{ const av=sv(a),bv=sv(b); return av<bv?-dir:av>bv?dir:(b.rev-a.rev); });
   const fmtD=ms=>ms?new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}):null;
   const ago=ms=>ms?Math.round((Date.now()-ms)/864e5):null;
-  const dCell=(ms,cls,what)=>{ if(!ms) return `<td class="num neg">—</td>`; const a=ago(ms);
+  const none=BA_VD.rows?'—':'…';   // … = the BA app's visits have not arrived
+  const dCell=(ms,cls,what)=>{ if(!ms) return `<td class="num neg">${none}</td>`; const a=ago(ms);
     const col=a<=30?'var(--green)':a<=60?'var(--text)':'var(--orange)';
     return `<td class="num${cls?' '+cls:''}" title="${a} day${a!==1?'s':''} ago${what?' — click for '+what:''}"><span style="color:${col}">${fmtD(ms)}</span></td>`; };
   const cols=[['tier','Tier',0],['name','Account',0],...(NY?[]:[['source','Source',0]]),['rev',`Revenue (${months}mo)`,1],['last','Last order',1],[NY?'baVisits':'visitsAll','Visits',1],['lastEdu','Last EDU',1],['lastPad','Last PAD',1],['lastVisit','Last store visit',1],...(NY?[]:[['up','Upcoming',1]]),['pis','WT Inventory',1],['arOut','AR Outstanding',1],['arOver','Overdue',1]];
@@ -8873,7 +8851,7 @@ function renderBaReport(){
     ${NY?'':`<td><span class="src ${String(r.source||'').replace(/[^A-Za-z]/g,'')}">${esc(r.source)}</span></td>`}
     <td class="num money disc-link" title="Click to see this account's orders">${fmt$(r.rev)}</td>
     <td class="num${r.last?' ba-order-link':''}"${r.last?' title="Click to open the most recent order"':''}>${fmtD(r.last)||'<span class="neg">—</span>'}</td>
-    <td class="num${(NY?r.baVisits:r.visitsAll)?' visit-link':''}" title="Click to see this account’s visit days${NY?' logged in the BA field app':' (schedule + BA field app)'}">${(NY?r.baVisits:r.visitsAll)?`<span style="color:var(--green)">${NY?r.baVisits:r.visitsAll}</span>`:(NY&&r.baVisits==null?'<span class="neg">…</span>':'<span class="neg">—</span>')}</td>
+    <td class="num${(NY?r.baVisits:r.visitsAll)?' visit-link':''}" title="Click to see this account’s visit days${NY?' logged in the BA field app':' (schedule + BA field app)'}">${(NY?r.baVisits:r.visitsAll)?`<span style="color:var(--green)">${NY?r.baVisits:r.visitsAll}</span>`:`<span class="neg">${NY&&r.baVisits==null?'…':none}</span>`}</td>
     ${dCell(r.lastEdu,'ba-edu-link','the EDU visit history')}${dCell(r.lastPad,'ba-pad-link','the PAD visit history')}${dCell(r.lastVisit,'visit-link','all visit days')}
     ${NY?'':`<td class="num${u?' ba-up-link':''}"${u?` title="${esc((u.note||'').slice(0,180))} — click for all upcoming"`:''}>${uTxt}</td>`}
     <td class="num ${(p||q)?'ba-pis-link':'ba-why-link'}" title="${(p||q)?`${q?'true POS on-hand ('+q.stores.length+' store'+(q.stores.length>1?'s':'')+') · ':''}${p?p.stores.length+' store'+(p.stores.length>1?'s':'')+' tracked by Pistil · ':''}click for the shelf detail`:'No Pistil data matched — click to see why'}">${pTxt}</td>
@@ -8894,7 +8872,7 @@ function renderBaReport(){
     <td class="num${(b.total!=null||b.units!=null)?' bb-inv':''}"${(b.total!=null||b.units!=null)?' title="Click for this store’s shelf detail"':''}>${bi}</td>
     <td></td><td></td></tr>`; }).join(''):''); }).join('');
   const tot=rows.reduce((a,r)=>({rev:a.rev+r.rev,visits:a.visits+((NY?r.baVisits:r.visitsAll)||0),out:a.out+(r.arOut||0),over:a.over+(r.arOver||0)}),{rev:0,visits:0,out:0,over:0});
-  wrap.innerHTML=`<table id="ba-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
+  wrap.innerHTML=baTrouble(BA_VD.err,BA_MX.err)+`<table id="ba-table"><thead><tr>${thead}</tr></thead><tbody>${body}</tbody>
     <tfoot><tr class="totals"><td colspan="${NY?2:3}">${rows.length} account${rows.length!==1?'s':''}</td><td class="num money">${fmt$(tot.rev)}</td><td></td><td class="num">${tot.visits}</td><td colspan="${NY?4:5}"></td><td class="num money">${fmt$(tot.out)}</td><td class="num money">${fmt$(tot.over)}</td></tr></tfoot></table>`;
   wrap.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{ const key=th.dataset.k;
     if(baSort.key===key) baSort.dir=-baSort.dir; else baSort={key,dir:key==='name'||key==='tier'||key==='source'?1:-1};
@@ -9177,9 +9155,7 @@ function loadRegistry(){
   // month (833 on 2026-11-25), so one request would one day drop stores without a word: read it in pages, in a fixed
   // order (id), until a page comes back empty.
   const rows=[];
-  const page=(off, n)=>fetch(`${SUPABASE_URL}/rest/v1/rpc/store_registry?order=id&limit=1000&offset=${off}`,{method:'POST',
-    headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},body:'{}'})
-    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+  const page=(off, n)=>baRead(`store_registry?order=id&limit=1000&offset=${off}`,{})
     .then(got=>{ if(!Array.isArray(got)) throw new Error('unexpected answer');
       rows.push(...got);
       if(!got.length) return rows;
@@ -9190,7 +9166,7 @@ function loadRegistry(){
       rows.forEach(g=>{ const ks=new Set([tierNorm(g.name),tierNorm(g.sales_key),tierNorm(g.pistil_name),...(g.aliases||[]).map(tierNorm)]);
         ks.forEach(k=>{ if(!k) return; if(!REG_BYKEY.has(k)) REG_BYKEY.set(k,[]); REG_BYKEY.get(k).push(g); }); });
       renderTiers(); if(['customers','locator','visits','ba'].includes(repMode)) renderRepMode(); })
-    .catch(e=>{ REG_ERR=String(e.message||e); REG_LOADING=false; if(repMode==='visits') renderRepMode(); });
+    .catch(e=>{ REG_ERR=String(e.message||e); REG_LOADING=false; renderTiers(); if(['visits','ba'].includes(repMode)) renderRepMode(); });
 }
 // registry rows for a customer name, preferring the app's current state
 function regFor(name){

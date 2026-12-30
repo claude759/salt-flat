@@ -16,8 +16,9 @@
 --  A staff training is an education talk (as in store_visit_summary since 12/22).
 --  Every visit count reads public.ba_visit_rows, so the sales app, the BA app's Stores page and a store's own visit
 --  list always agree:
---    ba_visit_detail, ba_visit_kinds, ba_sales_metrics   sales app (first names and activity kinds only: anyone with
---                                                        the page's public key can call these)
+--    ba_visit_feed, ba_sales_metrics                     sales app (first names and activity kinds only: anyone with
+--                                                        the page's public key can call these); ba_visit_detail and
+--                                                        ba_visit_kinds are the same feed for older open pages
 --    store_visit_summary, store_visits                   BA app, signed in, own board only
 --  These replace the versions in ba-sales-metrics.sql, ba-sales-detail.sql, ba-visit-kinds.sql, ba-expense-events.sql
 --  and ba-store-planning.sql (section 3). Dollars in ba_sales_metrics are unchanged.
@@ -29,7 +30,9 @@ begin;
 -- ── 1. the one list of visits (internal: carries ids, so only the functions below may read it) ──────────────────
 create or replace function public.ba_visit_rows(p_from date, p_to date)
 returns table(src text, rid uuid, disp uuid, d date, ba_id uuid, who text, kind text)
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public
+set enable_nestloop = off   -- the planner cannot size the lists below and picks row-by-row joins, 5 times slower
+as $$
 with
 h as (
   select ba_id, work_date as d, coalesce(amount,0) as amount, alloc, dispensary_ids, dispensary_id, kind
@@ -87,18 +90,29 @@ logged as (
 on_day as (    -- anything of theirs at the store that day
   select distinct ba_id, disp, d from logged
 ),
+-- the word tests are the slow part of this list (every read of it, by anyone, runs them), so each different picked kind
+-- and each different "what they did" is judged once, not once per row
+kind_is as materialized (
+  select q.kind, q.kind ~* 'store visit|demo|\mpads?\M|educat|\medu\M|training|brand event' as visit
+  from (select distinct coalesce(kind,'') as kind from logged) q
+),
 at_store as (  -- the ones that were a visit, for pairing a report or a task with one
-  select distinct ba_id, disp, d from logged
-  where coalesce(kind,'') ~* 'store visit|demo|\mpads?\M|educat|\medu\M|training|brand event'
+  select distinct l.ba_id, l.disp, l.d from logged l join kind_is k on k.kind = coalesce(l.kind,'') where k.visit
+),
+act_is as materialized (
+  select q.did, case when q.did ~* 'demo|\mpads?\M' and q.did ~* 'educat|\medu\M|training' then 'Demo / PAD,Education talk'
+                     when q.did ~* 'demo|\mpads?\M' then 'Demo / PAD'
+                     when q.did ~* 'educat|\medu\M|training' then 'Education talk'
+                     else 'Store visit' end as kind
+  from (select distinct coalesce(activities,'') as did from ba_activity
+        where dispensary_id is not null and visit_date between p_from - 2 and p_to + 2) q
 ),
 rep0 as (
   select a.id, a.source = 'form' as form, a.dispensary_id as disp, a.visit_date as d, n.first,
          coalesce(a.created_by, em.id, public.schedule_person(a.state, n.first)) as ba_id,
-         case when a.activities ~* 'demo|\mpads?\M' and a.activities ~* 'educat|\medu\M|training' then 'Demo / PAD,Education talk'
-              when a.activities ~* 'demo|\mpads?\M' then 'Demo / PAD'
-              when a.activities ~* 'educat|\medu\M|training' then 'Education talk'
-              else 'Store visit' end as kind
+         w.kind
   from ba_activity a
+  join act_is w on w.did = coalesce(a.activities,'')
   cross join lateral (select initcap(substring(btrim(coalesce(a.rep_name,'')) from '^[[:alpha:]]+')) as first) n
   left join (select distinct on (lower(email)) lower(email) as email, id from profiles
              where email <> '' order by lower(email), active desc nulls last, created_at) em
@@ -176,7 +190,7 @@ returns table(sales_key text, disp_state text, d date, ba text, activity text, d
 language sql stable security definer set search_path = public as $$
 select dsp.sales_key, dsp.state, v.d, v.who, nullif(string_agg(distinct nullif(btrim(k.k),''), ' · '), ''), v.disp
 from public.ba_visit_rows(p_from, p_to) v
-left join lateral regexp_split_to_table(coalesce(v.kind,''), ',') k(k) on true
+left join lateral string_to_table(coalesce(v.kind,''), ',') k(k) on true
 join dispensaries dsp on dsp.id = v.disp
 where coalesce(dsp.retail,true) and not coalesce(dsp.private,false) and dsp.name not like '* %'
   and dsp.sales_key is not null
@@ -193,6 +207,16 @@ from public.ba_visit_kinds(p_from, p_to) k
 order by k.d desc, k.disp_state, k.sales_key, k.disp_id, k.ba, k.activity
 $$;
 grant execute on function public.ba_visit_detail(date, date) to anon, authenticated;
+
+-- What the sales app reads: the ba_visit_kinds rows as one JSON list. One answer, so the API's 1,000-row limit cannot cut
+-- it, and one run of the list per look-back: read in pages, 12 months ran it four times, and three pages opened together
+-- were enough for the database to turn some reads away (2026-12-30). The two above stay for pages still open on an older
+-- version.
+create or replace function public.ba_visit_feed(p_from date, p_to date) returns json
+language sql stable security definer set search_path = public as $$
+  select coalesce(json_agg(k), '[]'::json) from public.ba_visit_kinds(p_from, p_to) k
+$$;
+grant execute on function public.ba_visit_feed(date, date) to anon, authenticated;
 
 -- ── 3. sales app: visits and spend per store (the spend is exactly what it was) ────────────────────────────────────
 CREATE OR REPLACE FUNCTION public.ba_sales_metrics(p_from date, p_to date)
