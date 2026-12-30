@@ -2226,6 +2226,7 @@ function applySharedCore(d){
       Object.keys(FILES).forEach(k=>FILES[k]=null); renderChips();
       rebuild(); any=true;
     }
+    if(data.orderFor && typeof data.orderFor==='object') ORDER_FOR=data.orderFor;   // shops that order under another account's license
     if(data.custDir){ CUST_DIR=custDirFromWire(data.custDir); CUST_BY_LEGAL=null; }   // customer directory (legal name / address / license); before conc: the credits tables join stores through it
     if(data.conc && ((data.conc.events&&data.conc.events.length) || (data.conc.rows&&data.conc.rows.length))){
       CONC_META=data.conc.meta||null;
@@ -2386,6 +2387,7 @@ async function publishToTeamCore(){
     if(FRESH.has('pistilPos') && PISTIL_POS && PISTIL_POS.length) cur.pistilPos=pistilPosToWire(PISTIL_POS);   // additive; true POS units on hand (BA Report overlay)
     if(FRESH.has('pistilPos') && PISTIL_POS && PISTIL_POS.length) cur.pistilPosAsOf=pistilReceivedAt('pistil_pos'); else if(PISTIL_POS_ASOF && !cur.pistilPosAsOf) cur.pistilPosAsOf=PISTIL_POS_ASOF;
     if(FRESH.has('custDir') && CUST_DIR && Object.keys(CUST_DIR).length) cur.custDir=custDirToWire(CUST_DIR);  // additive; customer directory persists like visits
+    if(FRESH.has('orderFor') && Object.keys(ORDER_FOR).length) cur.orderFor=ORDER_FOR;                        // additive; shop named on its orders → the account billed
     if(FRESH.has('salesRep') && SALES_REP && Object.keys(SALES_REP).length) cur.salesRep=salesRepToWire(SALES_REP);   // additive; last-order rep per account
     if(FRESH.has('ny') && NY_ORDERS_ALL && NY_ORDERS_ALL.length) cur.ny=nyToWire(NY_ORDERS_ALL);                     // additive; NY LeafLink orders for the NY Tiers page
     if(FRESH.has('nyItems') && NY_ITEMS_ALL && NY_ITEMS_ALL.length) cur.nyItems=nyItemsToWire(NY_ITEMS_ALL);               // additive; NY line items for NY Sales by Type + drops
@@ -2472,7 +2474,7 @@ function handleFiles(fileList){
       if(--pending===0){ renderChips();
         // A Michigan-only drop (the pipeline's Michigan publish) leaves California's builders alone:
         // with no California file loaded they would only blank the payload-loaded California view.
-        if(caFilesLoaded() || !(miFilesLoaded()||licFilesLoaded())){ build(); buildConcessions(); buildSku(); buildVisits(); buildPistil(); buildAccts(); buildNy(); buildCustDir(); buildSalesReps(); }
+        if(caFilesLoaded() || !(miFilesLoaded()||licFilesLoaded())){ build(); buildConcessions(); buildSku(); buildVisits(); buildPistil(); buildAccts(); buildNy(); buildCustDir(); buildOrderFor(); buildSalesReps(); }
         buildMi(); buildLic(); emInvalidate(); renderShareBar();
         if(reMI && APP_STATE==='MI') enterMI(); }
     };
@@ -2493,7 +2495,7 @@ function renderChips(){
   }).join('');
   $('#chips').querySelectorAll('[data-clear]').forEach(x=>x.onclick=()=>{ const reMI=MI_ON; if(reMI) leaveMI();
     const t=x.dataset.clear; clearFileState(t); renderChips();
-    if(!/^mi_/.test(t) && !LIC_SLOTS.includes(t)){ build(); buildConcessions(); buildSku(); buildVisits(); buildPistil(); buildAccts(); buildNy(); buildCustDir(); buildSalesReps(); }   // a Michigan or licensing chip changes only its own data
+    if(!/^mi_/.test(t) && !LIC_SLOTS.includes(t)){ build(); buildConcessions(); buildSku(); buildVisits(); buildPistil(); buildAccts(); buildNy(); buildCustDir(); buildOrderFor(); buildSalesReps(); }   // a Michigan or licensing chip changes only its own data
     buildMi(); buildLic(); emInvalidate(); renderShareBar();
     if(reMI && APP_STATE==='MI') enterMI(); });
 }
@@ -2508,7 +2510,7 @@ function clearFileState(t){
     distru_invoice:()=>{ FRESH.delete('ar'); SALES_REP={}; FRESH.delete('salesRep'); },
     nabis_aging:()=>{ FRESH.delete('ar'); SALES_REP={}; FRESH.delete('salesRep'); },
     distru_items:()=>{ CONC_EVENTS=[]; SKU_EVENTS=[]; SALES_REP={}; FRESH.delete('conc'); FRESH.delete('sku'); FRESH.delete('salesRep'); },
-    nabis_detail:()=>{ CONC_EVENTS=[]; SKU_EVENTS=[]; CUST_DIR={}; SALES_REP={}; FRESH.delete('conc'); FRESH.delete('sku'); FRESH.delete('custDir'); FRESH.delete('salesRep'); },
+    nabis_detail:()=>{ CONC_EVENTS=[]; SKU_EVENTS=[]; CUST_DIR={}; ORDER_FOR={}; SALES_REP={}; FRESH.delete('conc'); FRESH.delete('sku'); FRESH.delete('custDir'); FRESH.delete('orderFor'); FRESH.delete('salesRep'); },
     nabis_brand:()=>{ CUST_DIR={}; FRESH.delete('custDir'); },
     distru_companies:()=>{ CUST_DIR={}; FRESH.delete('custDir'); },
     visits:()=>{ VISIT_EVENTS=[]; SCHED_EVENTS=[]; FRESH.delete('visits'); FRESH.delete('sched'); },
@@ -5708,8 +5710,9 @@ document.addEventListener('click',ev=>{ if(!(ev.target&&ev.target.closest&&ev.ta
 // "ZZ Flux - DTLA": Amanda 2026-12-29, its visits showed on no row). In this order, each only when it leaves exactly one
 // account: the license (California, where one license is one address), the store's own billing key, every other name the
 // store registry has for it (never a name another store also goes by), the street address. A shop with no sales of its own
-// in a year goes to the distributor that buys for its chain (Cannavine Distro, STIIIZY). A store none of these place is
-// fixed by linking its billing name to it in the BA app (Schedule, Stores).
+// in a year goes to the account its orders are billed to (ORDER_FOR: Perfect Union's shops order under Northside's license),
+// or to the distributor that buys for its chain (Cannavine Distro, STIIIZY). A store none of these place is fixed by linking
+// its billing name to it in the BA app (Schedule, Stores).
 const BA_ACCT={};
 const licKey=l=>{ const t=String(l||'').toUpperCase().replace(/[^A-Z0-9]/g,''); return t?'L'+t:''; };
 // "185-24 Horace Harding Expy, Fresh Meadows, NY 11365" → number, direction, the next two words, zip. An address picked from
@@ -5722,8 +5725,8 @@ const siteKey=a=>{ const o=siteOf(a); return !o?'':o.zip?'A'+o.at+' '+o.zip:o.ci
 const siteKeys=a=>{ const o=siteOf(a); return !o?[]:[o.zip&&'A'+o.at+' '+o.zip, ...o.tail.map((_,i)=>'C'+o.at+'|'+o.tail.slice(i).join(' '))]; };
 function baAcctIndex(state){
   const src=state==='NY'?NY_EVENTS:storeIndex(), had=BA_ACCT[state];
-  if(had&&had.src===src&&had.reg===REG_BYKEY) return had;
-  const e={src,reg:REG_BYKEY,memo:new Map(),at:new Map()}, accts=[];
+  if(had&&had.src===src&&had.reg===REG_BYKEY&&had.ord===ORDER_FOR) return had;
+  const e={src,reg:REG_BYKEY,ord:ORDER_FOR,memo:new Map(),at:new Map()}, accts=[];
   if(state==='NY'){ const ks=new Map((src||[]).map(x=>[baRowKey(x.c),x.c])); e.has=k=>ks.has(k); e.keyOf=k=>k; ks.forEach((n,k)=>accts.push([k,n])); }
   else{ e.has=k=>src.has(k); e.keyOf=k=>src.get(k).key; new Set(src.values()).forEach(st=>st.names.forEach(n=>accts.push([st.key,n]))); }
   const put=(x,k)=>{ if(x) (e.at.get(x)||e.at.set(x,new Set()).get(x)).add(k); };
@@ -5736,7 +5739,8 @@ function baAcctIndex(state){
   if(state==='CA') (CONC_EVENTS||[]).forEach(x=>{ const st=x.s!=='QuickBooks'&&x.c&&x.d>=since&&eventBilling(x)>0&&src.get(baRowKey(x.c)); if(st) live.add(st.key); });
   accts.forEach(([k,n])=>{ if(!live.has(k)) return; const nm=baRowKey(n), base=nm.replace(/ (distro|distribution|distributors?)\b.*$/,'');
     if(base.length>5&&(base!==nm||/^C11/i.test((custInfo(n)||{}).license||''))) chains.push([base+' ',k]); });
-  e.buyer=(k,names)=>{ if(live.has(k)) return ''; const ks=new Set(chains.filter(([b])=>names.some(n=>(tierNorm(n)+' ').startsWith(b))).map(x=>x[1])); return ks.size===1?[...ks][0]:''; };
+  e.buyer=(k,names)=>{ if(state!=='CA'||live.has(k)) return ''; const only=ks=>{ const u=new Set(ks); return u.size===1?[...u][0]:''; };
+    return only(names.map(n=>(src.get(ORDER_FOR[tierNorm(n)])||{}).key).filter(x=>live.has(x)))||only(chains.filter(([b])=>names.some(n=>(tierNorm(n)+' ').startsWith(b))).map(x=>x[1])); };
   e.shop=new Map((REGISTRY||[]).map(g=>[g.id,String(g.name||'').replace(/\s*\[[^\]]*\]\s*$/,'')]));   // without the legal name some carry
   return BA_ACCT[state]=e;
 }
@@ -8005,6 +8009,20 @@ function buildCustDir(){
   // Only replace the directory when a source file is actually loaded — otherwise a file drop with
   // none of these sources would blank the cache-loaded directory (and publishing is provenance-gated).
   if(FILES.distru_companies || FILES.nabis_detail || FILES.nabis_brand){ CUST_DIR=dir; CUST_BY_LEGAL=null; FRESH.add('custDir'); }
+}
+// Some shops order under another account's license, and only the order's name says which shop it was for ("Perfect Union
+// Turlock SO1218", billed to Perfect Union Northside): shop → the account its latest order of the last year was billed to,
+// kept only when that is another name. A store's visits follow it (baAcctIndex). Published with the directory.
+let ORDER_FOR={};
+const orderShops=n=>String(n||'').replace(/^.*\btrees to /i,'').replace(/\[[^\]]*\]|\([^)]*\)/g,' ').replace(/\bS\.?O\.?\s*[-#]?\s*\d+.*$/i,'').replace(/\b\d{3,}\b.*$/,'').split('/').map(tierNorm).filter(k=>k.length>5);
+function buildOrderFor(){
+  if(!FILES.nabis_detail) return;
+  const last={}, since=Date.now()-366*864e5;
+  FILES.nabis_detail.data.forEach(r=>{ const site=(r['Site']||'').trim(), d=parseDate(r['Delivery Date']), t=d?d.getTime():0;
+    if(!site||isOwnEntity(site)||t<since||(r['Order Type']||'')!=='DELIVERY_TO_RETAILER'||/CANCEL|REJECT/.test(r['Order Status']||'')) return;
+    orderShops(r['Order Name']).forEach(k=>{ if(!last[k]||t>=last[k].t) last[k]={t,acct:tierNorm(site)}; }); });
+  ORDER_FOR={}; Object.keys(last).forEach(k=>{ if(last[k].acct!==k) ORDER_FOR[k]=last[k].acct; });
+  FRESH.add('orderFor');
 }
 // Secondary index: legal name → the company record, for accounts that bill under their entity
 // name. Only fills keys no DBA already claims, and blanks the dba so the row keeps showing the
