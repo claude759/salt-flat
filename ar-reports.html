@@ -5832,8 +5832,9 @@ document.addEventListener('click',ev=>{ if(!(ev.target&&ev.target.closest&&ev.ta
 // "ZZ Flux - DTLA": Amanda 2026-12-29, its visits showed on no row). In this order, each only when it leaves exactly one
 // account: the license (California, where one license is one address), the store's own billing key, every other name the
 // store registry has for it (never a name another store also goes by), the street address. A shop with no sales of its own
-// in a year goes to the account its orders are billed to (ORDER_FOR: Perfect Union's shops order under Northside's license),
-// or to the distributor that buys for its chain (Cannavine Distro, STIIIZY). A store none of these place is fixed by linking
+// in a year goes to the account that did sell under another of its names (Supply Cannabis: LILYKIS INC now), to the one its
+// orders are billed to (ORDER_FOR: Perfect Union's shops order under Northside's license), or to the distributor that buys
+// for its chain (Cannavine Distro, STIIIZY). A store none of these place is fixed by linking
 // its billing name to it in the BA app (Schedule, Stores).
 const BA_ACCT={};
 const licKey=l=>{ const t=String(l||'').toUpperCase().replace(/[^A-Z0-9]/g,''); return t?'L'+t:''; };
@@ -5857,7 +5858,7 @@ function baAcctIndex(state){
     put(licKey(ci.license),k); siteKeys(ci.address).forEach(x=>put(x,k)); if(sites.size===1) put([...sites][0],k); });
   // accounts that sold in the last year, and those of them that buy for a chain: a distributor (license C11, or Distro in its
   // name) whose name the shop's name starts with
-  const live=new Set(), chains=[], since=Date.now()-366*864e5;
+  const live=e.live=new Set(), chains=[], since=Date.now()-366*864e5;
   if(state==='CA') (CONC_EVENTS||[]).forEach(x=>{ const st=x.s!=='QuickBooks'&&x.c&&x.d>=since&&eventBilling(x)>0&&src.get(baRowKey(x.c)); if(st) live.add(st.key); });
   accts.forEach(([k,n])=>{ if(!live.has(k)) return; const nm=baRowKey(n), base=nm.replace(/ (distro|distribution|distributors?)\b.*$/,'');
     if(base.length>5&&(base!==nm||/^C11/i.test((custInfo(n)||{}).license||''))) chains.push([base+' ',k]); });
@@ -5870,25 +5871,27 @@ function baAcctKey(state,salesKey,dispId,itself){   // itself: the shop, never t
   const ix=baAcctIndex(state), nk=tierNorm(salesKey), mk=nk+'|'+(dispId||'');
   if(!ix.memo.has(mk)){
     const own=ix.has(salesKey)?ix.keyOf(salesKey):ix.has(nk)?ix.keyOf(nk):'', one=set=>set&&set.size===1?[...set][0]:'';
-    const gs=(REG_BYKEY?REGISTRY:[]).filter(g=>g.state===state&&(dispId?g.id===dispId:tierNorm(g.sales_key)===nk)), ks=new Set(gs.map(g=>{
-      const lic=one(ix.at.get(licKey(g.license))); if(lic||own) return lic||own;
-      const hit=new Set();
-      [g.name,g.pistil_name,...(g.aliases||[])].forEach(n=>new Set([tierNorm(n),baRowKey(n)]).forEach(k=>{
-        if(k&&ix.has(k)&&!(REG_BYKEY.get(k)||[]).some(o=>o.state===state&&o.id!==g.id)) hit.add(ix.keyOf(k)); }));
-      return hit.size?one(hit):one(ix.at.get(siteKey(g.address))); }));
-    const k=one(ks)||own||(state==='CA'?nk:salesKey); ix.memo.set(mk, [ix.buyer(k, gs.length?gs.map(g=>g.name):[salesKey])||k, k]);
+    const gs=(REG_BYKEY?REGISTRY:[]).filter(g=>g.state===state&&(dispId?g.id===dispId:tierNorm(g.sales_key)===nk));
+    const called=g=>{ const hit=new Set(); [g.name,g.pistil_name,...(g.aliases||[])].forEach(n=>new Set([tierNorm(n),baRowKey(n)]).forEach(k=>{
+      if(k&&ix.has(k)&&!(REG_BYKEY.get(k)||[]).some(o=>o.state===state&&o.id!==g.id)) hit.add(ix.keyOf(k)); })); return hit; };
+    const ks=new Set(gs.map(g=>{ const lic=one(ix.at.get(licKey(g.license))); if(lic||own) return lic||own;
+      const hit=called(g); return hit.size?one(hit):one(ix.at.get(siteKey(g.address))); }));
+    let k=one(ks)||own||(state==='CA'?nk:salesKey);
+    if(gs.length===1&&!ix.live.has(k)) k=one(new Set([...called(gs[0])].filter(x=>ix.live.has(x))))||k;
+    ix.memo.set(mk, [ix.buyer(k, gs.length?gs.map(g=>g.name):[salesKey])||k, k]);
   }
   return ix.memo.get(mk)[itself?1:0];
 }
 // The same for a store name typed on the schedule (California): the account by that name, else the one store that goes by it.
-function schedAcctKey(c){
+function schedAcctKey(c,itself){
   const k=visitGroupKey(c), ix=baAcctIndex('CA'); if(!k) return k;
   const mk='name|'+k;
   if(!ix.memo.has(mk)){
-    const ks=ix.has(k)?[ix.keyOf(k)]:[...new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(c)))||[]).filter(g=>g.state==='CA').map(g=>g.sales_key?baAcctKey('CA',g.sales_key,g.id):''))];
-    const own=ks.length===1&&ix.has(ks[0])?ks[0]:k; ix.memo.set(mk, ix.buyer(own,[c])||own);
+    const at=me=>{ const ks=ix.has(k)?[ix.keyOf(k)]:[...new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(c)))||[]).filter(g=>g.state==='CA').map(g=>g.sales_key?baAcctKey('CA',g.sales_key,g.id,me):''))];
+      return ks.length===1&&ix.has(ks[0])?ks[0]:k; };
+    const own=at(); ix.memo.set(mk, [ix.buyer(own,[c])||own, at(true)]);
   }
-  return ix.memo.get(mk);
+  return ix.memo.get(mk)[itself?1:0];
 }
 function baMetricsFor(start,end){
   const pad=n=>String(n).padStart(2,'0'), iso=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -8370,11 +8373,33 @@ function repWindow(){
 const DROPIN_FLOOR='2026-01-01';
 const visitDay=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // The last day the schedule sheet has a PAD or EDU on (it stopped on 2026-10-30, when the schedule moved into the BA app).
-// Up to that day the sheet is the PAD/EDU record; after it, what the BAs logged in the app is, one per store per day.
 const sheetLastDay=()=>{ const now=Date.now(), m=(VISIT_EVENTS||[]).reduce((x,v)=>v.d&&v.d<=now&&v.d>x?v.d:x,0); return m?visitDay(m):''; };
 const visitType=e=>e.drop?'Drop-in':(e.pad&&e.edu?'PAD + EDU':e.pad?'PAD':'EDU');
+// The app's PADs and EDUs count too, one per store per day, except the ones the sheet has (Gianni 2026-12-30: before that
+// only the sheet's did, up to its last day, and 192 the BAs had logged were missing). The sheet has one when a row names that
+// store that day, spells it another way with the same kind of visit ("Buzz Wildomar" is Buzz Palomar, in Wildomar), or has
+// the same kind there within a week (a plan that moved, a report filed late). A row stands for one visit, the nearest.
+// STIIIZY's stores share one account, so for them only a row that names the store will do.
+const SHEET_SLACK=7;
+const nameWords=n=>tierNorm(n).replace(/\bweho\b/,'west hollywood').split(' ').filter(w=>w&&!/^(\d|the|and|new|event|co|company|store|shop|cannabis|dispensary|collective)$/.test(w));
+function onSheet(days){   // days: {id, key, d, pad, edu} each a store's day in the app → the ones the sheet has
+  const no=d=>Date.parse(d)/864e5, reg=new Map((REGISTRY||[]).map(g=>[g.id,g])), used=new Set(), out=new Set();
+  const sheet=(VISIT_EVENTS||[]).filter(v=>v.d&&(v.pad||v.edu)).map(v=>({pad:v.pad, edu:v.edu, day:no(visitDay(v.d)), c:v.c, gk:visitGroupKey(v.c), acct:schedAcctKey(v.c,true), words:nameWords(v.c),
+    ids:new Set(((REG_BYKEY&&REG_BYKEY.get(tierNorm(v.c)))||[]).filter(g=>g.state==='CA').map(g=>g.id))}));
+  const app=days.map(x=>{ const g=reg.get(x.id)||{name:x.key}, own=nameWords(g.name);
+    return {x, day:no(x.d), c:g.name, gk:visitGroupKey(g.name), acct:baAcctKey('CA',x.key,x.id,true), own, words:own.concat(nameWords(g.address))}; });
+  const same=(a,s)=>s.ids.has(a.x.id)||(!visitCanon(a.c)&&!visitCanon(s.c)&&(a.acct===s.acct||a.gk===s.gk));
+  const spelled=(a,s)=>a.own.includes(s.words[0])&&(s.words.every(w=>a.words.includes(w))||s.words.join('')===a.own.join(''));
+  app.forEach(a=>sheet.forEach(s=>{ if(s.day===a.day&&same(a,s)){ used.add(s); out.add(a.x); } }));
+  const next=(off,is)=>app.forEach(a=>{ if(out.has(a.x)) return;
+    const s=sheet.find(s=>Math.abs(s.day-a.day)===off&&!used.has(s)&&((a.x.pad&&s.pad)||(a.x.edu&&s.edu))&&is(a,s)); if(s){ used.add(s); out.add(a.x); } });
+  next(0,spelled); for(let n=1;n<=SHEET_SLACK;n++) next(n,same);
+  return out;
+}
 function repDropIns(start,end){
-  const f=baVisitsFetch(start||new Date(DROPIN_FLOOR+'T00:00:00'),end);
+  // read from a week early: a visit from just before the window may be the one a sheet row near its start stands for
+  const from=start&&new Date(start); if(from) from.setDate(from.getDate()-SHEET_SLACK);
+  const f=baVisitsFetch(from||new Date(DROPIN_FLOOR+'T00:00:00'),end);
   if(!REG_BYKEY && !REG_ERR) loadRegistry();   // in parallel with the visit feed (used below)
   if(!f.rows) return {evs:[], loading:!f.err, err:f.err};
   // The schedule sheet is hand-typed ("Herb n joy", "Kush Alley") while the BA app files a visit
@@ -8408,24 +8433,24 @@ function repDropIns(start,end){
   f.rows.forEach(r=>{ if(r.disp_state!=='CA'||!r.sales_key||!r.d) return;
     const kinds=String(r.activity||'').split(' · ').map(x=>x.trim());
     const o=byKD[r.sales_key+'|'+r.d]||(byKD[r.sales_key+'|'+r.d]={key:r.sales_key, d:r.d, store:false, pe:false, crew:[], at:new Map()});
-    const id=r.disp_id||'', at=o.at.get(id)||o.at.set(id,{id,pad:false,edu:false,crew:[]}).get(id);
+    const id=r.disp_id||'', at=o.at.get(id)||o.at.set(id,{id,key:r.sales_key,d:r.d,pad:false,edu:false,crew:[]}).get(id);
     if(kinds.includes('Store visit')) o.store=true;
     if(kinds.includes('Demo / PAD')) o.pe=at.pad=true;
     if(kinds.includes('Education talk')) o.pe=at.edu=true;
     const who={ba:r.ba||'BA', act:r.activity?baActClean(r.activity):'no activity picked'}; o.crew.push(who); at.crew.push(who); });
-  const evs=[], sheetEnd=sheetLastDay();
+  const evs=[], had=onSheet(Object.values(byKD).flatMap(o=>[...o.at.values()].filter(x=>x.pad||x.edu)));
   Object.values(byKD).forEach(o=>{ if(!o.store&&!o.pe) return;
     const p=String(o.d).split('-'); const ms=new Date(+p[0],+p[1]-1,+p[2],12).getTime();
     if(start&&ms<start.getTime()||ms>end.getTime()) return;
-    if(o.pe){ if(o.d>sheetEnd) o.at.forEach(x=>{ if(!x.pad&&!x.edu) return;
+    if(o.pe){ o.at.forEach(x=>{ if((!x.pad&&!x.edu)||had.has(x)) return;
       const c=nameFor(o.key,x.id); if(visitGroupKey(c)) evs.push({d:ms, c, pad:x.pad, edu:x.edu, drop:false, app:true, note:`${baWhoWhat(x.crew)} (BA field app)`}); }); return; }
     const c=nameFor(o.key,o.at.size===1?[...o.at.keys()][0]:''), gk=visitGroupKey(c); if(!gk) return;
     if(schedPE.has(gk+'|'+o.d)||schedPE.has('sk:'+tierNorm(o.key)+'|'+o.d)) return;   // that day was a scheduled PAD/EDU; it already counts there
     evs.push({d:ms, c, pad:false, edu:false, drop:true, note:`${baWhoWhat(o.crew)} (BA field app)`}); });
   return {evs, loading:false, err:null};
 }
-// every visit the report counts in the window: schedule PAD/EDU rows + what the BA app has (drop-ins; PADs and EDUs too
-// once the sheet stops)
+// every visit the report counts in the window: schedule PAD/EDU rows + what the BA app has (drop-ins, and the PADs and EDUs
+// the sheet does not have)
 function repEvents(){
   const {months,start,end}=repWindow();
   const inWin=e=>e.d&&!(start&&(e.d<start.getTime()||e.d>end.getTime()));
@@ -8450,7 +8475,7 @@ function repData(){
   return {rows, months, start, end, dropLoading, dropErr};
 }
 const sheetDayText=()=>{ const p=sheetLastDay().split('-'); return p.length===3?new Date(+p[0],+p[1]-1,+p[2]).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):''; };
-const repDropNote=(loading,err)=>loading?' <span class="neg">Visits are still loading from the BA field app…</span>':err?` <span style="color:var(--orange)">Visits logged in the BA field app could not be loaded (${esc(err)}), so drop-ins${sheetLastDay()?` and PADs and EDUs after ${sheetDayText()}`:''} are missing.</span>`
+const repDropNote=(loading,err)=>loading?' <span class="neg">Visits are still loading from the BA field app…</span>':err?` <span style="color:var(--orange)">Visits logged in the BA field app could not be loaded (${esc(err)}), so drop-ins, and PADs and EDUs logged there, are missing.</span>`
   :(REG_ERR?` <span style="color:var(--orange)">The store registry did not load (${esc(REG_ERR)}), so a few drop-ins may sit on a row of their own or overlap a scheduled PAD/EDU.</span>`:'');
 function renderVisitsDisp(){
   const wrap=$('#rep-wrap'), note=$('#rep-note'); if(!wrap) return;
@@ -8479,7 +8504,7 @@ function renderVisitsDisp(){
   wrap.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{ const key=th.dataset.k;
     if(repSort.key===key) repSort.dir*=-1; else repSort={key,dir:key==='name'?1:-1}; renderVisitsDisp(); });
   thSortMark(wrap,repSort.key,repSort.dir);
-  note.innerHTML=`<b>PAD &amp; EDU visits</b> mined from the team's field-schedule sheet (tabs with “Schedule” in the name): a scheduled row counts when its <b>Sales Order Notes / Distro Team Notes</b> mention <b>PAD</b>, <b>EDU</b>, or <b>education</b>. A visit mentioning both counts in both columns (once in Visits).${sheetLastDay()?` The sheet ends ${sheetDayText()}; after that day the PADs and EDUs are the ones logged in the BA field app.`:''} <b>Drop-in</b> = a day a BA logged a <b>Store visit</b> at the account in the BA field app with no PAD or EDU that day (in the app or on the schedule); one per account per day, however many BAs went. All Stiiizy-branded stores (incl. Airfield SJ + Authentic 209 Modesto) roll up to <b>STIIIZY</b>; the drill shows which store each visit was. Click a row for the visit-by-visit detail. Window: ${months?`last ${months} month${months>1?'s':''}`:'all time'}, schedule updated hourly, drop-ins live.${repDropNote(dropLoading,dropErr)}`;
+  note.innerHTML=`<b>PAD &amp; EDU visits</b> mined from the team's field-schedule sheet (tabs with “Schedule” in the name): a scheduled row counts when its <b>Sales Order Notes / Distro Team Notes</b> mention <b>PAD</b>, <b>EDU</b>, or <b>education</b>. A visit mentioning both counts in both columns (once in Visits).${sheetLastDay()?` The sheet ends ${sheetDayText()}.`:''} PADs and EDUs logged in the BA field app count too; one that is also on the sheet counts once. <b>Drop-in</b> = a day a BA logged a <b>Store visit</b> at the account in the BA field app with no PAD or EDU that day (in the app or on the schedule); one per account per day, however many BAs went. All Stiiizy-branded stores (incl. Airfield SJ + Authentic 209 Modesto) roll up to <b>STIIIZY</b>; the drill shows which store each visit was. Click a row for the visit-by-visit detail. Window: ${months?`last ${months} month${months>1?'s':''}`:'all time'}, schedule updated hourly, drop-ins live.${repDropNote(dropLoading,dropErr)}`;
 }
 function repDrill(name){
   const {rows}=repData();
